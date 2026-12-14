@@ -1,0 +1,34 @@
+# Python / local environments
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local development runtime data (never part of the repository)
+.dev-home/
+
+# Build and packaging output
+build/
+dist/
+*.spec
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# User data must never be committed
+data/
+covers/
+logs/
+*.db
+*.sqlite*
+
+# Editors / operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

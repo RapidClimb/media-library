@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from media_library.i18n import SUPPORTED_LANGUAGES, Translator, load_catalogs
+
+CJK = re.compile(r"[\u3400-\u9fff]")
+
+
+def test_catalogs_have_matching_nonempty_keys() -> None:
+    catalogs = load_catalogs()
+    assert set(catalogs) == set(SUPPORTED_LANGUAGES)
+    keys = set(catalogs["zh_CN"])
+    for language, catalog in catalogs.items():
+        assert set(catalog) == keys, f"Key mismatch in {language}"
+        assert all(value.strip() for value in catalog.values())
+        assert all(key.strip() for key in catalog)
+
+    english = catalogs["en"]
+    assert not [key for key, value in english.items() if CJK.search(value)]
+
+
+def test_translator_switches_live_and_emits_once(qapp) -> None:
+    translator = Translator("zh_CN")
+    observed: list[str] = []
+    translator.language_changed.connect(observed.append)
+
+    assert translator.tr("app.name") == "媒体库"
+    translator.set_language("en")
+    assert translator.language == "en"
+    assert translator.tr("app.name") == "Media Library"
+    translator.set_language("en")
+
+    assert observed == ["en"]
+    assert translator.native_name("zh_CN") == "简体中文"
+
+
+def test_translator_formats_values_and_handles_missing_keys(qapp) -> None:
+    translator = Translator("en")
+    assert translator.tr("error.startup_body", detail="disk full").endswith("disk full")
+    assert translator.tr("missing.key") == "missing.key"
+
+    with pytest.raises(ValueError):
+        translator.set_language("fr")
+
+
+def test_locales_directory_contains_expected_files() -> None:
+    locales = Path(__file__).resolve().parents[1] / "src" / "media_library" / "locales"
+    assert sorted(path.name for path in locales.glob("*.json")) == ["en.json", "zh_CN.json"]

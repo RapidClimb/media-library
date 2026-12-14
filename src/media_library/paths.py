@@ -1,0 +1,70 @@
+"""Filesystem layout for both development runs and installed builds."""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+ENV_HOME = "MEDIA_LIBRARY_HOME"
+APP_DIR_NAME = "app"
+DATA_DIR_NAME = "data"
+DEV_HOME_DIR_NAME = ".dev-home"
+
+
+def default_dev_home() -> Path:
+    """Return the ignored runtime directory used when running from source."""
+    return Path(__file__).resolve().parents[2] / DEV_HOME_DIR_NAME
+
+
+def detect_home() -> Path:
+    """Locate the install root (the directory containing app/ and data/)."""
+    override = os.environ.get(ENV_HOME)
+    if override:
+        return Path(override).expanduser()
+    if getattr(sys, "frozen", False):
+        # Packaged layout: <home>/app/MediaLibrary.exe -> <home>.
+        return Path(sys.executable).resolve().parent.parent
+    return default_dev_home()
+
+
+@dataclass(frozen=True, slots=True)
+class AppPaths:
+    """All runtime paths derived from a single install/home directory."""
+
+    home: Path
+
+    @classmethod
+    def for_home(cls, home: Path | str) -> AppPaths:
+        return cls(home=Path(home).expanduser().resolve())
+
+    @classmethod
+    def discover(cls) -> AppPaths:
+        return cls.for_home(detect_home())
+
+    @property
+    def data_dir(self) -> Path:
+        return self.home / DATA_DIR_NAME
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
+    def covers_dir(self) -> Path:
+        return self.data_dir / "covers"
+
+    @property
+    def database_path(self) -> Path:
+        return self.data_dir / "library.db"
+
+    @property
+    def settings_path(self) -> Path:
+        return self.data_dir / "config.json"
+
+    def ensure_runtime_dirs(self) -> None:
+        """Create the writable runtime folders without touching any media."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+        self.covers_dir.mkdir(parents=True, exist_ok=True)

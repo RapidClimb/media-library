@@ -1,0 +1,89 @@
+"""Application bootstrap and GUI entry point."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from . import __version__
+from .database import Database
+from .i18n import Translator
+from .logging_setup import LOGGER_NAME, configure_logging
+from .paths import AppPaths
+from .settings import AppSettings, SettingsStore
+from .ui.main_window import MainWindow
+from .ui.theme import apply_app_style
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class AppContext:
+    """Objects shared by the UI; keeps startup logic testable without ``exec``."""
+
+    paths: AppPaths
+    settings_store: SettingsStore
+    settings: AppSettings
+    translator: Translator
+    database: Database
+    schema_version: int
+
+
+def bootstrap(home: Path | str | None = None, *, console_log: bool = True) -> AppContext:
+    """Prepare runtime folders, logging, database, settings, and translations."""
+    paths = AppPaths.for_home(home) if home is not None else AppPaths.discover()
+    paths.ensure_runtime_dirs()
+    configure_logging(paths.logs_dir, console=console_log)
+    logger = logging.getLogger(LOGGER_NAME)
+    database = Database(paths.database_path)
+    schema_version = database.initialize()
+    settings_store = SettingsStore(paths.settings_path)
+    settings = settings_store.load()
+    translator = Translator(settings.language)
+    logger.info(
+        "Media Library %s initialized | home=%s | schema=v%s | language=%s",
+        __version__,
+        paths.home,
+        schema_version,
+        translator.language,
+    )
+    return AppContext(
+        paths=paths,
+        settings_store=settings_store,
+        settings=settings,
+        translator=translator,
+        database=database,
+        schema_version=schema_version,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Start the desktop application and return its exit code."""
+    qt_argv = list(sys.argv if argv is None else argv)
+    app = QApplication(qt_argv)
+    app.setApplicationName("MediaLibrary")
+    app.setOrganizationName("MediaLibrary")
+    app.setApplicationVersion(__version__)
+    apply_app_style(app)
+
+    try:
+        context = bootstrap()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Application startup failed")
+        QMessageBox.critical(
+            None,
+            "Media Library",
+            f"Media Library could not start.\n\n无法启动媒体库。\n\n{exc}",
+        )
+        return 1
+
+    window = MainWindow(context)
+    window.show()
+    exit_code = app.exec()
+    logger.info("Media Library exited with code %s", exit_code)
+    return exit_code
