@@ -1,0 +1,26 @@
+# 第三方运行库与测试工具
+
+## libmpv（Windows x86_64，LGPL 构建）
+
+- 来源：mpv 官方 CI 开发构建，`mpv-player/mpv` 仓库 `git-release` 标签中的
+  `libmpv-v0.42.0-dev-g97f1d5071-47133079861-x86_64-w64-mingw32-lgpl.zip`
+- 官方页面：<https://github.com/mpv-player/mpv/releases/tag/git-release>
+- 下载地址：<https://github.com/mpv-player/mpv/releases/download/git-release/libmpv-v0.42.0-dev-g97f1d5071-47133079861-x86_64-w64-mingw32-lgpl.zip>
+- 压缩包 SHA-256（下载后已核对一致）：
+  `4f74a9f4e8b16ac9dc0eeb95e3ec6977ec37a27318e03771302c3c8910e23b01`
+- mpv 版本：`mpv v0.42.0-dev-g97f1d5071`；构建信息显示 ffmpeg commit `6821e70fc6c4ed591f2772de32eb5f3796fe7dd7`，构建中含 LuaJIT。
+- 许可证：压缩包内 `LICENSE.LGPL`（LGPLv3 构建，使用 LGPL 变体的 FFmpeg）。本机保留在 `.local/libmpv/LICENSE.LGPL`。
+- 本机实际使用文件：`.local/libmpv/libmpv-2.dll`。该二进制不进入 Git。
+- 重新获取：从上面官方页面取得同名压缩包并校验 SHA-256，将 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md` 放进 `.local/libmpv/`。也可用环境变量 `MEDIA_LIBRARY_LIBMPV_DIR` 指向另一个包含 `libmpv-2.dll` 的目录。
+- 许可注意：如果以后公开分发带 libmpv 的安装包，需重新核对 LGPLv3 的随附要求（许可文本、替换库方式等）；本文件只是来源记录，不构成法律意见。
+- 运行注意：这个 Windows 构建使用 LuaJIT，系统会以 SEH 首次机会异常 `0xe24c4a02` 进行内部流转；Python 的 `faulthandler`（pytest 默认启用）会把它打印成 “Windows fatal exception”，但 libmpv 继续正常运行。`pyproject.toml` 的 pytest 配置因此带 `-p no:faulthandler`。应用本身未启用 faulthandler。
+
+## Python 依赖（通过 pip 安装）
+
+- `mpv` / python-mpv `1.0.8`：Python 的 libmpv 绑定；许可证为 GPLv2+ 或 LGPLv2.1+ 双许可（见其源码头部）。
+- `imageio-ffmpeg` `0.8.2`：仅开发/测试用，提供 FFmpeg 9.0.2 essentials 可执行文件来生成合成测试媒体；不用于播放个人媒体。
+- `PySide6` `6.11.0`：本机由 Anaconda base 提供（项目 `.venv` 以 `--system-site-packages` 复用）；本机未改动 base 环境。原因见 README“本机虚拟环境说明”。
+
+## 合成验证素材
+
+`.local/validation-media/` 下的 MP4、MP3、FLAC、SRT、ASS 全部由 `media_library.playback.sample_media` 通过 FFmpeg 合成（测试图案、正弦提示音、脚本写的字幕文本），不包含用户媒体或第三方作品。

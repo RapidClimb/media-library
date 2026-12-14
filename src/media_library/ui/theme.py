@@ -176,6 +176,168 @@ QToolTip {
 }
 """
 
+LAB_STYLE = (
+    APP_STYLE
+    + """
+QFrame#videoFrame {
+    background-color: #03070c;
+    border: 1px solid #22384b;
+    border-radius: 16px;
+}
+QWidget#videoSurface {
+    background-color: #000000;
+}
+QLabel#labTitle {
+    color: #f4f9fd;
+    font-size: 30px;
+    font-weight: 700;
+}
+QLabel#labSubtitle {
+    color: #94aabf;
+    font-size: 13px;
+}
+QLabel#engineChip {
+    color: #9ce2da;
+    background-color: #112a36;
+    border: 1px solid #244654;
+    border-radius: 14px;
+    padding: 7px 13px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QFrame#transportBar {
+    background-color: #111f2c;
+    border: 1px solid #22384b;
+    border-radius: 14px;
+}
+QPushButton#primaryButton {
+    color: #06231f;
+    background-color: #5ad5c6;
+    border: none;
+    border-radius: 9px;
+    padding: 9px 22px;
+    font-size: 13px;
+    font-weight: 700;
+}
+QPushButton#primaryButton:hover {
+    background-color: #76e4d6;
+}
+QPushButton#primaryButton:pressed {
+    background-color: #40b9b0;
+}
+QPushButton#secondaryButton {
+    color: #cfe1ef;
+    background-color: #152636;
+    border: 1px solid #263d51;
+    border-radius: 9px;
+    padding: 8px 13px;
+    font-size: 13px;
+}
+QPushButton#secondaryButton:hover {
+    color: #f0fbff;
+    background-color: #1c3447;
+    border-color: #3c657c;
+}
+QPushButton#secondaryButton:pressed {
+    background-color: #122838;
+}
+QLabel#stateBadge {
+    color: #a5e9e1;
+    background-color: #12313a;
+    border-radius: 9px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#stateBadge[state="paused"] {
+    color: #ffe1a6;
+    background-color: #3b2e17;
+}
+QLabel#stateBadge[state="ended"] {
+    color: #c7d6e4;
+    background-color: #223240;
+}
+QLabel#stateBadge[state="error"] {
+    color: #ffc1c1;
+    background-color: #421f27;
+}
+QLabel#timeLabel {
+    color: #d5e4f1;
+    font-size: 13px;
+    font-weight: 600;
+}
+QProgressBar#playbackProgress {
+    background-color: #172a3a;
+    border: none;
+    border-radius: 3px;
+    min-height: 6px;
+    max-height: 6px;
+}
+QProgressBar#playbackProgress::chunk {
+    background-color: #5ad5c6;
+    border-radius: 3px;
+}
+QLabel#hintLabel {
+    color: #6c8398;
+    font-size: 11px;
+}
+QFrame#sidePanel {
+    background-color: #0f1b27;
+    border: 1px solid #203446;
+    border-radius: 16px;
+}
+QLabel#sectionHeading {
+    color: #6f879c;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#sampleButton {
+    color: #bfd4e5;
+    background-color: #10202e;
+    border: 1px solid #1a2e40;
+    border-radius: 10px;
+    padding: 9px 12px;
+    text-align: left;
+    font-size: 13px;
+}
+QPushButton#sampleButton:hover {
+    color: #edf8ff;
+    background-color: #162b3c;
+    border-color: #2b4a60;
+}
+QPushButton#sampleButton:checked {
+    color: #f0fcfa;
+    background-color: #193a46;
+    border-color: #3d8586;
+    font-weight: 600;
+}
+QFrame#detailPanel {
+    background-color: #0c1722;
+    border: 1px solid #1d3142;
+    border-radius: 12px;
+}
+QLabel#detailKey {
+    color: #6f879c;
+    font-size: 11px;
+    font-weight: 600;
+}
+QLabel#detailValue {
+    color: #c4d7e6;
+    font-size: 12px;
+}
+QPlainTextEdit#logView {
+    color: #8ca9bf;
+    background-color: #0a131d;
+    border: 1px solid #1d3142;
+    border-radius: 10px;
+    padding: 7px;
+    font-size: 11px;
+    selection-background-color: #1c4050;
+    selection-color: #eef9ff;
+}
+"""
+)
+
 
 def apply_app_style(app: QApplication) -> None:
     """Use a consistent cross-style base and a readable default font."""
