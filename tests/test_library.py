@@ -32,7 +32,7 @@ def _make_service(tmp_path: Path, resolver_class):
     paths = AppPaths.for_home(home)
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 2
+    assert database.initialize() == 3
     resolver = resolver_class({"VOL1": volume, "LOCAL1": tmp_path})
     return LibraryService(database, paths, resolver), resolver, volume, paths, database
 
@@ -77,6 +77,8 @@ def test_top_level_scan_and_search(tmp_path: Path, resolver_class) -> None:
         "anime/Show/episode01.mkv": 5,
         "anime/loose episode.mkv": 8,
         "videos/Clip.mp4": 11,
+        "videos/Clip.srt": 2,
+        "voice/lyrics.lrc": 2,
         "images/Art.PNG": 7,
         "voice/Works/RJ001/track.mp3": 9,
     }
@@ -106,6 +108,8 @@ def test_top_level_scan_and_search(tmp_path: Path, resolver_class) -> None:
     assert "track.mp3" not in [item.name for item in all_items]
     assert ".hidden" not in [item.name for item in all_items]
     assert "Thumbs.db" not in [item.name for item in all_items]
+    assert "Clip.srt" not in [item.name for item in all_items]
+    assert "lyrics.lrc" not in [item.name for item in all_items]
 
     games = service.list_items("games")
     by_name = {item.name: item for item in games}
@@ -131,6 +135,45 @@ def test_top_level_scan_and_search(tmp_path: Path, resolver_class) -> None:
     assert service.list_items("bookmarks", "anything") == []
     with pytest.raises(LibraryError):
         service.list_items("mystery")
+
+
+def test_scan_prunes_legacy_ignored_sidecar_items(tmp_path: Path, resolver_class) -> None:
+    service, _resolver, _volume, paths, database = _make_service(tmp_path, resolver_class)
+    service.ensure_default_library()
+    _write(paths.home / "视频" / "Clip.mp4", 8)
+    service.scan(categories=["videos"])
+    root = next(
+        root
+        for root in service.list_roots("videos")
+        if root.resolved_root == (paths.home / "视频").resolve()
+    )
+    with database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO library_items (
+                root_id, relative_path, name, title, category, kind,
+                size_bytes, modified_ns, is_missing, indexed_at
+            ) VALUES (
+                ?, 'Clip.srt', 'Clip.srt', 'Clip', 'videos', 'srt',
+                2, 1, 0, '2026-12-14T00:00:00+00:00'
+            )
+            """,
+            (root.id,),
+        )
+        connection.commit()
+        legacy_id = connection.execute(
+            "SELECT id FROM library_items WHERE relative_path = 'Clip.srt'"
+        ).fetchone()["id"]
+
+    report = service.scan(categories=["videos"])
+    assert [item.name for item in service.list_items("videos")] == ["Clip.mp4"]
+    assert service.counts_by_category()["videos"] == 1
+    assert report.roots[0].missing == 0
+    with database.connect() as connection:
+        remaining = connection.execute(
+            "SELECT COUNT(*) AS count FROM library_items WHERE id = ?", (legacy_id,)
+        ).fetchone()["count"]
+    assert remaining == 0
 
 
 def test_offline_volume_retains_history_and_follows_new_mount(

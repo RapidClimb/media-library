@@ -17,6 +17,9 @@ CATEGORY_FOLDER_NAMES: dict[str, str] = {
     "voice": "音声",
 }
 IGNORED_NAMES = frozenset({"thumbs.db", "desktop.ini", "system volume information", "$recycle.bin"})
+IGNORED_SIDECAR_EXTENSIONS = frozenset(
+    {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".lrc"}
+)
 
 
 class LibraryError(RuntimeError):
@@ -24,8 +27,10 @@ class LibraryError(RuntimeError):
 
 
 def is_ignored_name(name: str) -> bool:
-    """Hide dotfiles and common Windows folder-metadata files from the catalog."""
-    return name.startswith(".") or name.casefold() in IGNORED_NAMES
+    """Hide dotfiles, folder metadata, and sidecar subtitles/lyrics from the catalog."""
+    if name.startswith(".") or name.casefold() in IGNORED_NAMES:
+        return True
+    return Path(name).suffix.casefold() in IGNORED_SIDECAR_EXTENSIONS
 
 
 @dataclass(frozen=True, slots=True)

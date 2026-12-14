@@ -16,6 +16,7 @@ from .i18n import Translator
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
 from .paths import AppPaths
+from .playback.history import PlaybackHistory
 from .settings import AppSettings, SettingsStore
 from .ui.main_window import MainWindow
 from .ui.theme import apply_app_style
@@ -33,6 +34,7 @@ class AppContext:
     translator: Translator
     database: Database
     library: LibraryService
+    history: PlaybackHistory
     schema_version: int
 
 
@@ -54,6 +56,7 @@ def bootstrap(
     translator = Translator(settings.language)
     library = LibraryService(database, paths, resolver=volume_resolver)
     library.ensure_default_library()
+    history = PlaybackHistory(database)
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -68,6 +71,7 @@ def bootstrap(
         translator=translator,
         database=database,
         library=library,
+        history=history,
         schema_version=schema_version,
     )
 

@@ -552,6 +552,79 @@ QPlainTextEdit#logView {
 """
 )
 
+PLAYER_STYLE = (
+    LAB_STYLE
+    + """
+QDialog#playerDialog, QDialog#imageDialog {
+    background-color: #0b131c;
+}
+QLabel#playerHeaderTitle {
+    color: #f4f9fd;
+    font-size: 24px;
+    font-weight: 700;
+}
+QLabel#playerContext {
+    color: #8fa8be;
+    font-size: 12px;
+}
+QListWidget#trackList {
+    color: #cfe0ee;
+    background-color: #0b1621;
+    border: 1px solid #1e3346;
+    border-radius: 10px;
+    padding: 5px;
+    outline: 0;
+    font-size: 12px;
+}
+QListWidget#trackList::item {
+    padding: 9px 7px;
+    border-radius: 6px;
+}
+QListWidget#trackList::item:selected {
+    background-color: #193a46;
+    color: #f0fcfa;
+}
+QListWidget#trackList::item:hover {
+    background-color: #122434;
+}
+QListWidget#trackList QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 2px;
+}
+QListWidget#trackList QScrollBar::handle:vertical {
+    background-color: #2a4257;
+    border-radius: 4px;
+    min-height: 28px;
+}
+QListWidget#trackList QScrollBar::add-line:vertical,
+QListWidget#trackList QScrollBar::sub-line:vertical {
+    height: 0;
+    width: 0;
+}
+QListWidget#trackList QScrollBar::add-page:vertical,
+QListWidget#trackList QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+QLabel#imageCanvas {
+    color: #8fa5b8;
+    background-color: #05090e;
+    border: 1px solid #1e3346;
+    border-radius: 14px;
+    font-size: 13px;
+}
+QLabel#imageName {
+    color: #cfe1ef;
+    font-size: 13px;
+    font-weight: 600;
+}
+QLabel#imageCounter {
+    color: #8fa8be;
+    font-size: 12px;
+}
+"""
+)
+
 
 def apply_app_style(app: QApplication) -> None:
     """Use a consistent cross-style base and a readable default font."""

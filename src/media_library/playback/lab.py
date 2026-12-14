@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..app import AppContext, bootstrap
 from ..ui.branding import BrandMark, make_app_icon
+from ..ui.formatting import format_clock
 from ..ui.theme import LAB_STYLE, apply_app_style
 from .engine import MpvEngine
 from .runtime import PlaybackError, PlaybackUnavailable
@@ -51,18 +52,6 @@ SAMPLE_SPECS: tuple[SampleSpec, ...] = (
     SampleSpec("audio_mp3", "audio_mp3"),
     SampleSpec("audio_flac", "audio_flac"),
 )
-
-
-def format_clock(seconds: float | None) -> str:
-    """Format a duration like ``00:07``; unknown durations show ``--:--``."""
-    if seconds is None:
-        return "--:--"
-    total = max(0, int(seconds))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    if hours:
-        return f"{hours:d}:{minutes:02d}:{secs:02d}"
-    return f"{minutes:02d}:{secs:02d}"
 
 
 class PlaybackLabWindow(QMainWindow):

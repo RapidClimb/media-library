@@ -273,6 +273,15 @@ class LibraryService:
         try:
             entries = list(os.scandir(root_dir))
             connection.execute("BEGIN IMMEDIATE")
+            old_rows = connection.execute(
+                "SELECT id, relative_path FROM library_items WHERE root_id = ?",
+                (root_id,),
+            ).fetchall()
+            for old_row in old_rows:
+                if is_ignored_name(str(old_row["relative_path"])):
+                    connection.execute(
+                        "DELETE FROM library_items WHERE id = ?", (int(old_row["id"]),)
+                    )
             connection.execute(
                 "UPDATE library_items SET is_missing = 1 WHERE root_id = ?", (root_id,)
             )

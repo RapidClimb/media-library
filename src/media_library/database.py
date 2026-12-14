@@ -82,6 +82,26 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CREATE INDEX idx_library_items_category ON library_items(category)",
         ),
     ),
+    Migration(
+        version=3,
+        name="playback_history",
+        statements=(
+            """
+            CREATE TABLE playback_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT NOT NULL,
+                duration_seconds REAL NOT NULL CHECK(duration_seconds >= 0),
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE INDEX idx_playback_sessions_item
+            ON playback_sessions(item_id, started_at)
+            """,
+        ),
+    ),
 )
 
 

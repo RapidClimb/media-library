@@ -17,23 +17,33 @@ from media_library.database import (
 def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
     database = Database(tmp_path / "data" / "library.db")
 
-    assert database.initialize() == 2
+    assert database.initialize() == 3
     assert database.path.is_file()
-    assert database.initialize() == 2
+    assert database.initialize() == 3
 
     with database.connect() as connection:
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         rows = connection.execute(
             "SELECT version, name FROM schema_migrations ORDER BY version"
         ).fetchall()
-        assert [tuple(row) for row in rows] == [(1, "baseline"), (2, "library_catalog")]
+        assert [tuple(row) for row in rows] == [
+            (1, "baseline"),
+            (2, "library_catalog"),
+            (3, "playback_history"),
+        ]
         tables = {
             row[0]
             for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
-        assert {"schema_migrations", "app_meta", "library_roots", "library_items"} <= tables
+        assert {
+            "schema_migrations",
+            "app_meta",
+            "library_roots",
+            "library_items",
+            "playback_sessions",
+        } <= tables
 
 
 def test_newer_schema_is_rejected_without_changing_it(tmp_path: Path) -> None:
