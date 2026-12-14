@@ -4,16 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-library"
-version = "0.1.0"
+version = "0.2.0"
 description = "A local-first, bilingual Windows desktop library for games, anime, videos, images, voice works, and website bookmarks."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "PySide6==6.11.0",
+  "mpv==1.0.8",
 ]
 
 [project.optional-dependencies]
 dev = [
+  "imageio-ffmpeg==0.8.2",
   "pytest>=8.4",
   "ruff>=0.9",
 ]
@@ -29,7 +31,7 @@ media_library = ["locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra -p no:faulthandler"
 
 [tool.ruff]
 line-length = 100

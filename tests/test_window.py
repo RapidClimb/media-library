@@ -45,7 +45,8 @@ def test_language_switch_retranslates_and_persists(
     assert window.findChild(QLabel, "pageTitle").text() == "Games"
     assert window.findChild(QLabel, "heroTitle").text() == "Your games, ready when you are"
     assert window.findChild(QLabel, "sectionLabel").text() == "LIBRARY"
-    assert window.findChild(QLabel, "sidebarStage").text() == "Stage 1 of 10"
+    assert window.findChild(QLabel, "sidebarStage").text() == "Stage 2 of 10"
+    assert window.findChild(QLabel, "nextBody").text() == "Library scanning and collection view"
     assert window._nav_buttons["bookmarks"].text().endswith("Bookmarks")
     assert window._nav_buttons["voice"].text().endswith("Voice && ASMR")
     assert window._nav_buttons["voice"].accessibleName() == "Voice & ASMR"
