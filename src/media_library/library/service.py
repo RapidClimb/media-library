@@ -1,0 +1,434 @@
+"""Library folders, top-level scanning, and searchable catalog persistence."""
+
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+from collections.abc import Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from ..database import Database
+from ..paths import AppPaths
+from .models import (
+    CATEGORY_FOLDER_NAMES,
+    CATEGORY_ORDER,
+    FOLDER_CATEGORIES,
+    LibraryError,
+    LibraryItem,
+    RootRecord,
+    RootScanResult,
+    ScanReport,
+    is_ignored_name,
+)
+from .volumes import VolumeResolver, WindowsVolumeResolver
+
+logger = logging.getLogger(__name__)
+SEED_META_KEY = "default_library_seeded"
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _escape_like(query: str) -> str:
+    return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+class LibraryService:
+    """Owns folder registrations and the searchable top-level catalog.
+
+    Each top-level file or folder under a configured category folder becomes
+    one library item. Scanning is explicit (startup/manual), never a watcher.
+    Media files are only read; scanning never renames, moves, or deletes them.
+    """
+
+    def __init__(
+        self,
+        database: Database,
+        paths: AppPaths,
+        resolver: VolumeResolver | None = None,
+    ) -> None:
+        self.database = database
+        self.paths = paths
+        self.resolver: VolumeResolver = resolver or WindowsVolumeResolver()
+
+    @contextmanager
+    def _connection(self):
+        """Yield a short-lived connection and always close it (important on Windows)."""
+        connection = self.database.connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    # ------------------------------------------------------------------ default layout
+    def ensure_default_library(self) -> None:
+        """Create the install-style category folders and register them once."""
+        with self._connection() as connection:
+            seeded = connection.execute(
+                "SELECT value FROM app_meta WHERE key = ?", (SEED_META_KEY,)
+            ).fetchone()
+            if seeded is not None:
+                return
+            created_at = _utc_now()
+            try:
+                for category in FOLDER_CATEGORIES:
+                    folder = (self.paths.home / CATEGORY_FOLDER_NAMES[category]).resolve()
+                    try:
+                        folder.mkdir(parents=True, exist_ok=True)
+                    except OSError as exc:
+                        raise LibraryError(
+                            f"Could not create library folder {folder}: {exc}"
+                        ) from exc
+                    identity = self.resolver.identify(folder)
+                    existing = connection.execute(
+                        """
+                        SELECT id FROM library_roots
+                        WHERE category = ?
+                          AND volume_serial = ?
+                          AND relative_path = ? COLLATE NOCASE
+                        """,
+                        (category, identity.serial, identity.relative_path),
+                    ).fetchone()
+                    if existing is None:
+                        self._insert_root(connection, category, folder, identity, True, created_at)
+                connection.execute(
+                    """
+                    INSERT INTO app_meta(key, value) VALUES(?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                    """,
+                    (SEED_META_KEY, "1"),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            logger.info("Seeded default library folders under %s", self.paths.home)
+
+    def _insert_root(
+        self,
+        connection: sqlite3.Connection,
+        category: str,
+        folder: Path,
+        identity,
+        is_default: bool,
+        created_at: str,
+    ) -> int:
+        cursor = connection.execute(
+            """
+            INSERT INTO library_roots (
+                category, volume_serial, volume_label, relative_path,
+                last_known_path, is_default, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                category,
+                identity.serial,
+                identity.label,
+                identity.relative_path,
+                str(folder),
+                1 if is_default else 0,
+                created_at,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    # ------------------------------------------------------------------ root management
+    def add_root(self, category: str, folder: Path | str) -> RootRecord:
+        if category not in FOLDER_CATEGORIES:
+            raise LibraryError(f"Category does not use folders: {category}")
+        try:
+            resolved = Path(folder).expanduser().resolve(strict=True)
+        except OSError as exc:
+            raise LibraryError("The selected folder does not exist.") from exc
+        if not resolved.is_dir():
+            raise LibraryError("The selected path is not a folder.")
+        identity = self.resolver.identify(resolved)
+        try:
+            with self._connection() as connection:
+                root_id = self._insert_root(
+                    connection, category, resolved, identity, False, _utc_now()
+                )
+                connection.commit()
+                row = connection.execute(
+                    "SELECT * FROM library_roots WHERE id = ?", (root_id,)
+                ).fetchone()
+        except sqlite3.IntegrityError as exc:
+            raise LibraryError("This folder is already configured for this category.") from exc
+        if row is None:  # pragma: no cover - defensive
+            raise LibraryError("The folder could not be registered.")
+        root = self._root_from_row(row)
+        logger.info("Added library folder for %s: %s", category, resolved)
+        return root
+
+    def remove_root(self, root_id: int) -> bool:
+        """Remove only the index/configuration; local media files are untouched."""
+        with self._connection() as connection:
+            cursor = connection.execute("DELETE FROM library_roots WHERE id = ?", (root_id,))
+            connection.commit()
+        if cursor.rowcount:
+            logger.info("Removed library folder id=%s (media files untouched)", root_id)
+        return cursor.rowcount > 0
+
+    def list_roots(self, category: str | None = None) -> list[RootRecord]:
+        with self._connection() as connection:
+            if category is None:
+                rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM library_roots WHERE category = ? ORDER BY id", (category,)
+                ).fetchall()
+        roots = [self._root_from_row(row) for row in rows]
+        roots.sort(key=lambda root: (CATEGORY_ORDER.get(root.category, 99), root.id))
+        return roots
+
+    def _resolve_root(self, row: sqlite3.Row) -> Path | None:
+        last_known = Path(row["last_known_path"])
+        serial = str(row["volume_serial"] or "")
+        if serial:
+            try:
+                mounted = self.resolver.locate(serial, last_known)
+            except OSError:
+                mounted = None
+            if mounted is None:
+                return None
+            relative = str(row["relative_path"] or "")
+            candidate = Path(mounted) / Path(relative) if relative else Path(mounted)
+        else:
+            candidate = last_known
+        try:
+            return candidate if candidate.is_dir() else None
+        except OSError:
+            return None
+
+    def _root_from_row(self, row: sqlite3.Row) -> RootRecord:
+        resolved = self._resolve_root(row)
+        return RootRecord(
+            id=int(row["id"]),
+            category=str(row["category"]),
+            volume_serial=str(row["volume_serial"]),
+            volume_label=str(row["volume_label"]),
+            relative_path=str(row["relative_path"]),
+            last_known_path=str(row["last_known_path"]),
+            is_default=bool(row["is_default"]),
+            last_scan_at=row["last_scan_at"],
+            last_scan_error=row["last_scan_error"],
+            resolved_root=resolved,
+            online=resolved is not None,
+        )
+
+    # ------------------------------------------------------------------ scanning
+    def scan(
+        self,
+        categories: Sequence[str] | None = None,
+        root_ids: Sequence[int] | None = None,
+    ) -> ScanReport:
+        """Refresh top-level entries for selected roots; keep offline history."""
+        if categories is None:
+            selected_categories = set(FOLDER_CATEGORIES)
+        else:
+            selected_categories = set(categories)
+            unknown = selected_categories.difference(FOLDER_CATEGORIES)
+            if unknown:
+                raise LibraryError(f"Unknown folder categories: {sorted(unknown)}")
+        selected_ids = set(root_ids) if root_ids is not None else None
+        results: list[RootScanResult] = []
+        with self._connection() as connection:
+            rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
+            targets = [
+                row
+                for row in rows
+                if str(row["category"]) in selected_categories
+                and (selected_ids is None or int(row["id"]) in selected_ids)
+            ]
+            targets.sort(key=lambda row: (CATEGORY_ORDER.get(str(row["category"]), 99), row["id"]))
+            for row in targets:
+                results.append(self._scan_root(connection, row))
+        report = ScanReport(tuple(results))
+        logger.info(
+            "Library scan finished: %s roots, %s entries indexed, %s offline, %s errors",
+            len(report.roots),
+            report.indexed_count,
+            report.offline_count,
+            report.error_count,
+        )
+        return report
+
+    def _scan_root(self, connection: sqlite3.Connection, row: sqlite3.Row) -> RootScanResult:
+        root_id = int(row["id"])
+        category = str(row["category"])
+        now = _utc_now()
+        root_dir = self._resolve_root(row)
+        if root_dir is None:
+            connection.execute(
+                "UPDATE library_roots SET last_scan_at = ?, last_scan_error = ? WHERE id = ?",
+                (now, "offline", root_id),
+            )
+            connection.commit()
+            logger.info("Library folder offline; history retained: %s", row["last_known_path"])
+            return RootScanResult(root_id, category, "offline", None, 0, 0)
+        try:
+            entries = list(os.scandir(root_dir))
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE library_items SET is_missing = 1 WHERE root_id = ?", (root_id,)
+            )
+            indexed = 0
+            for entry in entries:
+                if is_ignored_name(entry.name):
+                    continue
+                try:
+                    is_directory = entry.is_dir()
+                    stat = entry.stat()
+                except OSError:
+                    logger.warning(
+                        "Skipping unreadable top-level entry %s", entry.path, exc_info=True
+                    )
+                    continue
+                name = entry.name
+                kind = (
+                    "folder" if is_directory else (Path(name).suffix.lower().lstrip(".") or "file")
+                )
+                title = name if is_directory else (Path(name).stem or name)
+                size_bytes = None if is_directory else int(stat.st_size)
+                connection.execute(
+                    """
+                    INSERT INTO library_items (
+                        root_id, relative_path, name, title, category, kind,
+                        size_bytes, modified_ns, is_missing, indexed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    ON CONFLICT(root_id, relative_path) DO UPDATE SET
+                        name = excluded.name,
+                        title = excluded.title,
+                        category = excluded.category,
+                        kind = excluded.kind,
+                        size_bytes = excluded.size_bytes,
+                        modified_ns = excluded.modified_ns,
+                        is_missing = 0,
+                        indexed_at = excluded.indexed_at
+                    """,
+                    (
+                        root_id,
+                        name,
+                        name,
+                        title,
+                        category,
+                        kind,
+                        size_bytes,
+                        int(stat.st_mtime_ns),
+                        now,
+                    ),
+                )
+                indexed += 1
+            missing_row = connection.execute(
+                "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND is_missing = 1",
+                (root_id,),
+            ).fetchone()
+            missing_count = int(missing_row["count"]) if missing_row else 0
+            connection.execute(
+                "UPDATE library_roots SET last_scan_at = ?, last_scan_error = NULL WHERE id = ?",
+                (now, root_id),
+            )
+            connection.commit()
+            return RootScanResult(
+                root_id, category, "scanned", str(root_dir), indexed, missing_count
+            )
+        except Exception as exc:
+            connection.rollback()
+            message = f"{type(exc).__name__}: {exc}"[:600]
+            try:
+                connection.execute(
+                    "UPDATE library_roots SET last_scan_at = ?, last_scan_error = ? WHERE id = ?",
+                    (now, message, root_id),
+                )
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+            logger.exception("Could not scan library folder %s", root_dir)
+            return RootScanResult(root_id, category, "error", str(root_dir), 0, 0, message)
+
+    # ------------------------------------------------------------------ catalog queries
+    def list_items(self, category: str | None = None, query: str = "") -> list[LibraryItem]:
+        """Return catalog items filtered by category and title/name substring."""
+        if category == "bookmarks":
+            return []
+        if category in (None, "all"):
+            category_filter: str | None = None
+        elif category in FOLDER_CATEGORIES:
+            category_filter = category
+        else:
+            raise LibraryError(f"Unknown category: {category}")
+        roots = {root.id: root for root in self.list_roots()}
+        clauses: list[str] = []
+        parameters: list[object] = []
+        if category_filter is not None:
+            clauses.append("category = ?")
+            parameters.append(category_filter)
+        text = query.strip()
+        if text:
+            pattern = f"%{_escape_like(text)}%"
+            clauses.append("(title LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')")
+            parameters.extend((pattern, pattern))
+        sql = "SELECT * FROM library_items"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        with self._connection() as connection:
+            rows = connection.execute(sql, parameters).fetchall()
+        items: list[LibraryItem] = []
+        for row in rows:
+            root = roots.get(int(row["root_id"]))
+            if root is None:
+                continue
+            online = root.online
+            availability = (
+                "offline" if not online else ("missing" if row["is_missing"] else "available")
+            )
+            base_root = (
+                root.resolved_root
+                if online and root.resolved_root is not None
+                else Path(root.last_known_path)
+            )
+            full_path = base_root / str(row["relative_path"])
+            items.append(
+                LibraryItem(
+                    id=int(row["id"]),
+                    root_id=int(row["root_id"]),
+                    category=str(row["category"]),
+                    relative_path=str(row["relative_path"]),
+                    name=str(row["name"]),
+                    title=str(row["title"]),
+                    kind=str(row["kind"]),
+                    size_bytes=row["size_bytes"],
+                    modified_ns=row["modified_ns"],
+                    indexed_at=str(row["indexed_at"]),
+                    is_missing=bool(row["is_missing"]),
+                    availability=availability,
+                    root_path=str(base_root),
+                    full_path=str(full_path),
+                )
+            )
+        items.sort(
+            key=lambda item: (
+                CATEGORY_ORDER.get(item.category, 99),
+                item.title.casefold(),
+                item.name.casefold(),
+                item.id,
+            )
+        )
+        return items
+
+    def counts_by_category(self) -> dict[str, int]:
+        counts: dict[str, int] = {category: 0 for category in FOLDER_CATEGORIES}
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT category, COUNT(*) AS count FROM library_items GROUP BY category"
+            ).fetchall()
+        for row in rows:
+            category = str(row["category"])
+            if category in counts:
+                counts[category] = int(row["count"])
+        counts["all"] = sum(counts[category] for category in FOLDER_CATEGORIES)
+        return counts

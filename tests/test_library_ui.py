@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+from media_library.app import bootstrap
+from media_library.ui.main_window import (
+    ALL_VIEW,
+    MainWindow,
+    format_local_time,
+    format_size,
+)
+from media_library.ui.roots_dialog import RootsDialog
+
+
+def _write(path: Path, size: int = 8) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+
+
+@pytest.fixture
+def populated(qapp, tmp_path: Path, wait_for_scan):
+    home = tmp_path / "home"
+    _write(home / "游戏" / "Alpha Quest" / "Game.exe", 10)
+    _write(home / "游戏" / "Beta Racer.exe", 24)
+    (home / "游戏" / "Star Quest").mkdir(parents=True)
+    _write(home / "番剧" / "My Anime" / "episode01.mkv", 8)
+    _write(home / "视频" / "My Video.mp4", 11)
+    _write(home / "图片" / "My Image.png", 7)
+    _write(home / "音声" / "My Voice" / "track.mp3", 9)
+    context = bootstrap(home, console_log=False)
+    win = MainWindow(context)
+    win.show()
+    qapp.processEvents()
+    assert wait_for_scan(win) is True
+    yield win, context, home
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_grid_selection_search_and_category_navigation(qapp, populated) -> None:
+    win, _context, home = populated
+    assert win._model.rowCount() == 7
+    assert [item.title for item in win._model.items()] == [
+        "Alpha Quest",
+        "Beta Racer",
+        "Star Quest",
+        "My Anime",
+        "My Video",
+        "My Image",
+        "My Voice",
+    ]
+    assert win._results_label.text() == "共 7 个条目"
+    assert win._stack.currentWidget() is win._list_view
+    assert win._current_item.title == "Alpha Quest"
+    assert win._detail_stack.currentIndex() == 1
+    assert win._detail_title.text() == "Alpha Quest"
+    assert win._detail_cover.text() == "游戏"
+    assert win._detail_status.text() == "可用"
+    assert win._detail_values["category"].text() == "游戏"
+    assert win._detail_values["meta"].text() == "文件夹"
+    assert win._detail_values["location"].text() == str(home / "游戏" / "Alpha Quest")
+    assert win._detail_values["root"].text() == str(home / "游戏")
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", win._detail_values["indexed"].text())
+
+    win._search_input.setText("quest")
+    qapp.processEvents()
+    assert [item.title for item in win._model.items()] == ["Alpha Quest", "Star Quest"]
+    assert win._results_label.text() == "找到 2 个条目"
+    assert win._detail_title.text() == "Alpha Quest"
+
+    win._search_input.setText("beta")
+    qapp.processEvents()
+    assert [item.title for item in win._model.items()] == ["Beta Racer"]
+    assert win._detail_title.text() == "Beta Racer"
+    assert win._detail_status.text() == "可用"
+    assert win._detail_values["meta"].text() == "EXE 文件 · 24 B"
+    assert win._detail_values["location"].text() == str(home / "游戏" / "Beta Racer.exe")
+
+    win._search_input.setText("no such title")
+    qapp.processEvents()
+    assert win._model.rowCount() == 0
+    assert win._results_label.text() == "找到 0 个条目"
+    assert win._stack.currentWidget() is win._empty_state
+    assert win._empty_title.text() == "没有找到匹配的条目"
+    assert win._detail_stack.currentIndex() == 0
+    assert win._current_item is None
+
+    win._search_input.clear()
+    qapp.processEvents()
+    assert win._model.rowCount() == 7
+
+    win._nav_buttons["games"].click()
+    qapp.processEvents()
+    assert win.findChild(type(win._page_title), "pageTitle").text() == "游戏"
+    assert win._model.rowCount() == 3
+    assert win._results_label.text() == "共 3 个条目"
+    assert win._detail_title.text() == "Alpha Quest"
+
+    win._nav_buttons["anime"].click()
+    qapp.processEvents()
+    assert win._model.rowCount() == 1
+    assert win._detail_title.text() == "My Anime"
+    assert win._detail_cover.text() == "番剧"
+    assert win._detail_values["meta"].text() == "文件夹"
+
+    win._nav_buttons["bookmarks"].click()
+    qapp.processEvents()
+    assert win._page_title.text() == "网站书签"
+    assert win._model.rowCount() == 0
+    assert win._search_input.isEnabled() is False
+    assert win._empty_title.text() == "网站书签将在后续阶段加入"
+    assert win._empty_roots.isHidden()
+    assert win._results_label.text() == ""
+
+    win._nav_buttons[ALL_VIEW].click()
+    qapp.processEvents()
+    assert win._model.rowCount() == 7
+    assert win._search_input.isEnabled() is True
+    assert win._results_label.text() == "共 7 个条目"
+
+
+def test_language_switch_preserves_selection_and_updates_details(qapp, populated) -> None:
+    win, _context, _home = populated
+    win._nav_buttons["games"].click()
+    qapp.processEvents()
+    win._search_input.setText("beta")
+    qapp.processEvents()
+
+    assert win.set_language("en") is True
+    qapp.processEvents()
+    assert win._page_title.text() == "Games"
+    assert win._search_input.text() == "beta"
+    assert [item.title for item in win._model.items()] == ["Beta Racer"]
+    assert win._results_label.text() == "Matches: 1"
+    assert win._detail_title.text() == "Beta Racer"
+    assert win._detail_cover.text() == "GAMES"
+    assert win._detail_status.text() == "Available"
+    assert win._detail_values["category"].text() == "Games"
+    assert win._detail_values["meta"].text() == "EXE file · 24 B"
+    assert win._delegate.folder_label == "Folder"
+
+
+def test_scan_formats_size_and_local_time_helpers() -> None:
+    assert format_size(None) == ""
+    assert format_size(0) == "0 B"
+    assert format_size(1024) == "1.0 KB"
+    assert format_size(1536) == "1.5 KB"
+    assert format_size(1024 * 1024 * 3) == "3.0 MB"
+    assert format_local_time("not-a-timestamp") == "not-a-timestamp"
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", format_local_time("2026-12-14T15:00:00+00:00")
+    )
+
+
+@pytest.fixture
+def offline_window(qapp, tmp_path: Path, resolver_class, wait_for_scan):
+    drive = tmp_path / "drive"
+    home = drive / "home"
+    _write(home / "游戏" / "Offline Game" / "Game.exe", 12)
+    _write(home / "音声" / "Offline Voice.mp3", 16)
+    resolver = resolver_class({"VOL1": drive})
+    context = bootstrap(home, console_log=False, volume_resolver=resolver)
+    win = MainWindow(context)
+    win.show()
+    qapp.processEvents()
+    assert wait_for_scan(win) is True
+    yield win, context, resolver, drive, home, wait_for_scan, qapp
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_offline_scan_preserves_items_and_marks_them_in_ui(offline_window) -> None:
+    win, context, resolver, drive, home, wait_for_scan, qapp = offline_window
+    assert win._model.rowCount() == 2
+    assert win._current_item.title == "Offline Game"
+    assert win._detail_status.text() == "可用"
+    online_ids = [item.id for item in win._model.items()]
+    assert all(item.availability == "available" for item in win._model.items())
+
+    resolver.remove("VOL1")
+    win._scan_button.click()
+    qapp.processEvents()
+    assert wait_for_scan(win) is True
+    assert win._scan_status_label.text() == "扫描：已索引 0 个条目 · 5 个目录离线"
+    offline_items = win._model.items()
+    assert [item.id for item in offline_items] == online_ids
+    assert {item.availability for item in offline_items} == {"offline"}
+    assert win._results_label.text() == "共 2 个条目"
+    assert win._detail_title.text() == "Offline Game"
+    assert win._detail_status.text() == "离线"
+    assert win._detail_status.property("state") == "offline"
+    assert win._detail_values["location"].text() == str(home / "游戏" / "Offline Game")
+    assert win._current_item.availability == "offline"
+    assert context.library.counts_by_category()["all"] == 2
+
+    resolver.register("VOL1", drive)
+    win._scan_button.click()
+    qapp.processEvents()
+    assert wait_for_scan(win) is True
+    assert win._detail_title.text() == "Offline Game"
+    assert win._detail_status.text() == "可用"
+    assert win._detail_status.property("state") == "available"
+    assert all(item.availability == "available" for item in win._model.items())
+    assert "已索引 2 个条目" in win._scan_status_label.text()
+    assert "离线" not in win._scan_status_label.text()
+
+    shutil.rmtree(home / "游戏" / "Offline Game")
+    win._scan_button.click()
+    qapp.processEvents()
+    assert wait_for_scan(win) is True
+    assert win._model.rowCount() == 2
+    missing = next(item for item in win._model.items() if item.title == "Offline Game")
+    assert missing.availability == "missing"
+    assert win._detail_title.text() == "Offline Game"
+    assert win._detail_status.text() == "文件缺失"
+    assert win._detail_status.property("state") == "missing"
+
+    (home / "游戏" / "Offline Game").mkdir()
+    win._scan_button.click()
+    qapp.processEvents()
+    assert wait_for_scan(win) is True
+    assert win._detail_title.text() == "Offline Game"
+    assert win._detail_status.text() == "可用"
+
+
+def test_roots_dialog_add_duplicate_and_remove(qapp, monkeypatch, tmp_path, resolver_class) -> None:
+    drive = tmp_path / "drive"
+    home = drive / "home"
+    extra = drive / "extra_games"
+    extra.mkdir(parents=True)
+    resolver = resolver_class({"VOL1": drive})
+    context = bootstrap(home, console_log=False, volume_resolver=resolver)
+    dialog = RootsDialog(context.library, context.translator, initial_category="games")
+    try:
+        assert dialog._roots_list.count() == 1
+        initial_text = dialog._roots_list.item(0).text()
+        assert "在线" in initial_text
+        assert "默认" in initial_text
+        assert str(home / "游戏") in initial_text
+        assert dialog.roots_changed is False
+        assert dialog._remove_button.isEnabled() is True
+
+        monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args, **kwargs: str(extra))
+        dialog._on_add_folder()
+        qapp.processEvents()
+        assert dialog.roots_changed is True
+        assert dialog._roots_list.count() == 2
+        roots = context.library.list_roots("games")
+        assert len(roots) == 2
+        added = roots[-1]
+        assert added.is_default is False
+        assert added.resolved_root == extra.resolve()
+        assert dialog.selected_root_id() == added.id
+        assert str(extra.resolve()) in dialog._roots_list.currentItem().text()
+
+        warnings: list[tuple] = []
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args))
+        dialog._on_add_folder()
+        qapp.processEvents()
+        assert dialog._roots_list.count() == 2
+        assert len(warnings) == 1
+        assert warnings[0][1] == "无法添加目录"
+
+        monkeypatch.setattr(
+            QMessageBox,
+            "question",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        )
+        dialog._on_remove_folder()
+        qapp.processEvents()
+        assert dialog._roots_list.count() == 1
+        assert len(context.library.list_roots("games")) == 1
+        assert extra.is_dir()
+
+        index = dialog._category_combo.findData("voice")
+        dialog._category_combo.setCurrentIndex(index)
+        qapp.processEvents()
+        assert dialog.current_category == "voice"
+        assert dialog._roots_list.count() == 1
+        assert str(home / "音声") in dialog._roots_list.item(0).text()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()

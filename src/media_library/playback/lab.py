@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..app import AppContext, bootstrap
 from ..ui.branding import BrandMark, make_app_icon
 from ..ui.theme import LAB_STYLE, apply_app_style
@@ -501,7 +502,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = QApplication([sys.argv[0]])
     app.setApplicationName("MediaLibraryPlaybackLab")
     app.setOrganizationName("MediaLibrary")
-    app.setApplicationVersion("0.2.0")
+    app.setApplicationVersion(__version__)
     apply_app_style(app)
 
     try:
