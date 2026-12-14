@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QItemSelectionModel
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from media_library.app import bootstrap
@@ -144,6 +145,124 @@ def test_language_switch_preserves_selection_and_updates_details(qapp, populated
     assert win._detail_values["category"].text() == "Games"
     assert win._detail_values["meta"].text() == "EXE file · 24 B"
     assert win._delegate.folder_label == "Folder"
+
+
+def test_selection_only_change_updates_current_item_and_detail(qapp, populated) -> None:
+    win, _context, _home = populated
+    assert win._current_item.title == "Alpha Quest"
+    rows = [item.title for item in win._model.items()]
+    target_row = rows.index("My Video")
+    index = win._model.index(target_row, 0)
+    win._list_view.selectionModel().select(index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    qapp.processEvents()
+    expected = win._model.item(target_row)
+    assert win._current_item.id == expected.id
+    assert win._detail_title.text() == expected.title
+
+
+def test_detail_actions_and_playback_activity(qapp, populated) -> None:
+    win, context, _home = populated
+    win._nav_buttons["games"].click()
+    qapp.processEvents()
+    assert win._play_button.isHidden() is True
+    assert win._detail_field_widgets["activity"].isHidden() is True
+
+    win._nav_buttons["voice"].click()
+    qapp.processEvents()
+    voice_item = win._current_item
+    assert voice_item.title == "My Voice"
+    assert win._play_button.isHidden() is False
+    assert win._play_button.text() == "播放"
+    assert win._play_button.isEnabled() is True
+    assert win._detail_field_widgets["activity"].isHidden() is False
+    assert "最近播放：尚未播放" in win._detail_values["activity"].text()
+    assert "累计时长：00:00" in win._detail_values["activity"].text()
+
+    context.history.record_session(
+        voice_item.id,
+        "2026-12-14T10:00:00+00:00",
+        "2026-12-14T10:00:20+00:00",
+        20.0,
+    )
+    context.history.record_session(
+        voice_item.id,
+        "2026-12-14T11:00:00+00:00",
+        "2026-12-14T11:00:45+00:00",
+        45.0,
+    )
+    win._reload_items(preserve_selection=True)
+    qapp.processEvents()
+    activity = win._detail_values["activity"].text()
+    assert "累计时长：01:05" in activity
+    assert "最近播放：" in activity
+    assert "尚未播放" not in activity
+
+    win._nav_buttons["images"].click()
+    qapp.processEvents()
+    assert win._current_item.title == "My Image"
+    assert win._play_button.isHidden() is False
+    assert win._play_button.text() == "查看图片"
+    assert win._play_button.isEnabled() is True
+    assert win._detail_field_widgets["activity"].isHidden() is True
+
+
+def test_open_media_dispatches_to_player_or_viewer(qapp, populated, monkeypatch) -> None:
+    import media_library.ui.main_window as main_window_module
+
+    win, _context, home = populated
+    calls: list[tuple] = []
+
+    class FakePlayerDialog:
+        def __init__(self, context, item, files, parent) -> None:
+            calls.append(("player", item.title, [media.path for media in files], parent is win))
+
+        def exec(self) -> int:
+            calls.append(("player.exec",))
+            return 0
+
+    class FakeImageViewerDialog:
+        def __init__(self, context, item, files, parent) -> None:
+            calls.append(("viewer", item.title, [media.path for media in files], parent is win))
+
+        def exec(self) -> int:
+            calls.append(("viewer.exec",))
+            return 0
+
+    monkeypatch.setattr(main_window_module, "PlayerDialog", FakePlayerDialog)
+    monkeypatch.setattr(main_window_module, "ImageViewerDialog", FakeImageViewerDialog)
+
+    win._nav_buttons["voice"].click()
+    qapp.processEvents()
+    win._open_current_media()
+    assert calls[0][0] == "player"
+    assert calls[0][1] == "My Voice"
+    assert calls[0][2] == [home / "音声" / "My Voice" / "track.mp3"]
+    assert calls[0][3] is True
+    assert ("player.exec",) in calls
+
+    win._nav_buttons["images"].click()
+    qapp.processEvents()
+    win._open_current_media()
+    assert calls[-1] == ("viewer.exec",)
+    viewer_call = next(call for call in calls if call[0] == "viewer")
+    assert viewer_call[1] == "My Image"
+    assert viewer_call[2] == [home / "图片" / "My Image.png"]
+
+
+def test_opening_empty_image_folder_shows_message(qapp, populated, monkeypatch) -> None:
+    win, context, home = populated
+    (home / "图片" / "Empty Art").mkdir()
+    context.library.scan(categories=["images"])
+    item = next(item for item in context.library.list_items("images") if item.name == "Empty Art")
+    info: list[tuple] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda *args, **kwargs: info.append(args),
+    )
+    win._open_media_for_item(item)
+    assert len(info) == 1
+    assert info[0][1] == "无法打开播放"
 
 
 def test_scan_formats_size_and_local_time_helpers() -> None:

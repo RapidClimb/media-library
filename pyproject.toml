@@ -4,11 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-library"
-version = "0.3.0"
+version = "0.4.0"
 description = "A local-first, bilingual Windows desktop library for games, anime, videos, images, voice works, and website bookmarks."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+  "Pillow==12.3.0",
   "PySide6==6.11.0",
   "mpv==1.0.8",
 ]

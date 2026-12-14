@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from datetime import datetime
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
@@ -27,7 +26,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..library import FOLDER_CATEGORIES, LibraryItem, LibraryService, ScanReport
+from ..media_files import (
+    TRACKED_CATEGORIES,
+    discover_media_files,
+    is_item_action_available,
+    media_action,
+)
 from .branding import BrandMark, make_app_icon
+from .formatting import format_clock, format_local_time, format_size
+from .image_viewer import ImageViewerDialog
 from .library_view import (
     CATEGORY_GRADIENTS,
     CELL_HEIGHT,
@@ -36,6 +43,7 @@ from .library_view import (
     LibraryCardDelegate,
     LibraryListModel,
 )
+from .player_dialog import PlayerDialog
 from .roots_dialog import RootsDialog
 from .theme import APP_STYLE
 from .widgets import LanguageComboBox
@@ -49,30 +57,6 @@ ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
 NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
-
-
-def format_size(size_bytes: int | None) -> str:
-    """Format a file size with binary units; folders have no size in this stage."""
-    if size_bytes is None:
-        return ""
-    value = float(size_bytes)
-    units = ("B", "KB", "MB", "GB", "TB")
-    for unit in units:
-        if value < 1024 or unit == units[-1]:
-            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
-    return f"{value:.1f} TB"  # pragma: no cover - unreachable
-
-
-def format_local_time(timestamp: str) -> str:
-    """Display an indexed-at timestamp in the computer's local time zone."""
-    try:
-        parsed = datetime.fromisoformat(timestamp)
-    except ValueError:
-        return timestamp
-    if parsed.tzinfo is not None:
-        parsed = parsed.astimezone()
-    return parsed.strftime("%Y-%m-%d %H:%M")
 
 
 class _ScanSignals(QObject):
@@ -130,12 +114,14 @@ class MainWindow(QMainWindow):
         self._nav_buttons: dict[str, QPushButton] = {}
         self._detail_key_labels: dict[str, QLabel] = {}
         self._detail_values: dict[str, QLabel] = {}
+        self._detail_field_widgets: dict[str, QWidget] = {}
+        self._selection_sync_pending = False
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
 
         self.setWindowIcon(make_app_icon())
         self.setStyleSheet(APP_STYLE)
-        self.setMinimumSize(1120, 760)
+        self.setMinimumSize(1120, 800)
         self.resize(1380, 860)
         self._build_ui()
         self._translator.language_changed.connect(self._retranslate_ui)
@@ -333,6 +319,8 @@ class MainWindow(QMainWindow):
         self._list_view.setMouseTracking(True)
         self._list_view.setFrameShape(QFrame.Shape.NoFrame)
         self._list_view.selectionModel().currentChanged.connect(self._on_current_changed)
+        self._list_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
+        self._list_view.doubleClicked.connect(self._on_item_double_clicked)
         self._stack.addWidget(self._list_view)
 
         self._empty_state = QFrame(self._stack)
@@ -427,6 +415,13 @@ class MainWindow(QMainWindow):
         badge_row.addWidget(self._detail_status)
         badge_row.addStretch(1)
         detail_layout.addLayout(badge_row)
+        detail_layout.addSpacing(10)
+        self._play_button = QPushButton(detail_page)
+        self._play_button.setObjectName("primaryButton")
+        self._play_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._play_button.clicked.connect(self._open_current_media)
+        self._play_button.hide()
+        detail_layout.addWidget(self._play_button)
         detail_layout.addSpacing(12)
         divider = QFrame(detail_page)
         divider.setObjectName("detailDivider")
@@ -439,22 +434,29 @@ class MainWindow(QMainWindow):
             ("location", "library.detail.location"),
             ("root", "library.detail.root"),
             ("indexed", "library.detail.indexed"),
+            ("activity", "library.detail.activity"),
         )
-        for field, key in specs:
-            key_label = QLabel(detail_page)
+        for index, (field, key) in enumerate(specs):
+            field_widget = QWidget(detail_page)
+            field_layout = QVBoxLayout(field_widget)
+            field_layout.setContentsMargins(0, 0, 0, 0)
+            field_layout.setSpacing(2)
+            key_label = QLabel(field_widget)
             key_label.setObjectName("detailKey")
             key_label.setProperty("translation_key", key)
-            value_label = QLabel(detail_page)
+            value_label = QLabel(field_widget)
             value_label.setObjectName("detailValue")
             value_label.setWordWrap(True)
             value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            detail_layout.addWidget(key_label)
-            detail_layout.addSpacing(2)
-            detail_layout.addWidget(value_label)
+            field_layout.addWidget(key_label)
+            field_layout.addWidget(value_label)
+            detail_layout.addWidget(field_widget)
+            self._detail_field_widgets[field] = field_widget
             self._detail_key_labels[field] = key_label
             self._detail_values[field] = value_label
-            if field != "indexed":
+            if index < len(specs) - 1:
                 detail_layout.addSpacing(7)
+        self._detail_field_widgets["activity"].hide()
         detail_layout.addStretch(1)
         self._detail_stack.addWidget(detail_page)
         self._detail_stack.setCurrentIndex(0)
@@ -729,6 +731,7 @@ class MainWindow(QMainWindow):
 
     def _show_no_detail(self) -> None:
         self._current_item = None
+        self._play_button.hide()
         self._detail_stack.setCurrentIndex(0)
 
     def _on_current_changed(self, current, previous) -> None:
@@ -742,6 +745,27 @@ class MainWindow(QMainWindow):
             return
         self._current_item = item
         self._populate_detail(item)
+
+    def _on_selection_changed(self, selected, deselected) -> None:
+        del selected, deselected
+        if self._selection_sync_pending:
+            return
+        # Accessibility clients can select an item without changing the current
+        # index. Defer the sync so we never re-enter a Windows UI Automation call.
+        self._selection_sync_pending = True
+        QTimer.singleShot(0, self._sync_current_with_selection)
+
+    def _sync_current_with_selection(self) -> None:
+        self._selection_sync_pending = False
+        if not hasattr(self, "_list_view"):
+            return
+        selection_model = self._list_view.selectionModel()
+        indexes = selection_model.selectedIndexes()
+        if not indexes:
+            return
+        index = indexes[0]
+        if index.isValid() and index != self._list_view.currentIndex():
+            self._list_view.setCurrentIndex(index)
 
     def _populate_detail(self, item: LibraryItem) -> None:
         t = self._t
@@ -763,6 +787,37 @@ class MainWindow(QMainWindow):
         style.polish(self._detail_status)
         self._detail_status.update()
 
+        action = media_action(item.category)
+        if action is None:
+            self._play_button.hide()
+        else:
+            self._play_button.show()
+            self._play_button.setText(t("action.view" if action == "view" else "action.play"))
+            self._play_button.setEnabled(is_item_action_available(item))
+
+        show_activity = item.category in TRACKED_CATEGORIES
+        self._detail_field_widgets["activity"].setVisible(show_activity)
+        if show_activity:
+            stats = self._context.history.stats(item.id)
+            last_played = (
+                format_local_time(stats.last_played_at)
+                if stats.last_played_at
+                else t("library.detail.never_played")
+            )
+            self._detail_values["activity"].setText(
+                "\n".join(
+                    (
+                        t("library.detail.last_played", value=last_played),
+                        t(
+                            "library.detail.total_played",
+                            value=format_clock(stats.total_seconds),
+                        ),
+                    )
+                )
+            )
+        else:
+            self._detail_values["activity"].setText("")
+
         self._detail_values["category"].setText(t(f"nav.{item.category}"))
         if item.kind == "folder":
             kind_label = t("library.kind.folder")
@@ -774,6 +829,41 @@ class MainWindow(QMainWindow):
         self._detail_values["root"].setText(item.root_path)
         self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
         self._detail_stack.setCurrentIndex(1)
+
+    # ------------------------------------------------------------------ media viewing
+    def _open_current_media(self) -> None:
+        if self._current_item is not None:
+            self._open_media_for_item(self._current_item)
+
+    def _on_item_double_clicked(self, index) -> None:
+        item = self._model.item(index.row())
+        if item is not None:
+            self._open_media_for_item(item)
+
+    def _open_media_for_item(self, item: LibraryItem) -> None:
+        t = self._t
+        action = media_action(item.category)
+        if action is None:
+            return
+        files = discover_media_files(item)
+        if not files:
+            QMessageBox.information(self, t("player.no_media_title"), t("player.no_media_message"))
+            return
+        try:
+            if action == "view":
+                dialog = ImageViewerDialog(self._context, item, files, self)
+            else:
+                dialog = PlayerDialog(self._context, item, files, self)
+        except Exception as exc:
+            logger.exception("Could not open media dialog for %s", item.full_path)
+            QMessageBox.warning(
+                self,
+                t("player.no_media_title"),
+                t("player.load_error", detail=str(exc)),
+            )
+            return
+        dialog.exec()
+        self._reload_items(preserve_selection=True)
 
     # ------------------------------------------------------------------ folders dialog
     def _open_roots_dialog(self) -> None:
