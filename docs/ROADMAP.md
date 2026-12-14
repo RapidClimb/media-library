@@ -39,4 +39,4 @@
 
 - 用户验收本阶段界面和工程结构。
 - 阶段 2 需要新增并验证 libmpv 运行库与 `python-mpv`；当前尚未安装或验证。
-- GitHub 远程仓库和推送尚未配置；需用户提供/登录 GitHub 账号并确认提交身份。
+- GitHub 私有远程已配置：`origin` 指向 `https://github.com/RapidClimb/media-library.git`，`main` 已推送并跟踪 `origin/main`。
