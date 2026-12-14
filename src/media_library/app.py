@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from . import __version__
 from .database import Database
 from .i18n import Translator
+from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
 from .paths import AppPaths
 from .settings import AppSettings, SettingsStore
@@ -31,10 +32,16 @@ class AppContext:
     settings: AppSettings
     translator: Translator
     database: Database
+    library: LibraryService
     schema_version: int
 
 
-def bootstrap(home: Path | str | None = None, *, console_log: bool = True) -> AppContext:
+def bootstrap(
+    home: Path | str | None = None,
+    *,
+    console_log: bool = True,
+    volume_resolver: VolumeResolver | None = None,
+) -> AppContext:
     """Prepare runtime folders, logging, database, settings, and translations."""
     paths = AppPaths.for_home(home) if home is not None else AppPaths.discover()
     paths.ensure_runtime_dirs()
@@ -45,6 +52,8 @@ def bootstrap(home: Path | str | None = None, *, console_log: bool = True) -> Ap
     settings_store = SettingsStore(paths.settings_path)
     settings = settings_store.load()
     translator = Translator(settings.language)
+    library = LibraryService(database, paths, resolver=volume_resolver)
+    library.ensure_default_library()
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -58,6 +67,7 @@ def bootstrap(home: Path | str | None = None, *, console_log: bool = True) -> Ap
         settings=settings,
         translator=translator,
         database=database,
+        library=library,
         schema_version=schema_version,
     )
 

@@ -36,6 +36,52 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=2,
+        name="library_catalog",
+        statements=(
+            """
+            CREATE TABLE library_roots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL CHECK(category IN (
+                    'games', 'anime', 'videos', 'images', 'voice'
+                )),
+                volume_serial TEXT NOT NULL DEFAULT '',
+                volume_label TEXT NOT NULL DEFAULT '',
+                relative_path TEXT NOT NULL DEFAULT '',
+                last_known_path TEXT NOT NULL,
+                is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1)),
+                created_at TEXT NOT NULL,
+                last_scan_at TEXT,
+                last_scan_error TEXT
+            )
+            """,
+            """
+            CREATE UNIQUE INDEX idx_library_roots_identity
+            ON library_roots(category, volume_serial, relative_path COLLATE NOCASE)
+            """,
+            """
+            CREATE TABLE library_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                root_id INTEGER NOT NULL,
+                relative_path TEXT NOT NULL,
+                name TEXT NOT NULL,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL CHECK(category IN (
+                    'games', 'anime', 'videos', 'images', 'voice'
+                )),
+                kind TEXT NOT NULL,
+                size_bytes INTEGER,
+                modified_ns INTEGER,
+                is_missing INTEGER NOT NULL DEFAULT 0 CHECK(is_missing IN (0, 1)),
+                indexed_at TEXT NOT NULL,
+                UNIQUE(root_id, relative_path),
+                FOREIGN KEY(root_id) REFERENCES library_roots(id) ON DELETE CASCADE
+            )
+            """,
+            "CREATE INDEX idx_library_items_category ON library_items(category)",
+        ),
+    ),
 )
 
 

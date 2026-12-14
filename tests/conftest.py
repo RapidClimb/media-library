@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import time
+from pathlib import Path
 
 # Must be set before Qt creates a QGuiApplication; keeps tests off the desktop.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -8,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from media_library.library import LibraryError, VolumeIdentity
 from media_library.ui.theme import apply_app_style
 
 
@@ -18,3 +21,57 @@ def qapp():
         app = QApplication(["pytest"])
     apply_app_style(app)
     yield app
+
+
+class FakeVolumeResolver:
+    """In-memory volume table for testing offline and drive-letter changes."""
+
+    def __init__(self, mounts: dict[str, Path] | None = None) -> None:
+        self.mounts: dict[str, Path] = {
+            serial: Path(mount) for serial, mount in (mounts or {}).items()
+        }
+
+    def register(self, serial: str, mount: Path) -> None:
+        self.mounts[serial] = Path(mount)
+
+    def remove(self, serial: str) -> None:
+        self.mounts.pop(serial, None)
+
+    def identify(self, path: Path) -> VolumeIdentity:
+        resolved = Path(path).resolve()
+        for serial, mount in self.mounts.items():
+            mount_path = Path(mount).resolve()
+            try:
+                relative = resolved.relative_to(mount_path)
+            except ValueError:
+                continue
+            relative_text = "" if relative == Path(".") else relative.as_posix()
+            return VolumeIdentity(
+                serial=serial, label=f"Fake {serial}", relative_path=relative_text
+            )
+        raise LibraryError(f"No fake volume is registered for {resolved}")
+
+    def locate(self, volume_serial: str, fallback_path: Path) -> Path | None:
+        del fallback_path
+        mount = self.mounts.get(volume_serial)
+        return Path(mount) if mount is not None else None
+
+
+@pytest.fixture
+def resolver_class():
+    return FakeVolumeResolver
+
+
+@pytest.fixture
+def wait_for_scan(qapp):
+    def _wait(window, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            qapp.processEvents()
+            if window._scan_started_once and not window._scanning:
+                qapp.processEvents()
+                return True
+            time.sleep(0.01)
+        return False
+
+    return _wait

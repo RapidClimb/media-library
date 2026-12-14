@@ -1,27 +1,42 @@
-"""The bilingual main window shell."""
+"""The bilingual library window: folder scanning, grid, search, and details."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListView,
     QMainWindow,
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from ..library import FOLDER_CATEGORIES, LibraryItem, LibraryService, ScanReport
 from .branding import BrandMark, make_app_icon
+from .library_view import (
+    CATEGORY_GRADIENTS,
+    CELL_HEIGHT,
+    CELL_WIDTH,
+    FALLBACK_GRADIENT,
+    LibraryCardDelegate,
+    LibraryListModel,
+)
+from .roots_dialog import RootsDialog
 from .theme import APP_STYLE
 from .widgets import LanguageComboBox
 
@@ -30,31 +45,103 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-CATEGORIES: tuple[str, ...] = ("games", "anime", "videos", "images", "voice", "bookmarks")
-STATUS_KEYS: tuple[str, ...] = ("status.language", "status.database", "status.storage")
+ALL_VIEW = "all"
+BOOKMARKS = "bookmarks"
+NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
+COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
+
+
+def format_size(size_bytes: int | None) -> str:
+    """Format a file size with binary units; folders have no size in this stage."""
+    if size_bytes is None:
+        return ""
+    value = float(size_bytes)
+    units = ("B", "KB", "MB", "GB", "TB")
+    for unit in units:
+        if value < 1024 or unit == units[-1]:
+            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"  # pragma: no cover - unreachable
+
+
+def format_local_time(timestamp: str) -> str:
+    """Display an indexed-at timestamp in the computer's local time zone."""
+    try:
+        parsed = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return timestamp
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone()
+    return parsed.strftime("%Y-%m-%d %H:%M")
+
+
+class _ScanSignals(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+
+class _ScanWorker(QRunnable):
+    """Run a top-level scan off the UI thread using short-lived SQLite connections."""
+
+    def __init__(self, service: LibraryService, signals: _ScanSignals) -> None:
+        super().__init__()
+        self._service = service
+        self._signals = signals
+        self.setAutoDelete(True)
+
+    def run(self) -> None:
+        try:
+            report = self._service.scan(FOLDER_CATEGORIES)
+        except Exception as exc:  # pragma: no cover - defensive UI guard
+            logger.exception("Unexpected library scan failure")
+            try:
+                self._signals.failed.emit(str(exc))
+            except RuntimeError:
+                pass
+            return
+        try:
+            self._signals.finished.emit(report)
+        except RuntimeError:
+            pass
 
 
 class MainWindow(QMainWindow):
-    """Top-level shell with category previews and live language switching."""
+    """Top-level library window with live language switching and search."""
 
     def __init__(self, context: AppContext) -> None:
         super().__init__()
         self._context = context
+        self._paths = context.paths
+        self._library = context.library
         self._translator = context.translator
         self._settings_store = context.settings_store
         self._settings = context.settings
-        self._current_category = CATEGORIES[0]
+        self._t = context.translator.tr
+
+        self._current_category = ALL_VIEW
+        self._current_item: LibraryItem | None = None
+        self._scanning = False
+        self._scan_started_once = False
+        self._pending_rescan = False
+        self._scan_error: str | None = None
+        self._last_scan_report: ScanReport | None = None
+        self._scan_signals: _ScanSignals | None = None
+        self._scan_worker: _ScanWorker | None = None
         self._nav_buttons: dict[str, QPushButton] = {}
-        self._status_items: list[QLabel] = []
+        self._detail_key_labels: dict[str, QLabel] = {}
+        self._detail_values: dict[str, QLabel] = {}
+        self._model = LibraryListModel(self)
+        self._delegate = LibraryCardDelegate(self)
 
         self.setWindowIcon(make_app_icon())
         self.setStyleSheet(APP_STYLE)
-        self.setMinimumSize(1060, 680)
-        self.resize(1240, 800)
+        self.setMinimumSize(1120, 760)
+        self.resize(1380, 860)
         self._build_ui()
         self._translator.language_changed.connect(self._retranslate_ui)
         self._retranslate_ui()
         self._center_on_screen()
+        QTimer.singleShot(0, self._start_scan)
 
     @property
     def current_category(self) -> str:
@@ -95,7 +182,7 @@ class MainWindow(QMainWindow):
         brand_text.addWidget(self._brand_tagline)
         brand_row.addLayout(brand_text, 1)
         layout.addLayout(brand_row)
-        layout.addSpacing(34)
+        layout.addSpacing(30)
 
         self._section_label = QLabel(sidebar)
         self._section_label.setObjectName("sectionLabel")
@@ -104,7 +191,7 @@ class MainWindow(QMainWindow):
 
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
-        for category in CATEGORIES:
+        for _index, category in enumerate(NAV_ENTRIES):
             button = QPushButton(sidebar)
             button.setObjectName("navButton")
             button.setCheckable(True)
@@ -115,7 +202,7 @@ class MainWindow(QMainWindow):
             self._button_group.addButton(button)
             self._nav_buttons[category] = button
             layout.addWidget(button)
-            layout.addSpacing(4)
+            layout.addSpacing(3)
         self._nav_buttons[self._current_category].setChecked(True)
 
         layout.addStretch(1)
@@ -143,14 +230,13 @@ class MainWindow(QMainWindow):
     def _build_content(self, parent: QWidget) -> QWidget:
         content = QWidget(parent)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(42, 30, 42, 28)
+        layout.setContentsMargins(36, 28, 36, 26)
         layout.setSpacing(0)
 
-        # Header: stage badge, page title, language selector.
         header = QHBoxLayout()
         header.setSpacing(16)
         heading = QVBoxLayout()
-        heading.setSpacing(5)
+        heading.setSpacing(4)
         self._eyebrow = QLabel(content)
         self._eyebrow.setObjectName("eyebrow")
         self._page_title = QLabel(content)
@@ -177,92 +263,204 @@ class MainWindow(QMainWindow):
         language_column.addWidget(self._language_combo, 0, Qt.AlignmentFlag.AlignRight)
         header.addLayout(language_column)
         layout.addLayout(header)
-        layout.addSpacing(26)
+        layout.addSpacing(16)
 
-        # Hero card: current category preview + real status of the foundation layer.
-        hero = QFrame(content)
-        hero.setObjectName("heroCard")
-        hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(42, 38, 34, 38)
-        hero_layout.setSpacing(18)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(9)
+        self._search_input = QLineEdit(content)
+        self._search_input.setObjectName("searchInput")
+        self._search_input.setClearButtonEnabled(True)
+        self._search_input.setMaxLength(160)
+        self._search_input.textChanged.connect(self._on_search_changed)
+        toolbar.addWidget(self._search_input, 1)
+        self._manage_button = QPushButton(content)
+        self._manage_button.setObjectName("secondaryButton")
+        self._manage_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._manage_button.clicked.connect(self._open_roots_dialog)
+        toolbar.addWidget(self._manage_button)
+        self._scan_button = QPushButton(content)
+        self._scan_button.setObjectName("primaryButton")
+        self._scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._scan_button.clicked.connect(self._start_scan)
+        toolbar.addWidget(self._scan_button)
+        layout.addLayout(toolbar)
+        layout.addSpacing(12)
 
-        hero_text = QVBoxLayout()
-        hero_text.setSpacing(0)
-        self._hero_eyebrow = QLabel(hero)
-        self._hero_eyebrow.setObjectName("heroEyebrow")
-        self._hero_title = QLabel(hero)
-        self._hero_title.setObjectName("heroTitle")
-        self._hero_title.setWordWrap(True)
-        self._hero_description = QLabel(hero)
-        self._hero_description.setObjectName("heroDescription")
-        self._hero_description.setWordWrap(True)
-        self._hero_description.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.MinimumExpanding
+        info_row = QHBoxLayout()
+        info_row.setSpacing(12)
+        self._results_label = QLabel(content)
+        self._results_label.setObjectName("resultsLabel")
+        self._scan_status_label = QLabel(content)
+        self._scan_status_label.setObjectName("scanStatus")
+        self._scan_status_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        self._hero_description.setMaximumWidth(650)
+        info_row.addWidget(self._results_label)
+        info_row.addStretch(1)
+        info_row.addWidget(self._scan_status_label)
+        layout.addLayout(info_row)
+        layout.addSpacing(10)
 
-        hero_text.addWidget(self._hero_eyebrow)
-        hero_text.addSpacing(14)
-        hero_text.addWidget(self._hero_title)
-        hero_text.addSpacing(12)
-        hero_text.addWidget(self._hero_description)
-        hero_text.addSpacing(26)
-        hero_text.addWidget(self._build_status_panel(hero))
-        hero_layout.addLayout(hero_text, 1)
-
-        self._hero_number = QLabel(hero)
-        self._hero_number.setObjectName("heroNumber")
-        self._hero_number.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        self._hero_number.setMinimumWidth(156)
-        self._hero_number.setAccessibleName("")
-        hero_layout.addWidget(self._hero_number, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(hero)
-
-        layout.addSpacing(24)
-        next_box = QVBoxLayout()
-        next_box.setSpacing(5)
-        self._next_label = QLabel(content)
-        self._next_label.setObjectName("nextLabel")
-        self._next_body = QLabel(content)
-        self._next_body.setObjectName("nextBody")
-        next_box.addWidget(self._next_label)
-        next_box.addWidget(self._next_body)
-        layout.addLayout(next_box)
-        layout.addStretch(1)
+        body = QHBoxLayout()
+        body.setSpacing(18)
+        body.addLayout(self._build_library_stack(content), 1)
+        body.addWidget(self._build_detail_panel(content))
+        layout.addLayout(body, 1)
         return content
 
-    def _build_status_panel(self, parent: QWidget) -> QFrame:
+    def _build_library_stack(self, parent: QWidget) -> QVBoxLayout:
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        self._stack = QStackedWidget(parent)
+        self._stack.setObjectName("libraryStack")
+
+        self._list_view = QListView(self._stack)
+        self._list_view.setObjectName("libraryView")
+        self._list_view.setModel(self._model)
+        self._list_view.setItemDelegate(self._delegate)
+        self._list_view.setViewMode(QListView.ViewMode.IconMode)
+        self._list_view.setFlow(QListView.Flow.LeftToRight)
+        self._list_view.setWrapping(True)
+        self._list_view.setResizeMode(QListView.ResizeMode.Adjust)
+        self._list_view.setMovement(QListView.Movement.Static)
+        self._list_view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._list_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._list_view.setUniformItemSizes(True)
+        self._list_view.setSpacing(0)
+        self._list_view.setGridSize(QSize(CELL_WIDTH, CELL_HEIGHT))
+        self._list_view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._list_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list_view.setMouseTracking(True)
+        self._list_view.setFrameShape(QFrame.Shape.NoFrame)
+        self._list_view.selectionModel().currentChanged.connect(self._on_current_changed)
+        self._stack.addWidget(self._list_view)
+
+        self._empty_state = QFrame(self._stack)
+        self._empty_state.setObjectName("emptyState")
+        empty_layout = QVBoxLayout(self._empty_state)
+        empty_layout.setContentsMargins(34, 28, 34, 28)
+        empty_layout.setSpacing(0)
+        empty_layout.addStretch(1)
+        self._empty_title = QLabel(self._empty_state)
+        self._empty_title.setObjectName("emptyTitle")
+        self._empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_title.setWordWrap(True)
+        self._empty_description = QLabel(self._empty_state)
+        self._empty_description.setObjectName("emptyDescription")
+        self._empty_description.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_description.setWordWrap(True)
+        self._empty_description.setMaximumWidth(580)
+        self._empty_roots_heading = QLabel(self._empty_state)
+        self._empty_roots_heading.setObjectName("emptyRootsHeading")
+        self._empty_roots_heading.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_roots = QLabel(self._empty_state)
+        self._empty_roots.setObjectName("emptyRoots")
+        self._empty_roots.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_roots.setWordWrap(True)
+        self._empty_roots.setMaximumWidth(600)
+        self._empty_roots.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        empty_layout.addWidget(self._empty_title)
+        empty_layout.addSpacing(9)
+        empty_layout.addWidget(self._empty_description, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addSpacing(20)
+        empty_layout.addWidget(self._empty_roots_heading)
+        empty_layout.addSpacing(7)
+        empty_layout.addWidget(self._empty_roots, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addStretch(1)
+        self._stack.addWidget(self._empty_state)
+        column.addWidget(self._stack, 1)
+        self._stack.setCurrentWidget(self._empty_state)
+        return column
+
+    def _build_detail_panel(self, parent: QWidget) -> QFrame:
         panel = QFrame(parent)
-        panel.setObjectName("statusPanel")
-        panel.setMaximumWidth(650)
+        panel.setObjectName("itemDetailPanel")
+        panel.setFixedWidth(304)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(18, 14, 18, 15)
-        layout.setSpacing(8)
-        self._status_heading = QLabel(panel)
-        self._status_heading.setObjectName("statusHeading")
-        layout.addWidget(self._status_heading)
-        for _key in STATUS_KEYS:
-            row = QHBoxLayout()
-            row.setSpacing(9)
-            check = QLabel("✓", panel)
-            check.setObjectName("statusCheck")
-            check.setFixedWidth(18)
-            text = QLabel(panel)
-            text.setObjectName("statusItem")
-            text.setWordWrap(True)
-            row.addWidget(check, 0, Qt.AlignmentFlag.AlignTop)
-            row.addWidget(text, 1)
-            layout.addLayout(row)
-            self._status_items.append(text)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(0)
+        self._detail_stack = QStackedWidget(panel)
+        self._detail_stack.setObjectName("detailStack")
+        layout.addWidget(self._detail_stack)
+
+        empty_page = QWidget(self._detail_stack)
+        empty_layout = QVBoxLayout(empty_page)
+        empty_layout.setContentsMargins(10, 10, 10, 10)
+        empty_layout.setSpacing(0)
+        empty_layout.addStretch(1)
+        self._detail_empty_title = QLabel(empty_page)
+        self._detail_empty_title.setObjectName("detailEmptyTitle")
+        self._detail_empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._detail_empty_title.setWordWrap(True)
+        self._detail_empty_text = QLabel(empty_page)
+        self._detail_empty_text.setObjectName("detailEmptyText")
+        self._detail_empty_text.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._detail_empty_text.setWordWrap(True)
+        empty_layout.addWidget(self._detail_empty_title)
+        empty_layout.addSpacing(9)
+        empty_layout.addWidget(self._detail_empty_text)
+        empty_layout.addStretch(1)
+        self._detail_stack.addWidget(empty_page)
+
+        detail_page = QWidget(self._detail_stack)
+        detail_layout = QVBoxLayout(detail_page)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.setSpacing(0)
+        self._detail_cover = QLabel(detail_page)
+        self._detail_cover.setObjectName("detailCover")
+        self._detail_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._detail_cover.setFixedHeight(116)
+        detail_layout.addWidget(self._detail_cover)
+        detail_layout.addSpacing(12)
+        self._detail_title = QLabel(detail_page)
+        self._detail_title.setObjectName("detailTitle")
+        self._detail_title.setWordWrap(True)
+        self._detail_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        detail_layout.addWidget(self._detail_title)
+        detail_layout.addSpacing(8)
+        badge_row = QHBoxLayout()
+        badge_row.setSpacing(0)
+        self._detail_status = QLabel(detail_page)
+        self._detail_status.setObjectName("availabilityBadge")
+        self._detail_status.setProperty("state", "available")
+        self._detail_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        badge_row.addWidget(self._detail_status)
+        badge_row.addStretch(1)
+        detail_layout.addLayout(badge_row)
+        detail_layout.addSpacing(12)
+        divider = QFrame(detail_page)
+        divider.setObjectName("detailDivider")
+        divider.setFixedHeight(1)
+        detail_layout.addWidget(divider)
+        detail_layout.addSpacing(11)
+        specs = (
+            ("category", "library.detail.category"),
+            ("meta", "library.detail.meta"),
+            ("location", "library.detail.location"),
+            ("root", "library.detail.root"),
+            ("indexed", "library.detail.indexed"),
+        )
+        for field, key in specs:
+            key_label = QLabel(detail_page)
+            key_label.setObjectName("detailKey")
+            key_label.setProperty("translation_key", key)
+            value_label = QLabel(detail_page)
+            value_label.setObjectName("detailValue")
+            value_label.setWordWrap(True)
+            value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            detail_layout.addWidget(key_label)
+            detail_layout.addSpacing(2)
+            detail_layout.addWidget(value_label)
+            self._detail_key_labels[field] = key_label
+            self._detail_values[field] = value_label
+            if field != "indexed":
+                detail_layout.addSpacing(7)
+        detail_layout.addStretch(1)
+        self._detail_stack.addWidget(detail_page)
+        self._detail_stack.setCurrentIndex(0)
         return panel
 
-    # ------------------------------------------------------------------ behaviour
-    def _on_category_clicked(self, category: str) -> None:
-        if category not in CATEGORIES:
-            return
-        self._current_category = category
-        self._retranslate_ui()
-
+    # ------------------------------------------------------------------ language
     def _on_language_combo_changed(self, index: int) -> None:
         language = self._language_combo.itemData(index)
         if isinstance(language, str):
@@ -301,38 +499,293 @@ class MainWindow(QMainWindow):
         return True
 
     def _retranslate_ui(self, _language: str | None = None) -> None:
-        t = self._translator.tr
+        t = self._t
         self.setWindowTitle(t("app.name"))
         self._brand_title.setText(t("app.name"))
         self._brand_tagline.setText(t("app.tagline"))
         self._section_label.setText(t("nav.section"))
-        for index, category in enumerate(CATEGORIES, start=1):
+        for index, category in enumerate(NAV_ENTRIES):
             label = t(f"nav.{category}")
             button = self._nav_buttons[category]
-            # A single & is a Qt mnemonic marker; double it to display "&" literally.
             visible_label = label.replace("&", "&&")
             button.setText(f"{index:02d}     {visible_label}")
             button.setAccessibleName(label)
         self._note_title.setText(t("sidebar.note.title"))
         self._note_body.setText(t("sidebar.note.body"))
         self._sidebar_stage.setText(t("sidebar.stage"))
-
         self._eyebrow.setText(t("stage.badge"))
         self._page_title.setText(t(f"nav.{self._current_category}"))
         self._language_label.setText(t("language.label"))
         self._language_combo.setAccessibleName(t("language.label"))
         self._sync_language_combo()
+        self._search_input.setPlaceholderText(t("library.search.placeholder"))
+        self._search_input.setAccessibleName(t("library.search.accessible"))
+        self._manage_button.setText(t("library.roots.button"))
+        self._detail_empty_title.setText(t("library.detail.prompt_title"))
+        self._detail_empty_text.setText(t("library.detail.prompt_text"))
+        for _field, key_label in self._detail_key_labels.items():
+            key_label.setText(t(str(key_label.property("translation_key"))))
+        self._delegate.set_texts(
+            category_labels={category: t(f"nav.{category}") for category in FOLDER_CATEGORIES},
+            cover_labels={category: t(COVER_KEYS[category]) for category in FOLDER_CATEGORIES},
+            status_labels={
+                "offline": t("library.status.offline"),
+                "missing": t("library.status.missing"),
+            },
+            folder_label=t("library.kind.folder"),
+        )
+        self._update_scan_button()
+        self._scan_status_label.setText(self._scan_status_text())
+        self._reload_items(preserve_selection=True)
 
-        self._hero_eyebrow.setText(t("hero.eyebrow"))
-        self._hero_title.setText(t(f"hero.{self._current_category}.title"))
-        self._hero_description.setText(t(f"hero.{self._current_category}.description"))
-        self._hero_number.setText(f"{CATEGORIES.index(self._current_category) + 1:02d}")
-        self._status_heading.setText(t("status.heading"))
-        for label, key in zip(self._status_items, STATUS_KEYS, strict=True):
-            label.setText(t(key))
-        self._next_label.setText(t("next.label"))
-        self._next_body.setText(t("next.body"))
+    # ------------------------------------------------------------------ scanning
+    def _update_scan_button(self) -> None:
+        t = self._t
+        self._scan_button.setText(
+            t("library.scan.scanning") if self._scanning else t("library.scan.button")
+        )
+        self._scan_button.setEnabled(not self._scanning)
+        self._manage_button.setEnabled(not self._scanning)
 
+    def _scan_status_text(self) -> str:
+        t = self._t
+        if self._scanning:
+            return t("library.scan.scanning")
+        if self._scan_error is not None:
+            return t("library.scan.failed", detail=self._scan_error)
+        report = self._last_scan_report
+        if report is None:
+            return ""
+        if not report.roots:
+            return t("library.scan.no_roots")
+        parts = [t("library.scan.items", count=report.indexed_count)]
+        if report.offline_count:
+            parts.append(t("library.scan.offline", count=report.offline_count))
+        if report.error_count:
+            parts.append(t("library.scan.errors", count=report.error_count))
+        return t("library.scan.prefix") + " · ".join(parts)
+
+    def _start_scan(self) -> None:
+        if self._scanning:
+            self._pending_rescan = True
+            return
+        self._scanning = True
+        self._scan_started_once = True
+        self._pending_rescan = False
+        self._scan_error = None
+        self._update_scan_button()
+        self._scan_status_label.setText(self._scan_status_text())
+        if self._current_item is None:
+            self._reload_items(preserve_selection=True)
+        signals = _ScanSignals(self)
+        signals.finished.connect(self._on_scan_finished)
+        signals.failed.connect(self._on_scan_failed)
+        worker = _ScanWorker(self._library, signals)
+        self._scan_signals = signals
+        self._scan_worker = worker
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_scan_finished(self, report: object) -> None:
+        if not isinstance(report, ScanReport):
+            self._on_scan_failed("Unexpected scan result")
+            return
+        self._scanning = False
+        self._last_scan_report = report
+        self._scan_error = None
+        self._update_scan_button()
+        self._scan_status_label.setText(self._scan_status_text())
+        self._reload_items(preserve_selection=True)
+        if self._pending_rescan:
+            self._pending_rescan = False
+            self._start_scan()
+
+    def _on_scan_failed(self, message: str) -> None:
+        self._scanning = False
+        self._scan_error = message
+        self._update_scan_button()
+        self._scan_status_label.setText(self._scan_status_text())
+        if self._current_item is None:
+            self._reload_items(preserve_selection=True)
+        if self._pending_rescan:
+            self._pending_rescan = False
+            self._start_scan()
+
+    # ------------------------------------------------------------------ catalog display
+    def _on_category_clicked(self, category: str) -> None:
+        if category not in NAV_ENTRIES:
+            return
+        self._current_category = category
+        self._retranslate_ui()
+
+    def _on_search_changed(self, text: str) -> None:
+        del text
+        self._reload_items(preserve_selection=False)
+
+    def _reload_items(self, *, preserve_selection: bool = False) -> None:
+        t = self._t
+        selected_id = self._current_item.id if preserve_selection and self._current_item else None
+        if self._current_category == BOOKMARKS:
+            items: list[LibraryItem] = []
+        else:
+            category = None if self._current_category == ALL_VIEW else self._current_category
+            items = self._library.list_items(category, self._search_input.text())
+        self._current_item = None
+        self._model.set_items(items)
+
+        if self._current_category == BOOKMARKS:
+            self._results_label.setText("")
+        else:
+            query = self._search_input.text().strip()
+            self._results_label.setText(
+                t(
+                    "library.results.filtered" if query else "library.results.total",
+                    count=len(items),
+                )
+            )
+        if self._current_category == BOOKMARKS:
+            self._search_input.setEnabled(False)
+        else:
+            self._search_input.setEnabled(True)
+
+        if not items:
+            self._update_empty_state()
+            self._stack.setCurrentWidget(self._empty_state)
+            self._show_no_detail()
+            return
+
+        self._stack.setCurrentWidget(self._list_view)
+        row = 0
+        if selected_id is not None:
+            for index, item in enumerate(items):
+                if item.id == selected_id:
+                    row = index
+                    break
+        target = self._model.index(row, 0)
+        self._list_view.setCurrentIndex(target)
+        self._on_current_changed(target, None)
+
+    def _update_empty_state(self) -> None:
+        t = self._t
+        category = self._current_category
+        query = self._search_input.text().strip()
+        show_roots = True
+        if category == BOOKMARKS:
+            title_key, description_key = (
+                "library.empty.bookmarks_title",
+                "library.empty.bookmarks_description",
+            )
+            show_roots = False
+        elif query:
+            title_key, description_key = (
+                "library.empty.search_title",
+                "library.empty.search_description",
+            )
+            show_roots = False
+        elif self._scanning and self._last_scan_report is None:
+            title_key, description_key = (
+                "library.empty.scanning_title",
+                "library.empty.scanning_description",
+            )
+            show_roots = False
+        elif category == ALL_VIEW:
+            title_key, description_key = (
+                "library.empty.all_title",
+                "library.empty.all_description",
+            )
+        else:
+            title_key, description_key = "library.empty.title", "library.empty.description"
+        self._empty_title.setText(t(title_key))
+        self._empty_description.setText(t(description_key))
+
+        roots_text = ""
+        heading_visible = False
+        if show_roots:
+            roots = [
+                root
+                for root in self._library.list_roots()
+                if category == ALL_VIEW or root.category == category
+            ]
+            if roots:
+                lines: list[str] = []
+                for root in roots:
+                    path = (
+                        str(root.resolved_root)
+                        if root.online and root.resolved_root is not None
+                        else root.last_known_path
+                    )
+                    suffix = "" if root.online else f"  ·  {t('library.status.offline')}"
+                    if category == ALL_VIEW:
+                        lines.append(f"{t(f'nav.{root.category}')}:  {path}{suffix}")
+                    else:
+                        lines.append(f"{path}{suffix}")
+                roots_text = "\n".join(lines)
+                self._empty_roots_heading.setText(t("library.roots.configured"))
+                heading_visible = True
+            else:
+                roots_text = t("library.roots.none")
+        self._empty_roots_heading.setVisible(heading_visible)
+        self._empty_roots.setText(roots_text)
+        self._empty_roots.setVisible(bool(roots_text))
+
+    def _show_no_detail(self) -> None:
+        self._current_item = None
+        self._detail_stack.setCurrentIndex(0)
+
+    def _on_current_changed(self, current, previous) -> None:
+        del previous
+        if current is None or not current.isValid():
+            self._show_no_detail()
+            return
+        item = self._model.item(current.row())
+        if item is None:
+            self._show_no_detail()
+            return
+        self._current_item = item
+        self._populate_detail(item)
+
+    def _populate_detail(self, item: LibraryItem) -> None:
+        t = self._t
+        self._detail_cover.setText(t(COVER_KEYS[item.category]))
+        start, end = CATEGORY_GRADIENTS.get(item.category, FALLBACK_GRADIENT)
+        self._detail_cover.setStyleSheet(
+            "QLabel#detailCover {"
+            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {start}, "
+            f"stop:1 {end});"
+            "border-radius: 12px; color: rgba(255, 255, 255, 232);"
+            "font-size: 22px; font-weight: 700;"
+            "}"
+        )
+        self._detail_title.setText(item.title)
+        self._detail_status.setText(t(f"library.status.{item.availability}"))
+        self._detail_status.setProperty("state", item.availability)
+        style = self._detail_status.style()
+        style.unpolish(self._detail_status)
+        style.polish(self._detail_status)
+        self._detail_status.update()
+
+        self._detail_values["category"].setText(t(f"nav.{item.category}"))
+        if item.kind == "folder":
+            kind_label = t("library.kind.folder")
+        else:
+            kind_label = t("library.kind.file", ext=item.kind.upper())
+        size = format_size(item.size_bytes)
+        self._detail_values["meta"].setText(f"{kind_label} · {size}" if size else kind_label)
+        self._detail_values["location"].setText(item.full_path)
+        self._detail_values["root"].setText(item.root_path)
+        self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
+        self._detail_stack.setCurrentIndex(1)
+
+    # ------------------------------------------------------------------ folders dialog
+    def _open_roots_dialog(self) -> None:
+        if self._scanning:
+            return
+        initial = self._current_category if self._current_category in FOLDER_CATEGORIES else "games"
+        dialog = RootsDialog(self._library, self._translator, self, initial_category=initial)
+        dialog.exec()
+        if dialog.roots_changed:
+            self._start_scan()
+
+    # ------------------------------------------------------------------ geometry
     def _center_on_screen(self) -> None:
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen is None:
