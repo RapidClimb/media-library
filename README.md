@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**阶段 10 — 打包、安装与自检（v1.0.0）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。当前等待用户对 v1.0.0 的最终验收；后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)。
+> 当前进度：**v1.1.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 根据用户对 v1.0.0 的验收反馈完成两项改动：内嵌播放器改为 PotPlayer 风格（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表，播放记录收进播放列表底部）；安装器全新安装默认选择第一个非系统固定硬盘（本机为 `D:\MediaLibrary`，升级仍沿用原目录）。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。DLsite 等在线元数据抓取仍需确认方案，当前只有本地编号识别与手动录入；后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
 ## 技术栈
 
@@ -45,11 +45,11 @@ Set-Location C:\path\to\media-library
 
 - 在“视频 / 番剧 / 音声”中选中条目后，右侧详情会出现“播放”按钮；图片条目显示“查看图片”；也可以双击卡片打开。离线或缺失的条目按钮不可用，没有支持媒体文件的空文件夹会给出提示。
 - 顶层目录条目不再只有第一层内容可用：播放器会递归发现其内部支持的视频/音声文件（不把这些文件拆成馆藏条目），在右侧“媒体文件”列表中按自然顺序展示（例如第 2 集排在第 10 集之前），可用“上一个 / 下一个”或直接点列表切换；每个顶层条目累计为一项馆藏。
-- 内嵌播放器基于 libmpv：播放/暂停、后退或前进 10 秒、重新播放、进度与时间显示；视频和音声共用同一窗口，音声条目在视频区域显示黑底。目录中与视频同名的 SRT/ASS 等字幕会自动载入（mpv `sub_auto=fuzzy`），不需要手动添加字幕。
+- 内嵌播放器基于 libmpv：播放/暂停、停止、上一个 / 下一个文件、后退或前进 10 秒、重新播放、可点击 / 拖动的进度条与时间显示、音量滑条与静音、快捷键（空格、←/→、↑/↓、M、S、F、Esc）与双击画面全屏。v1.1.0 起窗口改为 PotPlayer 64 bit 风格的深色紧凑布局：画面区在左，右侧是可折叠播放列表与底部的“本次会话 / 累计时长 / 最近播放”记录，控制栏位于底部。视频和音声共用同一窗口，音声条目在视频区域显示黑底。目录中与视频同名的 SRT/ASS 等字幕会自动载入（mpv `sub_auto=fuzzy`），不需要手动添加字幕。
 - 播放时长规则：
-  - 文件成功载入后才开始一次会话；到片尾、切换文件或关闭播放器时结束并写入数据库。
+  - 文件成功载入后才开始一次会话；到片尾、停止、切换文件或关闭播放器时结束并写入数据库。
   - 会话时长按实际经过时间计算，**包含暂停时间**；本阶段的“累计时长”是该条目所有已结束会话的总和。每个视频文件各算一段会话，切换文件时先结算前一段。
-  - “最近播放”记录最近一次会话的开始时间；主窗口右侧“播放记录”显示最近播放时间和累计时长，播放器右侧显示本次会话、累计时长与最近播放。
+  - “最近播放”记录最近一次会话的开始时间；主窗口右侧“播放记录”显示最近播放时间和累计时长，播放器播放列表底部显示本次会话、累计时长与最近播放（v1.1.0 起）。
   - 播放记录保存在本机 `data\library.db` 的 `playback_sessions` 表（关联顶层条目）；移除条目所在目录索引时会随之清理这些记录。当前尚未实现跨会话恢复播放位置。
 - 图片查看器用 Pillow 解码（PNG/JPG/WebP/BMP/GIF/TIFF 等，遵循 EXIF 方向），按窗口等比缩放并显示文件名与 `当前 / 总数`；多图文件夹可用“上一张 / 下一张”或方向键浏览。图片只在程序内查看，**不计入播放时长，也不产生播放记录**。
 - 辅助字幕与歌词文件（`.srt`、`.ass`、`.ssa`、`.sub`、`.idx`、`.vtt`、`.sup`、`.lrc`）不会再作为顶层馆藏条目出现；阶段 3 数据库中曾登记过的这类旧条目会在下一次扫描时移除。
@@ -169,7 +169,7 @@ Set-Location C:\path\to\media-library
   - 读取包版本并校验 `.local\libmpv\libmpv-2.dll` SHA-256；PyInstaller 入口 `packaging\entry.py` → `media_library.app.main`，spec 收集 `locales\*.json` 到 `_internal\media_library\locales`、`hiddenimports=['mpv']`，采用 onedir / windowed。
   - 把 libmpv、`LICENSE.LGPL`、`build-details.md` 复制到 `dist\MediaLibrary\libmpv\`，复制 `THIRD_PARTY.md`，在 app 根写受管标记 `.media-library-install`。
   - 生成 `dist\MediaLibrary-<version>-portable.zip`（解压后 `app\MediaLibrary.exe` + README）并调用 Inno Setup 生成 `dist\installer\MediaLibrary-Setup-<version>.exe`。参数：`-SkipInstaller` / `-SkipPortable` / `-SkipLibmpvHashCheck` / `-InnoCompiler <path>`。
-- **安装布局与安全**：安装到 `{app}\app`；`{app}\data`、`待整理` 与五个分类目录用 `uninsneveruninstall`，卸载不删数据。安装器默认 `{localappdata}\Programs\MediaLibrary`、`PrivilegesRequired=lowest`，固定 AppId、升级沿用旧目录。目录选择页拒绝 UNC，并写删目录探针拒绝不可写目录；若目标已有 `app\` 却没有媒体库标记则拒绝，避免误删无关目录。升级只在 `ssInstall` 清理带我们标记的 `app\` 再复制新程序。未签名的 exe 可能触发 SmartScreen。
+- **安装布局与安全**：安装到 `{app}\app`；`{app}\data`、`待整理` 与五个分类目录用 `uninsneveruninstall`，卸载不删数据。安装器（v1.0.0 时默认 `{localappdata}\Programs\MediaLibrary`；v1.1.0 起全新安装自动选择第一个非系统固定硬盘，见下节）、`PrivilegesRequired=lowest`，固定 AppId、升级沿用旧目录。目录选择页拒绝 UNC，并写删目录探针拒绝不可写目录；若目标已有 `app\` 却没有媒体库标记则拒绝，避免误删无关目录。升级只在 `ssInstall` 清理带我们标记的 `app\` 再复制新程序。未签名的 exe 可能触发 SmartScreen。
 - **运行时可写检查**：`AppPaths.ensure_writable()` 在 `data\`、`logs\`、`covers\` 各写读并删除探针；启动失败时显示中英双语“无法写入运行数据目录”并退出。
 - **自检接口**：`MediaLibrary.exe --self-check`（开发模式 `.\.venv\Scripts\python.exe -m media_library --self-check`）初始化并加载 libmpv 后退出，写入当前 home 的 `data\self-check.json`，退出码 0/1；报告含版本、frozen、schema、≥v8、中英文翻译、libmpv 路径 / mpv 版本、标签 / 书签数量与异常回溯。用于安装后 / CI 无窗口验收，也是后续诊断入口。
 - **自动测试**：**116 项全部通过**（阶段 10 增加书签 / 标签同事务测试与 `--self-check` 测试；同时回归了 URL 协议边界与可写探针），Ruff 检查 / 格式检查通过。项目仍用 Qt offscreen 做窗口测试。
@@ -179,7 +179,16 @@ Set-Location C:\path\to\media-library
   - `packaging\verify_install.ps1` 对最终安装器静默验证 **PASS**：全新安装到 `.local\install-verify` 后目录 / exe / libmpv / data / 分类完整，`--self-check`（frozen）正常；写入 data / 视频哨兵和 app 旧文件残留后，再次运行安装器：app 中的旧残留被清掉、data / 分类哨兵 SHA-256 不变；最后静默卸载：exe 被删除，data\library.db、self-check、哨兵与分类 / 待整理目录全部保留。详细输出与说明见 [docs/PACKAGING.md](docs/PACKAGING.md)。
   - 安装器安全审阅后修复并回归：受管 app 标记避免误删无关 `app\` 目录；验收脚本在检测到已有正式安装时拒绝运行（避免覆盖注册表 / 快捷方式）；书签与标签同事务保存；URL 边界；书签标签批量查询；写入探针覆盖 data / logs / covers；安装器文件版本动态。
   - **已知限制**：CUA 对打包后的 `MediaLibrary.exe` 窗口句柄获取在 30–90 秒超时，因此未用 CUA 完成打包后 GUI 交互验收；已用 OS 进程窗口状态、日志与自检验证启动 / 退出 / libmpv。未在第二台干净电脑 / 无 Python 环境的虚拟机验证；未做代码签名、自动更新、GitHub Release；libmpv 的 LGPL 许可文本 / 替换库方式需正式公开分发前复核。
-  - 交接文档：[docs/HANDOFF.md](docs/HANDOFF.md)。
+- 交接文档：[docs/HANDOFF.md](docs/HANDOFF.md)。
+
+### 播放器与安装默认路径改进（v1.1.0）
+
+- **版本与数据库**：版本 **1.1.0**，SQLite 仍为 **schema v8**（没有新迁移）；自动测试 **122 项**。
+- **PotPlayer 风格播放器**：`PlayerDialog` 重写为深色紧凑布局：画面区占据左侧主体；底部 Seek 条（`SeekBar` 自绘）支持点击定位和拖动，拖动期间时间标签实时预览目标位置、松开后才执行绝对跳转；下方一排图标按钮为 播放/暂停、停止、上一个 / 下一个文件、后退 10 秒、前进 10 秒、重新播放，接着是时间、音量图标 + 音量滑条、播放列表开关和全屏按钮。右侧“播放列表”标题 + 文件数与自然排序的文件列表可折叠；底部“播放记录”保留本次会话、累计时长、最近播放（悬停可看计时规则说明）。原先的顶部标题横幅与蓝色卡片样式不再用于播放器；图片查看器 / 历史窗口继续使用原来的 `PLAYER_STYLE`。
+- **播放器行为**：`SeekBar` 拖动时主定时器不会覆盖预览位置；点击进度条任意位置即可跳转。新增 `MpvEngine.volume` / `set_volume` / `muted` / `set_muted` / `toggle_mute`；音量 0–100，滑条调到非 0 会解除静音。快捷键：空格 播放/暂停，←/→ 后退/前进 10 秒（`SEEK_STEP_SECONDS = 10.0`），↑/↓ 音量 ±5，M 静音，S 停止，F 切换全屏，Esc 退出全屏 / 窗口模式关闭；双击画面切换全屏。全屏时隐藏播放列表并暂时禁用列表开关，控制栏 2.6 秒后自动隐藏，鼠标移动或快捷键操作时重新显示；退出全屏恢复原来的播放列表状态。停止会结束当前会话并写入记录，再按播放从头载入当前文件；切换文件 / 片尾 / 关闭的计时规则不变（暂停时间仍计入）。
+- **安装器默认目录**：`DefaultDirName={code:GetDefaultInstallDir}`。`GetDefaultInstallDir` 按盘符 A→Z 寻找第一个不是系统盘（`{sd}`）且 `GetDriveTypeW = DRIVE_FIXED` 的固定硬盘，返回 `<盘>:\MediaLibrary`；可移动盘、光驱、网络盘被排除；只有一个系统盘时回退旧默认 `{localappdata}\Programs\MediaLibrary`。在本机探测得到 `D:\MediaLibrary`（C 是系统盘，D 是第一个非系统固定盘；E 不会被选中为默认）。`PrivilegesRequired=lowest` 以及 `UsePreviousAppDir=yes` 保持不变，已安装用户（当前位于 `C:\MediaLibrary` 的 v1.0.0）升级时继续使用原目录，不会搬到 D 盘。安装向导的目录页仍允许手动改路径。
+- **验证**：完整 pytest 122 项、`ruff check .`、`ruff format --check .` 通过。真实 libmpv 冒烟：合成 8 秒 MP4 在桌面窗口中内嵌播放、绝对跳转、暂停、±10 秒、停止并写入会话均正常。打包后便携 `--self-check` 退出码 0（`app_version=1.1.0`、frozen、schema 8、libmpv 1.0.8）；正常启动窗口标题“媒体库”、Responding=True，关闭退出码 0。新产物 `dist\MediaLibrary-1.1.0-portable.zip`（106.6 MB）与 `dist\installer\MediaLibrary-Setup-1.1.0.exe`（78.5 MB）。因本机已安装正式 v1.0.0 且正在运行，`packaging\verify_install.ps1` 的防误改保护按设计会拒绝；本轮改用相同安装内容、仅 AppId / 显示名称不同的隔离验证安装器，对 `.local\install-verify-v110` 完成 安装→`--self-check`→重装 / 升级→静默卸载 并 **PASS**，且核对正式安装的卸载注册表项（1.0.0 @ `C:\MediaLibrary\`）、开始菜单分组、exe 与运行中进程均未被改动。验证细节与命令见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+- **未包含**：DLsite 或其他来源的在线元数据抓取 / 封面下载仍未启用（仍为本地识别 RJ 编号 + 手动字段 + 可选来源链接）；本项目实际安装目录、真实媒体与已有玩家数据均未被本轮自动化改动。
 
 ### 播放验证窗口（阶段 2）
 
@@ -208,7 +217,7 @@ Set-Location C:\path\to\media-library
 
 窗口测试使用 Qt 的 `offscreen` 平台，不会在桌面上弹出测试窗口。
 
-测试覆盖路径/翻译/设置/迁移、真实 libmpv 播放、馆藏卷标识与顶层扫描、目录增删、搜索、离线保留、缺失恢复，阶段 4 的媒体发现与播放 / 图片查看，阶段 5 的游戏主程序选择与真实 Job Object 进程树计时，阶段 6 的手动字段锁存、来源绑定、RJ 编号 / 置信度、有效标题与元数据对话框，以及阶段 7 的待整理顶层过滤 / 搜索、文件与文件夹分类建议、同盘重命名、文件 / 目录重名保留两者、模拟跨盘复制校验删除、校验失败清理与失败记录、目标竞态不覆盖、参数校验、待整理界面与详情、移动对话框建议 / 重名预览 / 执行 / 完成、主窗口移动后刷新与重扫、整理记录空态 / 多条历史 / 工具按钮等，以及阶段 8 的 DLsite 七类标签校验 / 名称唯一、手动与元数据来源分离、重新刮削保留手动标签、合并去重、删除只解除关联、any/all 标签 SQL 组合筛选、标签管理新建 / 编辑 / 合并 / 删除、单条目标签对话框与元数据只读、网格多选批量添加、活动筛选条 / 空态 / 双语 / 清理，批量移除仅删手动来源并保留元数据等，以及阶段 9 的书签网址 / 字段校验、书签 CRUD / 搜索 / 标签与收藏筛选 / 排序、本地图标规范化与清理、素材收藏与排序 / 重扫保留、书签视图详情 / 排序 / 标签筛选 / 新建编辑删除 / 打开网站调用、书签对话框图标与英文、`--self-check` 自检报告 / 可写目录探针、URL 协议边界与书签 / 标签同事务保存等；当前共 **116 项**。阶段 2 的 libmpv 构建包含 LuaJIT，会在 Windows 上产生被 LuaJIT 内部处理的首次机会异常，默认的 pytest `faulthandler` 会把它打印成很长的“Windows fatal exception”。因此项目的 pytest 配置使用 `-p no:faulthandler`；应用自身不启用 faulthandler，libmpv 日志仍正常写入 `data\logs\application.log`。
+测试覆盖路径/翻译/设置/迁移、真实 libmpv 播放、馆藏卷标识与顶层扫描、目录增删、搜索、离线保留、缺失恢复，阶段 4 的媒体发现与播放 / 图片查看，阶段 5 的游戏主程序选择与真实 Job Object 进程树计时，阶段 6 的手动字段锁存、来源绑定、RJ 编号 / 置信度、有效标题与元数据对话框，以及阶段 7 的待整理顶层过滤 / 搜索、文件与文件夹分类建议、同盘重命名、文件 / 目录重名保留两者、模拟跨盘复制校验删除、校验失败清理与失败记录、目标竞态不覆盖、参数校验、待整理界面与详情、移动对话框建议 / 重名预览 / 执行 / 完成、主窗口移动后刷新与重扫、整理记录空态 / 多条历史 / 工具按钮等，以及阶段 8 的 DLsite 七类标签校验 / 名称唯一、手动与元数据来源分离、重新刮削保留手动标签、合并去重、删除只解除关联、any/all 标签 SQL 组合筛选、标签管理新建 / 编辑 / 合并 / 删除、单条目标签对话框与元数据只读、网格多选批量添加、活动筛选条 / 空态 / 双语 / 清理，批量移除仅删手动来源并保留元数据等，以及阶段 9 的书签网址 / 字段校验、书签 CRUD / 搜索 / 标签与收藏筛选 / 排序、本地图标规范化与清理、素材收藏与排序 / 重扫保留、书签视图详情 / 排序 / 标签筛选 / 新建编辑删除 / 打开网站调用、书签对话框图标与英文、`--self-check` 自检报告 / 可写目录探针、URL 协议边界与书签 / 标签同事务保存等；v1.1.0 新增拖动预览 / 释放提交进度条、音量与静音、10 秒键盘快退快进、停止结算与重播、播放列表开关与全屏恢复、libmpv 音量 / 静音 API 及安装器默认目录脚本断言；当前共 **122 项**。阶段 2 的 libmpv 构建包含 LuaJIT，会在 Windows 上产生被 LuaJIT 内部处理的首次机会异常，默认的 pytest `faulthandler` 会把它打印成很长的“Windows fatal exception”。因此项目的 pytest 配置使用 `-p no:faulthandler`；应用自身不启用 faulthandler，libmpv 日志仍正常写入 `data\logs\application.log`。
 
 ## 目录约定
 

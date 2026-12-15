@@ -144,6 +144,24 @@ class MpvEngine:
         )
 
     @property
+    def volume(self) -> int:
+        if self._closed or self._player is None:
+            return 0
+        try:
+            return max(0, min(100, int(round(float(self._player.volume)))))
+        except Exception:
+            return 0
+
+    @property
+    def muted(self) -> bool:
+        if self._closed or self._player is None:
+            return False
+        try:
+            return bool(self._player.mute)
+        except Exception:
+            return False
+
+    @property
     def tracks(self) -> tuple[dict[str, Any], ...]:
         if self._closed or self._player is None:
             return ()
@@ -243,6 +261,24 @@ class MpvEngine:
         player = self._require_player()
         new_state = not bool(player.pause)
         player.pause = new_state
+        return new_state
+
+    def set_volume(self, volume: int) -> int:
+        """Set the player volume to 0-100 and return the clamped value."""
+        player = self._require_player()
+        clamped = max(0, min(100, int(round(float(volume)))))
+        player.volume = clamped
+        return clamped
+
+    def set_muted(self, muted: bool) -> None:
+        player = self._require_player()
+        player.mute = bool(muted)
+
+    def toggle_mute(self) -> bool:
+        """Toggle audio mute and return the new muted state."""
+        player = self._require_player()
+        new_state = not bool(player.mute)
+        player.mute = new_state
         return new_state
 
     def seek(self, seconds: float) -> None:

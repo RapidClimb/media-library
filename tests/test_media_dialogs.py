@@ -46,6 +46,11 @@ class FakeEngine:
         self.ended = False
         self.closed = False
         self.fail_on: str | None = None
+        self.volume = int(self.extra_options.get("volume", 80))
+        self.muted = False
+        self.seek_calls: list[float] = []
+        self.volume_calls: list[int] = []
+        self.stop_calls = 0
         FakeEngine.instances.append(self)
 
     def load(self, media_path, timeout: float = 10.0) -> None:
@@ -70,6 +75,28 @@ class FakeEngine:
     def seek_relative(self, delta_seconds: float) -> None:
         if self.duration is not None:
             self.position = max(0.0, min(self.duration, self.position + delta_seconds))
+
+    def seek(self, seconds: float) -> None:
+        self.seek_calls.append(float(seconds))
+        if self.duration is not None:
+            self.position = max(0.0, min(self.duration, float(seconds)))
+
+    def set_volume(self, volume: int) -> int:
+        self.volume = max(0, min(100, int(volume)))
+        self.volume_calls.append(self.volume)
+        return self.volume
+
+    def set_muted(self, muted: bool) -> None:
+        self.muted = bool(muted)
+
+    def toggle_mute(self) -> bool:
+        self.muted = not self.muted
+        return self.muted
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+        self.media_path = None
+        self.ended = False
 
     def close(self) -> None:
         self.closed = True
@@ -209,6 +236,208 @@ def test_player_load_error_does_not_record_session(qapp, tmp_path: Path, fake_mp
         dialog.close()
         assert context.history.stats(item.id).session_count == 0
         assert fake.closed is True
+    finally:
+        dialog.close()
+
+
+def test_player_seekbar_drag_previews_then_commits(qapp, tmp_path: Path, fake_mpv) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog.resize(1280, 760)
+        dialog.show()
+        qapp.processEvents()
+        dialog._play_track(0)
+        qapp.processEvents()
+        bar = dialog._progress
+        assert bar.isEnabled() is True
+        assert bar.value() == 0
+
+        middle = bar.height() // 2
+        QTest.mousePress(
+            bar,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(round(bar.x_for_value(260)), middle),
+        )
+        qapp.processEvents()
+        assert dialog._seeking is True
+        assert dialog._time_label.text() == "00:02 / 00:08"
+        assert fake.seek_calls == []
+        dialog._on_tick()
+        assert dialog._time_label.text() == "00:02 / 00:08"
+
+        QTest.mouseMove(bar, QPoint(round(bar.x_for_value(760)), middle))
+        qapp.processEvents()
+        assert dialog._time_label.text() == "00:06 / 00:08"
+        assert fake.seek_calls == []
+
+        QTest.mouseRelease(
+            bar,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(round(bar.x_for_value(760)), middle),
+        )
+        qapp.processEvents()
+        assert len(fake.seek_calls) == 1
+        assert fake.seek_calls[0] == pytest.approx(6.08, abs=0.1)
+        assert fake.position == pytest.approx(6.08, abs=0.1)
+        assert dialog._seeking is False
+        assert dialog._time_label.text() == "00:06 / 00:08"
+        assert bar.value() == pytest.approx(760, abs=2)
+    finally:
+        dialog.close()
+
+
+def test_player_volume_mute_and_keyboard_controls(qapp, tmp_path: Path, fake_mpv) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog._play_track(0)
+        fake.duration = 30.0
+        dialog._track_duration = 30.0
+        assert dialog.SEEK_STEP_SECONDS == 10.0
+        assert dialog._volume_slider.value() == 80
+        dialog._change_volume(-5)
+        assert fake.volume == 75
+        assert fake.volume_calls[-1] == 75
+        dialog._toggle_mute()
+        assert fake.muted is True
+        assert dialog._mute_button.toolTip() == "取消静音"
+        dialog._change_volume(5)
+        assert fake.volume == 80
+        assert fake.muted is False
+        assert dialog._mute_button.toolTip() == "静音"
+        dialog._volume_slider.setValue(0)
+        assert fake.volume == 0
+        dialog._volume_slider.setValue(50)
+        assert fake.volume == 50
+
+        def press(key: Qt.Key) -> None:
+            event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+            dialog.keyPressEvent(event)
+
+        fake.position = 3.0
+        press(Qt.Key.Key_Right)
+        assert fake.position == 13.0
+        press(Qt.Key.Key_Left)
+        assert fake.position == 3.0
+        press(Qt.Key.Key_Up)
+        assert fake.volume == 55
+        press(Qt.Key.Key_Down)
+        assert fake.volume == 50
+        press(Qt.Key.Key_Space)
+        assert fake.paused is True
+        assert dialog._state == "paused"
+        assert dialog._play_button.text() == "播放"
+        press(Qt.Key.Key_Space)
+        assert fake.paused is False
+        assert dialog._state == "playing"
+        press(Qt.Key.Key_M)
+        assert fake.muted is True
+        press(Qt.Key.Key_M)
+        assert fake.muted is False
+        press(Qt.Key.Key_S)
+        assert fake.stop_calls == 1
+        assert dialog._state == "ready"
+    finally:
+        dialog.close()
+
+
+def test_player_stop_finishes_session_and_play_restarts(qapp, tmp_path: Path, fake_mpv) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog._play_track(0)
+        time.sleep(0.06)
+        dialog._stop_playback()
+        assert fake.stop_calls == 1
+        assert dialog._tracker.active is False
+        assert dialog._state == "ready"
+        assert dialog._time_label.text() == "--:-- / --:--"
+        assert dialog._progress.isEnabled() is False
+        assert dialog._play_button.text() == "播放"
+        assert dialog._stop_button.isEnabled() is False
+        stats = context.history.stats(item.id)
+        assert stats.session_count == 1
+        assert stats.total_seconds > 0.03
+
+        dialog._toggle_playback()
+        assert dialog._state == "playing"
+        assert dialog._tracker.active is True
+        assert len(fake.loaded_paths) == 2
+        time.sleep(0.06)
+        dialog.close()
+        stats = context.history.stats(item.id)
+        assert stats.session_count == 2
+        assert stats.total_seconds > 0.06
+    finally:
+        dialog.close()
+
+
+def test_player_playlist_toggle_and_fullscreen_restore(qapp, tmp_path: Path, fake_mpv) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        dialog.resize(1100, 700)
+        dialog.show()
+        qapp.processEvents()
+        dialog._play_track(0)
+        qapp.processEvents()
+        assert dialog._side_panel.isHidden() is False
+        assert dialog._playlist_button.isChecked() is True
+        dialog._playlist_button.click()
+        assert dialog._playlist_visible is False
+        assert dialog._side_panel.isHidden() is True
+        assert dialog._playlist_button.isChecked() is False
+        dialog._playlist_button.click()
+        assert dialog._playlist_visible is True
+        assert dialog._side_panel.isHidden() is False
+        assert dialog._playlist_button.isChecked() is True
+
+        dialog._toggle_fullscreen()
+        qapp.processEvents()
+        try:
+            assert dialog.isFullScreen() is True
+            assert dialog._side_panel.isHidden() is True
+            assert dialog._playlist_button.isEnabled() is False
+            assert dialog._controls_panel.isHidden() is False
+            dialog._hide_fullscreen_controls()
+            assert dialog._controls_panel.isHidden() is True
+            dialog._show_fullscreen_controls()
+            assert dialog._controls_panel.isHidden() is False
+        finally:
+            dialog._toggle_fullscreen()
+            qapp.processEvents()
+        assert dialog.isFullScreen() is False
+        assert dialog._side_panel.isHidden() is False
+        assert dialog._playlist_button.isEnabled() is True
+        assert dialog._playlist_button.isChecked() is True
+        assert dialog._controls_panel.isHidden() is False
+        assert dialog._stop_button.toolTip() == "停止"
+        assert dialog._mute_button.toolTip() == "静音"
+        assert dialog._playlist_button.toolTip() == "播放列表"
+        assert dialog._fullscreen_button.toolTip() == "全屏"
+        assert dialog._session_value.text() != ""
+        assert dialog._total_value.text() != ""
+        assert dialog._last_value.text() != ""
     finally:
         dialog.close()
 

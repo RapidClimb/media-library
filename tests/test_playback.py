@@ -87,6 +87,22 @@ def test_missing_media_raises_before_touching_playback(mpv_engine, validation_me
     assert mpv_engine.media_path is None
 
 
+def test_volume_and_mute_controls(mpv_engine: MpvEngine) -> None:
+    engine = mpv_engine
+    assert engine.volume == 0
+    assert engine.set_volume(150) == 100
+    assert engine.volume == 100
+    assert engine.set_volume(42) == 42
+    assert engine.volume == 42
+    engine.set_volume(-5)
+    assert engine.volume == 0
+    assert engine.muted is False
+    assert engine.toggle_mute() is True
+    assert engine.muted is True
+    engine.set_muted(False)
+    assert engine.muted is False
+
+
 def test_video_play_pause_seek_end_and_external_srt(
     mpv_engine: MpvEngine, validation_media
 ) -> None:
