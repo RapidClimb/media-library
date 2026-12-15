@@ -46,6 +46,7 @@ from ..media_files import (
     media_action,
 )
 from ..metadata import EffectiveMetadata
+from ..tagging import TAG_KINDS, ItemTag
 from .branding import BrandMark, make_app_icon
 from .formatting import format_clock, format_local_time, format_size
 from .game_history_dialog import GameHistoryDialog
@@ -63,6 +64,8 @@ from .move_dialog import MoveDialog
 from .move_history_dialog import MoveHistoryDialog
 from .player_dialog import PlayerDialog
 from .roots_dialog import RootsDialog
+from .tag_manager_dialog import TagManagerDialog
+from .tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
 from .theme import APP_STYLE
 from .widgets import LanguageComboBox
 
@@ -136,6 +139,7 @@ class MainWindow(QMainWindow):
         self._metadata = context.metadata
         self._inbox = context.inbox
         self._mover = context.mover
+        self._tags = context.tags
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None
@@ -152,6 +156,8 @@ class MainWindow(QMainWindow):
         self._detail_field_widgets: dict[str, QWidget] = {}
         self._detail_field_layouts: dict[str, QVBoxLayout] = {}
         self._selection_sync_pending = False
+        self._selected_tag_ids: list[int] = []
+        self._tag_match_mode = "any"
         self._active_games: dict[int, _ActiveGame] = {}
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
@@ -299,6 +305,24 @@ class MainWindow(QMainWindow):
         self._search_input.setMaxLength(160)
         self._search_input.textChanged.connect(self._on_search_changed)
         toolbar.addWidget(self._search_input, 1)
+        self._tag_filter_button = QPushButton(content)
+        self._tag_filter_button.setObjectName("secondaryButton")
+        self._tag_filter_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tag_filter_button.clicked.connect(self._open_tag_filter_dialog)
+        self._tag_filter_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        toolbar.addWidget(self._tag_filter_button)
+        self._bulk_tags_button = QPushButton(content)
+        self._bulk_tags_button.setObjectName("secondaryButton")
+        self._bulk_tags_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bulk_tags_button.clicked.connect(self._open_bulk_tags_dialog)
+        self._bulk_tags_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        toolbar.addWidget(self._bulk_tags_button)
+        self._tag_manager_button = QPushButton(content)
+        self._tag_manager_button.setObjectName("secondaryButton")
+        self._tag_manager_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tag_manager_button.clicked.connect(self._open_tag_manager)
+        self._tag_manager_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        toolbar.addWidget(self._tag_manager_button)
         self._manage_button = QPushButton(content)
         self._manage_button.setObjectName("secondaryButton")
         self._manage_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -339,6 +363,9 @@ class MainWindow(QMainWindow):
         info_row.addWidget(self._scan_status_label)
         layout.addLayout(info_row)
         layout.addSpacing(10)
+        self._active_tag_filter_bar = self._build_tag_filter_bar(content)
+        layout.addWidget(self._active_tag_filter_bar)
+        layout.addSpacing(10)
 
         body = QHBoxLayout()
         body.setSpacing(18)
@@ -346,6 +373,30 @@ class MainWindow(QMainWindow):
         body.addWidget(self._build_detail_panel(content))
         layout.addLayout(body, 1)
         return content
+
+    def _build_tag_filter_bar(self, parent: QWidget) -> QFrame:
+        bar = QFrame(parent)
+        bar.setObjectName("tagFilterBar")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        bar_layout = QHBoxLayout(bar)
+        bar_layout.setContentsMargins(12, 7, 8, 7)
+        bar_layout.setSpacing(8)
+        self._tag_filter_summary_label = QLabel(bar)
+        self._tag_filter_summary_label.setObjectName("tagFilterSummary")
+        self._tag_filter_summary_label.setWordWrap(False)
+        bar_layout.addWidget(self._tag_filter_summary_label, 1)
+        self._tag_filter_change_button = QPushButton(bar)
+        self._tag_filter_change_button.setObjectName("miniButton")
+        self._tag_filter_change_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tag_filter_change_button.clicked.connect(self._open_tag_filter_dialog)
+        bar_layout.addWidget(self._tag_filter_change_button)
+        self._tag_filter_clear_button = QPushButton(bar)
+        self._tag_filter_clear_button.setObjectName("miniButton")
+        self._tag_filter_clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tag_filter_clear_button.clicked.connect(self._clear_tag_filter)
+        bar_layout.addWidget(self._tag_filter_clear_button)
+        bar.hide()
+        return bar
 
     def _build_library_stack(self, parent: QWidget) -> QVBoxLayout:
         column = QVBoxLayout()
@@ -362,7 +413,7 @@ class MainWindow(QMainWindow):
         self._list_view.setWrapping(True)
         self._list_view.setResizeMode(QListView.ResizeMode.Adjust)
         self._list_view.setMovement(QListView.Movement.Static)
-        self._list_view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._list_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._list_view.setUniformItemSizes(True)
         self._list_view.setSpacing(0)
@@ -472,6 +523,11 @@ class MainWindow(QMainWindow):
         self._detail_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         badge_row.addWidget(self._detail_status)
         badge_row.addStretch(1)
+        self._item_tags_button = QPushButton(detail_page)
+        self._item_tags_button.setObjectName("miniButton")
+        self._item_tags_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._item_tags_button.clicked.connect(self._open_item_tags_dialog)
+        badge_row.addWidget(self._item_tags_button)
         self._metadata_button = QPushButton(detail_page)
         self._metadata_button.setObjectName("miniButton")
         self._metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -498,6 +554,7 @@ class MainWindow(QMainWindow):
             ("root", "library.detail.root"),
             ("indexed", "library.detail.indexed"),
             ("metadata", "metadata.summary.key"),
+            ("tags", "library.detail.tags"),
             ("activity", "library.detail.activity"),
             ("executable", "game.executable.key"),
             ("game_activity", "game.activity.key"),
@@ -525,6 +582,7 @@ class MainWindow(QMainWindow):
                 detail_layout.addSpacing(7)
         self._detail_field_widgets["activity"].hide()
         self._detail_field_widgets["metadata"].hide()
+        self._detail_field_widgets["tags"].hide()
         self._detail_field_widgets["executable"].hide()
         self._detail_field_widgets["game_activity"].hide()
         self._choose_exe_button = QPushButton(self._detail_field_widgets["executable"])
@@ -620,6 +678,11 @@ class MainWindow(QMainWindow):
         self._manage_button.setText(t("library.roots.button"))
         self._move_history_button.setText(t("inbox.history.button"))
         self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
+        self._tag_manager_button.setText(t("tag.manage.button"))
+        self._bulk_tags_button.setToolTip(t("tag.bulk.tooltip"))
+        self._tag_filter_change_button.setText(t("tag.filter.change_button"))
+        self._tag_filter_clear_button.setText(t("tag.filter.clear_button"))
+        self._item_tags_button.setText(t("tag.assign.button"))
         self._detail_empty_title.setText(t("library.detail.prompt_title"))
         self._detail_empty_text.setText(t("library.detail.prompt_text"))
         self._metadata_button.setText(t("metadata.button"))
@@ -642,6 +705,7 @@ class MainWindow(QMainWindow):
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         self._update_game_status_label()
+        self._update_tag_filter_ui()
         self._reload_items(preserve_selection=True)
 
     # ------------------------------------------------------------------ scanning
@@ -727,16 +791,123 @@ class MainWindow(QMainWindow):
         del text
         self._reload_items(preserve_selection=False)
 
+    # ------------------------------------------------------------------ tags & filters
+    def _is_tag_view(self) -> bool:
+        return self._current_category not in (BOOKMARKS, INBOX_CATEGORY)
+
+    def _selected_items(self) -> list[LibraryItem]:
+        if not hasattr(self, "_list_view"):
+            return []
+        items: list[LibraryItem] = []
+        seen: set[int] = set()
+        for index in self._list_view.selectionModel().selectedIndexes():
+            item = self._model.item(index.row())
+            if item is not None and item.id not in seen:
+                seen.add(item.id)
+                items.append(item)
+        return items
+
+    def _update_bulk_tags_button(self) -> None:
+        if not hasattr(self, "_bulk_tags_button"):
+            return
+        count = len(self._selected_items()) if self._is_tag_view() else 0
+        self._bulk_tags_button.setText(
+            self._t("tag.bulk.button_active", count=count) if count else self._t("tag.bulk.button")
+        )
+        self._bulk_tags_button.setEnabled(self._is_tag_view() and count > 0)
+
+    def _update_tag_filter_ui(self) -> None:
+        t = self._t
+        tags = self._tags.list_tags()
+        valid = {tag.id: tag for tag in tags}
+        self._selected_tag_ids = [tag_id for tag_id in self._selected_tag_ids if tag_id in valid]
+        tag_view = self._is_tag_view()
+        for button in (
+            self._tag_filter_button,
+            self._bulk_tags_button,
+            self._tag_manager_button,
+        ):
+            button.setVisible(tag_view)
+        active = tag_view and bool(self._selected_tag_ids)
+        self._active_tag_filter_bar.setVisible(active)
+        count = len(self._selected_tag_ids) if tag_view else 0
+        self._tag_filter_button.setText(
+            t("tag.filter.button_active", count=count) if count else t("tag.filter.button")
+        )
+        if active:
+            summary = t(
+                "tag.filter.active_summary",
+                mode=t(f"tag.filter.match_{self._tag_match_mode}"),
+                tags=", ".join(valid[tag_id].name for tag_id in self._selected_tag_ids),
+            )
+            self._tag_filter_summary_label.setText(summary)
+            self._tag_filter_summary_label.setToolTip(summary)
+        self._update_bulk_tags_button()
+
+    def _clear_tag_filter(self) -> None:
+        if not self._selected_tag_ids:
+            return
+        self._selected_tag_ids = []
+        self._after_tag_change()
+
+    def _after_tag_change(self) -> None:
+        self._update_tag_filter_ui()
+        self._reload_items(preserve_selection=True)
+
+    def _open_tag_manager(self) -> None:
+        dialog = TagManagerDialog(self._context, self)
+        dialog.exec()
+        self._after_tag_change()
+
+    def _open_tag_filter_dialog(self) -> None:
+        dialog = TagFilterDialog(
+            self._context,
+            selected_ids=self._selected_tag_ids,
+            match_mode=self._tag_match_mode,
+            parent=self,
+        )
+        if dialog.exec():
+            self._selected_tag_ids = list(dialog.selected_tag_ids)
+            self._tag_match_mode = dialog.match_mode
+            self._after_tag_change()
+
+    def _open_bulk_tags_dialog(self) -> None:
+        if not self._is_tag_view():
+            return
+        items = self._selected_items()
+        if not items:
+            return
+        dialog = TagAssignmentDialog(self._context, items, self)
+        if dialog.exec():
+            self._after_tag_change()
+
+    def _open_item_tags_dialog(self) -> None:
+        if self._current_item is None or not self._is_tag_view():
+            return
+        dialog = TagAssignmentDialog(self._context, [self._current_item], self)
+        if dialog.exec():
+            self._after_tag_change()
+
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
         t = self._t
         selected_id = self._current_item.id if preserve_selection and self._current_item else None
+        is_filtered_view = self._current_category not in (
+            BOOKMARKS,
+            INBOX_CATEGORY,
+        )
+        tag_ids = self._selected_tag_ids if is_filtered_view else []
         if self._current_category == BOOKMARKS:
             items: list[LibraryItem] = []
         elif self._current_category == INBOX_CATEGORY:
             items = self._inbox.library_items(self._search_input.text())
         else:
             category = None if self._current_category == ALL_VIEW else self._current_category
-            items = self._library.list_items(category, self._search_input.text())
+            items = self._library.list_items(
+                category,
+                self._search_input.text(),
+                tag_ids=tag_ids,
+                tag_match=self._tag_match_mode,
+            )
         self._current_item = None
         self._model.set_items(items)
 
@@ -744,9 +915,12 @@ class MainWindow(QMainWindow):
             self._results_label.setText("")
         else:
             query = self._search_input.text().strip()
+            has_tag_filter = is_filtered_view and bool(tag_ids)
             self._results_label.setText(
                 t(
-                    "library.results.filtered" if query else "library.results.total",
+                    "library.results.filtered"
+                    if query or has_tag_filter
+                    else "library.results.total",
                     count=len(items),
                 )
             )
@@ -771,17 +945,27 @@ class MainWindow(QMainWindow):
         target = self._model.index(row, 0)
         self._list_view.setCurrentIndex(target)
         self._on_current_changed(target, None)
+        self._update_bulk_tags_button()
 
     def _update_empty_state(self) -> None:
         t = self._t
         category = self._current_category
         query = self._search_input.text().strip()
+        tag_filter_active = category not in (BOOKMARKS, INBOX_CATEGORY) and bool(
+            self._selected_tag_ids
+        )
         show_roots = True
         description_kwargs: dict[str, object] = {}
         if category == BOOKMARKS:
             title_key, description_key = (
                 "library.empty.bookmarks_title",
                 "library.empty.bookmarks_description",
+            )
+            show_roots = False
+        elif tag_filter_active:
+            title_key, description_key = (
+                "library.empty.tag_filter_title",
+                "library.empty.tag_filter_description",
             )
             show_roots = False
         elif query:
@@ -847,6 +1031,8 @@ class MainWindow(QMainWindow):
         self._current_item = None
         self._play_button.hide()
         self._detail_stack.setCurrentIndex(0)
+        if hasattr(self, "_bulk_tags_button"):
+            self._update_bulk_tags_button()
 
     def _on_current_changed(self, current, previous) -> None:
         del previous
@@ -862,6 +1048,8 @@ class MainWindow(QMainWindow):
 
     def _on_selection_changed(self, selected, deselected) -> None:
         del selected, deselected
+        if hasattr(self, "_bulk_tags_button"):
+            self._update_bulk_tags_button()
         if self._selection_sync_pending:
             return
         # Accessibility clients can select an item without changing the current
@@ -875,7 +1063,7 @@ class MainWindow(QMainWindow):
             return
         selection_model = self._list_view.selectionModel()
         indexes = selection_model.selectedIndexes()
-        if not indexes:
+        if len(indexes) != 1:
             return
         index = indexes[0]
         if index.isValid() and index != self._list_view.currentIndex():
@@ -909,6 +1097,9 @@ class MainWindow(QMainWindow):
             self._detail_field_widgets["metadata"].setVisible(False)
             self._detail_values["metadata"].setText("")
             self._metadata_button.hide()
+            self._detail_field_widgets["tags"].setVisible(False)
+            self._detail_values["tags"].setText("")
+            self._item_tags_button.hide()
         else:
             metadata = self._metadata.effective(item.id)
             metadata_lines = self._metadata_summary_lines(metadata)
@@ -916,6 +1107,11 @@ class MainWindow(QMainWindow):
             self._detail_field_widgets["metadata"].setVisible(bool(metadata_lines))
             self._metadata_button.setText(t("metadata.button"))
             self._metadata_button.show()
+            tag_lines = self._item_tag_summary_lines(self._tags.tags_for_item(item.id))
+            self._detail_values["tags"].setText("\n".join(tag_lines))
+            self._detail_field_widgets["tags"].setVisible(True)
+            self._item_tags_button.setText(t("tag.assign.button"))
+            self._item_tags_button.show()
 
         is_game = item.category == "games"
         if is_inbox:
@@ -1018,6 +1214,24 @@ class MainWindow(QMainWindow):
     def _metadata_provider_name(self, provider_id: str) -> str:
         provider = self._context.metadata_matcher.registry.get(provider_id)
         return provider.display_name if provider is not None else provider_id
+
+    def _item_tag_summary_lines(self, item_tags: list[ItemTag]) -> list[str]:
+        t = self._t
+        if not item_tags:
+            return [t("library.detail.no_tags")]
+        grouped: dict[str, list[str]] = {}
+        for tag in item_tags:
+            suffix = ""
+            if tag.is_metadata and tag.is_manual:
+                suffix = t("library.detail.tags_both_suffix")
+            elif tag.is_metadata:
+                suffix = t("library.detail.tags_metadata_suffix")
+            grouped.setdefault(tag.kind, []).append(tag.name + suffix)
+        lines = []
+        for kind in TAG_KINDS:
+            if kind in grouped:
+                lines.append(f"{t(f'tag.kind.{kind}')}: {', '.join(grouped[kind])}")
+        return lines or [t("library.detail.no_tags")]
 
     def _metadata_summary_lines(self, metadata: EffectiveMetadata) -> list[str]:
         t = self._t

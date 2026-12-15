@@ -17,9 +17,9 @@ from media_library.database import (
 def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
     database = Database(tmp_path / "data" / "library.db")
 
-    assert database.initialize() == 6
+    assert database.initialize() == 7
     assert database.path.is_file()
-    assert database.initialize() == 6
+    assert database.initialize() == 7
 
     with database.connect() as connection:
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -33,6 +33,7 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             (4, "game_launching"),
             (5, "item_metadata"),
             (6, "inbox_moves"),
+            (7, "tags_and_filters"),
         ]
         tables = {
             row[0]
@@ -51,6 +52,8 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             "item_metadata_links",
             "item_metadata_fields",
             "move_history",
+            "tags",
+            "item_tags",
         } <= tables
 
 

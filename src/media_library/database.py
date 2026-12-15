@@ -199,6 +199,41 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=7,
+        name="tags_and_filters",
+        statements=(
+            """
+            CREATE TABLE tags (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                name_key TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL CHECK(kind IN (
+                    'highlights', 'situations', 'play', 'items',
+                    'characters', 'appearance', 'mania'
+                )),
+                color TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE item_tags (
+                item_id INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                origin TEXT NOT NULL CHECK(origin IN ('manual', 'metadata')),
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (item_id, tag_id, origin)
+            )
+            """,
+            """
+            CREATE INDEX idx_item_tags_tag ON item_tags(tag_id)
+            """,
+            """
+            CREATE INDEX idx_item_tags_item ON item_tags(item_id)
+            """,
+        ),
+    ),
 )
 
 

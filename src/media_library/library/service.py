@@ -360,8 +360,15 @@ class LibraryService:
             return RootScanResult(root_id, category, "error", str(root_dir), 0, 0, message)
 
     # ------------------------------------------------------------------ catalog queries
-    def list_items(self, category: str | None = None, query: str = "") -> list[LibraryItem]:
-        """Return catalog items filtered by category and effective title/name substring."""
+    def list_items(
+        self,
+        category: str | None = None,
+        query: str = "",
+        *,
+        tag_ids: Sequence[int] = (),
+        tag_match: str = "any",
+    ) -> list[LibraryItem]:
+        """Return catalog items filtered by category, text, and optionally tags."""
         if category == "bookmarks":
             return []
         if category in (None, "all"):
@@ -370,6 +377,9 @@ class LibraryService:
             category_filter = category
         else:
             raise LibraryError(f"Unknown category: {category}")
+        if tag_match not in ("any", "all"):
+            raise LibraryError(f"Unknown tag match mode: {tag_match}")
+        selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
         roots = {root.id: root for root in self.list_roots()}
         clauses: list[str] = []
         parameters: list[object] = []
@@ -385,6 +395,26 @@ class LibraryService:
                 "OR COALESCE(manual_title.value, provider_title.value) LIKE ? ESCAPE '\\')"
             )
             parameters.extend((pattern, pattern, pattern))
+        if selected_tag_ids:
+            tag_placeholders = ", ".join("?" for _ in selected_tag_ids)
+            if tag_match == "all":
+                clauses.append(
+                    "("
+                    "SELECT COUNT(DISTINCT item_tags.tag_id) FROM item_tags "
+                    "WHERE item_tags.item_id = library_items.id "
+                    f"AND item_tags.tag_id IN ({tag_placeholders})"
+                    f") = {len(selected_tag_ids)}"
+                )
+                parameters.extend(selected_tag_ids)
+            else:
+                clauses.append(
+                    "EXISTS ("
+                    "SELECT 1 FROM item_tags "
+                    "WHERE item_tags.item_id = library_items.id "
+                    f"AND item_tags.tag_id IN ({tag_placeholders})"
+                    ")"
+                )
+                parameters.extend(selected_tag_ids)
         sql = """
             SELECT library_items.*,
                    COALESCE(manual_title.value, provider_title.value) AS metadata_title
