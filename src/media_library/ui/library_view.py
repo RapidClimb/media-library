@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QBrush,
@@ -18,6 +20,8 @@ from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..library import LibraryItem
 from .theme import card_palette
+
+logger = logging.getLogger(__name__)
 
 ITEM_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 CELL_WIDTH = 228
@@ -81,6 +85,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         self.cover_labels: dict[str, str] = {}
         self.status_labels: dict[str, str] = {}
         self.folder_label = "Folder"
+        self.thumbnails = None
 
     def set_texts(
         self,
@@ -150,7 +155,19 @@ class LibraryCardDelegate(QStyledItemDelegate):
 
         icon_drawn = False
         if item.cover_path:
-            cover_pixmap = QPixmap(item.cover_path)
+            cover_source = item.cover_path
+            thumbnails = self.thumbnails
+            if thumbnails is not None:
+                try:
+                    thumbnail = thumbnails.get_or_create(item.cover_path)
+                except Exception:
+                    logger.exception("Could not read thumbnail cache for %s", item.cover_path)
+                    thumbnail = None
+                if thumbnail is not None:
+                    cover_source = str(thumbnail)
+            cover_pixmap = QPixmap(cover_source)
+            if cover_pixmap.isNull() and cover_source != item.cover_path:
+                cover_pixmap = QPixmap(item.cover_path)
             if not cover_pixmap.isNull():
                 scaled_cover = cover_pixmap.scaled(
                     int(cover.width()),

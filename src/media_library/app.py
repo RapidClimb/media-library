@@ -27,6 +27,7 @@ from .playback.history import PlaybackHistory
 from .playback.positions import PlaybackPositions
 from .settings import AppSettings, SettingsStore
 from .tagging import TagService
+from .thumbnails import ThumbnailCache
 from .ui.main_window import MainWindow
 from .ui.theme import apply_app_style
 
@@ -46,6 +47,7 @@ class AppContext:
     history: PlaybackHistory
     playback_positions: PlaybackPositions
     backup_service: BackupService
+    thumbnails: ThumbnailCache
     games: GameService
     metadata: MetadataService
     metadata_matcher: MetadataMatcher
@@ -79,6 +81,7 @@ def bootstrap(
     history = PlaybackHistory(database)
     playback_positions = PlaybackPositions(database)
     backup_service = BackupService(database, paths)
+    thumbnails = ThumbnailCache(paths.thumbs_dir)
     games = GameService(database)
     metadata = MetadataService(database)
     metadata_matcher = MetadataMatcher(default_registry())
@@ -123,6 +126,7 @@ def bootstrap(
         history=history,
         playback_positions=playback_positions,
         backup_service=backup_service,
+        thumbnails=thumbnails,
         games=games,
         metadata=metadata,
         metadata_matcher=metadata_matcher,

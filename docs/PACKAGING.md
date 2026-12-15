@@ -251,3 +251,11 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.6.0-portable.zip`（106.7 MB，SHA-256 `E4B3DB627B1D92F1F7AFF129E6C622D31FFD41EE8F99121C558F8A33438EFC85`）、`dist\installer\MediaLibrary-Setup-1.6.0.exe`（78.6 MB，SHA-256 `52BB4AE562E85564B71B8A024CE41FA55CA4385CC1E0754F66ED765F958C1A67`）；旧 1.5.0 dist 已删；构建日志 `.local\verification\stage22_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v160` 自检 exit 0（version 1.6.0、schema 11、ok）、GUI 正常启动关闭；`.local\install-verify-v160` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage22_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
 - **限制 / 未验证**：恢复后不自动重载内存中的上下文，界面提示用户重启；真实用户数据上的恢复操作未点验（只用 `.local`/tmp 测试）；备份体积未压缩（约等于数据库大小）；已选备份文件不存在时的提示仅走服务层 / UI 状态行。Step 4 仍未全部完成（文件监听 / 缩略图 / 音轨倍速等）。
+
+## v1.7.0 实测摘要（2026-12-15，Step 4 第三项：封面缩略图缓存）
+
+- **版本 / 测试**：**1.7.0**（minor）；schema 仍 v11、settings schema 2 未变。完整 **173 passed**（新增 `tests/test_thumbnails.py` 3 项 + 主窗口 delegate 绑定断言），Ruff 通过（109 文件）。
+- **改动**：`AppPaths.thumbs_dir`（运行时创建 + 可写探针）；新增 `thumbnails.py::ThumbnailCache`：惰性 480×270 JPEG 到 `data/thumbs/<sha256[:32]>.jpg`，key 含路径 / mtime_ns / 大小 / 目标尺寸 / 版本，临时文件 + 原子替换，缺失 / 损坏返回 None，`clear()` 仅删缓存；`AppContext.thumbnails` 由 bootstrap 创建；`LibraryCardDelegate.thumbnails` 接入，paint 优先缩略图、失败回退原图；未实现后台预取 / 大库 benchmark。
+- **产物**：`dist\MediaLibrary-1.7.0-portable.zip`（106.7 MB，SHA-256 `5ABA900CD2F860BE7756BC41F8D256BCE5664D66916A0228C64EE538AF941823`）、`dist\installer\MediaLibrary-Setup-1.7.0.exe`（78.6 MB，SHA-256 `8D0BCDF1154D233F5C8EECE286FE7FB47765D8A3FE00F80105E21691AFB08410`）；旧 1.6.0 dist 已删；构建日志 `.local\verification\stage23_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v170` 自检 exit 0（version 1.7.0、schema 11、ok、data/thumbs 存在）、GUI 正常启动关闭；`.local\install-verify-v170` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage23_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+- **未验证 / 待后续**：真实网格图片缩放效果 / 大库性能未点验；后台预取、1k/10k benchmark、音轨 / 字幕 / 倍速 / A-B 循环、文件监听未做。

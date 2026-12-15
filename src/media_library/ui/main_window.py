@@ -151,6 +151,7 @@ class MainWindow(QMainWindow):
         self._active_games: dict[int, _ActiveGame] = {}
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
+        self._delegate.thumbnails = getattr(context, "thumbnails", None)
 
         self.setWindowIcon(make_app_icon())
         set_active_theme(self._settings.theme)
