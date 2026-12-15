@@ -227,3 +227,11 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **架构改动**：新增 `tasks/center.py::TaskCenter`（`_ScanWorker` / `_MetadataWorker` 从主窗口迁出、统一信号、单并发与取消）；`tasks/pending.py::PendingTaskStore`（`data/pending_tasks.json` 原子写、合并 touched、损坏容错）；`ui/metadata_controller.py::MetadataController`（元数据状态 / 行为 / 完成信号）；MainWindow 接入控制器并新增 `重试失败（N）` 工具栏按钮；`MainWindow` 现约 2,182 行（原 2,274 行），**仍未到 <1200 目标**，`ThemeManager` 与详情 / 游戏等拆分留待下一轮；Step 3 标记为进行中。
 - **产物**：`dist\MediaLibrary-1.4.1-portable.zip`（106.7 MB，SHA-256 `A73677857C2E2919CD83DB1769BE17C927D9887B9E7C4DDF02143E495C32A9FB`）、`dist\installer\MediaLibrary-Setup-1.4.1.exe`（78.6 MB，SHA-256 `19C02D37501630C7E2151793141023553B29BE7C9C5CEDA99863CCEC7E93133B`）；旧 1.4.0 dist 已删；构建日志 `.local\verification\stage19_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v141` 自检 exit 0（version 1.4.1、schema 10、ok）、GUI 启动关闭正常；`.local\install-verify-v141` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage19_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+
+## v1.4.2 实测摘要（2026-12-15，Step 3 收尾）
+
+- **版本 / 测试**：**1.4.2**（patch）；schema 仍 v10、settings schema 2 未变。完整 **161 passed**（新增设置控制器网络应用失败回滚测试），Ruff 通过（103 文件）。
+- **改动**：新增 `ui/settings_controller.py::SettingsController`（语言 / 主题 / 网络 settings 的校验、保存、应用；保存失败记录 error key；网络设置先保存并应用 client，若应用失败则恢复旧 config / context / client 并回报 `error.apply_network`）；MainWindow 的 `_settings` / `_settings_store` 改为只读 property，方法委托控制器；`set_language` / `set_theme` / `set_network_settings` 外部行为不变。按用户 2026-12-15 要求，**不再以 `<1200` 行作为验收硬指标**，Step 3 标记完成（主窗口约 2136 行，UI 装配仍在；核心任务 / 元数据 / 设置逻辑已迁出）。
+- **产物**：`dist\MediaLibrary-1.4.2-portable.zip`（106.7 MB，SHA-256 `6563D0B74B16CA9E9C075043AAB8402ECA31312B542D36110F06E0B45107DE40`）、`dist\installer\MediaLibrary-Setup-1.4.2.exe`（78.6 MB，SHA-256 `562A3E6EDC5B054D9227384CA98F3AE3C1E87484CACC35A04830CAF3123B3E04`）；旧 1.4.1 dist 已删；构建日志 `.local\verification\stage20_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v142` 自检 exit 0（version 1.4.2、schema 10、ok）、GUI 启动关闭正常；`.local\install-verify-v142` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage20_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+- **下一步**：Step 4（v1.6.0）自动化与播放体验：播放位置记忆、可选文件监听、封面缩略图缓存、备份 / 恢复；按用户要求以可读、鲁棒、稳定为先，不追求行数数字。

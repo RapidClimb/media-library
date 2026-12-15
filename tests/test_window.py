@@ -184,6 +184,29 @@ def test_theme_save_failure_keeps_previous_theme(monkeypatch, qapp, window: Main
     assert warnings == ["无法把外观设置保存到本机。请检查安装目录是否可写。"]
 
 
+def test_network_apply_failure_rolls_back_saved_settings(
+    qapp, window: MainWindow, tmp_path: Path
+) -> None:
+    class FailingSync:
+        def set_network(self, mode: str, url: str) -> None:
+            raise RuntimeError(f"cannot apply {mode} {url}")
+
+    context = window._context
+    old_settings = window._settings_ctl.settings
+    original_sync = context.dlsite_sync
+    context.dlsite_sync = FailingSync()  # type: ignore[assignment]
+    try:
+        assert window._settings_ctl.set_network_settings("custom", "127.0.0.1:7890") is False
+        assert window._settings_ctl.last_error_key == "error.apply_network"
+        assert window._settings_ctl.settings == old_settings
+        assert context.settings == old_settings
+        saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
+        assert saved["proxy_mode"] == old_settings.proxy_mode
+        assert saved["proxy_url"] == old_settings.proxy_url
+    finally:
+        context.dlsite_sync = original_sync
+
+
 def test_unknown_language_and_theme_are_rejected(window: MainWindow) -> None:
     with pytest.raises(ValueError):
         window.set_language("fr")

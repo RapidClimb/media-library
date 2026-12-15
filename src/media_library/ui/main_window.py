@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -54,7 +54,6 @@ from ..metadata import (
     DlsiteSyncTarget,
     EffectiveMetadata,
 )
-from ..settings import PROXY_MODES, normalize_proxy_url
 from ..tagging import TAG_KINDS, ItemTag
 from ..tasks import PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
@@ -76,10 +75,11 @@ from .move_dialog import MoveDialog
 from .move_history_dialog import MoveHistoryDialog
 from .player_dialog import PlayerDialog
 from .roots_dialog import RootsDialog
+from .settings_controller import SettingsController
 from .settings_dialog import SettingsDialog
 from .tag_manager_dialog import TagManagerDialog
 from .tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
-from .theme import THEMES, set_active_theme, style_for, theme_color
+from .theme import set_active_theme, style_for, theme_color
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -115,8 +115,7 @@ class MainWindow(QMainWindow):
         self._paths = context.paths
         self._library = context.library
         self._translator = context.translator
-        self._settings_store = context.settings_store
-        self._settings = context.settings
+        self._settings_ctl = SettingsController(context, self)
         self._t = context.translator.tr
         self._games = context.games
         self._metadata = context.metadata
@@ -159,6 +158,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1120, 800)
         self.resize(1380, 860)
         self._build_ui()
+        self._settings_ctl.theme_changed.connect(self._apply_theme)
         self._task_center.scan_finished.connect(self._on_scan_finished)
         self._task_center.scan_failed.connect(self._on_scan_failed)
         self._metadata_ctl.item_updated.connect(self._on_metadata_item_updated)
@@ -176,6 +176,14 @@ class MainWindow(QMainWindow):
     @property
     def current_category(self) -> str:
         return self._current_category
+
+    @property
+    def _settings(self):
+        return self._settings_ctl.settings
+
+    @property
+    def _settings_store(self):
+        return self._settings_ctl.store
 
     @property
     def _metadata_sync_active(self) -> bool:
@@ -699,51 +707,22 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self._context, self)
         dialog.exec()
 
+    def _show_settings_error(self) -> None:
+        key = self._settings_ctl.last_error_key or "error.title"
+        QMessageBox.warning(self, self._translator.tr("error.title"), self._translator.tr(key))
+
     def set_language(self, language: str) -> bool:
         """Persist and apply a language; return False if saving failed."""
-        if language not in self._translator.available_languages:
-            raise ValueError(f"Unsupported language: {language}")
-        if language == self._translator.language:
-            return True
-        candidate = replace(self._settings, language=language)
-        try:
-            self._settings_store.save(candidate)
-        except OSError:
-            logger.exception("Could not save language setting")
-            QMessageBox.warning(
-                self,
-                self._translator.tr("error.title"),
-                self._translator.tr("error.save_settings"),
-            )
+        if not self._settings_ctl.set_language(language):
+            self._show_settings_error()
             return False
-        self._settings = candidate
-        self._context.settings = candidate
-        self._translator.set_language(language)
-        logger.info("Interface language changed to %s", language)
         return True
 
     def set_theme(self, theme: str) -> bool:
         """Persist and apply an appearance mode; return False if saving failed."""
-        if theme not in THEMES:
-            raise ValueError(f"Unsupported theme: {theme}")
-        if theme == self._settings.theme:
-            self._apply_theme(theme)
-            return True
-        candidate = replace(self._settings, theme=theme)
-        try:
-            self._settings_store.save(candidate)
-        except OSError:
-            logger.exception("Could not save theme setting")
-            QMessageBox.warning(
-                self,
-                self._translator.tr("error.title"),
-                self._translator.tr("error.save_theme"),
-            )
+        if not self._settings_ctl.set_theme(theme):
+            self._show_settings_error()
             return False
-        self._settings = candidate
-        self._context.settings = candidate
-        self._apply_theme(theme)
-        logger.info("Interface theme changed to %s", theme)
         return True
 
     def _apply_theme(self, theme: str) -> None:
@@ -756,35 +735,9 @@ class MainWindow(QMainWindow):
 
     def set_network_settings(self, proxy_mode: str, proxy_url: str = "") -> bool:
         """Persist metadata proxy settings and apply them to the live client."""
-        if proxy_mode not in PROXY_MODES:
-            raise ValueError(f"Unsupported proxy mode: {proxy_mode}")
-        raw_url = proxy_url.strip()
-        if proxy_mode == "custom":
-            normalized_url = normalize_proxy_url(raw_url)
-        else:
-            normalized_url = normalize_proxy_url(raw_url) if raw_url else ""
-        candidate = replace(self._settings, proxy_mode=proxy_mode, proxy_url=normalized_url)
-        if candidate != self._settings:
-            try:
-                self._settings_store.save(candidate)
-            except (OSError, ValueError):
-                logger.exception("Could not save metadata network settings")
-                QMessageBox.warning(
-                    self,
-                    self._translator.tr("error.title"),
-                    self._translator.tr("error.save_network"),
-                )
-                return False
-            self._settings = candidate
-            self._context.settings = candidate
-        sync = self._dlsite_sync
-        if sync is not None:
-            try:
-                sync.set_network(proxy_mode, normalized_url)
-            except Exception:
-                logger.exception("Could not apply metadata network settings")
-                return False
-        logger.info("Metadata network settings changed: proxy_mode=%s", proxy_mode)
+        if not self._settings_ctl.set_network_settings(proxy_mode, proxy_url):
+            self._show_settings_error()
+            return False
         return True
 
     def _retranslate_ui(self, _language: str | None = None) -> None:

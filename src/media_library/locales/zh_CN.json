@@ -53,6 +53,7 @@
   "settings.footer_hint": "更改会立即生效并保存在本机 config.json；不会修改媒体文件。",
   "settings.close": "关闭",
   "error.save_network": "无法把网络设置保存到本机。请检查安装目录是否可写。",
+  "error.apply_network": "无法立即应用网络设置，原先的设置已恢复；请查看日志了解详情。",
   "settings.network.title": "网络与元数据",
   "settings.network.hint": "设置 DLsite 元数据与封面下载使用的代理；修改后点击“应用网络设置”。",
   "settings.network.proxy_mode": "代理模式",

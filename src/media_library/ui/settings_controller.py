@@ -1,0 +1,112 @@
+"""Persistence and application of user settings; no Qt widgets live here."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QObject, Signal
+
+from ..settings import (
+    PROXY_MODES,
+    THEMES,
+    AppSettings,
+    normalize_proxy_url,
+)
+
+if TYPE_CHECKING:
+    from ..app import AppContext
+
+logger = logging.getLogger(__name__)
+
+
+class SettingsController(QObject):
+    """Atomically validates, saves, and applies language / theme / network settings."""
+
+    theme_changed = Signal(str)
+    changed = Signal(object)
+
+    def __init__(self, context: AppContext, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._context = context
+        self.store = context.settings_store
+        self._settings = context.settings
+        self.last_error_key: str | None = None
+
+    @property
+    def settings(self) -> AppSettings:
+        return self._settings
+
+    def _save(self, candidate: AppSettings, error_key: str) -> bool:
+        self.last_error_key = None
+        try:
+            self.store.save(candidate)
+        except (OSError, ValueError):
+            logger.exception("Could not save settings (%s)", error_key)
+            self.last_error_key = error_key
+            return False
+        self._settings = candidate
+        self._context.settings = candidate
+        self.changed.emit(candidate)
+        return True
+
+    def set_language(self, language: str) -> bool:
+        translator = self._context.translator
+        if language not in translator.available_languages:
+            raise ValueError(f"Unsupported language: {language}")
+        if language == translator.language:
+            return True
+        candidate = replace(self._settings, language=language)
+        if not self._save(candidate, "error.save_settings"):
+            return False
+        translator.set_language(language)
+        logger.info("Interface language changed to %s", language)
+        return True
+
+    def set_theme(self, theme: str) -> bool:
+        if theme not in THEMES:
+            raise ValueError(f"Unsupported theme: {theme}")
+        if theme == self._settings.theme:
+            self.theme_changed.emit(theme)
+            return True
+        candidate = replace(self._settings, theme=theme)
+        if not self._save(candidate, "error.save_theme"):
+            return False
+        self.theme_changed.emit(theme)
+        logger.info("Interface theme changed to %s", theme)
+        return True
+
+    def set_network_settings(self, proxy_mode: str, proxy_url: str = "") -> bool:
+        if proxy_mode not in PROXY_MODES:
+            raise ValueError(f"Unsupported proxy mode: {proxy_mode}")
+        raw_url = proxy_url.strip()
+        if proxy_mode == "custom":
+            normalized_url = normalize_proxy_url(raw_url)
+        else:
+            normalized_url = normalize_proxy_url(raw_url) if raw_url else ""
+        candidate = replace(self._settings, proxy_mode=proxy_mode, proxy_url=normalized_url)
+        old_settings = self._settings
+        if candidate != self._settings:
+            if not self._save(candidate, "error.save_network"):
+                return False
+        sync = self._context.dlsite_sync
+        if sync is not None:
+            try:
+                sync.set_network(proxy_mode, normalized_url)
+            except Exception:
+                logger.exception("Could not apply metadata network settings")
+                self.last_error_key = "error.apply_network"
+                # Keep the persisted config consistent with the running client.
+                self._settings = old_settings
+                self._context.settings = old_settings
+                try:
+                    self.store.save(old_settings)
+                    if old_settings != candidate:
+                        sync.set_network(old_settings.proxy_mode, old_settings.proxy_url)
+                except Exception:
+                    logger.exception("Could not roll back metadata network settings")
+                return False
+        self.last_error_key = None
+        logger.info("Metadata network settings changed: proxy_mode=%s", proxy_mode)
+        return True

@@ -53,6 +53,7 @@
   "settings.footer_hint": "Changes apply immediately and are saved to local config.json; media files are never modified.",
   "settings.close": "Close",
   "error.save_network": "The network settings could not be saved locally. Check that the install folder is writable.",
+  "error.apply_network": "The network settings could not be applied; the previous settings were restored. Check the log for details.",
   "settings.network.title": "Network & metadata",
   "settings.network.hint": "Choose the proxy used for DLsite metadata and cover downloads, then click Apply network settings.",
   "settings.network.proxy_mode": "Proxy mode",
