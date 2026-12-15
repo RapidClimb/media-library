@@ -16,6 +16,7 @@
 | 9 | 网站书签与界面完善 | 仅存网址、标题、图标、简介和标签；完善收藏/排序/搜索、双语和 Steam 风格详情页 | **已完成（待用户验收）** |
 | 10 | 打包与安装程序 | PyInstaller + Inno Setup；可写目录检查，生成 `app\`、`data\` 和各类目录；升级/卸载不改媒体与数据 | **已完成（待用户验收）** |
 | 10.1 | v1.1.0 播放器与安装路径改进（用户验收反馈） | 播放器改为 PotPlayer 风格：可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表与底部播放记录；安装器全新安装默认第一个非系统固定硬盘，升级沿用旧目录 | **已完成（待用户验收）** |
+| 10.2 | v1.2.0 DLsite 新条目自动元数据（用户验收反馈） | 仿照 Mysterken/DLsiteMetadata v1.17：只对新增的 games / anime / voice 且恰好匹配一个 RJ 的条目，调用 fetchProduct 获取标题、社团、发售日、简介、标签、封面；已有 / 其他条目 / 其他编号不查；10 秒间隔、403/429 停止 | **已完成（待用户验收；本机直连网络未通）** |
 
 ## 每阶段工作流
 
@@ -289,6 +290,19 @@
 - **重建与验收**：产物 `dist\MediaLibrary-1.1.0-portable.zip`、`dist\installer\MediaLibrary-Setup-1.1.0.exe`（旧 1.0.0 产物已从 dist 移除）。便携包 `--self-check` 退出码 0（version 1.1.0、frozen、schema 8、libmpv 1.0.8），正常启动 / 关闭正常。因机器上运行着用户正式 v1.0.0 安装（`C:\MediaLibrary`），仓库的 `verify_install.ps1` 预检按设计拒绝；改用同内容、不同 AppId / 显示名的隔离验证安装器完成安装 → 自检 → 升级 → 卸载 PASS，并复查正式安装注册表项 / 开始菜单 / exe / 进程均未受影响。详细证据见 [PACKAGING.md](PACKAGING.md)。
 - **DLsite / 其他元数据未开工**：目前仍是本地识别 RJ 编号 / 链接 + 手动录入，不联网、无封面抓取。用户打开了已登录的 Firefox DLsite 页面供查看；我只做了窗口截图查看，没有点击、刷新或向 DLsite 发送任何请求，也没有读取浏览器 Cookie。后续需用户确认是否要做在线抓取、哪些来源 / 字段，以及是否接受“仅用户点击触发、单条、低频 ≥10 秒间隔、不登录 / 不绕年龄门、遇 403/429 / 校验立即停止”的保守方案；未确认前不写网络代码。
 - **真实数据边界**：本轮只使用合成媒体 / `.local` 临时 home，未对 `C:\MediaLibrary` 或任何真实媒体执行写入、移动、删除或升级。
+
+## v1.2.0 已交付（2026-12-15，DLsite 新条目自动元数据）
+
+- 用户确认：按 `Mysterken/DLsiteMetadata` 插件的做法做在线元数据，**只查询新增的游戏、音声、番剧，其他不做查询，仅查询匹配的 RJ 号**；需要的字段：标题、社团/作者、发售日、简介、标签、封面。
+- **接口**：`metadata/dlsite_online.py` 实现 `DlsiteOnlineClient`，请求 `https://www.dlsite.com/api/product/{site}/fetchProduct/{RJ}?product_id={RJ}&product_type=work&locale=ja_JP`（与插件 v1.17 一致）；初始 `maniax`，`meta.code=400` 时按 `correct.site_id` 重试一次；`product_id` 不匹配拒收；`locale=ja_JP`，只发 `locale` / `loginchecked=1` 非账号 Cookie，不读取浏览器会话。未实现 Nuxt 页面兜底。
+- **范围（严格限制）**：`ScanReport.new_item_ids` 只包含本次扫描首次插入的行；`DlsiteMetadataSync.eligible_targets()` 只选 `games` / `anime` / `voice` 且 `title`/`name` 中恰好一个 `RJ\d{6,8}`、尚无 metadata link 的条目。视频、图片、书签、待整理、已有条目、多个 RJ、无 RJ 的条目均不查询。重复点击扫描不会重复查询。
+- **写入**：`title`（work_name）、`creator`（maker.maker_name，回退 created_by）、`release_date`（JST 日期）、`description`（introductions 转纯文本、曲目列表，≤6000 字）、来源链接（confidence 100, reason `dlsite_product_api`）；`genres` 作为 `origin='metadata'` 标签，新 kind `dlsite_genres`；`image_main` 经 Pillow 校验缩放为 ≤640px JPEG，保存到 `data\covers\dlsite_<RJ>.jpg`，网格与详情显示封面。手动字段、手动标签保留；同编号的空候选重新绑定不会清掉已抓取字段。
+- **数据库**：schema **v9**（迁移 `dlsite_metadata_genres`）：重建 `tags` 以允许第 8 个 kind `dlsite_genres`，先备份并恢复 `item_tags` / `bookmark_tags`；`tests/test_database.py` 验证 v8→v9 迁移保留两个关联表并接受新 kind。`selfcheck.py` 最低 schema 检查改为 `schema_at_least_9`。
+- **节流 / 安全**：后台 `QRunnable` 顺序执行，请求间隔 10 秒（含换站重试）；403 / 429 立刻停止整批并在状态栏显示受限；关闭窗口唤醒取消；`urlopen` 不再重试；对 404 / `hiddenByCountry` 记失败并继续；封面失败不影响元数据。`bootstrap(..., online_metadata=False)` 或环境变量 `MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE=1` 可禁用（测试 conftest 默认禁用，新测试显式注入假客户端）。
+- **界面**：网格卡片封面居中裁切；右侧详情显示完整封面；详情标签按新 kind 分组，元数据对话框状态文案更新（对话框仍不联网；新增条目由后台自动查询）；扫描状态栏显示进度 / 结果 / 受限停止。
+- **测试**：**140 项**全部通过，Ruff check / format 通过。新增 `test_dlsite_online.py`（11 项）、`test_dlsite_sync.py`（6 项）、`test_dlsite_ui.py`（1 项）、`test_database.py` v9 迁移（1 项）；fixture 来自 Mysterken/DLsiteMetadata 的 MIT 录制响应，放在 `tests/fixtures/dlsite/`，不联网。本机离屏预览图 `.local\verification\stage12_dlsite_preview.png`。
+- **真实网络**：本机直连 `fetchProduct` 20 秒超时（与阶段 6 的直连超时一致），另一工具通道也超时；没有收到任何 HTTP 响应。因此**未在本机完成真实在线验证**；需要在能访问 DLsite 的网络 / 代理（系统代理或 `HTTPS_PROXY`）中复验。不得把 fixture 测试说成真实网络已验证。
+- **未包含**：其他元数据来源、按名称搜索、批量 / 重新抓取已有条目按钮、声优 / 画师等细分创作者字段、富文本 / 内嵌图片简介、Nuxt 页面兜底、代理设置界面。
 
 ## 进入下一阶段前
 

@@ -39,3 +39,9 @@ DLsite 官方作品信息把可点击的「ジャンル」（genre / 标签）�
 3. 数据库迁移：`tags.kind` 目前是 CHECK 约束，需要重建 `tags` 表（SQLite 通常新建表 → 复制合法行 → 删除旧表 → 重命名 → 重建索引），并处理已删除 / 改名 / 合并 / 新类型映射；更新 `tests/test_database.py` 的迁移版本与断言、`test_tagging.py` 的 `TAG_KINDS` / `TAG_KIND_SOURCE` 断言。
 4. 重新跑 `ruff format .`、`ruff check .`、`pytest -q`；用隔离 `.local\verify-home` 检查标签管理、筛选与英文界面。
 5. 如果未来增加官方标签库同步，应把“官方标签 ID → 名称 / 多分组 / 本地用户标签”作为单独阶段；继续遵守本项目的边界：未经确认不联网抓取、不覆盖手动标签、媒体文件不动。
+
+## v1.2.0 补充：导入的 DLsite 标签（`dlsite_genres`）
+
+- 2026-12-15 的 v1.2.0 为“新增条目的 DLsite 自动元数据”新增了第 8 个本地 `kind`：`dlsite_genres`（中文显示“DLsite 标签（元数据）”，English “DLsite genres (metadata)”；`TAG_KIND_SOURCE` 为 `DLsite ジャンル`）。schema v9 在重建 `tags` 表的 CHECK 时加入该值，并保留原有 `item_tags` / `bookmark_tags` 关联。
+- 之所以单独设一类：DLsite 的 `fetchProduct` 商品 JSON 只返回 `genres[].genre_name`，**不提供它属于官方“ジャンル一覧”7 个分组的哪一组**（同一标签还可能跨多组）。自动导入不猜测分组，统一放入 `dlsite_genres`；其标签来源仍是 `item_tags.origin='metadata'`，与手动标签可并存、在标签筛选 / 标签管理里同样可筛选、可改名 / 合并 / 删除。
+- 已有同名标签（忽略大小写，例如用户手动建过 `ASMR`）：自动查询直接复用它并添加 `metadata` 来源关联，不修改它的 `kind`、颜色或名称；只有不存在的名称才新建为 `dlsite_genres`、颜色 `#7fc8ff`。因此 7 个官方分组仍是 `TAG_KINDS` 的前 7 项，`dlsite_genres` 是应用内部的“导入标签”类，不声称是 DLsite 官方分组。

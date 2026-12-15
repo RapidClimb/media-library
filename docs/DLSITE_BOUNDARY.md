@@ -55,3 +55,16 @@
 - 手动字段、来源绑定与有效标题：`tests/test_metadata.py`
 - 元数据对话框与主窗口集成：`tests/test_metadata_ui.py`
 - 总测试数：79（阶段 6 完成时）
+
+## v1.2.0 更新（2026-12-15）：仅新增条目的自动元数据
+
+- 用户在 v1.1.0 验收后明确要求“仿照 Playnite 插件 Mysterken/DLsiteMetadata，仅查询新增的游戏、音声、番剧，其他不查，仅查询匹配的 RJ 号”，并指定字段为标题、社团 / 作者、发售日、简介、标签、封面。该指令取代阶段 6 的“完全不联网”默认。
+- 实现独立于对话框的 `metadata.dlsite_online.DlsiteOnlineClient` / `metadata.dlsite_sync.DlsiteMetadataSync`，参考 Mysterken/DLsiteMetadata v1.17（MIT）：
+  - 请求 DLsite 前端自身使用的 `https://www.dlsite.com/api/product/{site}/fetchProduct/{RJ}?product_id={RJ}&product_type=work&locale=ja_JP`，初始 `site=maniax`，若 `meta.code=400` 且返回 `correct.site_id` 则重试一次；响应 `product_id` 必须与请求 RJ 一致。
+  - 请求头为插件的浏览器 User-Agent 与非账号 Cookie `locale=ja_JP; loginchecked=1`（不读取 / 不复用浏览器 Cookie、不使用账号登录态、不保存密码）；只请求该 DLsite 商品接口与封面 CDN，不调用其他服务。
+  - 只对 `ScanReport.new_item_ids`（本次扫描新插入行）中分类为 `games` / `anime` / `voice`、`title` / `name` 中恰好有一个 `RJ` + 6–8 位编号、且尚无来源绑定的条目发起请求；视频 / 图片 / 书签 / 待整理、已有条目、多个 RJ、无 RJ 的条目都不查询。扫描不再重复查询已存在的条目。
+  - 请求串行，包含换站重试在内任意两次请求至少间隔 **10 秒**（`DLSITE_MIN_INTERVAL_SECONDS = 10.0`，参考第三方 robots 快照 `Crawl-delay: 10`）；HTTP 403 / 429、`hiddenByCountry` 或 404 停止 / 跳过；遇到 403 / 429 停止整批。不做后台定时枚举、不抓列表、不解析游戏搜索页。
+  - 写入 `work_name` → `title`、`maker.maker_name` → `creator`、`release_date` → JST 日期、`introductions` / description → 纯文本简介（≤6000 字）、`genres` → 元数据标签（新 kind `dlsite_genres`）、`image_main` → 本地 JPEG 封面缓存；保留手动字段、手动标签和用户已有标签的 kind / 颜色。
+- **仍没有做的边界**：没有做插件里的 Nuxt 页面兜底（接口技术性失败只记失败，不再额外请求 HTML）；没有用 `PlayAPI`、登录、购买历史或下载内容；没有绕过验证码或年龄确认流程（仅使用插件同款 `loginchecked=1` 声明 Cookie）；没有凭据输入。
+- **网络验证记录**：本机（与阶段 6 相同直连环境）对 `https://www.dlsite.com/api/product/maniax/fetchProduct/RJ294126?...` 的请求 20 秒超时，无 HTTP 响应；另一个工具通道也超时。因此没有在本机完成真实在线验证；实现与解析使用 Mysterken/DLsiteMetadata 仓库 MIT 许可的录制响应 fixture（`tests/fixtures/dlsite/`，7 个）离线测试。后续在能访问 DLsite 的网络（必要时使用系统代理或 `HTTPS_PROXY`）复验前，不要把在线抓取称为“真实环境已验证”。
+- 相关实现：`src/media_library/metadata/dlsite_online.py`、`dlsite_sync.py`、`covers.py`；自动触发在 `ui/main_window.py` 扫描完成后；测试 `tests/test_dlsite_online.py`、`test_dlsite_sync.py`、`test_dlsite_ui.py`；界面与真实媒体文件仍不被修改。
