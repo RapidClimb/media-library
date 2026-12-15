@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**阶段 9 — 网站书签、收藏与界面完善**。“网站书签”现在是可用功能：新建、编辑、删除书签，保存网址、标题、本地图标、简介、收藏状态和标签；不下载或归档网页正文。素材和书签都可切换收藏、只看收藏，并按标题 / 最近加入 / 最近修改 / 大小 / 收藏优先排序；标签筛选、搜索、分类（书签为当前书签库）可组合。详情增加收藏按钮、书签图标与简介，素材库工具栏拆分出独立的视图控制栏。阶段 10（打包与安装程序）是下一阶段。
+> 当前进度：**阶段 10 — 打包、安装与自检（v1.0.0）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。当前等待用户对 v1.0.0 的最终验收；后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
 ## 技术栈
 
@@ -151,15 +151,35 @@ Set-Location C:\path\to\media-library
   - 网站书签使用现有网格与详情：卡片优先显示导入的本地图标，否则显示“网站书签”渐变占位；详情显示图标、标题、状态“书签”、收藏按钮、编辑书签、打开网站、保存时间、网址、简介、标签；字段标题在书签下改为“保存时间 / 网址”并在切换回素材时恢复。收藏按钮为金色描边的星标按钮，切换后重新加载并保持当前选择。
   - 搜索框在书签视图启用，可按标题 / 网址 / 简介搜索；书签可收藏、只看收藏、按标签筛选、排序；素材库同样获得收藏与排序。新增 `sort.label` 等中文 / 英文文案。结果标签继续显示“共 N 个条目” / “找到 N 个条目”；收藏 / 标签筛选无结果有专用空态；书签无内容显示新空态（不再占位）。
   - “新建书签…” / “编辑书签…” 打开 `BookmarkDialog`：网址、标题、简介、图标选择与预览、分组标签复选框、内联错误；保存时创建或更新书签并在同一流程写入标签。“删除书签”对所选书签确认后只删除本机书签和关联；工具栏删除按钮随选择启用。主操作“打开网站”通过 `QDesktopServices.openUrl` 使用系统浏览器打开 http/https 链接（本阶段测试用替身，不实际打开浏览器），双击卡片同样打开。
-- 测试覆盖：**114 项测试全部通过**（阶段 9 新增 10 项：后端 4、界面 6），Ruff 检查与格式检查通过。新增覆盖：网址规范化 / 协议与字段校验、书签 CRUD / 搜索 / 标签 any-all / 收藏筛选 / 各排序 / 元数据计数与合并去重、本地图标规范化与清理、素材收藏过滤与排序 / 重扫保留收藏、书签视图列表 / 详情 / 收藏 / 打开网站调用 / 搜索、书签排序与标签筛选组合、新建 / 编辑 / 删除书签主窗口流程、书签对话框校验 / 图标选择与英文、素材收藏与排序控件等。
+- 测试覆盖（阶段 9 交付时）：**114 项测试全部通过**（阶段 9 新增 10 项：后端 4、界面 6），Ruff 检查与格式检查通过。新增覆盖：网址规范化 / 协议与字段校验、书签 CRUD / 搜索 / 标签 any-all / 收藏筛选 / 各排序 / 元数据计数与合并去重、本地图标规范化与清理、素材收藏过滤与排序 / 重扫保留收藏、书签视图列表 / 详情 / 收藏 / 打开网站调用 / 搜索、书签排序与标签筛选组合、新建 / 编辑 / 删除书签主窗口流程、书签对话框校验 / 图标选择与英文、素材收藏与排序控件等。
 - 真实桌面验收（隔离 `.local\verify-home`；不打开外部网址）：
   - 先在数据层为合成图标（160×160 PNG）导入并创建 1 个合成书签“阶段 9 图标合成书签”，设 ASMR / 白髪标签与收藏；进入“网站书签”后卡片显示缩放后的本地图标，详情显示图标、标题、“书签”徽标、收藏按钮（★ 已收藏）、编辑书签、打开网站、保存于时间、网址、简介与分组标签，顶部控制栏显示“新建书签… / 删除书签 / 只看收藏 / 排序”。
   - 通过“新建书签…”实际创建“阶段 9 新建书签”：输入 `example.com/stage9-new`、标题、中文简介并勾选“耳かき”标签；创建后列表 2 个条目，网址自动补为 `https://example.com/stage9-new`，标签显示“情境 / 类型: 耳かき”。
   - 点击“☆ 收藏”后按钮变为“★ 已收藏”；点击“只看收藏”显示 2 个（此前已将新建书签收藏）；通过排序下拉键盘选择“标题”，列表顺序从新建 / 图标切换为图标 / 新建；打开标签筛选选择“耳かき”任一满足，仅剩新建书签（活动摘要“标签筛选（任一满足）：耳かき”）。
   - 点“编辑书签…”修改标题为“阶段 9 已编辑书签”、更新简介并追加 ASMR；保存后列表、详情标题与标签摘要立即更新为“特色 / 卖点: ASMR / 情境 / 类型: 耳かき”，当前筛选仍只显示该编辑后的书签。
   - 清除筛选并关闭只看收藏后，点“删除书签”出现确认（说明只删除 1 个网站书签与本机信息，不删文件夹 / 媒体 / 数据目录）；确认后剩 1 个书签（图标合成书签）；应用正常退出。核实书签图标文件位于 `.local\verify-home\data\bookmark_icons\`，未创建任何网站书签文件夹，未发出网页抓取或打开浏览器。
-  - 额外：界面标签截图里的“类型与大小 / 位置”是验收时旧进程的标签；代码已按书签视图改为“保存时间 / 网址”，下次启动生效。自动化测试断言该分支；阶段 9 最终真实重启由打包验收再确认（见交接文档）。
-- 范围说明：没有浏览器导入、在线标题 / favicon 抓取、网页归档、书签文件夹层级、批量书签编辑或云同步；没有收藏的独立侧栏入口（使用“只看收藏”）；标签筛选状态在视图间共享，书签与素材各自只匹配自身标签；待整理仍不参与标签 / 收藏 / 排序。阶段 10（打包与安装程序）尚未开始。
+  - 最终重启确认：书签详情字段标题正确显示为“保存时间 / 网址”，素材库仍为“类型与大小 / 位置”；书签图标、收藏与 ASMR / 白髪标签保留。
+- 范围说明：没有浏览器导入、在线标题 / favicon 抓取、网页归档、书签文件夹层级、批量书签编辑或云同步；没有收藏的独立侧栏入口（使用“只看收藏”）；标签筛选状态在视图间共享，书签与素材各自只匹配自身标签；待整理仍不参与标签 / 收藏 / 排序。阶段 10（打包与安装程序）随后完成，见下节。
+
+### 打包、安装与自检（阶段 10，v1.0.0）
+
+- **版本与数据库**：最终版本 **1.0.0**，SQLite **schema v8**（阶段 10 没有新增迁移；阶段 8 的 v7 标签表、阶段 9 的 v8 书签 / 收藏表沿用）。
+- **打包工具**：PyInstaller 6.22.3（新增可选 `build` 依赖，不随运行时安装）生成 windowed one-dir；Inno Setup 7.1.1 生成每用户安装程序。构建 / 安装脚本、spec、入口都在 `packaging\`；详细前置条件、命令、产物与后续修改接口见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+- **`packaging\build.ps1`**（PowerShell 执行策略限制时用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1`）：
+  - 读取包版本并校验 `.local\libmpv\libmpv-2.dll` SHA-256；PyInstaller 入口 `packaging\entry.py` → `media_library.app.main`，spec 收集 `locales\*.json` 到 `_internal\media_library\locales`、`hiddenimports=['mpv']`，采用 onedir / windowed。
+  - 把 libmpv、`LICENSE.LGPL`、`build-details.md` 复制到 `dist\MediaLibrary\libmpv\`，复制 `THIRD_PARTY.md`，在 app 根写受管标记 `.media-library-install`。
+  - 生成 `dist\MediaLibrary-<version>-portable.zip`（解压后 `app\MediaLibrary.exe` + README）并调用 Inno Setup 生成 `dist\installer\MediaLibrary-Setup-<version>.exe`。参数：`-SkipInstaller` / `-SkipPortable` / `-SkipLibmpvHashCheck` / `-InnoCompiler <path>`。
+- **安装布局与安全**：安装到 `{app}\app`；`{app}\data`、`待整理` 与五个分类目录用 `uninsneveruninstall`，卸载不删数据。安装器默认 `{localappdata}\Programs\MediaLibrary`、`PrivilegesRequired=lowest`，固定 AppId、升级沿用旧目录。目录选择页拒绝 UNC，并写删目录探针拒绝不可写目录；若目标已有 `app\` 却没有媒体库标记则拒绝，避免误删无关目录。升级只在 `ssInstall` 清理带我们标记的 `app\` 再复制新程序。未签名的 exe 可能触发 SmartScreen。
+- **运行时可写检查**：`AppPaths.ensure_writable()` 在 `data\`、`logs\`、`covers\` 各写读并删除探针；启动失败时显示中英双语“无法写入运行数据目录”并退出。
+- **自检接口**：`MediaLibrary.exe --self-check`（开发模式 `.\.venv\Scripts\python.exe -m media_library --self-check`）初始化并加载 libmpv 后退出，写入当前 home 的 `data\self-check.json`，退出码 0/1；报告含版本、frozen、schema、≥v8、中英文翻译、libmpv 路径 / mpv 版本、标签 / 书签数量与异常回溯。用于安装后 / CI 无窗口验收，也是后续诊断入口。
+- **自动测试**：**116 项全部通过**（阶段 10 增加书签 / 标签同事务测试与 `--self-check` 测试；同时回归了 URL 协议边界与可写探针），Ruff 检查 / 格式检查通过。项目仍用 Qt offscreen 做窗口测试。
+- **本机实际构建与验收（2026-12-15，隔离目录，不触碰真实媒体）**：
+  - 最终产物：`dist\installer\MediaLibrary-Setup-1.0.0.exe`（78.5 MB）、`dist\MediaLibrary-1.0.0-portable.zip`（106.6 MB）、`dist\MediaLibrary\`（约 248 MB）。`_internal` 含 Qt `qwindows/qoffscreen` 等插件与 locales，`libmpv` 与许可文件随 app 携带。
+  - 便携 zip 解压到 `.local\packaging-verify\portable-final`：`--self-check` 退出码 0（frozen、schema 8、mpv 1.0.8、libmpv 加载、中英文翻译均正常）；真实启动窗口标题“媒体库”、Responding=True；日志 1.0.0 / schema v8 / 5 roots / 0 errors，正常关闭退出码 0；打包内嵌界面阶段徽标为“阶段 10 · 打包与自检”。
+  - `packaging\verify_install.ps1` 对最终安装器静默验证 **PASS**：全新安装到 `.local\install-verify` 后目录 / exe / libmpv / data / 分类完整，`--self-check`（frozen）正常；写入 data / 视频哨兵和 app 旧文件残留后，再次运行安装器：app 中的旧残留被清掉、data / 分类哨兵 SHA-256 不变；最后静默卸载：exe 被删除，data\library.db、self-check、哨兵与分类 / 待整理目录全部保留。详细输出与说明见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+  - 安装器安全审阅后修复并回归：受管 app 标记避免误删无关 `app\` 目录；验收脚本在检测到已有正式安装时拒绝运行（避免覆盖注册表 / 快捷方式）；书签与标签同事务保存；URL 边界；书签标签批量查询；写入探针覆盖 data / logs / covers；安装器文件版本动态。
+  - **已知限制**：CUA 对打包后的 `MediaLibrary.exe` 窗口句柄获取在 30–90 秒超时，因此未用 CUA 完成打包后 GUI 交互验收；已用 OS 进程窗口状态、日志与自检验证启动 / 退出 / libmpv。未在第二台干净电脑 / 无 Python 环境的虚拟机验证；未做代码签名、自动更新、GitHub Release；libmpv 的 LGPL 许可文本 / 替换库方式需正式公开分发前复核。
+  - 交接文档：[docs/HANDOFF.md](docs/HANDOFF.md)。
 
 ### 播放验证窗口（阶段 2）
 
@@ -188,7 +208,7 @@ Set-Location C:\path\to\media-library
 
 窗口测试使用 Qt 的 `offscreen` 平台，不会在桌面上弹出测试窗口。
 
-测试覆盖路径/翻译/设置/迁移、真实 libmpv 播放、馆藏卷标识与顶层扫描、目录增删、搜索、离线保留、缺失恢复，阶段 4 的媒体发现与播放 / 图片查看，阶段 5 的游戏主程序选择与真实 Job Object 进程树计时，阶段 6 的手动字段锁存、来源绑定、RJ 编号 / 置信度、有效标题与元数据对话框，以及阶段 7 的待整理顶层过滤 / 搜索、文件与文件夹分类建议、同盘重命名、文件 / 目录重名保留两者、模拟跨盘复制校验删除、校验失败清理与失败记录、目标竞态不覆盖、参数校验、待整理界面与详情、移动对话框建议 / 重名预览 / 执行 / 完成、主窗口移动后刷新与重扫、整理记录空态 / 多条历史 / 工具按钮等，以及阶段 8 的 DLsite 七类标签校验 / 名称唯一、手动与元数据来源分离、重新刮削保留手动标签、合并去重、删除只解除关联、any/all 标签 SQL 组合筛选、标签管理新建 / 编辑 / 合并 / 删除、单条目标签对话框与元数据只读、网格多选批量添加、活动筛选条 / 空态 / 双语 / 清理，批量移除仅删手动来源并保留元数据等，以及阶段 9 的书签网址 / 字段校验、书签 CRUD / 搜索 / 标签与收藏筛选 / 排序、本地图标规范化与清理、素材收藏与排序 / 重扫保留、书签视图详情 / 排序 / 标签筛选 / 新建编辑删除 / 打开网站调用、书签对话框图标与英文等；当前共 **114 项**。阶段 2 的 libmpv 构建包含 LuaJIT，会在 Windows 上产生被 LuaJIT 内部处理的首次机会异常，默认的 pytest `faulthandler` 会把它打印成很长的“Windows fatal exception”。因此项目的 pytest 配置使用 `-p no:faulthandler`；应用自身不启用 faulthandler，libmpv 日志仍正常写入 `data\logs\application.log`。
+测试覆盖路径/翻译/设置/迁移、真实 libmpv 播放、馆藏卷标识与顶层扫描、目录增删、搜索、离线保留、缺失恢复，阶段 4 的媒体发现与播放 / 图片查看，阶段 5 的游戏主程序选择与真实 Job Object 进程树计时，阶段 6 的手动字段锁存、来源绑定、RJ 编号 / 置信度、有效标题与元数据对话框，以及阶段 7 的待整理顶层过滤 / 搜索、文件与文件夹分类建议、同盘重命名、文件 / 目录重名保留两者、模拟跨盘复制校验删除、校验失败清理与失败记录、目标竞态不覆盖、参数校验、待整理界面与详情、移动对话框建议 / 重名预览 / 执行 / 完成、主窗口移动后刷新与重扫、整理记录空态 / 多条历史 / 工具按钮等，以及阶段 8 的 DLsite 七类标签校验 / 名称唯一、手动与元数据来源分离、重新刮削保留手动标签、合并去重、删除只解除关联、any/all 标签 SQL 组合筛选、标签管理新建 / 编辑 / 合并 / 删除、单条目标签对话框与元数据只读、网格多选批量添加、活动筛选条 / 空态 / 双语 / 清理，批量移除仅删手动来源并保留元数据等，以及阶段 9 的书签网址 / 字段校验、书签 CRUD / 搜索 / 标签与收藏筛选 / 排序、本地图标规范化与清理、素材收藏与排序 / 重扫保留、书签视图详情 / 排序 / 标签筛选 / 新建编辑删除 / 打开网站调用、书签对话框图标与英文、`--self-check` 自检报告 / 可写目录探针、URL 协议边界与书签 / 标签同事务保存等；当前共 **116 项**。阶段 2 的 libmpv 构建包含 LuaJIT，会在 Windows 上产生被 LuaJIT 内部处理的首次机会异常，默认的 pytest `faulthandler` 会把它打印成很长的“Windows fatal exception”。因此项目的 pytest 配置使用 `-p no:faulthandler`；应用自身不启用 faulthandler，libmpv 日志仍正常写入 `data\logs\application.log`。
 
 ## 目录约定
 
@@ -204,9 +224,11 @@ C:\path\to\media-library\         源码与 Git 仓库
 │  ├─ moving.py                    安全规划、同盘 / 跨盘移动、校验与整理记录
 │  ├─ tagging.py                   标签类型、颜色、来源与合并/关联服务
 │  ├─ bookmarks.py                 网站书签、本地图标导入、收藏与查询服务
+│  ├─ selfcheck.py                 `--self-check` 无窗口诊断 / 打包验收入口
 │  └─ locales\                     中英文翻译表
 ├─ tests\                          pytest 测试
 ├─ docs\                           路线图与已确认决策
+├─ packaging\                      PyInstaller spec / 入口 / Inno Setup / 构建与安装验收脚本
 ├─ .dev-home\                      本地开发数据（不提交）
 ├─ .local\libmpv\                  本机 libmpv 运行库（不提交）
 ├─ .local\validation-media\        合成测试素材（不提交）
@@ -222,6 +244,7 @@ C:\path\to\media-library\         源码与 Git 仓库
 │  ├─ library.db
 │  ├─ config.json
 │  ├─ covers\
+│  ├─ bookmark_icons\               书签图标本地副本
 │  └─ logs\
 ├─ 待整理\
 ├─ 游戏\
@@ -239,4 +262,4 @@ C:\path\to\media-library\         源码与 Git 仓库
 - 示例下载目录只用于观察文件结构，不作为测试数据，也不会被本程序自动改动。
 - 在移动、删除或批量处理任何真实媒体之前，先用合成测试数据验证。
 
-详细需求与范围见 [docs/DECISIONS.md](docs/DECISIONS.md)，阶段状态见 [docs/ROADMAP.md](docs/ROADMAP.md)，第三方运行库来源与校验值见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。
+详细需求与范围见 [docs/DECISIONS.md](docs/DECISIONS.md)，阶段状态见 [docs/ROADMAP.md](docs/ROADMAP.md)，第三方运行库来源与校验值见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)，打包与自检见 [docs/PACKAGING.md](docs/PACKAGING.md)，继续开发的交接说明见 [docs/HANDOFF.md](docs/HANDOFF.md)。
