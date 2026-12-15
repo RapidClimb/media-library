@@ -83,6 +83,16 @@ class DlsiteMetadataSync:
         self.categories = frozenset(categories)
 
     # ------------------------------------------------------------------ eligibility
+    def _target_from_row(self, row) -> DlsiteSyncTarget | None:
+        rj_code = extract_item_rj_code(str(row["title"]), str(row["name"]))
+        if rj_code is None:
+            return None
+        return DlsiteSyncTarget(
+            item_id=int(row["id"]),
+            rj_code=rj_code,
+            category=str(row["category"]),
+        )
+
     def eligible_targets(self, new_item_ids: Sequence[int]) -> list[DlsiteSyncTarget]:
         ids = list(dict.fromkeys(int(item_id) for item_id in new_item_ids))
         if not ids:
@@ -123,7 +133,67 @@ class DlsiteMetadataSync:
             )
         return targets
 
-    def _item_needs_sync(self, item_id: int) -> bool:
+    def target_for_item(self, item_id: int) -> DlsiteSyncTarget | None:
+        """Return this item's target when its category and single RJ code qualify."""
+        connection = self.database.connect()
+        try:
+            row = connection.execute(
+                "SELECT id, category, name, title FROM library_items WHERE id = ?",
+                (int(item_id),),
+            ).fetchone()
+        finally:
+            connection.close()
+        if row is None or str(row["category"]) not in self.categories:
+            return None
+        return self._target_from_row(row)
+
+    def _all_candidates(self):
+        categories = sorted(self.categories)
+        placeholders = ", ".join("?" for _ in categories)
+        connection = self.database.connect()
+        try:
+            return connection.execute(
+                f"""
+                SELECT library_items.id, library_items.category, library_items.name,
+                       library_items.title,
+                       EXISTS (
+                           SELECT 1 FROM item_metadata_fields
+                           WHERE item_metadata_fields.item_id = library_items.id
+                             AND item_metadata_fields.origin = 'provider'
+                       ) AS has_provider_fields,
+                       item_metadata_links.item_id AS metadata_item_id
+                FROM library_items
+                LEFT JOIN item_metadata_links
+                    ON item_metadata_links.item_id = library_items.id
+                WHERE library_items.category IN ({placeholders})
+                ORDER BY library_items.id
+                """,
+                categories,
+            ).fetchall()
+        finally:
+            connection.close()
+
+    def full_targets(self) -> list[DlsiteSyncTarget]:
+        """All qualifying items, whether or not metadata was fetched before."""
+        targets: list[DlsiteSyncTarget] = []
+        for row in self._all_candidates():
+            target = self._target_from_row(row)
+            if target is not None:
+                targets.append(target)
+        return targets
+
+    def new_media_targets(self) -> list[DlsiteSyncTarget]:
+        """Qualifying items without fetched provider metadata (new or not yet fetched)."""
+        targets: list[DlsiteSyncTarget] = []
+        for row in self._all_candidates():
+            if row["has_provider_fields"]:
+                continue
+            target = self._target_from_row(row)
+            if target is not None:
+                targets.append(target)
+        return targets
+
+    def _item_needs_sync(self, item_id: int, *, allow_linked: bool = False) -> bool:
         connection = self.database.connect()
         try:
             row = connection.execute(
@@ -140,7 +210,9 @@ class DlsiteMetadataSync:
             ).fetchone()
         finally:
             connection.close()
-        if row is None or row["metadata_item_id"] is not None:
+        if row is None:
+            return False
+        if row["metadata_item_id"] is not None and not allow_linked:
             return False
         if str(row["category"]) not in self.categories:
             return False
@@ -220,9 +292,11 @@ class DlsiteMetadataSync:
         self,
         targets: Sequence[DlsiteSyncTarget],
         *,
+        force: bool = False,
         cancel_event: threading.Event | None = None,
         on_updated: Callable[[int], None] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
+        on_started: Callable[[DlsiteSyncTarget], None] | None = None,
     ) -> DlsiteSyncReport:
         """Fetch targets sequentially; stop at the first 403/429/cancellation."""
         items = list(targets)
@@ -237,12 +311,14 @@ class DlsiteMetadataSync:
                 stop_reason = "cancelled"
                 skipped.extend(item.item_id for item in items[index:])
                 break
-            if not self._item_needs_sync(target.item_id):
+            if not self._item_needs_sync(target.item_id, allow_linked=force):
                 skipped.append(target.item_id)
                 processed += 1
                 if on_progress is not None:
                     on_progress(processed, total)
                 continue
+            if on_started is not None:
+                on_started(target)
             try:
                 work = self.client.fetch_work(target.rj_code, cancel_event=cancel_event)
                 if work.product_id.upper() != target.rj_code.upper():

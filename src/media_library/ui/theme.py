@@ -502,6 +502,27 @@ QToolTip {
     border: 1px solid #294157;
     padding: 4px;
 }
+QFrame#metadataProgressPanel {
+    background-color: #0e1c29;
+    border: 1px solid #24495b;
+    border-radius: 10px;
+}
+QLabel#metadataProgressLabel {
+    color: #c9e7f5;
+    font-size: 12px;
+    font-weight: 600;
+}
+QProgressBar#metadataProgress {
+    background-color: #163040;
+    border: none;
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+}
+QProgressBar#metadataProgress::chunk {
+    background-color: #5ad5c6;
+    border-radius: 4px;
+}
 """
 
 LAB_STYLE = (

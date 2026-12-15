@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
 from PIL import Image
+from PySide6.QtWidgets import QMessageBox
 
 from media_library.app import bootstrap
 from media_library.metadata import DlsiteMetadataSync, DlsiteWork
@@ -21,13 +23,18 @@ def _cover_file(path: Path) -> None:
 
 
 class FakeClient:
-    def __init__(self, cover_path: Path) -> None:
+    def __init__(self, cover_path: Path, gate: threading.Event | None = None) -> None:
         self.cover_path = cover_path
+        self.gate = gate
+        self.started = threading.Event()
         self.calls: list[str] = []
 
     def fetch_work(self, product_id: str, *, cancel_event=None) -> DlsiteWork:
         del cancel_event
         self.calls.append(product_id)
+        self.started.set()
+        if self.gate is not None:
+            self.gate.wait(timeout=5.0)
         return DlsiteWork(
             product_id=product_id,
             title=f"取得标题 {product_id}",
@@ -44,25 +51,20 @@ class FakeClient:
         return self.cover_path.read_bytes()
 
 
-def _wait_for_metadata(qapp, win: MainWindow, item_id: int, timeout: float = 6.0) -> bool:
+def _wait_for_idle(qapp, win: MainWindow, timeout: float = 6.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
-        if (
-            not win._metadata_sync_active
-            and win._metadata_sync_total > 0
-            and win._metadata_sync_done == win._metadata_sync_total
-            and win._context.metadata.effective(item_id).link is not None
-        ):
+        if not win._metadata_sync_active and win._metadata_sync_worker is None:
             qapp.processEvents()
             return True
         time.sleep(0.01)
     return False
 
 
-def test_window_auto_enriches_only_new_voice_game_anime_items(
-    qapp, tmp_path: Path, wait_for_scan
-) -> None:
+def _window_with_voice_item(
+    qapp, tmp_path: Path, wait_for_scan, *, gate: threading.Event | None = None
+):
     home = tmp_path / "home"
     context = bootstrap(home, console_log=False)
     _write(home / "音声" / "RJ01234567 夜の作品.mp3", b"audio")
@@ -70,7 +72,7 @@ def test_window_auto_enriches_only_new_voice_game_anime_items(
     _write(home / "音声" / "没有编号.mp3", b"audio")
     cover_source = tmp_path / "source-cover.jpg"
     _cover_file(cover_source)
-    client = FakeClient(cover_source)
+    client = FakeClient(cover_source, gate=gate)
     context.dlsite_sync = DlsiteMetadataSync(
         context.database,
         context.metadata,
@@ -79,14 +81,44 @@ def test_window_auto_enriches_only_new_voice_game_anime_items(
         client=client,
     )
     win = MainWindow(context)
+    win.show()
+    assert wait_for_scan(win) is True
+    qapp.processEvents()
+    return win, client, context, home
+
+
+def test_window_manual_fetch_new_refetch_and_full_flow(
+    qapp, tmp_path: Path, wait_for_scan, monkeypatch
+) -> None:
+    win, client, context, home = _window_with_voice_item(qapp, tmp_path, wait_for_scan)
     try:
-        win.show()
-        assert wait_for_scan(win) is True
         voice_id = next(
             item.id for item in context.library.list_items("voice") if item.name.startswith("RJ")
         )
-        assert _wait_for_metadata(qapp, win, voice_id) is True
+        video = next(item for item in context.library.list_items("videos"))
+
+        # Scanning new items is detection only: no network request is sent automatically.
+        assert client.calls == []
+        assert context.metadata.effective(voice_id).link is None
+        assert win._fetch_new_metadata_button.text() == "获取新媒体（1）"
+        assert win._fetch_new_metadata_button.isEnabled() is True
+        assert win._fetch_new_metadata_button.isHidden() is False
+        assert win._fetch_all_metadata_button.text() == "全量获取（1）"
+        assert win._fetch_all_metadata_button.isEnabled() is True
+        assert win._metadata_progress_panel.isHidden() is True
+
+        # "Fetch new" is one click, then shows the fetching label + progress bar.
+        win._fetch_new_metadata_button.click()
+        assert win._metadata_sync_active is True
+        assert win._metadata_progress_panel.isHidden() is False
+        assert win._metadata_progress_label.text().startswith("正在获取")
+        assert win._metadata_progress.value() == 0
+        assert win._metadata_progress.maximum() == 1
+        assert win._fetch_new_metadata_button.isEnabled() is False
+        assert win._fetch_all_metadata_button.isEnabled() is False
+        assert _wait_for_idle(qapp, win) is True
         assert client.calls == ["RJ01234567"]
+        assert win._metadata_progress_panel.isHidden() is True
 
         voice = next(item for item in context.library.list_items("voice") if item.id == voice_id)
         assert voice.effective_title == "取得标题 RJ01234567"
@@ -100,26 +132,77 @@ def test_window_auto_enriches_only_new_voice_game_anime_items(
             tag.is_metadata and not tag.is_manual for tag in context.tags.tags_for_item(voice_id)
         )
         assert "DLsite 元数据：更新 1 条" in win._scan_status_label.text()
-
-        video = next(item for item in context.library.list_items("videos"))
-        assert video.effective_title == "RJ04567890 普通视频"
+        assert win._fetch_new_metadata_button.text() == "获取新媒体（0）"
+        assert win._fetch_new_metadata_button.isEnabled() is False
+        assert win._fetch_all_metadata_button.text() == "全量获取（1）"
+        assert win._fetch_all_metadata_button.isEnabled() is True
         assert context.metadata.effective(video.id).link is None
         assert context.metadata.effective(video.id).fields == {}
 
+        # Selecting the voice item reveals a per-item "Refetch" button.
         win._on_category_clicked("voice")
         qapp.processEvents()
         assert win._current_item is not None and win._current_item.id == voice_id
         assert not win._detail_cover.pixmap().isNull()
         assert win._detail_title.text() == "取得标题 RJ01234567"
+        assert win._refetch_metadata_button.isHidden() is False
+        assert win._refetch_metadata_button.isEnabled() is True
+        assert win._refetch_metadata_button.text() == "重新获取"
 
-        # A manual rescan has no new ids and must not trigger another DLsite request.
+        # Refetch works on the already-linked item and starts only on click.
+        win._refetch_metadata_button.click()
+        assert _wait_for_idle(qapp, win) is True
+        assert client.calls == ["RJ01234567", "RJ01234567"]
+
+        # A manual rescan is still detection only and never starts a network request.
         win._start_scan()
         assert wait_for_scan(win) is True
-        deadline = time.monotonic() + 1.0
-        while win._metadata_sync_active and time.monotonic() < deadline:
+        qapp.processEvents()
+        assert client.calls == ["RJ01234567", "RJ01234567"]
+        assert win._fetch_new_metadata_button.text() == "获取新媒体（0）"
+
+        # "Fetch all" asks for confirmation and re-fetches already linked qualifying items.
+        monkeypatch.setattr(
+            QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
+        )
+        win._fetch_all_metadata_button.click()
+        assert _wait_for_idle(qapp, win) is True
+        assert client.calls == ["RJ01234567", "RJ01234567", "RJ01234567"]
+        assert win._fetch_new_metadata_button.text() == "获取新媒体（0）"
+
+        # Selecting an ineligible item hides Refetch (video with an RJ code is not eligible).
+        win._on_category_clicked("videos")
+        qapp.processEvents()
+        assert win._current_item is not None and win._current_item.id == video.id
+        assert win._refetch_metadata_button.isHidden() is True
+    finally:
+        win.close()
+        qapp.processEvents()
+
+
+def test_progress_panel_shows_current_rj_while_request_is_in_flight(
+    qapp, tmp_path: Path, wait_for_scan
+) -> None:
+    gate = threading.Event()
+    win, client, context, _home = _window_with_voice_item(qapp, tmp_path, wait_for_scan, gate=gate)
+    try:
+        win._fetch_new_metadata_button.click()
+        assert client.started.wait(timeout=3.0) is True
+        deadline = time.monotonic() + 2.0
+        while (
+            time.monotonic() < deadline and "RJ01234567" not in win._metadata_progress_label.text()
+        ):
             qapp.processEvents()
             time.sleep(0.01)
-        assert client.calls == ["RJ01234567"]
+        assert win._metadata_progress_panel.isHidden() is False
+        assert win._metadata_progress_label.text() == "正在获取：RJ01234567（0/1）"
+        assert win._metadata_progress.value() == 0
+        assert win._metadata_progress.maximum() == 1
+        assert win._refetch_metadata_button.isEnabled() is False
+        gate.set()
+        assert _wait_for_idle(qapp, win) is True
+        assert win._metadata_progress_panel.isHidden() is True
     finally:
+        gate.set()
         win.close()
         qapp.processEvents()

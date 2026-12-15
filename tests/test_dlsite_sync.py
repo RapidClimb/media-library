@@ -211,6 +211,55 @@ def test_sync_applies_fields_metadata_tags_and_cover_without_touching_manual(
     assert context.library.scan().new_item_ids == ()
 
 
+def test_manual_action_targets_and_force_refetch(tmp_path: Path) -> None:
+    context, report, items = _make_library(tmp_path / "home")
+    client = FakeClient()
+    sync = _sync_for(context, client)
+    expected = {"RJ01234567", "RJ02345678", "RJ03456789"}
+    assert {target.rj_code for target in sync.full_targets()} == expected
+    assert {target.rj_code for target in sync.new_media_targets()} == expected
+
+    voice = items["RJ01234567 作品.mp3"]
+    video = items["RJ04567890 视频.mp4"]
+    no_rj = items["无编号.mp3"]
+    assert sync.target_for_item(voice.id).rj_code == "RJ01234567"
+    assert sync.target_for_item(video.id) is None
+    assert sync.target_for_item(no_rj.id) is None
+    assert sync.target_for_item(999999) is None
+
+    # An identifier-only bind has no provider fields, so manual "fetch new" still offers it.
+    context.metadata.apply_candidate(
+        voice.id,
+        MetadataCandidate(
+            "dlsite",
+            "RJ01234567",
+            95,
+            "rj_in_title",
+            source_url="https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html",
+        ),
+    )
+    assert sync.target_for_item(voice.id).rj_code == "RJ01234567"
+    assert "RJ01234567" in {target.rj_code for target in sync.new_media_targets()}
+    assert "RJ01234567" in {target.rj_code for target in sync.full_targets()}
+
+    target = sync.target_for_item(voice.id)
+    started: list[str] = []
+    first = sync.sync([target], force=True, on_started=lambda item: started.append(item.rj_code))
+    assert first.updated == (voice.id,)
+    assert started == ["RJ01234567"]
+    assert "RJ01234567" not in {item.rj_code for item in sync.new_media_targets()}
+    assert "RJ01234567" in {item.rj_code for item in sync.full_targets()}
+
+    # Full fetch / refetch work on an already linked item only when force=True.
+    second = sync.sync([target], force=True)
+    assert second.updated == (voice.id,)
+    assert client.calls == ["RJ01234567", "RJ01234567"]
+    third = sync.sync([target])
+    assert third.updated == ()
+    assert third.skipped == (voice.id,)
+    assert len(client.calls) == 2
+
+
 def test_sync_stops_the_queue_when_dlsite_rate_limits(tmp_path: Path) -> None:
     context, report, _items = _make_library(tmp_path / "home")
     targets = _sync_for(context, FakeClient()).eligible_targets(report.new_item_ids)

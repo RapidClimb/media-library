@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QListView,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -133,12 +134,13 @@ class _ScanWorker(QRunnable):
 
 class _MetadataSyncSignals(QObject):
     item_updated = Signal(int)
+    item_started = Signal(str)
     progress = Signal(int, int)
     finished = Signal(object)
 
 
 class _MetadataSyncWorker(QRunnable):
-    """Fetch DLsite metadata for newly indexed items off the UI thread."""
+    """Run one user-requested DLsite metadata fetch off the UI thread."""
 
     def __init__(
         self,
@@ -158,9 +160,11 @@ class _MetadataSyncWorker(QRunnable):
         try:
             report = self._sync.sync(
                 self._targets,
+                force=True,
                 cancel_event=self._cancel_event,
                 on_updated=self._signals.item_updated.emit,
                 on_progress=self._signals.progress.emit,
+                on_started=lambda target: self._signals.item_started.emit(target.rj_code),
             )
         except Exception as exc:  # pragma: no cover - defensive UI guard
             logger.exception("Unexpected DLsite metadata sync failure")
@@ -213,7 +217,7 @@ class MainWindow(QMainWindow):
         self._metadata_sync_failed = 0
         self._metadata_sync_stop_reason: str | None = None
         self._metadata_sync_summary_visible = False
-        self._pending_metadata_targets: list[DlsiteSyncTarget] = []
+        self._metadata_current_rj = ""
         self._nav_buttons: dict[str, QPushButton] = {}
         self._detail_key_labels: dict[str, QLabel] = {}
         self._detail_values: dict[str, QLabel] = {}
@@ -383,6 +387,18 @@ class MainWindow(QMainWindow):
         self._move_history_button.clicked.connect(self._open_move_history)
         self._move_history_button.hide()
         toolbar.addWidget(self._move_history_button)
+        self._fetch_new_metadata_button = QPushButton(content)
+        self._fetch_new_metadata_button.setObjectName("secondaryButton")
+        self._fetch_new_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._fetch_new_metadata_button.clicked.connect(self._fetch_new_metadata)
+        self._fetch_new_metadata_button.hide()
+        toolbar.addWidget(self._fetch_new_metadata_button)
+        self._fetch_all_metadata_button = QPushButton(content)
+        self._fetch_all_metadata_button.setObjectName("secondaryButton")
+        self._fetch_all_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._fetch_all_metadata_button.clicked.connect(self._fetch_all_metadata)
+        self._fetch_all_metadata_button.hide()
+        toolbar.addWidget(self._fetch_all_metadata_button)
         self._scan_button = QPushButton(content)
         self._scan_button.setObjectName("primaryButton")
         self._scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -414,6 +430,26 @@ class MainWindow(QMainWindow):
         info_row.addWidget(self._game_status_label)
         info_row.addWidget(self._scan_status_label)
         layout.addLayout(info_row)
+        layout.addSpacing(10)
+        self._metadata_progress_panel = QFrame(content)
+        self._metadata_progress_panel.setObjectName("metadataProgressPanel")
+        self._metadata_progress_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        progress_layout = QHBoxLayout(self._metadata_progress_panel)
+        progress_layout.setContentsMargins(12, 8, 12, 8)
+        progress_layout.setSpacing(12)
+        self._metadata_progress_label = QLabel(self._metadata_progress_panel)
+        self._metadata_progress_label.setObjectName("metadataProgressLabel")
+        progress_layout.addWidget(self._metadata_progress_label, 1)
+        self._metadata_progress = QProgressBar(self._metadata_progress_panel)
+        self._metadata_progress.setObjectName("metadataProgress")
+        self._metadata_progress.setTextVisible(False)
+        self._metadata_progress.setFixedHeight(8)
+        self._metadata_progress.setMinimumWidth(180)
+        self._metadata_progress.setRange(0, 1)
+        self._metadata_progress.setValue(0)
+        progress_layout.addWidget(self._metadata_progress)
+        self._metadata_progress_panel.hide()
+        layout.addWidget(self._metadata_progress_panel)
         layout.addSpacing(10)
         self._active_tag_filter_bar = self._build_tag_filter_bar(content)
         layout.addWidget(self._active_tag_filter_bar)
@@ -628,6 +664,12 @@ class MainWindow(QMainWindow):
         self._metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._metadata_button.clicked.connect(self._open_metadata_dialog)
         badge_row.addWidget(self._metadata_button)
+        self._refetch_metadata_button = QPushButton(detail_page)
+        self._refetch_metadata_button.setObjectName("miniButton")
+        self._refetch_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._refetch_metadata_button.clicked.connect(self._refetch_current_metadata)
+        self._refetch_metadata_button.hide()
+        badge_row.addWidget(self._refetch_metadata_button)
         detail_layout.addLayout(badge_row)
         detail_layout.addSpacing(7)
         favorite_row = QHBoxLayout()
@@ -904,7 +946,7 @@ class MainWindow(QMainWindow):
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         self._reload_items(preserve_selection=True)
-        self._queue_metadata_for_new_items(report.new_item_ids)
+        self._update_metadata_action_buttons()
         if self._pending_rescan:
             self._pending_rescan = False
             self._start_scan()
@@ -920,32 +962,101 @@ class MainWindow(QMainWindow):
             self._pending_rescan = False
             self._start_scan()
 
-    # ------------------------------------------------------------------ DLsite metadata (new items)
-    def _queue_metadata_for_new_items(self, new_item_ids) -> None:
+    # ------------------------------------------------------------------ DLsite metadata actions
+    def _update_metadata_action_buttons(self) -> None:
+        if not hasattr(self, "_fetch_new_metadata_button"):
+            return
         sync = self._dlsite_sync
-        if sync is None or not new_item_ids:
+        if sync is None or not self._is_library_view():
+            self._fetch_new_metadata_button.hide()
+            self._fetch_all_metadata_button.hide()
+            self._update_refetch_button()
             return
         try:
-            targets = sync.eligible_targets(new_item_ids)
+            new_count = len(sync.new_media_targets())
+            all_count = len(sync.full_targets())
         except Exception:
-            logger.exception("Could not determine DLsite lookup targets")
+            logger.exception("Could not count DLsite metadata targets")
+            new_count = all_count = 0
+        t = self._t
+        self._fetch_new_metadata_button.setText(t("metadata.fetch.new_button", count=new_count))
+        self._fetch_new_metadata_button.setToolTip(t("metadata.fetch.new_tooltip"))
+        self._fetch_new_metadata_button.setEnabled(not self._metadata_sync_active and new_count > 0)
+        self._fetch_all_metadata_button.setText(t("metadata.fetch.all_button", count=all_count))
+        self._fetch_all_metadata_button.setToolTip(t("metadata.fetch.all_tooltip"))
+        self._fetch_all_metadata_button.setEnabled(not self._metadata_sync_active and all_count > 0)
+        self._fetch_new_metadata_button.show()
+        self._fetch_all_metadata_button.show()
+        self._update_refetch_button()
+
+    def _update_refetch_button(self) -> None:
+        if not hasattr(self, "_refetch_metadata_button"):
+            return
+        item = self._current_item
+        sync = self._dlsite_sync
+        eligible = False
+        if item is not None and sync is not None and self._is_library_view():
+            try:
+                eligible = sync.target_for_item(item.id) is not None
+            except Exception:
+                logger.exception("Could not check DLsite refetch eligibility")
+        self._refetch_metadata_button.setVisible(eligible)
+        self._refetch_metadata_button.setEnabled(eligible and not self._metadata_sync_active)
+        if eligible:
+            self._refetch_metadata_button.setText(self._t("metadata.refetch.button"))
+            self._refetch_metadata_button.setToolTip(self._t("metadata.refetch.tooltip"))
+
+    def _fetch_new_metadata(self) -> None:
+        sync = self._dlsite_sync
+        if sync is None or self._metadata_sync_active:
+            return
+        try:
+            targets = sync.new_media_targets()
+        except Exception:
+            logger.exception("Could not determine new-media DLsite targets")
+            return
+        if targets:
+            self._start_metadata_sync(targets)
+
+    def _fetch_all_metadata(self) -> None:
+        sync = self._dlsite_sync
+        if sync is None or self._metadata_sync_active:
+            return
+        try:
+            targets = sync.full_targets()
+        except Exception:
+            logger.exception("Could not determine full DLsite metadata targets")
             return
         if not targets:
             return
-        queued_ids = {target.item_id for target in self._pending_metadata_targets}
-        for target in targets:
-            if target.item_id not in queued_ids:
-                self._pending_metadata_targets.append(target)
-                queued_ids.add(target.item_id)
-        if not self._metadata_sync_active:
-            self._start_next_metadata_batch()
-
-    def _start_next_metadata_batch(self) -> None:
-        sync = self._dlsite_sync
-        if sync is None or not self._pending_metadata_targets:
-            self._scan_status_label.setText(self._scan_status_text())
+        answer = QMessageBox.question(
+            self,
+            self._t("metadata.fetch.all_confirm_title"),
+            self._t("metadata.fetch.all_confirm", count=len(targets)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
             return
-        targets, self._pending_metadata_targets = self._pending_metadata_targets, []
+        self._start_metadata_sync(targets)
+
+    def _refetch_current_metadata(self) -> None:
+        sync = self._dlsite_sync
+        item = self._current_item
+        if sync is None or item is None or self._metadata_sync_active:
+            return
+        try:
+            target = sync.target_for_item(item.id)
+        except Exception:
+            logger.exception("Could not prepare DLsite refetch")
+            return
+        if target is not None:
+            self._start_metadata_sync([target])
+
+    def _start_metadata_sync(self, targets: list[DlsiteSyncTarget]) -> None:
+        sync = self._dlsite_sync
+        if sync is None or not targets or self._metadata_sync_active:
+            return
         self._metadata_sync_active = True
         self._metadata_sync_cancel = threading.Event()
         self._metadata_sync_total = len(targets)
@@ -954,8 +1065,10 @@ class MainWindow(QMainWindow):
         self._metadata_sync_failed = 0
         self._metadata_sync_stop_reason = None
         self._metadata_sync_summary_visible = False
+        self._metadata_current_rj = ""
         signals = _MetadataSyncSignals(self)
         signals.item_updated.connect(self._on_metadata_item_updated)
+        signals.item_started.connect(self._on_metadata_item_started)
         signals.progress.connect(self._on_metadata_sync_progress)
         signals.finished.connect(self._on_metadata_sync_finished)
         worker = _MetadataSyncWorker(
@@ -966,8 +1079,34 @@ class MainWindow(QMainWindow):
         )
         self._metadata_sync_signals = signals
         self._metadata_sync_worker = worker
+        self._metadata_progress.setRange(0, len(targets))
+        self._metadata_progress.setValue(0)
+        self._update_metadata_progress_label()
+        self._metadata_progress_panel.show()
+        self._update_metadata_action_buttons()
         self._scan_status_label.setText(self._scan_status_text())
         QThreadPool.globalInstance().start(worker)
+
+    def _update_metadata_progress_label(self) -> None:
+        if not hasattr(self, "_metadata_progress_label"):
+            return
+        if self._metadata_current_rj:
+            text = self._t(
+                "metadata.fetch.progress_label",
+                rj=self._metadata_current_rj,
+                done=self._metadata_sync_done,
+                total=self._metadata_sync_total,
+            )
+        else:
+            text = self._t(
+                "metadata.fetch.progress_start",
+                total=self._metadata_sync_total,
+            )
+        self._metadata_progress_label.setText(text)
+
+    def _on_metadata_item_started(self, rj_code: str) -> None:
+        self._metadata_current_rj = rj_code
+        self._update_metadata_progress_label()
 
     def _on_metadata_item_updated(self, item_id: int) -> None:
         logger.info("DLsite metadata updated; refreshing item %s", item_id)
@@ -980,6 +1119,9 @@ class MainWindow(QMainWindow):
             return
         self._metadata_sync_done = done
         self._metadata_sync_total = total
+        self._metadata_progress.setRange(0, total)
+        self._metadata_progress.setValue(done)
+        self._update_metadata_progress_label()
         self._scan_status_label.setText(self._scan_status_text())
 
     def _on_metadata_sync_finished(self, report: object) -> None:
@@ -987,7 +1129,9 @@ class MainWindow(QMainWindow):
         self._metadata_sync_worker = None
         self._metadata_sync_signals = None
         self._metadata_sync_cancel = None
+        self._metadata_current_rj = ""
         self._metadata_sync_done = self._metadata_sync_total
+        self._metadata_progress_panel.hide()
         if isinstance(report, DlsiteSyncReport):
             self._metadata_sync_updated = len(report.updated)
             self._metadata_sync_failed = len(report.failed)
@@ -1008,15 +1152,12 @@ class MainWindow(QMainWindow):
             logger.warning("Unexpected DLsite metadata sync result: %r", report)
             self._metadata_sync_stop_reason = "error"
             self._metadata_sync_summary_visible = True
-        if self._pending_metadata_targets:
-            self._start_next_metadata_batch()
-        else:
-            self._scan_status_label.setText(self._scan_status_text())
+        self._update_metadata_action_buttons()
+        self._scan_status_label.setText(self._scan_status_text())
 
     def _cancel_metadata_sync(self) -> None:
         if self._metadata_sync_cancel is not None:
             self._metadata_sync_cancel.set()
-        self._pending_metadata_targets.clear()
 
     # ------------------------------------------------------------------ catalog display
     def _on_category_clicked(self, category: str) -> None:
@@ -1108,6 +1249,7 @@ class MainWindow(QMainWindow):
         self._sort_combo.setCurrentIndex(index if index >= 0 else 0)
         self._sort_combo.blockSignals(False)
         self._update_bulk_tags_button()
+        self._update_metadata_action_buttons()
 
     def _on_favorites_only_toggled(self, checked: bool) -> None:
         self._favorites_only = bool(checked)
@@ -1705,6 +1847,7 @@ class MainWindow(QMainWindow):
             self._detail_values["root"].setText(item.root_path)
             self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
             self._detail_field_widgets["indexed"].setVisible(not is_inbox)
+        self._update_refetch_button()
         self._detail_stack.setCurrentIndex(1)
 
     def _metadata_provider_name(self, provider_id: str) -> str:
