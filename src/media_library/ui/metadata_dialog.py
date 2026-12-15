@@ -1,0 +1,465 @@
+"""Manual metadata editing, provider candidates, and source binding."""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..metadata import (
+    METADATA_FIELDS,
+    MetadataCandidate,
+    MetadataQuery,
+    MetadataValidationError,
+)
+from .formatting import format_local_time
+from .theme import METADATA_STYLE
+
+if TYPE_CHECKING:
+    from ..app import AppContext
+    from ..library import LibraryItem
+
+logger = logging.getLogger(__name__)
+
+
+class MetadataDialog(QDialog):
+    """Edit manual overrides and optionally bind a provider candidate.
+
+    Provider fields never replace manual fields. Manual values are written only
+    after pressing save; candidate binding applies immediately after the user
+    presses the bind button. Closing the dialog discards unsaved manual text.
+    """
+
+    def __init__(
+        self,
+        context: AppContext,
+        item: LibraryItem,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._context = context
+        self._metadata = context.metadata
+        self._matcher = context.metadata_matcher
+        self._item = item
+        self._t = context.translator.tr
+        self._manual = self._metadata.manual_fields(item.id)
+        self._effective = self._metadata.effective(item.id)
+        self._candidates: list[MetadataCandidate] = []
+        self._inputs: dict[str, QLineEdit | QPlainTextEdit] = {}
+        self.setObjectName("metadataDialog")
+        self.setWindowTitle(self._t("metadata.window_title", title=item.effective_title))
+        self.setModal(True)
+        self.setStyleSheet(METADATA_STYLE)
+        self.setMinimumSize(1040, 720)
+        self.resize(1120, 800)
+        self._build_ui()
+        self._load_manual_inputs()
+        self._refresh_data_labels()
+        self._search_candidates("")
+        self._center_on_parent(parent)
+
+    # ------------------------------------------------------------------ UI construction
+    def _build_ui(self) -> None:
+        t = self._t
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        root = QWidget(self)
+        root.setObjectName("root")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        outer.addWidget(root)
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setSpacing(0)
+
+        header = QHBoxLayout()
+        header.setSpacing(14)
+        heading = QVBoxLayout()
+        heading.setSpacing(3)
+        badge = QLabel(t("metadata.badge"), root)
+        badge.setObjectName("eyebrow")
+        self._title_label = QLabel(self._item.effective_title, root)
+        self._title_label.setObjectName("playerHeaderTitle")
+        self._title_label.setWordWrap(True)
+        heading.addWidget(badge)
+        heading.addWidget(self._title_label)
+        header.addLayout(heading, 1)
+        close_button = QPushButton(t("metadata.close.button"), root)
+        close_button.setObjectName("secondaryButton")
+        close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_button.clicked.connect(self.close)
+        header.addWidget(close_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(header)
+        layout.addSpacing(8)
+        intro = QLabel(t("metadata.intro"), root)
+        intro.setObjectName("metadataHint")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        layout.addSpacing(14)
+
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        columns.addLayout(self._build_manual_column(root), 1)
+        columns.addWidget(self._build_candidate_panel(root))
+        layout.addLayout(columns, 1)
+
+    def _build_manual_column(self, parent: QWidget) -> QVBoxLayout:
+        t = self._t
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        heading = QLabel(t("metadata.manual.heading"), parent)
+        heading.setObjectName("sectionHeading")
+        column.addWidget(heading)
+        column.addSpacing(5)
+        hint = QLabel(t("metadata.manual.hint"), parent)
+        hint.setObjectName("metadataHint")
+        hint.setWordWrap(True)
+        column.addWidget(hint)
+        column.addSpacing(10)
+
+        for field_name in METADATA_FIELDS:
+            label = QLabel(t(f"metadata.field.{field_name}"), parent)
+            label.setObjectName("detailKey")
+            column.addWidget(label)
+            column.addSpacing(3)
+            if field_name == "description":
+                widget = QPlainTextEdit(parent)
+                widget.setObjectName("metadataDescription")
+                widget.setFixedHeight(104)
+                widget.setTabChangesFocus(True)
+            else:
+                widget = QLineEdit(parent)
+                widget.setObjectName("metadataInput")
+                max_length = {
+                    "title": 300,
+                    "original_title": 300,
+                    "creator": 300,
+                    "release_date": 100,
+                }[field_name]
+                widget.setMaxLength(max_length)
+            self._inputs[field_name] = widget
+            column.addWidget(widget)
+            column.addSpacing(8)
+        column.addSpacing(2)
+        self._status_label = QLabel("", parent)
+        self._status_label.setObjectName("metadataStatus")
+        self._status_label.setWordWrap(True)
+        column.addWidget(self._status_label)
+        column.addSpacing(8)
+        self._save_button = QPushButton(t("metadata.save.button"), parent)
+        self._save_button.setObjectName("primaryButton")
+        self._save_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._save_button.clicked.connect(self._save_manual)
+        column.addWidget(self._save_button, 0, Qt.AlignmentFlag.AlignLeft)
+        column.addStretch(1)
+        return column
+
+    def _build_candidate_panel(self, parent: QWidget) -> QFrame:
+        t = self._t
+        panel = QFrame(parent)
+        panel.setObjectName("metadataPanel")
+        panel.setFixedWidth(410)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(15, 14, 15, 14)
+        layout.setSpacing(0)
+        heading = QLabel(t("metadata.right.heading"), panel)
+        heading.setObjectName("sectionHeading")
+        layout.addWidget(heading)
+        layout.addSpacing(5)
+        hint = QLabel(t("metadata.lookup.hint"), panel)
+        hint.setObjectName("metadataHint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addSpacing(8)
+        lookup_row = QHBoxLayout()
+        lookup_row.setSpacing(6)
+        self._lookup_input = QLineEdit(panel)
+        self._lookup_input.setObjectName("metadataLookupInput")
+        self._lookup_input.setPlaceholderText(t("metadata.lookup.placeholder"))
+        self._lookup_input.setClearButtonEnabled(True)
+        self._lookup_input.returnPressed.connect(self._search_clicked)
+        lookup_row.addWidget(self._lookup_input, 1)
+        self._lookup_button = QPushButton(t("metadata.lookup.button"), panel)
+        self._lookup_button.setObjectName("secondaryButton")
+        self._lookup_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._lookup_button.clicked.connect(self._search_clicked)
+        lookup_row.addWidget(self._lookup_button)
+        layout.addLayout(lookup_row)
+        layout.addSpacing(9)
+        candidates_heading = QLabel(t("metadata.candidates.heading"), panel)
+        candidates_heading.setObjectName("sectionHeading")
+        layout.addWidget(candidates_heading)
+        layout.addSpacing(5)
+
+        self._candidate_list = QListWidget(panel)
+        self._candidate_list.setObjectName("candidateList")
+        self._candidate_list.setWordWrap(True)
+        self._candidate_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self._candidate_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._candidate_list.setMinimumHeight(130)
+        self._candidate_list.currentItemChanged.connect(self._on_candidate_changed)
+        layout.addWidget(self._candidate_list, 1)
+        self._candidate_empty_label = QLabel(t("metadata.candidates.empty"), panel)
+        self._candidate_empty_label.setObjectName("metadataHint")
+        self._candidate_empty_label.setWordWrap(True)
+        layout.addWidget(self._candidate_empty_label, 1)
+        layout.addSpacing(8)
+
+        bind_row = QHBoxLayout()
+        bind_row.setSpacing(8)
+        self._bind_button = QPushButton(t("metadata.bind.button"), panel)
+        self._bind_button.setObjectName("primaryButton")
+        self._bind_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bind_button.setEnabled(False)
+        self._bind_button.clicked.connect(self._bind_selected_candidate)
+        bind_row.addWidget(self._bind_button)
+        self._unbind_button = QPushButton(t("metadata.unbind.button"), panel)
+        self._unbind_button.setObjectName("secondaryButton")
+        self._unbind_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._unbind_button.setEnabled(False)
+        self._unbind_button.clicked.connect(self._unbind)
+        bind_row.addWidget(self._unbind_button)
+        bind_row.addStretch(1)
+        layout.addLayout(bind_row)
+        layout.addSpacing(11)
+
+        binding_heading = QLabel(t("metadata.binding.heading"), panel)
+        binding_heading.setObjectName("sectionHeading")
+        layout.addWidget(binding_heading)
+        layout.addSpacing(5)
+        self._binding_label = QLabel(panel)
+        self._binding_label.setObjectName("metadataBinding")
+        self._binding_label.setWordWrap(True)
+        self._binding_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self._binding_label)
+        layout.addSpacing(10)
+
+        self._providers_label = QLabel(panel)
+        self._providers_label.setObjectName("metadataHint")
+        self._providers_label.setWordWrap(True)
+        self._providers_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        status_lines = [t("metadata.providers.heading")]
+        for status in self._matcher.registry.statuses():
+            status_lines.append(f"{status.display_name} — {t(f'metadata.provider.{status.state}')}")
+        self._providers_label.setText("\n".join(status_lines))
+        layout.addWidget(self._providers_label)
+        return panel
+
+    # ------------------------------------------------------------------ state and labels
+    def _provider_name(self, provider_id: str) -> str:
+        provider = self._matcher.registry.get(provider_id)
+        return provider.display_name if provider is not None else provider_id
+
+    def _reason_text(self, reason: str) -> str:
+        key = f"metadata.reason.{reason}"
+        text = self._t(key)
+        return reason if text == key else text
+
+    def _load_manual_inputs(self) -> None:
+        for field_name, widget in self._inputs.items():
+            value = self._manual.get(field_name, "")
+            if isinstance(widget, QPlainTextEdit):
+                widget.setPlainText(value)
+            else:
+                widget.setText(value)
+
+    def _refresh_title(self) -> None:
+        title = self._effective.title or self._item.title
+        self._title_label.setText(title)
+        self.setWindowTitle(self._t("metadata.window_title", title=title))
+
+    def _refresh_inherited_hints(self) -> None:
+        for field_name, widget in self._inputs.items():
+            if self._effective.origins.get(field_name) == "provider":
+                inherited = self._effective.fields.get(field_name, "")
+                if isinstance(widget, QPlainTextEdit) and len(inherited) > 200:
+                    inherited = inherited[:199] + "…"
+                placeholder = inherited
+            elif field_name == "title":
+                placeholder = self._t("metadata.placeholder.title", title=self._item.title)
+            else:
+                placeholder = self._t("metadata.placeholder.blank")
+            widget.setPlaceholderText(placeholder)
+
+    def _refresh_binding(self) -> None:
+        link = self._effective.link
+        if link is None:
+            self._binding_label.setText(self._t("metadata.binding.empty"))
+            self._unbind_button.setEnabled(False)
+            return
+        self._binding_label.setText(
+            self._t(
+                "metadata.binding.text",
+                source=self._provider_name(link.provider_id),
+                id=link.provider_item_id,
+                confidence=link.confidence,
+                url=link.source_url or "—",
+                bound=format_local_time(link.bound_at),
+            )
+        )
+        self._unbind_button.setEnabled(True)
+
+    def _refresh_data_labels(self) -> None:
+        self._refresh_title()
+        self._refresh_inherited_hints()
+        self._refresh_binding()
+
+    def _set_status(self, text: str) -> None:
+        self._status_label.setText(text)
+
+    def _center_on_parent(self, parent: QWidget | None) -> None:
+        if parent is not None:
+            geometry = self.frameGeometry()
+            geometry.moveCenter(parent.frameGeometry().center())
+            self.move(geometry.topLeft())
+
+    # ------------------------------------------------------------------ manual fields
+    def _save_manual(self) -> None:
+        values: dict[str, str] = {}
+        for field_name, widget in self._inputs.items():
+            if isinstance(widget, QPlainTextEdit):
+                values[field_name] = widget.toPlainText()
+            else:
+                values[field_name] = widget.text()
+        try:
+            self._metadata.set_manual_fields(self._item.id, values)
+        except MetadataValidationError:
+            QMessageBox.warning(
+                self,
+                self._t("metadata.save.invalid_title"),
+                self._t("metadata.save.invalid"),
+            )
+            return
+        except Exception:
+            logger.exception("Could not save manual metadata for item %s", self._item.id)
+            QMessageBox.warning(
+                self,
+                self._t("metadata.save.invalid_title"),
+                self._t("metadata.save.invalid"),
+            )
+            return
+        self._manual = self._metadata.manual_fields(self._item.id)
+        self._effective = self._metadata.effective(self._item.id)
+        self._load_manual_inputs()
+        self._refresh_data_labels()
+        self._set_status(self._t("metadata.save.success"))
+
+    # ------------------------------------------------------------------ candidates
+    def _search_clicked(self) -> None:
+        self._search_candidates(self._lookup_input.text())
+
+    def _candidate_text(self, candidate: MetadataCandidate) -> str:
+        lines = [
+            f"{self._provider_name(candidate.provider_id)} · {candidate.provider_item_id} · "
+            f"{self._t('metadata.confidence', value=candidate.confidence)}"
+        ]
+        preview = [
+            value for value in (candidate.title, candidate.creator, candidate.release_date) if value
+        ]
+        if preview:
+            lines.append(" · ".join(preview))
+        lines.append(self._reason_text(candidate.reason))
+        if not candidate.field_values():
+            lines.append(self._t("metadata.candidate.id_only"))
+        return "\n".join(lines)
+
+    def _search_candidates(self, text: str) -> None:
+        query = MetadataQuery(
+            item_title=self._item.title,
+            item_name=self._item.name,
+            text=text.strip(),
+            category=self._item.category,
+        )
+        try:
+            self._candidates = self._matcher.search(query)
+        except Exception:
+            logger.exception("Metadata candidate search failed for item %s", self._item.id)
+            self._candidates = []
+        self._candidate_list.blockSignals(True)
+        self._candidate_list.clear()
+        for candidate in self._candidates:
+            item = QListWidgetItem(self._candidate_text(candidate))
+            if candidate.source_url:
+                item.setToolTip(candidate.source_url)
+            self._candidate_list.addItem(item)
+        self._candidate_list.setVisible(bool(self._candidates))
+        self._candidate_empty_label.setVisible(not self._candidates)
+        if self._candidates:
+            self._candidate_list.setCurrentRow(0)
+        self._candidate_list.blockSignals(False)
+        self._update_candidate_buttons()
+
+    def _on_candidate_changed(self, current, previous) -> None:
+        del current, previous
+        self._update_candidate_buttons()
+
+    def _update_candidate_buttons(self) -> None:
+        row = self._candidate_list.currentRow()
+        self._bind_button.setEnabled(0 <= row < len(self._candidates))
+
+    def _bind_selected_candidate(self) -> None:
+        row = self._candidate_list.currentRow()
+        if not 0 <= row < len(self._candidates):
+            return
+        candidate = self._candidates[row]
+        try:
+            self._metadata.apply_candidate(self._item.id, candidate)
+        except MetadataValidationError:
+            QMessageBox.warning(
+                self,
+                self._t("metadata.apply.failed_title"),
+                self._t("metadata.apply.failed"),
+            )
+            return
+        except Exception:
+            logger.exception(
+                "Could not apply metadata candidate %s for item %s",
+                candidate.provider_item_id,
+                self._item.id,
+            )
+            QMessageBox.warning(
+                self,
+                self._t("metadata.apply.failed_title"),
+                self._t("metadata.apply.failed"),
+            )
+            return
+        self._effective = self._metadata.effective(self._item.id)
+        self._refresh_data_labels()
+        self._set_status(
+            self._t(
+                "metadata.bind.success",
+                source=self._provider_name(candidate.provider_id),
+                id=candidate.provider_item_id,
+            )
+        )
+
+    def _unbind(self) -> None:
+        if self._effective.link is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            self._t("metadata.unbind.title"),
+            self._t("metadata.unbind.message"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._metadata.clear_binding(self._item.id)
+        self._effective = self._metadata.effective(self._item.id)
+        self._refresh_data_labels()
+        self._set_status(self._t("metadata.unbind.success"))

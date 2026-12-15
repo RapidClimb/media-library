@@ -132,6 +132,43 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=5,
+        name="item_metadata",
+        statements=(
+            """
+            CREATE TABLE item_metadata_links (
+                item_id INTEGER PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                provider_item_id TEXT NOT NULL,
+                source_url TEXT,
+                confidence INTEGER NOT NULL CHECK(confidence BETWEEN 0 AND 100),
+                reason TEXT,
+                bound_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE TABLE item_metadata_fields (
+                item_id INTEGER NOT NULL,
+                field TEXT NOT NULL CHECK(field IN (
+                    'title', 'original_title', 'creator', 'release_date', 'description'
+                )),
+                origin TEXT NOT NULL CHECK(origin IN ('provider', 'manual')),
+                value TEXT NOT NULL,
+                provider_id TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(item_id, field, origin),
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE INDEX idx_item_metadata_fields_item
+            ON item_metadata_fields(item_id)
+            """,
+        ),
+    ),
 )
 
 

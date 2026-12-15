@@ -41,7 +41,7 @@ class GameHistoryDialog(QDialog):
         self._item = item
         self._t = translator.tr
         self.setObjectName("gameHistoryDialog")
-        self.setWindowTitle(self._t("game.history.window_title", title=item.title))
+        self.setWindowTitle(self._t("game.history.window_title", title=item.effective_title))
         self.setModal(True)
         self.setStyleSheet(PLAYER_STYLE)
         self.setMinimumSize(640, 440)
@@ -68,7 +68,7 @@ class GameHistoryDialog(QDialog):
         heading.setSpacing(3)
         badge = QLabel(t("game.history.badge"), root)
         badge.setObjectName("eyebrow")
-        title = QLabel(self._item.title, root)
+        title = QLabel(self._item.effective_title, root)
         title.setObjectName("playerHeaderTitle")
         title.setWordWrap(True)
         heading.addWidget(badge)

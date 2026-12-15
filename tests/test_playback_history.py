@@ -17,7 +17,7 @@ from media_library.playback.history import (
 
 def _make_history(tmp_path: Path) -> tuple[Database, PlaybackHistory, list[int]]:
     database = Database(tmp_path / "data" / "library.db")
-    assert database.initialize() == 4
+    assert database.initialize() == 5
     connection = database.connect()
     try:
         root_id = int(

@@ -106,7 +106,7 @@ class ImageViewerDialog(QDialog):
         self._last_error: str | None = None
         self._shut_down = False
         self.setObjectName("imageDialog")
-        self.setWindowTitle(self._t("image.window_title", title=item.title))
+        self.setWindowTitle(self._t("image.window_title", title=item.effective_title))
         self.setModal(True)
         self.setStyleSheet(PLAYER_STYLE)
         self.setMinimumSize(900, 620)
@@ -145,7 +145,7 @@ class ImageViewerDialog(QDialog):
         heading.setSpacing(3)
         badge = QLabel(t("image.badge"), root)
         badge.setObjectName("eyebrow")
-        title = QLabel(self._item.title, root)
+        title = QLabel(self._item.effective_title, root)
         title.setObjectName("playerHeaderTitle")
         title.setWordWrap(True)
         heading.addWidget(badge)

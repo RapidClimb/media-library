@@ -44,6 +44,7 @@ from ..media_files import (
     is_item_action_available,
     media_action,
 )
+from ..metadata import EffectiveMetadata
 from .branding import BrandMark, make_app_icon
 from .formatting import format_clock, format_local_time, format_size
 from .game_history_dialog import GameHistoryDialog
@@ -56,6 +57,7 @@ from .library_view import (
     LibraryCardDelegate,
     LibraryListModel,
 )
+from .metadata_dialog import MetadataDialog
 from .player_dialog import PlayerDialog
 from .roots_dialog import RootsDialog
 from .theme import APP_STYLE
@@ -128,6 +130,7 @@ class MainWindow(QMainWindow):
         self._settings = context.settings
         self._t = context.translator.tr
         self._games = context.games
+        self._metadata = context.metadata
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None
@@ -458,6 +461,11 @@ class MainWindow(QMainWindow):
         self._detail_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         badge_row.addWidget(self._detail_status)
         badge_row.addStretch(1)
+        self._metadata_button = QPushButton(detail_page)
+        self._metadata_button.setObjectName("miniButton")
+        self._metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._metadata_button.clicked.connect(self._open_metadata_dialog)
+        badge_row.addWidget(self._metadata_button)
         detail_layout.addLayout(badge_row)
         detail_layout.addSpacing(10)
         self._play_button = QPushButton(detail_page)
@@ -478,6 +486,7 @@ class MainWindow(QMainWindow):
             ("location", "library.detail.location"),
             ("root", "library.detail.root"),
             ("indexed", "library.detail.indexed"),
+            ("metadata", "metadata.summary.key"),
             ("activity", "library.detail.activity"),
             ("executable", "game.executable.key"),
             ("game_activity", "game.activity.key"),
@@ -504,6 +513,7 @@ class MainWindow(QMainWindow):
             if index < len(specs) - 1:
                 detail_layout.addSpacing(7)
         self._detail_field_widgets["activity"].hide()
+        self._detail_field_widgets["metadata"].hide()
         self._detail_field_widgets["executable"].hide()
         self._detail_field_widgets["game_activity"].hide()
         self._choose_exe_button = QPushButton(self._detail_field_widgets["executable"])
@@ -599,6 +609,7 @@ class MainWindow(QMainWindow):
         self._manage_button.setText(t("library.roots.button"))
         self._detail_empty_title.setText(t("library.detail.prompt_title"))
         self._detail_empty_text.setText(t("library.detail.prompt_text"))
+        self._metadata_button.setText(t("metadata.button"))
         for _field, key_label in self._detail_key_labels.items():
             key_label.setText(t(str(key_label.property("translation_key"))))
         self._delegate.set_texts(
@@ -854,13 +865,19 @@ class MainWindow(QMainWindow):
             "font-size: 22px; font-weight: 700;"
             "}"
         )
-        self._detail_title.setText(item.title)
+        self._detail_title.setText(item.effective_title)
         self._detail_status.setText(t(f"library.status.{item.availability}"))
         self._detail_status.setProperty("state", item.availability)
         style = self._detail_status.style()
         style.unpolish(self._detail_status)
         style.polish(self._detail_status)
         self._detail_status.update()
+
+        metadata = self._metadata.effective(item.id)
+        metadata_lines = self._metadata_summary_lines(metadata)
+        self._detail_values["metadata"].setText("\n".join(metadata_lines))
+        self._detail_field_widgets["metadata"].setVisible(bool(metadata_lines))
+        self._metadata_button.setText(t("metadata.button"))
 
         is_game = item.category == "games"
         if is_game:
@@ -954,6 +971,46 @@ class MainWindow(QMainWindow):
         self._detail_values["root"].setText(item.root_path)
         self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
         self._detail_stack.setCurrentIndex(1)
+
+    def _metadata_provider_name(self, provider_id: str) -> str:
+        provider = self._context.metadata_matcher.registry.get(provider_id)
+        return provider.display_name if provider is not None else provider_id
+
+    def _metadata_summary_lines(self, metadata: EffectiveMetadata) -> list[str]:
+        t = self._t
+        lines: list[str] = []
+        original_title = metadata.fields.get("original_title")
+        if original_title:
+            lines.append(t("metadata.summary.original_title", value=original_title))
+        creator = metadata.fields.get("creator")
+        if creator:
+            lines.append(t("metadata.summary.creator", value=creator))
+        release_date = metadata.fields.get("release_date")
+        if release_date:
+            lines.append(t("metadata.summary.release_date", value=release_date))
+        description = metadata.fields.get("description")
+        if description:
+            collapsed = " ".join(description.split())
+            if len(collapsed) > 110:
+                collapsed = collapsed[:109] + "…"
+            lines.append(t("metadata.summary.description", value=collapsed))
+        if metadata.link is not None:
+            lines.append(
+                t(
+                    "metadata.summary.source",
+                    source=self._metadata_provider_name(metadata.link.provider_id),
+                    id=metadata.link.provider_item_id,
+                    confidence=metadata.link.confidence,
+                )
+            )
+        return lines
+
+    def _open_metadata_dialog(self) -> None:
+        if self._current_item is None:
+            return
+        dialog = MetadataDialog(self._context, self._current_item, self)
+        dialog.exec()
+        self._reload_items(preserve_selection=True)
 
     # ------------------------------------------------------------------ game launching
     def _game_activity_text(self, item: LibraryItem) -> str:
@@ -1052,7 +1109,7 @@ class MainWindow(QMainWindow):
             return
         active = _ActiveGame(
             item_id=item.id,
-            title=item.title,
+            title=item.effective_title,
             started_at=datetime.now(UTC).isoformat(timespec="microseconds"),
             started_monotonic=time.monotonic(),
             executable_relative_path=target.relative_path,
@@ -1062,7 +1119,7 @@ class MainWindow(QMainWindow):
         logger.info(
             "Game launched: item=%s title=%s pid=%s executable=%s",
             item.id,
-            item.title,
+            item.effective_title,
             process.pid,
             target.path,
         )
