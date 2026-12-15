@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from ..library import LibraryItem
 from ..tagging import TagError
 from .tag_common import group_tags_by_kind, make_color_icon, tag_error_text
-from .theme import METADATA_STYLE
+from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -64,7 +64,7 @@ class TagAssignmentDialog(QDialog):
             else self._t("tag.assign.bulk_title")
         )
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(620, 540)
         self.resize(700, 640)
         self._build_ui()
@@ -277,7 +277,7 @@ class TagFilterDialog(QDialog):
         self.setObjectName("tagFilterDialog")
         self.setWindowTitle(self._t("tag.filter.title"))
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(620, 560)
         self.resize(700, 660)
         self._build_ui()

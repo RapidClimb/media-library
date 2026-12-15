@@ -12,11 +12,14 @@ from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 logger = logging.getLogger(__name__)
 SETTINGS_SCHEMA_VERSION = 1
+THEME_DEFAULT = "default"
+THEMES: tuple[str, ...] = ("default", "dark")
 
 
 @dataclass(frozen=True, slots=True)
 class AppSettings:
     language: str = DEFAULT_LANGUAGE
+    theme: str = THEME_DEFAULT
 
 
 class SettingsStore:
@@ -41,13 +44,23 @@ class SettingsStore:
         if language not in SUPPORTED_LANGUAGES:
             logger.warning("Unknown language %r in settings; using default", language)
             language = DEFAULT_LANGUAGE
-        return AppSettings(language=language)
+        theme = raw.get("theme", THEME_DEFAULT)
+        if theme not in THEMES:
+            logger.warning("Unknown theme %r in settings; using default", theme)
+            theme = THEME_DEFAULT
+        return AppSettings(language=language, theme=theme)
 
     def save(self, settings: AppSettings) -> None:
         if settings.language not in SUPPORTED_LANGUAGES:
             raise ValueError(f"Unsupported language: {settings.language}")
+        if settings.theme not in THEMES:
+            raise ValueError(f"Unsupported theme: {settings.theme}")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"schema_version": SETTINGS_SCHEMA_VERSION, "language": settings.language}
+        payload = {
+            "schema_version": SETTINGS_SCHEMA_VERSION,
+            "language": settings.language,
+            "theme": settings.theme,
+        }
         temporary = self.path.with_name(f"{self.path.name}.tmp")
         try:
             with temporary.open("w", encoding="utf-8", newline="\n") as handle:

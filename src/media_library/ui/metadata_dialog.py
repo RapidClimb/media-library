@@ -28,7 +28,7 @@ from ..metadata import (
     MetadataValidationError,
 )
 from .formatting import format_local_time
-from .theme import METADATA_STYLE
+from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -64,7 +64,7 @@ class MetadataDialog(QDialog):
         self.setObjectName("metadataDialog")
         self.setWindowTitle(self._t("metadata.window_title", title=item.effective_title))
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(1040, 720)
         self.resize(1120, 800)
         self._build_ui()

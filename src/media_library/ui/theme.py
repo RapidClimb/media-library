@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import colorsys
+import re
+
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
@@ -1020,12 +1023,164 @@ QRadioButton#tagMatchRadio {
     spacing: 7px;
     font-size: 12px;
 }
+QDialog#settingsDialog {
+    background-color: #0b131c;
+}
+QWidget#settingsRoot {
+    background-color: #0b131c;
+}
+QFrame#settingsSidebar {
+    background-color: #0f1b27;
+    border: none;
+    border-right: 1px solid #1e3345;
+}
+QLabel#settingsSidebarTitle {
+    color: #f4f9fd;
+    font-size: 22px;
+    font-weight: 700;
+}
+QPushButton#settingsNavButton {
+    color: #9db0c4;
+    background-color: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 12px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+}
+QPushButton#settingsNavButton:hover {
+    background-color: #152636;
+    color: #dceaf6;
+}
+QPushButton#settingsNavButton:checked {
+    background-color: #193442;
+    color: #f0fcfa;
+    border-left: 3px solid #5ad5c6;
+    padding-left: 9px;
+}
+QLabel#settingsPageTitle {
+    color: #f4f9fd;
+    font-size: 28px;
+    font-weight: 700;
+}
+QLabel#settingsIntro {
+    color: #8fa8be;
+    font-size: 13px;
+}
+QFrame#settingsCard {
+    background-color: #111f2c;
+    border: 1px solid #22384b;
+    border-radius: 12px;
+}
+QLabel#settingsSectionTitle {
+    color: #e4f0fa;
+    font-size: 15px;
+    font-weight: 700;
+}
+QLabel#settingsHint {
+    color: #7e98ae;
+    font-size: 12px;
+}
+QPushButton#themeChoiceButton {
+    color: #cfe1ef;
+    background-color: #142434;
+    border: 1px solid #263c50;
+    border-radius: 10px;
+    padding: 14px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+}
+QPushButton#themeChoiceButton:hover {
+    background-color: #1b3144;
+    border-color: #3d617a;
+}
+QPushButton#themeChoiceButton:checked {
+    color: #f0fcfa;
+    background-color: #173946;
+    border: 1px solid #5ad5c6;
+}
+QLabel#settingsVersionLabel {
+    color: #61798f;
+    font-size: 11px;
+}
 """
 )
 
+THEMES: tuple[str, ...] = ("default", "dark")
+_HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
+_CARD_PALETTE_DARK = {
+    "card_bg": "#101e2b",
+    "card_border": "#1e3245",
+    "hover_bg": "#14293a",
+    "hover_border": "#31536b",
+    "selected_bg": "#183541",
+    "selected_border": "#5ad5c6",
+    "title_selected": "#f6fcff",
+    "title_available": "#dfeaf4",
+    "title_unavailable": "#abbccb",
+    "meta_text": "#7e98ad",
+    "offline_bg": "#302818",
+    "offline_text": "#ffda9f",
+    "missing_bg": "#3c2028",
+    "missing_text": "#ffc1c1",
+}
 
-def apply_app_style(app: QApplication) -> None:
+
+def _invert_hex_lightness(code: str) -> str:
+    """Turn a dark-theme colour into a same-hue light-theme colour."""
+    red, green, blue = (int(code[index : index + 2], 16) / 255.0 for index in (1, 3, 5))
+    hue, lightness, saturation = colorsys.rgb_to_hls(red, green, blue)
+    new_red, new_green, new_blue = colorsys.hls_to_rgb(hue, 1.0 - lightness, saturation)
+    return f"#{round(new_red * 255):02x}{round(new_green * 255):02x}{round(new_blue * 255):02x}"
+
+
+def _to_light_style(style: str) -> str:
+    return _HEX_COLOR_RE.sub(lambda match: _invert_hex_lightness(match.group(0)), style)
+
+
+_DARK_STYLES = {
+    "app": APP_STYLE,
+    "lab": LAB_STYLE,
+    "player": PLAYER_STYLE,
+    "metadata": METADATA_STYLE,
+}
+_LIGHT_STYLES = {kind: _to_light_style(style) for kind, style in _DARK_STYLES.items()}
+_active_theme = "default"
+
+
+def set_active_theme(theme: str) -> None:
+    global _active_theme
+    _active_theme = theme if theme in THEMES else "default"
+
+
+def active_theme() -> str:
+    return _active_theme
+
+
+def style_for(kind: str, theme: str | None = None) -> str:
+    name = theme or _active_theme
+    styles = _LIGHT_STYLES if name == "default" else _DARK_STYLES
+    return styles[kind]
+
+
+def theme_color(dark_hex: str, theme: str | None = None) -> str:
+    name = theme or _active_theme
+    return dark_hex if name == "dark" else _invert_hex_lightness(dark_hex)
+
+
+def card_palette(theme: str | None = None) -> dict[str, str]:
+    name = theme or _active_theme
+    if name == "dark":
+        return dict(_CARD_PALETTE_DARK)
+    return {key: _invert_hex_lightness(value) for key, value in _CARD_PALETTE_DARK.items()}
+
+
+def apply_app_style(app: QApplication, theme: str | None = None) -> None:
     """Use a consistent cross-style base and a readable default font."""
+    if theme is not None:
+        set_active_theme(theme)
     app.setStyle("Fusion")
     # Keep Latin UI text in Segoe UI and route CJK glyphs to YaHei explicitly.
     # Without the fallback, Windows may pick a serif CJK face for bold headings.

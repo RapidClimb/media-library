@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..bookmarks import Bookmark, BookmarkError
 from ..games import (
     GameError,
@@ -73,9 +74,10 @@ from .move_dialog import MoveDialog
 from .move_history_dialog import MoveHistoryDialog
 from .player_dialog import PlayerDialog
 from .roots_dialog import RootsDialog
+from .settings_dialog import SettingsDialog
 from .tag_manager_dialog import TagManagerDialog
 from .tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
-from .theme import APP_STYLE
+from .theme import THEMES, set_active_theme, style_for, theme_color
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -234,7 +236,8 @@ class MainWindow(QMainWindow):
         self._delegate = LibraryCardDelegate(self)
 
         self.setWindowIcon(make_app_icon())
-        self.setStyleSheet(APP_STYLE)
+        set_active_theme(self._settings.theme)
+        self.setStyleSheet(style_for("app"))
         self.setMinimumSize(1120, 800)
         self.resize(1380, 860)
         self._build_ui()
@@ -348,23 +351,11 @@ class MainWindow(QMainWindow):
         heading.addWidget(self._page_title)
         header.addLayout(heading, 1)
 
-        language_column = QVBoxLayout()
-        language_column.setSpacing(6)
-        self._language_label = QLabel(content)
-        self._language_label.setObjectName("languageLabel")
-        self._language_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-        self._language_combo = LanguageComboBox(content)
-        self._language_combo.setObjectName("languageCombo")
-        self._language_combo.setMinimumWidth(138)
-        for language in self._translator.available_languages:
-            self._language_combo.addItem(self._translator.native_name(language), language)
-        self._sync_language_combo()
-        self._language_combo.currentIndexChanged.connect(self._on_language_combo_changed)
-        language_column.addWidget(self._language_label)
-        language_column.addWidget(self._language_combo, 0, Qt.AlignmentFlag.AlignRight)
-        header.addLayout(language_column)
+        self._settings_button = QPushButton(content)
+        self._settings_button.setObjectName("secondaryButton")
+        self._settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._settings_button.clicked.connect(self._open_settings)
+        header.addWidget(self._settings_button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(header)
         layout.addSpacing(16)
 
@@ -764,33 +755,22 @@ class MainWindow(QMainWindow):
         self._detail_stack.setCurrentIndex(0)
         return panel
 
-    # ------------------------------------------------------------------ language
-    def _on_language_combo_changed(self, index: int) -> None:
-        language = self._language_combo.itemData(index)
-        if isinstance(language, str):
-            self.set_language(language)
-
-    def _sync_language_combo(self) -> None:
-        index = self._language_combo.findData(self._translator.language)
-        if index < 0:
-            return
-        self._language_combo.blockSignals(True)
-        self._language_combo.setCurrentIndex(index)
-        self._language_combo.blockSignals(False)
+    # ------------------------------------------------------------------ settings
+    def _open_settings(self) -> None:
+        dialog = SettingsDialog(self._context, self)
+        dialog.exec()
 
     def set_language(self, language: str) -> bool:
         """Persist and apply a language; return False if saving failed."""
         if language not in self._translator.available_languages:
             raise ValueError(f"Unsupported language: {language}")
         if language == self._translator.language:
-            self._sync_language_combo()
             return True
         candidate = replace(self._settings, language=language)
         try:
             self._settings_store.save(candidate)
         except OSError:
             logger.exception("Could not save language setting")
-            self._sync_language_combo()
             QMessageBox.warning(
                 self,
                 self._translator.tr("error.title"),
@@ -798,9 +778,42 @@ class MainWindow(QMainWindow):
             )
             return False
         self._settings = candidate
+        self._context.settings = candidate
         self._translator.set_language(language)
         logger.info("Interface language changed to %s", language)
         return True
+
+    def set_theme(self, theme: str) -> bool:
+        """Persist and apply an appearance mode; return False if saving failed."""
+        if theme not in THEMES:
+            raise ValueError(f"Unsupported theme: {theme}")
+        if theme == self._settings.theme:
+            self._apply_theme(theme)
+            return True
+        candidate = replace(self._settings, theme=theme)
+        try:
+            self._settings_store.save(candidate)
+        except OSError:
+            logger.exception("Could not save theme setting")
+            QMessageBox.warning(
+                self,
+                self._translator.tr("error.title"),
+                self._translator.tr("error.save_theme"),
+            )
+            return False
+        self._settings = candidate
+        self._context.settings = candidate
+        self._apply_theme(theme)
+        logger.info("Interface theme changed to %s", theme)
+        return True
+
+    def _apply_theme(self, theme: str) -> None:
+        set_active_theme(theme)
+        self.setStyleSheet(style_for("app"))
+        if hasattr(self, "_list_view"):
+            self._list_view.viewport().update()
+        if self._current_item is not None:
+            self._populate_detail(self._current_item)
 
     def _retranslate_ui(self, _language: str | None = None) -> None:
         t = self._t
@@ -816,12 +829,11 @@ class MainWindow(QMainWindow):
             button.setAccessibleName(label)
         self._note_title.setText(t("sidebar.note.title"))
         self._note_body.setText(t("sidebar.note.body"))
-        self._sidebar_stage.setText(t("sidebar.stage"))
-        self._eyebrow.setText(t("stage.badge"))
+        self._sidebar_stage.setText(t("sidebar.stage", version=__version__))
+        self._eyebrow.setText(t("stage.badge", version=__version__))
         self._page_title.setText(t(f"nav.{self._current_category}"))
-        self._language_label.setText(t("language.label"))
-        self._language_combo.setAccessibleName(t("language.label"))
-        self._sync_language_combo()
+        self._settings_button.setText(t("settings.open_button"))
+        self._settings_button.setAccessibleName(t("settings.open_button"))
         self._search_input.setPlaceholderText(t("library.search.placeholder"))
         self._search_input.setAccessibleName(t("library.search.accessible"))
         self._manage_button.setText(t("library.roots.button"))
@@ -1650,7 +1662,8 @@ class MainWindow(QMainWindow):
             if not cover_pixmap.isNull():
                 self._detail_cover.setText("")
                 self._detail_cover.setStyleSheet(
-                    "QLabel#detailCover { background-color: #0b1621; border-radius: 12px; }"
+                    "QLabel#detailCover { background-color: "
+                    f"{theme_color('#0b1621')}; border-radius: 12px; }}"
                 )
                 self._detail_cover.setPixmap(
                     cover_pixmap.scaled(

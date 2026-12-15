@@ -17,6 +17,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..library import LibraryItem
+from .theme import card_palette
 
 ITEM_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 CELL_WIDTH = 228
@@ -110,18 +111,19 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        palette = card_palette()
 
         card = QRectF(option.rect).adjusted(4, 4, -4, -4)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         if selected:
-            background, border = "#183541", "#5ad5c6"
+            background, border = palette["selected_bg"], palette["selected_border"]
             border_width = 1.4
         elif hovered:
-            background, border = "#14293a", "#31536b"
+            background, border = palette["hover_bg"], palette["hover_border"]
             border_width = 1.0
         else:
-            background, border = "#101e2b", "#1e3245"
+            background, border = palette["card_bg"], palette["card_border"]
             border_width = 1.0
 
         card_path = QPainterPath()
@@ -211,9 +213,15 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 26,
             )
             if item.availability == "offline":
-                pill_color, text_color = QColor("#302818"), QColor("#ffda9f")
+                pill_color, text_color = (
+                    QColor(palette["offline_bg"]),
+                    QColor(palette["offline_text"]),
+                )
             else:
-                pill_color, text_color = QColor("#3c2028"), QColor("#ffc1c1")
+                pill_color, text_color = (
+                    QColor(palette["missing_bg"]),
+                    QColor(palette["missing_text"]),
+                )
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(pill_color)
             painter.drawRoundedRect(pill, 13, 13)
@@ -226,11 +234,11 @@ class LibraryCardDelegate(QStyledItemDelegate):
         title_font.setBold(True)
         painter.setFont(title_font)
         if selected:
-            title_color = QColor("#f6fcff")
+            title_color = QColor(palette["title_selected"])
         elif item.availability == "available":
-            title_color = QColor("#dfeaf4")
+            title_color = QColor(palette["title_available"])
         else:
-            title_color = QColor("#abbccb")
+            title_color = QColor(palette["title_unavailable"])
         painter.setPen(title_color)
         title_rect = QRectF(card.left() + 10, cover.bottom() + 8, card.width() - 20, 20)
         title = QFontMetrics(title_font).elidedText(
@@ -245,7 +253,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         meta_font = QFont(option.font)
         meta_font.setPixelSize(11)
         painter.setFont(meta_font)
-        painter.setPen(QColor("#7e98ad"))
+        painter.setPen(QColor(palette["meta_text"]))
         category_label = self.category_labels.get(item.category, item.category)
         kind_label = self.folder_label if item.kind == "folder" else item.kind.upper()
         meta_rect = QRectF(card.left() + 10, title_rect.bottom() + 1, card.width() - 20, 16)

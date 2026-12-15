@@ -35,7 +35,7 @@ from .tag_common import (
     make_color_icon,
     tag_error_text,
 )
-from .theme import METADATA_STYLE
+from .theme import style_for
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -62,7 +62,7 @@ class TagEditorDialog(QDialog):
             self._t("tag.editor.edit_title" if tag is not None else "tag.editor.new_title")
         )
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(600, 440)
         self.resize(680, 500)
         self._build_ui()
@@ -229,7 +229,7 @@ class MergeTagDialog(QDialog):
         self.setObjectName("mergeTagDialog")
         self.setWindowTitle(self._t("tag.merge.title"))
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(600, 400)
         self.resize(680, 460)
         self._build_ui()
@@ -360,7 +360,7 @@ class TagManagerDialog(QDialog):
         self.setObjectName("tagManagerDialog")
         self.setWindowTitle(self._t("tag.manage.window_title"))
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(760, 580)
         self.resize(860, 660)
         self._build_ui()

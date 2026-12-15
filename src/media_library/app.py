@@ -151,6 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
+    apply_app_style(app, context.settings.theme)
     window = MainWindow(context)
     window.show()
     exit_code = app.exec()

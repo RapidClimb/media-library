@@ -31,7 +31,7 @@ from ..bookmarks import (
 )
 from ..tagging import TagError
 from .tag_common import group_tags_by_kind, make_color_icon, tag_error_text
-from .theme import METADATA_STYLE
+from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -80,7 +80,7 @@ class BookmarkDialog(QDialog):
             )
         )
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(680, 640)
         self.resize(760, 720)
         self._build_ui()

@@ -23,7 +23,7 @@ from ..inbox import InboxEntry, suggest_categories
 from ..library import FOLDER_CATEGORIES
 from ..moving import MovePlan, MoveResult, MoveService
 from .formatting import format_size
-from .theme import METADATA_STYLE
+from .theme import style_for
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ class MoveDialog(QDialog):
         self.setObjectName("moveDialog")
         self.setWindowTitle(self._t("inbox.move.window_title", title=entry.title))
         self.setModal(True)
-        self.setStyleSheet(METADATA_STYLE)
+        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(780, 640)
         self.resize(880, 700)
         self._build_ui()

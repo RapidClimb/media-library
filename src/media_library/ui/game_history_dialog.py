@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .formatting import format_clock, format_local_time
-from .theme import PLAYER_STYLE
+from .theme import style_for
 
 if TYPE_CHECKING:
     from ..games import GameService
@@ -43,7 +43,7 @@ class GameHistoryDialog(QDialog):
         self.setObjectName("gameHistoryDialog")
         self.setWindowTitle(self._t("game.history.window_title", title=item.effective_title))
         self.setModal(True)
-        self.setStyleSheet(PLAYER_STYLE)
+        self.setStyleSheet(style_for("player"))
         self.setMinimumSize(640, 440)
         self.resize(820, 580)
         self._build_ui()
