@@ -30,6 +30,7 @@
 | 10.10 | v1.7.0 Step 4 第三项：封面缩略图缓存 | ThumbnailCache 惰性生成 480×270 JPEG 到 data/thumbs，key 含路径 / mtime / 大小 / 尺寸；库卡片 delegate 优先读缩略图、失败回退原图；测试 173 通过 | **已完成（Step 4 部分完成，待用户验收）** |
 | 10.11 | v1.8.0 设置页版本概要与软件使用指南 | 设置页内容改可滚动；新增“版本概要与使用指南”卡片（版本 / 许可证 / schema 概要 / 打开指南）；GuideDialog 9 章节中英双语；测试 174 通过 | **已完成（待用户验收）** |
 | 10.12 | v1.9.0 Step 4：可选目录监视、后台缩略图预取与大库基准 | LibraryWatcher + 3s 防抖；设置 schema 3 watch_folders 默认关；设置页复选框；TaskCenter 后台缩略图预取（200 上限）；scripts benchmark + docs/BENCHMARK.md；测试 178 通过 | **已完成（Step 4 除播放器增强外完成，待用户验收）** |
+| 10.13 | v1.10.0 Step 4 完成：播放器选项 + 自检优化 | 音轨 / 字幕下拉、倍速 0.5×–2×、A-B 循环（≥0.5s，切文件清除）；MpvEngine 相关属性方法；--self-check report_version 2 新增 DB 完整性、翻译完整、配置 / 目录 / 库统计、待处理计数；测试 179 通过 | **已完成（待用户验收）** |
 
 ## 每阶段工作流
 

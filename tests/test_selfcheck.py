@@ -19,12 +19,25 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert run_self_check() == 0
     report = json.loads((home / "data" / "self-check.json").read_text(encoding="utf-8"))
     assert report["ok"] is True
+    assert report["report_version"] == 2
     assert report["app_version"]
+    assert report["python_version"]
     assert report["home"] == str(home.resolve())
     checks = report["checks"]
     assert checks["schema_at_least_9"] is True
     assert checks["schema_at_least_10"] is True
     assert checks["schema_at_least_11"] is True
+    assert checks["database_integrity"] == "ok"
+    assert checks["database_integrity_ok"] is True
+    assert checks["translations_complete"] is True
+    assert checks["translation_key_count"] > 100
+    assert checks["settings_schema"] == 3
+    assert checks["data_writable"] is True
+    assert checks["thumbs_dir_ready"] is True
+    assert checks["pending_tasks_readable"] is True
+    assert checks["pending_metadata_failures"] == 0
+    assert checks["library_items"] == 0
+    assert checks["metadata_cache_entries"] == 0
     assert checks["translation_keys"] == {"zh_CN": True, "en": True}
     assert checks["libmpv_found"] is True
     assert checks["libmpv_loaded"] is True

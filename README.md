@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**v1.9.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。**v1.4.1**：Step 3 第一阶段——抽出 `TaskCenter`、`MetadataController` 与 `PendingTaskStore`，元数据失败任务持久化到 `data/pending_tasks.json`，重启后可点“重试失败（N）”；扫描与元数据同步共用统一任务中心。**v1.4.2**：抽出 `SettingsController`（语言 / 主题 / 网络设置的校验、保存、应用与失败回滚），网络设置应用失败时恢复原设置；按用户要求不再追求固定代码行数，以职责清晰和稳定性为准。**v1.5.0**：Step 4 第一项——播放位置记忆与续播（schema v11，`playback_positions`）；重新打开条目会回到上次播放的文件与位置，播完自动清除，“重新播放”忽略续播从头开始。**v1.6.0**：新增数据库备份 / 元数据 JSON 导出 / 从备份恢复（含校验、自动安全备份、恢复后需重启）；设置页新增“存储与备份”卡片。**v1.7.0**：封面缩略图缓存（`data/thumbs`，按源文件路径 / mtime / 大小 / 尺寸自动失效），库网格绘制改读缩略图，减少每次重绘读取原始大封面的开销。**v1.8.0**：设置页新增“版本概要与使用指南”卡片和可滚动的《软件功能与使用指南》对话框（9 个章节，中英双语）；设置页内容改为可滚动。**v1.9.0**：可选“监视媒体目录变更”（默认关闭，防抖 3 秒后触发重扫，不自动联网）；后台缩略图预取（最多 200 个一批）；新增 1k / 10k 合成库基准（见 docs/BENCHMARK.md）；设置 schema 升 3。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
+> 当前进度：**v1.10.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。**v1.4.1**：Step 3 第一阶段——抽出 `TaskCenter`、`MetadataController` 与 `PendingTaskStore`，元数据失败任务持久化到 `data/pending_tasks.json`，重启后可点“重试失败（N）”；扫描与元数据同步共用统一任务中心。**v1.4.2**：抽出 `SettingsController`（语言 / 主题 / 网络设置的校验、保存、应用与失败回滚），网络设置应用失败时恢复原设置；按用户要求不再追求固定代码行数，以职责清晰和稳定性为准。**v1.5.0**：Step 4 第一项——播放位置记忆与续播（schema v11，`playback_positions`）；重新打开条目会回到上次播放的文件与位置，播完自动清除，“重新播放”忽略续播从头开始。**v1.6.0**：新增数据库备份 / 元数据 JSON 导出 / 从备份恢复（含校验、自动安全备份、恢复后需重启）；设置页新增“存储与备份”卡片。**v1.7.0**：封面缩略图缓存（`data/thumbs`，按源文件路径 / mtime / 大小 / 尺寸自动失效），库网格绘制改读缩略图，减少每次重绘读取原始大封面的开销。**v1.8.0**：设置页新增“版本概要与使用指南”卡片和可滚动的《软件功能与使用指南》对话框（9 个章节，中英双语）；设置页内容改为可滚动。**v1.9.0**：可选“监视媒体目录变更”（默认关闭，防抖 3 秒后触发重扫，不自动联网）；后台缩略图预取（最多 200 个一批）；新增 1k / 10k 合成库基准（见 docs/BENCHMARK.md）；设置 schema 升 3。**v1.10.0**：播放器右侧新增播放选项（音轨 / 字幕切换、倍速 0.5×–2×、A-B 循环），`--self-check` 报告升至 v2（新增数据库完整性、翻译完整性、配置 / 目录 / 库统计等检查）。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
 
 ## 界面预览
 
@@ -337,6 +337,23 @@ Set-Location C:\path\to\media-library
 - **1k / 10k 合成基准**：新增 `scripts/benchmark_large_library.py` 与 [docs/BENCHMARK.md](docs/BENCHMARK.md)。本机 10,000 条 `list_items("videos")` 全量按标题排序 0.166 秒、搜索 `episode 9999` 0.014 秒；1,000 条分别约 0.022 秒 / 0.007 秒。仅为服务层 / SQLite 结果，不含 Qt 绘制 / 磁盘 I/O；`list_items` 无分页。
 - **指南**：`guide.settings.body` 增加目录监视说明（默认关闭，防抖 3 秒，不自动联网）。
 - **说明**：Step 4 仍未全部完成——播放器音轨 / 字幕 / 倍速 / A-B 循环尚未做，自检优化也未做；本轮完成 Step 4 的目录监视 / 后台预取 / 大库基准三项。
+
+### 播放器选项与自检增强（v1.10.0，Step 4 完成）
+
+- **版本 / 测试**：**1.10.0**（minor）；schema 仍 v11、settings schema 3。测试 **179 passed**（新增播放器选项测试），Ruff 通过。
+- **播放器选项（右侧栏）**：
+  - **音轨 / 字幕**：读取 `MpvEngine.tracks`，在两个下拉框列出音频轨道与字幕轨道（字幕含“关闭”）；选择后通过 `MpvEngine.set_track(kind, id)` 设置 `aid` / `sid` 属性（python-mpv 属性赋值，不用不存在的 `set_property` 命令）。
+  - **倍速**：`_cycle_speed()` 在 0.5 / 0.75 / 1.0 / 1.25 / 1.5 / 1.75 / 2.0 间循环，调用 `MpvEngine.set_speed()`（写 mpv `speed` 属性，限制 0.25–4.0），按钮显示当前倍率。
+  - **A-B 循环**：设置 A / B / 清除三个按钮；`MpvEngine.set_ab_loop(a, b)` 写 `ab-loop-a/b` 属性，`clear_ab_loop()` 写 `no`；B 必须晚于 A 至少 0.5 秒；未设 A 先设 B 时提示；切换文件 / 停止时清除循环。状态行显示“已设 A… / 循环 A–B / 未设置”。
+  - 新增 QSS：`QFrame#playbackOptions`、`QComboBox#playerCombo`、`QPushButton#playerOptionButton`、`QLabel#abLoopLabel`；新增 `player.options` 等翻译（中 / 英）。
+  - `MpvEngine` 新增 `speed` 属性、`set_speed`、`set_track`、`set_ab_loop`、`clear_ab_loop`；用真实 libmpv 做了速度 / 循环属性 smoke test；测试中 FakeEngine 支持对应方法。
+- **自检优化（report_version 2）**：`--self-check` 现在在原有版本 / schema / 翻译 / libmpv 基础上新增：
+  - `database_integrity_ok`（PRAGMA integrity_check == ok）、`library_items`、`metadata_cache_entries`；
+  - `translations_complete`（中英 key 完全一致且非空）+ `translation_key_count`；
+  - `settings_schema`（3）、`settings_language`、`settings_theme`、`watch_folders`；
+  - `data_writable`、`thumbs_dir_ready`、`pending_tasks_readable`、`pending_metadata_failures`；
+  - `report_version`、`python_version`、`platform`；`ok` 需同时满足 schema≥11、DB 完整性、翻译完整、libmpv 找到并加载、数据可写、thumbs 就绪。
+- **Step 4 完成**：播放续播、备份 / 导出 / 恢复、缩略图缓存、目录监视、后台预取与基准、播放器音轨 / 字幕 / 倍速 / A-B 循环均已完成；自检优化也完成。
 
 ### 播放验证窗口（阶段 2）
 

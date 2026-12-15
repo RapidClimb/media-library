@@ -162,6 +162,15 @@ class MpvEngine:
             return False
 
     @property
+    def speed(self) -> float:
+        if self._closed or self._player is None:
+            return 1.0
+        try:
+            return float(self._player.speed)
+        except Exception:
+            return 1.0
+
+    @property
     def tracks(self) -> tuple[dict[str, Any], ...]:
         if self._closed or self._player is None:
             return ()
@@ -280,6 +289,37 @@ class MpvEngine:
         new_state = not bool(player.mute)
         player.mute = new_state
         return new_state
+
+    def set_speed(self, speed: float) -> float:
+        """Set playback rate (0.25x–4.0x) and return the clamped value."""
+        player = self._require_player()
+        clamped = max(0.25, min(4.0, float(speed)))
+        player.speed = clamped
+        return clamped
+
+    def set_track(self, kind: str, track_id: int | None) -> None:
+        """Select an audio track, or a subtitle track (None disables subtitles)."""
+        if kind not in {"audio", "sub"}:
+            raise ValueError(f"Unsupported track kind: {kind}")
+        player = self._require_player()
+        prop = "aid" if kind == "audio" else "sid"
+        value: int | str = "no" if track_id is None else int(track_id)
+        setattr(player, prop, value)
+
+    def set_ab_loop(self, start_seconds: float, end_seconds: float) -> None:
+        """Loop between two absolute timestamps (A must precede B)."""
+        player = self._require_player()
+        start = max(0.0, float(start_seconds))
+        end = float(end_seconds)
+        if not (start < end):
+            raise ValueError("A-B loop requires A to be earlier than B")
+        player.ab_loop_a = start
+        player.ab_loop_b = end
+
+    def clear_ab_loop(self) -> None:
+        player = self._require_player()
+        player.ab_loop_a = "no"
+        player.ab_loop_b = "no"
 
     def seek(self, seconds: float) -> None:
         """Seek to an absolute timestamp, clamped to the clip duration."""

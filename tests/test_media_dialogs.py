@@ -51,6 +51,33 @@ class FakeEngine:
         self.seek_calls: list[float] = []
         self.volume_calls: list[int] = []
         self.stop_calls = 0
+        self.speed = 1.0
+        self.speed_calls: list[float] = []
+        self.set_track_calls: list[tuple[str, int | None]] = []
+        self.ab_loop: tuple[float, float] | None = None
+        self.tracks: list[dict[str, object]] = [
+            {
+                "type": "audio",
+                "id": 1,
+                "title": "Audio 1",
+                "lang": "jpn",
+                "selected": True,
+            },
+            {
+                "type": "audio",
+                "id": 2,
+                "title": "Audio 2",
+                "lang": "eng",
+                "selected": False,
+            },
+            {
+                "type": "sub",
+                "id": 3,
+                "title": "English",
+                "lang": "eng",
+                "selected": False,
+            },
+        ]
         FakeEngine.instances.append(self)
 
     def load(self, media_path, timeout: float = 10.0) -> None:
@@ -92,6 +119,31 @@ class FakeEngine:
     def toggle_mute(self) -> bool:
         self.muted = not self.muted
         return self.muted
+
+    def selected_tracks(self, kind: str) -> list[dict[str, object]]:
+        return [
+            track for track in self.tracks if track.get("type") == kind and track.get("selected")
+        ]
+
+    def set_track(self, kind: str, track_id: int | None) -> None:
+        self.set_track_calls.append((kind, track_id))
+        for track in self.tracks:
+            if track.get("type") != kind:
+                continue
+            track["selected"] = (track_id is None and kind == "sub") or track.get("id") == track_id
+
+    def set_speed(self, speed: float) -> float:
+        self.speed = max(0.25, min(4.0, float(speed)))
+        self.speed_calls.append(self.speed)
+        return self.speed
+
+    def set_ab_loop(self, start_seconds: float, end_seconds: float) -> None:
+        if not (float(start_seconds) < float(end_seconds)):
+            raise ValueError("invalid A-B loop")
+        self.ab_loop = (float(start_seconds), float(end_seconds))
+
+    def clear_ab_loop(self) -> None:
+        self.ab_loop = None
 
     def stop(self) -> None:
         self.stop_calls += 1
@@ -592,5 +644,62 @@ def test_player_saves_position_during_playback_and_clears_at_eof(
         fake.ended = True
         dialog._on_tick()
         assert context.playback_positions.get(item.id) is None
+    finally:
+        dialog.close()
+
+
+def test_player_audio_subtitle_speed_and_ab_loop_controls(qapp, tmp_path: Path, fake_mpv) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog._play_track(0)
+        assert dialog._audio_combo.count() == 2
+        assert dialog._audio_combo.currentData() == 1
+        assert dialog._audio_combo.itemText(0) == "Audio 1 (jpn)"
+        assert dialog._subtitle_combo.count() == 2
+        assert dialog._subtitle_combo.itemText(0) == "关闭"
+        assert dialog._subtitle_combo.currentData() == "no"
+
+        dialog._audio_combo.setCurrentIndex(1)
+        qapp.processEvents()
+        assert fake.set_track_calls[-1] == ("audio", 2)
+        dialog._subtitle_combo.setCurrentIndex(1)
+        qapp.processEvents()
+        assert fake.set_track_calls[-1] == ("sub", 3)
+        dialog._subtitle_combo.setCurrentIndex(0)
+        qapp.processEvents()
+        assert fake.set_track_calls[-1] == ("sub", None)
+
+        assert dialog._speed_button.text() == "1×"
+        dialog._speed_button.click()
+        qapp.processEvents()
+        assert fake.speed == 1.25
+        assert dialog._speed_button.text() == "1.25×"
+
+        fake.position = 2.0
+        dialog._mark_loop_point("a")
+        assert dialog._loop_status_label.text() == "已设 A：00:02，请设置 B 点"
+        assert fake.ab_loop is None
+        fake.position = 5.0
+        dialog._mark_loop_point("b")
+        assert fake.ab_loop == (2.0, 5.0)
+        assert dialog._loop_status_label.text() == "循环：00:02 – 00:05"
+        dialog._loop_clear_button.click()
+        assert fake.ab_loop is None
+        assert dialog._loop_status_label.text() == "未设置"
+
+        fake.position = 4.0
+        dialog._mark_loop_point("a")
+        fake.position = 4.2
+        dialog._mark_loop_point("b")
+        assert dialog._loop_status_label.text() == "B 必须晚于 A 至少 0.5 秒"
+        assert fake.ab_loop is None
+        dialog._loop_clear_button.click()
+        fake.position = 3.0
+        dialog._mark_loop_point("b")
+        assert dialog._loop_status_label.text() == "请先设置 A 点"
     finally:
         dialog.close()

@@ -905,6 +905,44 @@ QLabel#detailValue {
     color: #d8d8d8;
     font-size: 11px;
 }
+QFrame#playbackOptions {
+    background-color: #1b1b1b;
+    border: none;
+    border-top: 1px solid #2c2c2c;
+    border-bottom: 1px solid #2c2c2c;
+}
+QLabel#optionLabel {
+    color: #a9a9a9;
+    font-size: 11px;
+}
+QComboBox#playerCombo {
+    color: #e0e0e0;
+    background-color: #2a2a2a;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    padding: 3px 6px;
+    font-size: 11px;
+}
+QPushButton#playerOptionButton {
+    color: #e0e0e0;
+    background-color: #2a2a2a;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    padding: 4px 8px;
+    font-size: 11px;
+}
+QPushButton#playerOptionButton:hover {
+    background-color: #3a3a3a;
+}
+QPushButton#playerOptionButton:checked {
+    color: #101010;
+    background-color: #e7b52f;
+    border-color: #e7b52f;
+}
+QLabel#abLoopLabel {
+    color: #b9b9b9;
+    font-size: 11px;
+}
 """
 
 METADATA_STYLE = (
