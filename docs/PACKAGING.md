@@ -178,3 +178,12 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.2.1-portable.zip`（106.7 MB，SHA-256 `2DA631C0B35E1A84CFE9B1E8C2F74195373E5B0BC9AC578D2A41D229ED922C2F`）、`dist\installer\MediaLibrary-Setup-1.2.1.exe`（78.6 MB，SHA-256 `4B62308BF7975A12BC84B0D088088ACF825151726CD1849E49FF3A36DAC81922`）；旧 1.2.0 dist 产物已删。构建日志 `.local\verification\stage13_build.log`。
 - **便携包**：`.local\packaging-verify\portable-v121` 解压；`--self-check` exit 0，`app_version=1.2.1, frozen=true, schema=9, schema_at_least_9=true, libmpv_loaded=true, mpv_version=1.0.8`；GUI 标题“媒体库”、Responding=True、关闭 exit 0；日志 `Media Library 1.2.1 initialized ... schema=v9`、5 roots 0 errors。
 - **安装器隔离验证**：与之前相同的不同 AppId/名称验证安装器，临时脚本去掉预检（未改仓库脚本）对 `.local\install-verify-v121` 执行安装→自检→重装→静默卸载 **PASS**（`.local\verification\stage13_install_verify_variant.log`）。验证后真实注册表仍是 `Media Library 1.2.0 @ C:\MediaLibrary\`（用户自行升级到 1.2.0），开始菜单 / exe 仍在、隔离分组已移除，本会话未写 `C:\MediaLibrary`。
+
+## v1.2.2 实测摘要（2026-12-15）
+
+- **版本**：`pyproject.toml` / `__init__.py` 升到 **1.2.2**（patch）；schema 仍 **v9**，无迁移。完整测试 **142 passed**，`ruff check .` / `ruff format --check .` 通过。
+- **变更**：DLsite 元数据改走公开只读 API `https://dlsite.null-base.com/v1/works/{RJ}`（默认 404 时尝试 `?site=home`）；`DlsiteOnlineClient` 每次请求动态读系统代理并构建显式 `ProxyHandler` opener，支持 `proxy` 参数 / `MEDIA_LIBRARY_METADATA_PROXY` 内代理（`none` 关闭）；封面经代理从 img.dlsite.jp 下载。旧的 `tests/fixtures/dlsite/` 插件 fixture 已删，`tests/test_dlsite_online.py` 重写覆盖新 API 映射 / 重试 / 状态码 / 动态代理。
+- **真实请求实测**（成功）：系统代理 127.0.0.1:7890 时新客户端实查用户三条 `RJ01123467` / `RJ01124502` / `RJ315852` 全部成功（0.45s / 0.70s / 0.88s；8 / 8 / 5 个标签；第一条封面 236,442 B 下载成功）。请求只发往 null-base API 与 img.dlsite.jp，未再直连 DLsite fetchProduct。元数据对话框文案同步去掉“后台自动查询”。
+- **产物**：`dist\MediaLibrary-1.2.2-portable.zip`（106.7 MB，SHA-256 `80184A6F3889121A779CE1106B52E7F3C64BBF1652DD3F9ED9D631E54F053F9E`）、`dist\installer\MediaLibrary-Setup-1.2.2.exe`（78.6 MB，SHA-256 `558DC74B8044DD0EA00B8F57BC7AEFF62391047C745708CAEF062D70A08A9773`）；旧 1.2.1 产物已删。构建日志 `.local\verification\stage14_build.log`。
+- **便携包**：`.local\packaging-verify\portable-v122`；`--self-check` exit 0（version 1.2.2、frozen、schema 9、libmpv 1.0.8）；GUI 标题“媒体库”、Responding=True、关闭 exit 0；日志 `Media Library 1.2.2 initialized ... schema=v9`、5 roots 0 errors。
+- **安装器隔离验证**：同 v1.2.1 流程，`.local\install-verify-v122` 安装→自检→重装→卸载 **PASS**（`.local\verification\stage14_install_verify_variant.log`）；验证时真实安装仍是用户自行运行的 `Media Library 1.2.1 @ C:\MediaLibrary\`（PID 57892，本会话未触碰），开始菜单 / exe 不变，隔离分组已移除。

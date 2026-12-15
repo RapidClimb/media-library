@@ -45,3 +45,4 @@ DLsite 官方作品信息把可点击的「ジャンル」（genre / 标签）�
 - 2026-12-15 的 v1.2.0 为“新增条目的 DLsite 自动元数据”新增了第 8 个本地 `kind`：`dlsite_genres`（中文显示“DLsite 标签（元数据）”，English “DLsite genres (metadata)”；`TAG_KIND_SOURCE` 为 `DLsite ジャンル`）。schema v9 在重建 `tags` 表的 CHECK 时加入该值，并保留原有 `item_tags` / `bookmark_tags` 关联。
 - 之所以单独设一类：DLsite 的 `fetchProduct` 商品 JSON 只返回 `genres[].genre_name`，**不提供它属于官方“ジャンル一覧”7 个分组的哪一组**（同一标签还可能跨多组）。自动导入不猜测分组，统一放入 `dlsite_genres`；其标签来源仍是 `item_tags.origin='metadata'`，与手动标签可并存、在标签筛选 / 标签管理里同样可筛选、可改名 / 合并 / 删除。
 - 已有同名标签（忽略大小写，例如用户手动建过 `ASMR`）：自动查询直接复用它并添加 `metadata` 来源关联，不修改它的 `kind`、颜色或名称；只有不存在的名称才新建为 `dlsite_genres`、颜色 `#7fc8ff`。因此 7 个官方分组仍是 `TAG_KINDS` 的前 7 项，`dlsite_genres` 是应用内部的“导入标签”类，不声称是 DLsite 官方分组。
+- v1.2.2 起元数据改由 `dlsite.null-base.com` 公共 API 提供（见 `DLSITE_BOUNDARY.md`）；它的 `genres` 仍是扁平名称数组，也仍写入 `dlsite_genres`，不推断官方 7 分组。

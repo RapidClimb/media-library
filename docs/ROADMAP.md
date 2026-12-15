@@ -18,6 +18,7 @@
 | 10.1 | v1.1.0 播放器与安装路径改进（用户验收反馈） | 播放器改为 PotPlayer 风格：可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表与底部播放记录；安装器全新安装默认第一个非系统固定硬盘，升级沿用旧目录 | **已完成（待用户验收）** |
 | 10.2 | v1.2.0 DLsite 新条目自动元数据（用户验收反馈） | 仿照 Mysterken/DLsiteMetadata v1.17：只对新增的 games / anime / voice 且恰好匹配一个 RJ 的条目，调用 fetchProduct 获取标题、社团、发售日、简介、标签、封面；已有 / 其他条目 / 其他编号不查；10 秒间隔、403/429 停止 | **已完成（待用户验收；本机直连网络未通）** |
 | 10.2.1 | v1.2.1 半自动获取与进度条（用户验收反馈） | 取消扫描后的自动联网；新增详情“重新获取”、工具栏“获取新媒体（N）”“全量获取（N）”；获取时显示“正在获取：RJ…”进度条；仅新 / 未获取条目进入“获取新媒体”；小功能只升修订号 | **已完成（待用户验收）** |
+| 10.2.2 | v1.2.2 公开 API 与内代理（用户反馈直连被拒） | 改用 `dlsite.null-base.com` 归一化作品 API；每次请求动态读取系统代理并支持 `MEDIA_LIBRARY_METADATA_PROXY` 内代理；封面经代理从 img.dlsite.jp 下载；三个测试 RJ 实测成功 | **已完成（待用户验收）** |
 
 ## 每阶段工作流
 
@@ -318,6 +319,17 @@
 - **测试**：**142 项**全部通过，Ruff check / format 通过。新增 `test_manual_action_targets_and_force_refetch`（full / new 目标列表、仅编号绑定仍算未获取、force 重查、默认跳过已绑定、on_started）；重写 `test_dlsite_ui.py` 为 2 项：手动获取新媒体→重查→重扫→确认全量流程 + 请求被 gate 阻塞时进度面板文字 / 进度值 / 按钮禁用检查。离屏证据 `.local\verification\stage13_v121_toolbar.png`、`stage13_v121_progress.png`、`stage13_v121_done.png`。
 - **实际网络**：本机系统代理由 FlClashCore 监听 `127.0.0.1:7890`，新 Python 进程经系统代理 `fetch_work("RJ01123467")` 1.35 秒成功（标题 / 社团 Lusty*Kiss Production / 2023-12-23 / 8 个标签 / 封面 URL / 简介 2134 字）。`urllib` 默认 opener 在进程内首次调用时读取代理，之前 19:22 启动的 E 盘进程超时；重启后新进程可读取当前代理。本机实际 UI 自动获取仍未用 CUA 完整点验，由 fixture / 假客户端测试与真实客户端单次请求验证。
 - **未新增**：不自动重试、不后台轮询、不改已有自动规则之外的条件；不新增其他来源 / 代理设置界面。
+
+## v1.2.2 已交付（2026-12-15，改用公开 API + 内代理）
+
+- 用户反馈浏览器能打开 DLsite，但应用日志连续出现 `WinError 10061 目标计算机积极拒绝`；要求“设置一个内代理”“换一个链接 DL 的方案”。版本采用 **1.2.2**，schema 仍 v9。
+- **数据源切换**：`metadata/dlsite_online.py` 的 `DlsiteOnlineClient` 不再请求 `www.dlsite.com/api/product/...fetchProduct`，改为 `GET https://dlsite.null-base.com/v1/works/{RJ}`；默认站点映射 `maniax`，404 时重试 `?site=home`。映射 `title`、`circle.name`、`releaseDate`、`description`、`genres`、`images.main`、`url`、`workType`；`id` 与请求 RJ 不一致则拒绝。测试全量重写为归一化 API 响应；旧 Mysterken 插件 fixture 已删除（MIT 归属不再需要）。
+- **内代理 / 动态系统代理**：`DlsiteOnlineClient._proxy_map()` 在每次请求时解析：显式 `proxy` 参数（`http://127.0.0.1:7890` 或裸 host:port；`none/direct/off` 禁用）优先，否则每次读取 `getproxies()`（系统代理/环境变量）。`_default_http_get` 每次构建独立 `build_opener(ProxyHandler(...))`，避免旧进程缓存直连配置；`DlsiteMetadataSync` 默认从 `MEDIA_LIBRARY_METADATA_PROXY` 读取内代理。封面下载走同一 opener，带浏览器 UA 与 Referer，无 Cookie。
+- **实测**：系统代理 127.0.0.1:7890 开启时，使用新客户端实查用户三个测试条目全部成功：`RJ01123467` 0.45s（8 标签，封面 236,442 B 0.65s）、`RJ01124502` 0.70s（8 标签）、`RJ315852` 0.88s（5 标签）。均返回标题 / 社团 / 发售日 / 简介 / 标签 / 封面。未再请求 DLsite fetchProduct。
+- **保留**：v1.2.1 取消自动获取、半自动“获取新媒体 / 全量获取 / 重新获取”、进度条、10 秒间隔、403/429 停止整批、仅 games/anime/voice + 单 RJ 等全部不变。新 API 的 403/429 同样停止；404 先尝试 `site=home`，再次 404 记 unavailable。
+- **文案修复**：元数据对话框 `intro` / `id_only` / `provider.identify_only` 去掉“后台自动查询”，改为提示用主界面的获取按钮（用户截图所示过时文案）。
+- **测试**：142 项全过；新增客户端：公开 API 映射、缺失可选字段 / 错编号、请求头和 URL、404→home 重试、403/429/503/非法 JSON、非 RJ 不发请求、10 秒重试间隔、动态系统代理 / 显式内代理 / none、封面与 CDN 状态码。未新增网络请求依赖；`tests/fixtures/dlsite` 旧 fixture 已删。
+- **已知限制**：null-base 为个人免费服务无 SLA；简介比旧插件 `introductions` 短；creator 仅 `circle.name`（无细分作者/声优）；失败不回退直连 DLsite。
 
 ## 进入下一阶段前
 

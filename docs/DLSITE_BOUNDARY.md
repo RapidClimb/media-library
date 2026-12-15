@@ -74,3 +74,12 @@
 - 用户要求取消自动获取，因此 `MainWindow._on_scan_finished()` **不再**自动调用 metadata sync；扫描只索引并刷新按钮计数。所有联网请求都来自明确点击：详情“重新获取”（当前单条）、工具栏“获取新媒体（N）”（尚无 provider 元数据字段的符合条件条目，含新入库 / 之前失败 / 仅本地编号绑定）、工具栏“全量获取（N）”（全部符合分类 + 单 RJ 条目，确认后执行）。获取时主窗口显示“正在获取：RJ…（done/total）”进度条。
 - 原有边界继续有效：仅游戏 / 番剧 / 音声、仅顶层条目 title/name 中恰好一个 RJ、串行请求且间隔 ≥10 秒、403/429 立即停止整批、仅插件同款 `locale` / `loginchecked=1` 非账号 Cookie、不使用浏览器会话、不解析搜索页、无 Nuxt 兜底、无其他元数据来源。
 - 本机网络记录更新：系统代理开启后（FlClashCore 127.0.0.1:7890）新 Python 进程单次请求 `RJ01123467` 成功返回全部字段；旧运行进程在代理生效前 cached 直连 opener 而超时。实际 UI 的自动获取未用 CUA 完整点验，由 fixture / 假客户端测试与真实客户端单次请求覆盖。
+
+## v1.2.2 更新（2026-12-15）：改用公开只读 API 与内代理
+
+- 用户反馈“浏览器能打开、应用最后几行是目标计算机积极拒绝”，要求设置内代理并换一个链接 DL 的方案。因此不再直接请求 DLsite 的 `fetchProduct` / 商品页：
+  - 元数据源改为 **`https://dlsite.null-base.com/v1/works/{RJ}`**（公开只读的社区 API；默认 maniax，404 时尝试 `?site=home`；`id` 必须与请求 RJ 相同）。映射 title / circle.name / releaseDate / description / genres / images.main / url / workType。
+  - `DlsiteOnlineClient` 不再用全局 opener 缓存代理：每次请求动态读取 `getproxies()`（系统代理）并 `build_opener(ProxyHandler(...))`；`proxy` 参数或环境变量 `MEDIA_LIBRARY_METADATA_PROXY` 可指定内代理（`http://127.0.0.1:7890`；`none/direct/off` 关闭）。封面从 `images.main`（img.dlsite.jp）用同一代理感知 opener 下载；API 请求不带 Cookie。
+  - 原 v1.2.0 / v1.2.1 的仅分类 / 单 RJ / 手动获取 / 进度条 / 10 秒间隔 / 403-429 停止 / 不覆盖手动字段与标签全部保留。
+- **本机实测**：系统代理 127.0.0.1:7890 + 内代理动态读取时，三条测试 `RJ01123467`（0.45s，8 标签，封面 236,442 B 0.65s）、`RJ01124502`（0.70s，8 标签）、`RJ315852`（0.88s，5 标签）均成功返回标题 / 社团 / 发售日 / 简介 / 标签 / 封面。真实请求只发往 null-base API 与 img.dlsite.jp；未再直连 DLsite `fetchProduct`。
+- **数据源限制**：null-base 是个人运行的免费社区服务（非官方、无 SLA）；简介是商品 `description`（比插件完整 `introductions` 短）；作者只能取 `circle.name`，不提供声优 / 画师细分；失败时不会自动回退直连 DLsite。
