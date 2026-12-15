@@ -22,12 +22,13 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw == {
-        "schema_version": 2,
+        "schema_version": 3,
         "language": "en",
         "theme": "default",
         "proxy_mode": "system",
         "proxy_url": "",
         "metadata_cache_ttl_days": 30,
+        "watch_folders": False,
     }
     assert not path.with_name("config.json.tmp").exists()
 
@@ -107,3 +108,13 @@ def test_invalid_or_missing_network_fields_fall_back_safely(tmp_path: Path) -> N
     loaded = SettingsStore(path).load()
     assert loaded.proxy_mode == "system"
     assert loaded.proxy_url == ""
+
+
+def test_watch_folders_defaults_to_false_and_round_trips(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    assert SettingsStore(path).load().watch_folders is False
+    store = SettingsStore(path)
+    store.save(AppSettings(watch_folders=True))
+    assert store.load().watch_folders is True
+    path.write_text('{"watch_folders": "yes"}', encoding="utf-8")
+    assert store.load().watch_folders is False

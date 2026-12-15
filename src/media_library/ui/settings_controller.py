@@ -110,3 +110,14 @@ class SettingsController(QObject):
         self.last_error_key = None
         logger.info("Metadata network settings changed: proxy_mode=%s", proxy_mode)
         return True
+
+    def set_watch_folders(self, enabled: bool) -> bool:
+        if not isinstance(enabled, bool):
+            raise ValueError("watch_folders must be a boolean")
+        if enabled == self._settings.watch_folders:
+            return True
+        candidate = replace(self._settings, watch_folders=enabled)
+        if not self._save(candidate, "error.save_watch"):
+            return False
+        logger.info("Folder watcher enabled=%s", enabled)
+        return True

@@ -55,7 +55,7 @@ from ..metadata import (
     EffectiveMetadata,
 )
 from ..tagging import TAG_KINDS, ItemTag
-from ..tasks import PendingTaskStore, TaskCenter
+from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
 from .formatting import format_clock, format_local_time, format_size
@@ -133,6 +133,7 @@ class MainWindow(QMainWindow):
         self._last_scan_report: ScanReport | None = None
         self._dlsite_sync: DlsiteMetadataSync | None = getattr(context, "dlsite_sync", None)
         self._task_center = TaskCenter(self)
+        self._watcher = LibraryWatcher(self)
         self._pending_task_store = PendingTaskStore(self._paths.data_dir / "pending_tasks.json")
         self._metadata_ctl = MetadataController(
             self._dlsite_sync, self._task_center, self._pending_task_store, self
@@ -166,11 +167,13 @@ class MainWindow(QMainWindow):
         self._metadata_ctl.progress_changed.connect(self._on_metadata_progress_changed)
         self._metadata_ctl.state_changed.connect(self._on_metadata_state_changed)
         self._metadata_ctl.finished.connect(self._on_metadata_sync_finished)
+        self._watcher.changed.connect(self._start_scan)
         self._game_timer = QTimer(self)
         self._game_timer.setInterval(500)
         self._game_timer.timeout.connect(self._poll_games)
         self._translator.language_changed.connect(self._retranslate_ui)
         self._retranslate_ui()
+        self._sync_library_watcher(force=True)
         self._center_on_screen()
         QTimer.singleShot(0, self._start_scan)
 
@@ -741,6 +744,13 @@ class MainWindow(QMainWindow):
             return False
         return True
 
+    def set_watch_folders(self, enabled: bool) -> bool:
+        if not self._settings_ctl.set_watch_folders(enabled):
+            self._show_settings_error()
+            return False
+        self._sync_library_watcher(force=True)
+        return True
+
     def _retranslate_ui(self, _language: str | None = None) -> None:
         t = self._t
         self.setWindowTitle(t("app.name"))
@@ -853,6 +863,17 @@ class MainWindow(QMainWindow):
             )
         return t("library.scan.prefix") + " · ".join(parts)
 
+    def _sync_library_watcher(self, *, force: bool = False) -> None:
+        if not hasattr(self, "_watcher"):
+            return
+        try:
+            roots = self._library.list_roots()
+        except Exception:
+            logger.exception("Could not read library roots for the folder watcher")
+            return
+        paths = [root.resolved_root for root in roots if root.resolved_root is not None]
+        self._watcher.set_enabled(self._settings.watch_folders, paths, force=force)
+
     def _start_scan(self) -> None:
         if self._scanning:
             self._pending_rescan = True
@@ -883,6 +904,7 @@ class MainWindow(QMainWindow):
         self._scan_status_label.setText(self._scan_status_text())
         self._reload_items(preserve_selection=True)
         self._update_metadata_action_buttons()
+        self._sync_library_watcher(force=True)
         if self._pending_rescan:
             self._pending_rescan = False
             self._start_scan()
@@ -1363,6 +1385,7 @@ class MainWindow(QMainWindow):
             self._bookmark_map = {}
         self._current_item = None
         self._model.set_items(items)
+        self._schedule_thumbnail_prefetch(items)
 
         query = query_text.strip()
         has_tag_filter = filter_view and bool(tag_ids)
@@ -1394,6 +1417,17 @@ class MainWindow(QMainWindow):
         self._list_view.setCurrentIndex(target)
         self._on_current_changed(target, None)
         self._update_bulk_tags_button()
+
+    def _schedule_thumbnail_prefetch(self, items: list[LibraryItem]) -> None:
+        cache = getattr(self._context, "thumbnails", None)
+        if cache is None:
+            return
+        covers = [item.cover_path for item in items[:200] if item.cover_path]
+        signature = tuple(covers)
+        if not signature or signature == getattr(self, "_prefetch_signature", None):
+            return
+        self._prefetch_signature = signature
+        self._task_center.prefetch_thumbnails(cache, covers)
 
     def _update_empty_state(self) -> None:
         t = self._t
@@ -2062,6 +2096,7 @@ class MainWindow(QMainWindow):
             self._game_timer.stop()
             self._update_game_status_label()
         self._cancel_metadata_sync()
+        self._watcher.stop()
         super().closeEvent(event)
 
     # ------------------------------------------------------------------ media viewing

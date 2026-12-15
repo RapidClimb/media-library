@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 logger = logging.getLogger(__name__)
-SETTINGS_SCHEMA_VERSION = 2
+SETTINGS_SCHEMA_VERSION = 3
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
 PROXY_MODES: tuple[str, ...] = ("system", "none", "custom")
@@ -43,6 +43,7 @@ class AppSettings:
     proxy_mode: str = "system"
     proxy_url: str = ""
     metadata_cache_ttl_days: int = DEFAULT_CACHE_TTL_DAYS
+    watch_folders: bool = False
 
 
 class SettingsStore:
@@ -94,12 +95,17 @@ class SettingsStore:
         ):
             logger.warning("Invalid metadata cache TTL in settings; using default")
             cache_ttl = DEFAULT_CACHE_TTL_DAYS
+        watch_folders = raw.get("watch_folders", False)
+        if not isinstance(watch_folders, bool):
+            logger.warning("Invalid watch_folders setting; using False")
+            watch_folders = False
         return AppSettings(
             language=language,
             theme=theme,
             proxy_mode=proxy_mode,
             proxy_url=proxy_url,
             metadata_cache_ttl_days=cache_ttl,
+            watch_folders=watch_folders,
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -120,6 +126,8 @@ class SettingsStore:
             or not 1 <= settings.metadata_cache_ttl_days <= 3650
         ):
             raise ValueError("Metadata cache TTL must be between 1 and 3650 days")
+        if not isinstance(settings.watch_folders, bool):
+            raise ValueError("watch_folders must be a boolean")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema_version": SETTINGS_SCHEMA_VERSION,
@@ -128,6 +136,7 @@ class SettingsStore:
             "proxy_mode": settings.proxy_mode,
             "proxy_url": proxy_url,
             "metadata_cache_ttl_days": settings.metadata_cache_ttl_days,
+            "watch_folders": settings.watch_folders,
         }
         temporary = self.path.with_name(f"{self.path.name}.tmp")
         try:

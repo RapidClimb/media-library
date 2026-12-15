@@ -87,10 +87,11 @@
 
 ### Step 4（下一阶段，v1.6.0）：自动化与播放体验
 - [x] **设置页版本概要与软件使用指南（v1.8.0，用户追加）**：设置页增加“版本概要与使用指南”卡片（版本 / GPL-3.0-only / schema / 私有测试状态摘要 + 打开按钮）；新增可滚动 `ui/guide_dialog.py::GuideDialog`，9 个章节覆盖快速开始、馆藏、播放续播、DLsite 网络规则、标签书签、待整理、备份恢复、设置、常见问题，中英双语；设置页右侧改为 `QScrollArea`；测试 174 passed。
-- [ ] 可选文件监听（默认关）+ 去抖增量 scan + 新媒体队列；仍需用户点击“获取新媒体”或显式允许。
+- [x] **可选文件监听（v1.9.0）**：`tasks/watcher.py::LibraryWatcher`（QFileSystemWatcher + 3 秒防抖）；设置 `watch_folders` 默认关闭；设置页复选框即时保存并更新 watcher；触发 `_start_scan()`，仍不自动联网。所谓“新媒体队列”继续使用动态 `new_media_targets()` 计数（无独立队列）。
 - [x] **播放位置记忆（v1.5.0，Step 4 第一项）**：schema v11 `playback_positions`；`PlaybackPositions` 服务、`is_resumable`（≥3 秒且距结尾 ≥3 秒）；`PlayerDialog` 打开时定位上次文件并续播，播放中约每 2 秒及关闭 / 停止 / 切文件保存，EOF 清除；“重新播放”忽略续播并清除；测试 166 passed。**Step 4 尚未全部完成，版本暂用 v1.5.0。**
 - [ ] 音轨 / 字幕轨选择、倍速、A-B 循环（mpv engine 与 UI 同步）。
-- [x] **封面缩略图缓存（v1.7.0）**：`thumbnails.py::ThumbnailCache` 惰性生成 480×270 JPEG 到 `data/thumbs`（key 含路径 / mtime / size / 尺寸），`LibraryCardDelegate` 优先读缩略图并在失败时回退原图；`AppPaths.thumbs_dir`；测试 173 passed。**[ ] 尚未做：后台预取、1k / 10k 大库基准测试、list_items 查询 / 分页审查。**
+- [x] **封面缩略图缓存（v1.7.0）**：`thumbnails.py::ThumbnailCache` 惰性生成 480×270 JPEG 到 `data/thumbs`（key 含路径 / mtime / size / 尺寸），`LibraryCardDelegate` 优先读缩略图并在失败时回退原图；`AppPaths.thumbs_dir`；测试 173 passed。
+- [x] **后台缩略图预取 + 大库基准（v1.9.0）**：`TaskCenter.prefetch_thumbnails`（最多 200 个一批，QThreadPool 后台）；MainWindow 按当前列表封面签名触发；`scripts/benchmark_large_library.py` + `docs/BENCHMARK.md`（10k 全量列表 0.166s / 搜索 0.014s）；`list_items` 仍无分页。
 - [x] **备份 / 恢复 / 导出（v1.6.0）**：`backup.py::BackupService`，`VACUUM INTO` 备份到 `data/backups/library-*.db`（完整性 / 必需表 / schema 校验、原子替换）；元数据 JSON 导出到 `data/exports/metadata-*.json`（条目 / 元数据 / 标签 / 书签 / 游戏目标 / 播放位置）；恢复前校验 + 自动 `library-pre-restore-*.db` 安全备份，SQLite backup API 写回并迁移；设置页新增“存储与备份”卡片（备份 / 导出 / 恢复按钮，恢复后提示重启）。测试 **170 passed**。
 - 验收：关播再开从上次位置续播（已测）；10k 条目扫描/滚动无明显卡顿（未做）；备份 DB 能在新 home 恢复（已测 `restore_database`）。Step 4 仍未全部完成（文件监听 / 缩略图 / 音轨倍速等）。
 

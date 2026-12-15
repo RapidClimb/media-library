@@ -2,5 +2,6 @@
 
 from .center import TaskCenter
 from .pending import PendingMetadataTask, PendingTaskStore
+from .watcher import LibraryWatcher
 
-__all__ = ["PendingMetadataTask", "PendingTaskStore", "TaskCenter"]
+__all__ = ["LibraryWatcher", "PendingMetadataTask", "PendingTaskStore", "TaskCenter"]

@@ -29,6 +29,7 @@
 | 10.9 | v1.6.0 Step 4 第二项：数据库备份 / 元数据导出 / 恢复 | BackupService：VACUUM INTO 备份 + 校验 + 原子替换；metadata JSON 导出；恢复前校验 / 自动安全备份 / SQLite backup API + 迁移；设置页“存储与备份”卡片与按钮；测试 170 通过 | **已完成（Step 4 部分完成，待用户验收）** |
 | 10.10 | v1.7.0 Step 4 第三项：封面缩略图缓存 | ThumbnailCache 惰性生成 480×270 JPEG 到 data/thumbs，key 含路径 / mtime / 大小 / 尺寸；库卡片 delegate 优先读缩略图、失败回退原图；测试 173 通过 | **已完成（Step 4 部分完成，待用户验收）** |
 | 10.11 | v1.8.0 设置页版本概要与软件使用指南 | 设置页内容改可滚动；新增“版本概要与使用指南”卡片（版本 / 许可证 / schema 概要 / 打开指南）；GuideDialog 9 章节中英双语；测试 174 通过 | **已完成（待用户验收）** |
+| 10.12 | v1.9.0 Step 4：可选目录监视、后台缩略图预取与大库基准 | LibraryWatcher + 3s 防抖；设置 schema 3 watch_folders 默认关；设置页复选框；TaskCenter 后台缩略图预取（200 上限）；scripts benchmark + docs/BENCHMARK.md；测试 178 通过 | **已完成（Step 4 除播放器增强外完成，待用户验收）** |
 
 ## 每阶段工作流
 

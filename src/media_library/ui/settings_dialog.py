@@ -11,6 +11,7 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -236,6 +237,11 @@ class SettingsDialog(QDialog):
         cache_row.addWidget(self._cache_label, 1)
         cache_row.addWidget(self._clear_cache_button, 0)
         network_layout.addLayout(cache_row)
+        self._watch_checkbox = QCheckBox(network_card)
+        self._watch_checkbox.setObjectName("settingsCheck")
+        self._watch_checkbox.toggled.connect(self._on_watch_toggled)
+        network_layout.addSpacing(4)
+        network_layout.addWidget(self._watch_checkbox)
         content_layout.addWidget(network_card)
 
         storage_card, storage_layout = self._make_card(content)
@@ -340,6 +346,9 @@ class SettingsDialog(QDialog):
             self._proxy_mode_combo.blockSignals(False)
         self._proxy_url_edit.setText(self._context.settings.proxy_url)
         self._on_proxy_mode_changed()
+        self._watch_checkbox.blockSignals(True)
+        self._watch_checkbox.setChecked(self._context.settings.watch_folders)
+        self._watch_checkbox.blockSignals(False)
         self._refresh_cache_label()
 
     def _on_language_combo_changed(self, index: int) -> None:
@@ -436,6 +445,12 @@ class SettingsDialog(QDialog):
         sync.cache.clear()
         self._refresh_cache_label()
         self._network_status_label.setText(self._t("settings.cache.cleared"))
+
+    def _on_watch_toggled(self, checked: bool) -> None:
+        if checked == self._context.settings.watch_folders:
+            return
+        if not self._host.set_watch_folders(checked):
+            self._sync_controls()
 
     def _set_storage_status(self, text: str) -> None:
         self._storage_status_label.setText(text)
@@ -537,6 +552,8 @@ class SettingsDialog(QDialog):
         self._test_connection_button.setText(t("settings.network.test"))
         self._save_network_button.setText(t("settings.network.save"))
         self._clear_cache_button.setText(t("settings.cache.clear"))
+        self._watch_checkbox.setText(t("settings.watch.label"))
+        self._watch_checkbox.setToolTip(t("settings.watch.hint"))
         if not self._network_status_label.text():
             self._network_status_label.setText(t("settings.network.env_note"))
         self._refresh_cache_label()

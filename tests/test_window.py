@@ -119,12 +119,13 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
-            "schema_version": 2,
+            "schema_version": 3,
             "language": "en",
             "theme": "dark",
             "proxy_mode": "system",
             "proxy_url": "",
             "metadata_cache_ttl_days": 30,
+            "watch_folders": False,
         }
 
         dialog._theme_buttons["default"].click()
@@ -374,3 +375,31 @@ def test_settings_about_version_summary_and_guide_dialog(
             guide.close()
         dialog.close()
         qapp.processEvents()
+
+
+def test_settings_watch_folders_checkbox_updates_watcher(
+    qapp, window: MainWindow, tmp_path: Path
+) -> None:
+    dialog = SettingsDialog(window._context, window)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog._watch_checkbox.isChecked() is False
+        assert window._watcher.enabled is False
+
+        dialog._watch_checkbox.setChecked(True)
+        qapp.processEvents()
+        assert window._settings.watch_folders is True
+        assert window._context.settings.watch_folders is True
+        assert window._watcher.enabled is True
+        saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
+        assert saved["watch_folders"] is True
+
+        dialog._watch_checkbox.setChecked(False)
+        qapp.processEvents()
+        assert window._settings.watch_folders is False
+        assert window._watcher.enabled is False
+    finally:
+        dialog.close()
+        qapp.processEvents()
+        window.set_watch_folders(False)

@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from ..library import FOLDER_CATEGORIES, LibraryService
 from ..metadata import DlsiteMetadataSync, DlsiteSyncReport, DlsiteSyncTarget
+from ..thumbnails import ThumbnailCache
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,23 @@ class _MetadataWorker(QRunnable):
             self._signals.finished.emit(report)
         except RuntimeError:
             pass
+
+
+class _ThumbnailPrefetchWorker(QRunnable):
+    """Generate thumbnails for a bounded batch away from the UI thread."""
+
+    def __init__(self, cache: ThumbnailCache, paths: Sequence[str]) -> None:
+        super().__init__()
+        self._cache = cache
+        self._paths = list(paths)
+        self.setAutoDelete(True)
+
+    def run(self) -> None:
+        for path in self._paths:
+            try:
+                self._cache.get_or_create(path)
+            except Exception:
+                logger.exception("Unexpected thumbnail prefetch error for %s", path)
 
 
 class TaskCenter(QObject):
@@ -202,3 +220,11 @@ class TaskCenter(QObject):
     def shutdown(self) -> None:
         """Ask cancellable work to stop; used by the window close handler."""
         self.cancel_metadata()
+
+    def prefetch_thumbnails(self, cache: ThumbnailCache, paths: Sequence[str]) -> bool:
+        """Queue a bounded best-effort thumbnail batch; failures are non-fatal."""
+        unique = list(dict.fromkeys(str(path) for path in paths if path))[:200]
+        if not unique:
+            return False
+        QThreadPool.globalInstance().start(_ThumbnailPrefetchWorker(cache, unique))
+        return True

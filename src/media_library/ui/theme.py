@@ -1100,6 +1100,11 @@ QLabel#settingsHint {
     color: #7e98ae;
     font-size: 12px;
 }
+QCheckBox#settingsCheck {
+    color: #cfe1ef;
+    font-size: 12px;
+    spacing: 7px;
+}
 QPushButton#themeChoiceButton {
     color: #cfe1ef;
     background-color: #142434;

@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from media_library.app import bootstrap
+from media_library.tasks import TaskCenter
 from media_library.thumbnails import ThumbnailCache
 
 
@@ -65,3 +66,16 @@ def test_bootstrap_wires_thumbnail_cache_and_directory(tmp_path: Path) -> None:
     context = bootstrap(tmp_path / "home", console_log=False)
     assert context.paths.thumbs_dir.is_dir()
     assert context.thumbnails.directory == context.paths.thumbs_dir
+
+
+def test_task_center_prefetches_thumbnails_in_background(qapp, tmp_path: Path) -> None:
+    source = tmp_path / "cover.jpg"
+    _cover(source)
+    cache = ThumbnailCache(tmp_path / "thumbs")
+    center = TaskCenter()
+    assert center.prefetch_thumbnails(cache, [str(source)]) is True
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and not list(cache.directory.glob("*.jpg")):
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert list(cache.directory.glob("*.jpg"))

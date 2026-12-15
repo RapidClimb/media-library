@@ -267,3 +267,11 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.8.0-portable.zip`（106.7 MB，SHA-256 `C1A90FFC7F6BFFBAFE2534D304E5C835707858902B670E9D7DE172E1B6BCD233`）、`dist\installer\MediaLibrary-Setup-1.8.0.exe`（78.6 MB，SHA-256 `F2A3D8BF024857A6D423018F619AFEAF38ABF1BAB37F3B2CFF6834A68958D367`）；旧 1.7.0 dist 已删；构建日志 `.local\verification\stage24_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v180` 自检 exit 0（version 1.8.0、schema 11、ok）、GUI 正常启动关闭；`.local\install-verify-v180` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage24_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
 - **未验证 / 待后续**：指南文本覆盖此前已实现功能，不含尚未实现的后台预取、文件监听、音轨 / 倍速 / A-B 循环；设置页滚动条为系统默认样式。Step 4 仍未全部完成，自检优化尚未做。
+
+## v1.9.0 实测摘要（2026-12-15，Step 4：目录监视 / 后台预取 / 大库基准）
+
+- **版本 / 设置**：**1.9.0**（minor）；schema 仍 v11；settings schema **3** 新增 `watch_folders=False`。完整 **178 passed**（新增 watcher 去抖 / 禁用、设置页监视开关 / watcher 启用与保存、TaskCenter 后台缩略图预取测试），Ruff 通过（114 文件）。
+- **改动**：新增 `tasks/watcher.py::LibraryWatcher`（QFileSystemWatcher + 3 秒单次防抖；监视在线根目录）；MainWindow 接入 watcher、扫描完成后刷新路径、关闭停止；`SettingsController.set_watch_folders` + `MainWindow.set_watch_folders`；设置页网络卡片新增 QCheckBox `_watch_checkbox`；`TaskCenter.prefetch_thumbnails` + `_ThumbnailPrefetchWorker`（最多 200 个，后台生成缩略图）；MainWindow `_reload_items` 按封面签名触发预取；新增 `scripts/benchmark_large_library.py` + `docs/BENCHMARK.md`（10k 全量列表 0.166s、搜索 0.014s）。guide 设置章节更新目录监视说明。
+- **产物**：`dist\MediaLibrary-1.9.0-portable.zip`（106.7 MB，SHA-256 `263B6DB028CC95FC43965CC2BCFE619ADCBBBB030688C24272FF899920E8A41B`）、`dist\installer\MediaLibrary-Setup-1.9.0.exe`（78.6 MB，SHA-256 `5228E58303A715196B67EBB01EDE4506A91C86E4D31FFFA3B9AC121BF029E488`）；旧 1.8.0 dist 已删；构建日志 `.local\verification\stage25_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v190` 自检 exit 0（version 1.9.0、schema 11、ok）、GUI 正常启动关闭；`.local\install-verify-v190` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage25_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+- **未验证 / 待后续**：真实目录事件未在真实安装上用 CUA 点验（watcher 用 `_on_directory_changed` 单元测试与 QFileSystemWatcher 路径注册验证）；10k benchmark 只测服务层 SQLite 列表 / 搜索，不含 Qt 绘制；播放器音轨 / 字幕 / 倍速 / A-B 循环、自检优化仍未做。
