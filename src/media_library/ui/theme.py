@@ -701,6 +701,11 @@ QLabel#metadataStatus {
     font-size: 12px;
     font-weight: 600;
 }
+QLabel#moveWarning {
+    color: #ffcc8a;
+    font-size: 12px;
+    font-weight: 600;
+}
 QLabel#metadataBinding {
     color: #c4d7e6;
     background-color: #0b1621;

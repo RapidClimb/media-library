@@ -14,9 +14,11 @@ from . import __version__
 from .database import Database
 from .games import GameService
 from .i18n import Translator
+from .inbox import InboxService
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
 from .metadata import MetadataMatcher, MetadataService, default_registry
+from .moving import MoveService
 from .paths import AppPaths
 from .playback.history import PlaybackHistory
 from .settings import AppSettings, SettingsStore
@@ -40,6 +42,8 @@ class AppContext:
     games: GameService
     metadata: MetadataService
     metadata_matcher: MetadataMatcher
+    inbox: InboxService
+    mover: MoveService
     schema_version: int
 
 
@@ -65,6 +69,9 @@ def bootstrap(
     games = GameService(database)
     metadata = MetadataService(database)
     metadata_matcher = MetadataMatcher(default_registry())
+    inbox = InboxService(paths)
+    inbox.ensure_inbox()
+    mover = MoveService(database, paths.inbox_dir)
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -83,6 +90,8 @@ def bootstrap(
         games=games,
         metadata=metadata,
         metadata_matcher=metadata_matcher,
+        inbox=inbox,
+        mover=mover,
         schema_version=schema_version,
     )
 

@@ -169,6 +169,36 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=6,
+        name="inbox_moves",
+        statements=(
+            """
+            CREATE TABLE move_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_path TEXT NOT NULL,
+                destination_path TEXT NOT NULL,
+                original_name TEXT NOT NULL,
+                final_name TEXT NOT NULL,
+                destination_category TEXT NOT NULL CHECK(destination_category IN (
+                    'games', 'anime', 'videos', 'images', 'voice'
+                )),
+                method TEXT NOT NULL CHECK(method IN ('rename', 'copy_verify_delete')),
+                conflict_renamed INTEGER NOT NULL DEFAULT 0 CHECK(conflict_renamed IN (0, 1)),
+                status TEXT NOT NULL CHECK(status IN ('completed', 'partial', 'failed')),
+                file_count INTEGER NOT NULL DEFAULT 0 CHECK(file_count >= 0),
+                bytes_moved INTEGER NOT NULL DEFAULT 0 CHECK(bytes_moved >= 0),
+                message TEXT,
+                started_at TEXT NOT NULL,
+                finished_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_move_history_finished
+            ON move_history(finished_at)
+            """,
+        ),
+    ),
 )
 
 
