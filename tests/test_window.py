@@ -29,8 +29,8 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window.windowTitle() == "媒体库"
     assert window.current_category == ALL_VIEW
     assert window.findChild(QLabel, "pageTitle").text() == "全部馆藏"
-    assert window.findChild(QLabel, "eyebrow").text() == "阶段 8 · 标签管理与筛选"
-    assert window._sidebar_stage.text() == "阶段 8 / 10"
+    assert window.findChild(QLabel, "eyebrow").text() == "阶段 9 · 网站书签与界面完善"
+    assert window._sidebar_stage.text() == "阶段 9 / 10"
     assert len(window._nav_buttons) == len(NAV_ENTRIES) == 8
     assert window._nav_buttons[ALL_VIEW].isChecked()
     assert window._nav_buttons[ALL_VIEW].text() == "00     全部馆藏"
@@ -60,7 +60,7 @@ def test_language_switch_retranslates_and_persists(
     assert window.windowTitle() == "Media Library"
     assert window.findChild(QLabel, "pageTitle").text() == "All titles"
     assert window.findChild(QLabel, "sectionLabel").text() == "LIBRARY"
-    assert window._sidebar_stage.text() == "Stage 8 of 10"
+    assert window._sidebar_stage.text() == "Stage 9 of 10"
     assert window._scan_button.text() == "Scan library"
     assert window._manage_button.text() == "Manage folders"
     assert window._search_input.placeholderText() == "Search titles or file names…"
@@ -90,10 +90,10 @@ def test_combo_box_changes_language_and_category_updates_copy(qapp, window: Main
     window._nav_buttons["bookmarks"].click()
     qapp.processEvents()
     assert window.findChild(QLabel, "pageTitle").text() == "Bookmarks"
-    assert window._empty_title.text() == "Website bookmarks arrive in a later stage"
-    assert window._search_input.isEnabled() is False
+    assert window._empty_title.text() == "No website bookmarks yet"
+    assert window._search_input.isEnabled() is True
     assert window._empty_roots.isHidden()
-    assert window._results_label.text() == ""
+    assert window._results_label.text() == "Items: 0"
 
     window._nav_buttons[ALL_VIEW].click()
     qapp.processEvents()

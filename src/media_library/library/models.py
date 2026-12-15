@@ -72,6 +72,8 @@ class LibraryItem:
     root_path: str
     full_path: str
     display_title: str | None = None
+    is_favorite: bool = False
+    icon_path: str | None = None
 
     @property
     def effective_title(self) -> str:

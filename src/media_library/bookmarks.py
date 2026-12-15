@@ -1,0 +1,384 @@
+"""Website bookmarks: local metadata only, no page fetching or archiving."""
+
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from collections.abc import Iterable
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from PIL import Image, UnidentifiedImageError
+
+from .database import Database
+from .paths import AppPaths
+from .tagging import ItemTag, TagService
+
+logger = logging.getLogger(__name__)
+
+BOOKMARK_TITLE_MAX_LENGTH = 200
+BOOKMARK_DESCRIPTION_MAX_LENGTH = 4000
+BOOKMARK_URL_MAX_LENGTH = 2000
+BOOKMARK_ICON_MAX_SOURCE_BYTES = 4 * 1024 * 1024
+BOOKMARK_ICON_SIZE = 96
+BOOKMARK_SORTS = ("default", "title", "recent", "modified", "favorite_first")
+_DANGEROUS_SCHEME_RE = re.compile(
+    r"^(?:javascript|data|file|mailto|ftp|about|vbscript|blob):", re.IGNORECASE
+)
+_WHITESPACE_RE = re.compile(r"\s")
+
+
+class BookmarkError(ValueError):
+    """Invalid bookmark data or operation, with a translatable code."""
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class Bookmark:
+    id: int
+    url: str
+    title: str
+    description: str
+    icon_filename: str | None
+    favorite: bool
+    created_at: str
+    updated_at: str
+    tags: tuple[ItemTag, ...] = ()
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def _escape_like(query: str) -> str:
+    return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def normalize_bookmark_url(raw: str) -> str:
+    if not isinstance(raw, str):
+        raise BookmarkError("网址必须是文字。", code="bookmark.error.url_invalid")
+    text = raw.strip()
+    if not text:
+        raise BookmarkError("网址不能为空。", code="bookmark.error.url_empty")
+    if len(text) > BOOKMARK_URL_MAX_LENGTH:
+        raise BookmarkError(
+            f"网址不能超过 {BOOKMARK_URL_MAX_LENGTH} 个字符。",
+            code="bookmark.error.url_too_long",
+        )
+    if _WHITESPACE_RE.search(text) or any(ord(character) < 32 for character in text):
+        raise BookmarkError("网址不能包含空格或控制字符。", code="bookmark.error.url_invalid")
+    if _DANGEROUS_SCHEME_RE.match(text):
+        raise BookmarkError("只支持 http 或 https 网址。", code="bookmark.error.scheme")
+    if "://" not in text:
+        text = "https://" + text
+    try:
+        parts = urlsplit(text)
+        hostname = parts.hostname
+    except ValueError as exc:
+        raise BookmarkError("网址格式无效。", code="bookmark.error.url_invalid") from exc
+    if parts.scheme.lower() not in ("http", "https"):
+        raise BookmarkError("只支持 http 或 https 网址。", code="bookmark.error.scheme")
+    if not hostname:
+        raise BookmarkError("网址格式无效。", code="bookmark.error.url_invalid")
+    return text
+
+
+def _validate_title(raw: str, url: str) -> str:
+    if not isinstance(raw, str):
+        raise BookmarkError("标题必须是文字。", code="bookmark.error.title_invalid")
+    title = " ".join(raw.split())
+    if not title:
+        try:
+            title = urlsplit(url).hostname or url
+        except ValueError:
+            title = url
+    if len(title) > BOOKMARK_TITLE_MAX_LENGTH:
+        raise BookmarkError(
+            f"标题不能超过 {BOOKMARK_TITLE_MAX_LENGTH} 个字符。",
+            code="bookmark.error.title_too_long",
+        )
+    return title
+
+
+def _validate_description(raw: str) -> str:
+    if not isinstance(raw, str):
+        raise BookmarkError("简介必须是文字。", code="bookmark.error.description_invalid")
+    text = raw.strip()
+    if len(text) > BOOKMARK_DESCRIPTION_MAX_LENGTH:
+        raise BookmarkError(
+            f"简介不能超过 {BOOKMARK_DESCRIPTION_MAX_LENGTH} 个字符。",
+            code="bookmark.error.description_too_long",
+        )
+    return text
+
+
+class BookmarkService:
+    """Stores URLs, titles, icons, descriptions, favorites, and tags locally."""
+
+    def __init__(self, database: Database, paths: AppPaths, tag_service: TagService) -> None:
+        self.database = database
+        self.paths = paths
+        self.tags = tag_service
+
+    @contextmanager
+    def _connection(self):
+        connection = self.database.connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    # ------------------------------------------------------------------ icons
+    def _icon_directory(self) -> Path:
+        directory = self.paths.data_dir / "bookmark_icons"
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def icon_path(self, filename: str | None) -> Path | None:
+        if not filename:
+            return None
+        if Path(filename).name != filename:
+            return None
+        return self._icon_directory() / filename
+
+    def import_icon(self, source_path: Path | str) -> str:
+        source = Path(source_path)
+        if not source.is_file():
+            raise BookmarkError("找不到选择的图标文件。", code="bookmark.error.icon_missing")
+        try:
+            if source.stat().st_size > BOOKMARK_ICON_MAX_SOURCE_BYTES:
+                raise BookmarkError("图标文件不能超过 4 MB。", code="bookmark.error.icon_too_large")
+        except OSError as exc:
+            raise BookmarkError(
+                "无法读取选择的图标文件。", code="bookmark.error.icon_invalid"
+            ) from exc
+        try:
+            with Image.open(source) as image:
+                image.verify()
+            with Image.open(source) as image:
+                image = image.convert("RGBA")
+                image.thumbnail((BOOKMARK_ICON_SIZE, BOOKMARK_ICON_SIZE), Image.Resampling.LANCZOS)
+                filename = f"{uuid.uuid4().hex}.png"
+                target = self._icon_directory() / filename
+                image.save(target, "PNG")
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise BookmarkError(
+                "图标必须是可读取的图片文件。", code="bookmark.error.icon_invalid"
+            ) from exc
+        return filename
+
+    def _validate_icon_filename(self, filename: str | None) -> str | None:
+        if filename is None:
+            return None
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise BookmarkError("图标文件无效。", code="bookmark.error.icon_invalid")
+        path = self._icon_directory() / filename
+        if not path.is_file():
+            raise BookmarkError("图标文件已经不存在。", code="bookmark.error.icon_missing")
+        return filename
+
+    def _delete_icon_file(self, filename: str | None) -> None:
+        if not filename:
+            return
+        path = self.icon_path(filename)
+        if path is None:
+            return
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError:
+            logger.warning("Could not remove bookmark icon %s", path, exc_info=True)
+
+    # ------------------------------------------------------------------ CRUD
+    def _tags_for(self, bookmark_id: int) -> tuple[ItemTag, ...]:
+        return tuple(self.tags.tags_for_bookmark(bookmark_id))
+
+    def _row_to_bookmark(self, row) -> Bookmark:
+        bookmark_id = int(row["id"])
+        return Bookmark(
+            id=bookmark_id,
+            url=str(row["url"]),
+            title=str(row["title"]),
+            description=str(row["description"]),
+            icon_filename=(str(row["icon_filename"]) if row["icon_filename"] else None),
+            favorite=bool(row["favorite"]),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+            tags=self._tags_for(bookmark_id),
+        )
+
+    _SELECT = """
+        SELECT id, url, title, description, icon_filename, favorite,
+               created_at, updated_at
+        FROM bookmarks
+    """
+
+    def get_bookmark(self, bookmark_id: int) -> Bookmark:
+        with self._connection() as connection:
+            row = connection.execute(self._SELECT + " WHERE id = ?", (int(bookmark_id),)).fetchone()
+        if row is None:
+            raise BookmarkError("这个书签已经不存在。", code="bookmark.error.missing")
+        return self._row_to_bookmark(row)
+
+    def create_bookmark(
+        self,
+        url: str,
+        title: str = "",
+        description: str = "",
+        *,
+        icon_filename: str | None = None,
+        favorite: bool = False,
+    ) -> Bookmark:
+        normalized_url = normalize_bookmark_url(url)
+        cleaned_title = _validate_title(title, normalized_url)
+        cleaned_description = _validate_description(description)
+        icon_filename = self._validate_icon_filename(icon_filename)
+        now = _utc_now()
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO bookmarks
+                    (url, title, description, icon_filename, favorite,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    normalized_url,
+                    cleaned_title,
+                    cleaned_description,
+                    icon_filename,
+                    int(bool(favorite)),
+                    now,
+                    now,
+                ),
+            )
+            connection.commit()
+            bookmark_id = int(cursor.lastrowid)
+        return self.get_bookmark(bookmark_id)
+
+    def update_bookmark(
+        self,
+        bookmark_id: int,
+        *,
+        url: str,
+        title: str,
+        description: str,
+        icon_filename: str | None,
+        favorite: bool | None = None,
+    ) -> Bookmark:
+        current = self.get_bookmark(bookmark_id)
+        normalized_url = normalize_bookmark_url(url)
+        cleaned_title = _validate_title(title, normalized_url)
+        cleaned_description = _validate_description(description)
+        icon_filename = self._validate_icon_filename(icon_filename)
+        now = _utc_now()
+        with self._connection() as connection:
+            connection.execute(
+                """
+                UPDATE bookmarks
+                SET url = ?, title = ?, description = ?, icon_filename = ?,
+                    favorite = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    normalized_url,
+                    cleaned_title,
+                    cleaned_description,
+                    icon_filename,
+                    int(current.favorite if favorite is None else bool(favorite)),
+                    now,
+                    current.id,
+                ),
+            )
+            connection.commit()
+        if current.icon_filename and current.icon_filename != icon_filename:
+            self._delete_icon_file(current.icon_filename)
+        return self.get_bookmark(current.id)
+
+    def delete_bookmark(self, bookmark_id: int) -> None:
+        current = self.get_bookmark(bookmark_id)
+        with self._connection() as connection:
+            connection.execute("DELETE FROM bookmarks WHERE id = ?", (current.id,))
+            connection.commit()
+        self._delete_icon_file(current.icon_filename)
+
+    def set_favorite(self, bookmark_id: int, favorite: bool) -> None:
+        current = self.get_bookmark(bookmark_id)
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE bookmarks SET favorite = ?, updated_at = ? WHERE id = ?",
+                (int(bool(favorite)), _utc_now(), current.id),
+            )
+            connection.commit()
+
+    # ------------------------------------------------------------------ queries
+    def list_bookmarks(
+        self,
+        query: str = "",
+        *,
+        tag_ids: Iterable[int] = (),
+        tag_match: str = "any",
+        favorites_only: bool = False,
+        sort: str = "default",
+    ) -> list[Bookmark]:
+        if tag_match not in ("any", "all"):
+            raise BookmarkError("标签匹配方式无效。", code="bookmark.error.tag_match")
+        if sort not in BOOKMARK_SORTS:
+            raise BookmarkError("排序方式无效。", code="bookmark.error.sort")
+        selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
+        clauses: list[str] = []
+        parameters: list[object] = []
+        text = query.strip()
+        if text:
+            pattern = f"%{_escape_like(text)}%"
+            clauses.append(
+                "(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' "
+                "OR description LIKE ? ESCAPE '\\')"
+            )
+            parameters.extend((pattern, pattern, pattern))
+        if favorites_only:
+            clauses.append("favorite = 1")
+        if selected_tag_ids:
+            placeholders = ", ".join("?" for _ in selected_tag_ids)
+            if tag_match == "all":
+                clauses.append(
+                    "(SELECT COUNT(DISTINCT tag_id) FROM bookmark_tags "
+                    f"WHERE bookmark_tags.bookmark_id = bookmarks.id "
+                    f"AND bookmark_tags.tag_id IN ({placeholders})) = {len(selected_tag_ids)}"
+                )
+                parameters.extend(selected_tag_ids)
+            else:
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM bookmark_tags "
+                    "WHERE bookmark_tags.bookmark_id = bookmarks.id "
+                    f"AND bookmark_tags.tag_id IN ({placeholders}))"
+                )
+                parameters.extend(selected_tag_ids)
+        sql = self._SELECT
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        with self._connection() as connection:
+            rows = connection.execute(sql, parameters).fetchall()
+        bookmarks = [self._row_to_bookmark(row) for row in rows]
+        if sort in ("default", "recent"):
+            bookmarks.sort(key=lambda bookmark: (bookmark.created_at, bookmark.id), reverse=True)
+        elif sort == "modified":
+            bookmarks.sort(key=lambda bookmark: (bookmark.updated_at, bookmark.id), reverse=True)
+        elif sort == "title":
+            bookmarks.sort(key=lambda bookmark: (bookmark.title.casefold(), bookmark.id))
+        else:  # favorite_first
+            bookmarks.sort(
+                key=lambda bookmark: (
+                    0 if bookmark.favorite else 1,
+                    bookmark.title.casefold(),
+                    bookmark.id,
+                )
+            )
+        return bookmarks
