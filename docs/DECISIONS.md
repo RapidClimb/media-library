@@ -36,7 +36,7 @@
 - 书签只存数据库，不建文件夹。
 - 安装程序补齐缺少的目录，不覆盖已有目录；升级只更新 `app\`；卸载不删除 `data\`、分类文件夹和 `待整理\`。
 - 开发模式运行数据在项目 `.dev-home\`（已被 Git 忽略），不提交到仓库。
-- 后续会打包为安装程序（预计 PyInstaller + Inno Setup），本阶段尚未实现。
+- 阶段 10 已实现 PyInstaller + Inno Setup 打包；升级只替换 `app\`，卸载保留 `data\` 与分类目录。打包、静默安装验证、`--self-check` 和后续修改接口见 [PACKAGING.md](PACKAGING.md)。
 - 阶段 3 起，首次启动会在运行根目录下创建并登记五个分类文件夹；`待整理\` 仍留待阶段 7/安装程序处理。开发者验证使用隔离的 `.local\verify-home` 合成目录，始终不触碰用户的示例下载目录。
 
 ## 3. 扫描、移动硬盘与入口
@@ -108,6 +108,7 @@
 - 不提交密钥、Cookie、真实媒体、数据库、缓存或个人配置。
 - 在操作真实媒体库前，移动/删除/批量整理功能必须先在临时生成的合成数据上通过测试。
 - 自动测试不显示桌面窗口（Qt `offscreen`）。
+- 阶段 10 的打包实现：PyInstaller one-dir/windowed（`packaging/entry.py`、`media_library.spec`）+ Inno Setup（`MediaLibrary.iss`）+ `build.ps1`。冻结根目录由 `sys.executable` 的 `app\` 上一级推导；libmpv 随 `app\libmpv\` + `LICENSE.LGPL` / `build-details.md` / `THIRD_PARTY.md` 携带并校验 SHA-256，locales 以包数据随 `_internal\media_library\locales\` 携带。Inno 每用户安装（默认 `%LOCALAPPDATA%\Programs\MediaLibrary`），目录选择页拒绝 UNC 并写删探测文件，`PrivilegesRequired=lowest`；安装到 `app\`，`data\` 与分类 / 待整理目录带 `uninsneveruninstall`，升级 `[InstallDelete]` 只删 `{app}\app`。运行前 `AppPaths.ensure_writable()` 做读写探针，失败时双语提示并退出。`MediaLibrary.exe --self-check` 是冻结 / 源码均可用的无窗口诊断接口，写出 `data\self-check.json`（schema ≥ 8、翻译、根数量、libmpv 加载、mpv 版本、标签 / 书签数量）；详细构建参数与限制见 `docs/PACKAGING.md`。构建工具（PyInstaller、Inno）不属于运行时依赖；不签名、无自动更新，未做多机 / 干净虚拟机验证。
 
 ## 8. 本机环境说明
 

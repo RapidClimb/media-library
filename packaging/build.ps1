@@ -1,0 +1,129 @@
+<#
+.SYNOPSIS
+Build the portable app folder, portable zip, and Inno Setup installer.
+
+.DESCRIPTION
+Run from any directory; paths are resolved from this script's location.
+Requires the project .venv with PyInstaller, .local\libmpv\libmpv-2.dll, and
+Inno Setup 7 (ISCC.exe). Use -SkipInstaller to build only the portable folder.
+#>
+[CmdletBinding()]
+param(
+    [switch]$SkipInstaller,
+    [switch]$SkipPortable,
+    [switch]$SkipLibmpvHashCheck,
+    [string]$InnoCompiler = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location -LiteralPath $projectRoot
+
+$python = Join-Path $projectRoot '.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $python)) {
+    throw "Python venv not found: $python. Create it and install .[dev] first."
+}
+$version = (& $python -c "import media_library; print(media_library.__version__)").Trim()
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
+    throw 'Could not read media_library.__version__.'
+}
+
+$libmpvSource = Join-Path $projectRoot '.local\libmpv'
+$libmpvDll = Join-Path $libmpvSource 'libmpv-2.dll'
+if (-not (Test-Path -LiteralPath $libmpvDll)) {
+    throw "libmpv runtime missing: $libmpvDll. See docs\THIRD_PARTY.md."
+}
+$expectedHash = 'c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5'
+$actualHash = (Get-FileHash -LiteralPath $libmpvDll -Algorithm SHA256).Hash.ToLowerInvariant()
+if (-not $SkipLibmpvHashCheck -and $actualHash -ne $expectedHash) {
+    throw "libmpv SHA-256 mismatch: $actualHash (expected $expectedHash). Use -SkipLibmpvHashCheck only after recording a new verified runtime in docs\THIRD_PARTY.md."
+}
+
+$distDir = Join-Path $projectRoot 'dist'
+$workDir = Join-Path $projectRoot 'build\pyinstaller'
+$appDir = Join-Path $distDir 'MediaLibrary'
+$installerDir = Join-Path $distDir 'installer'
+$spec = Join-Path $PSScriptRoot 'media_library.spec'
+
+$env:MEDIA_LIBRARY_PROJECT_ROOT = $projectRoot
+
+Write-Host "== Media Library $version packaging =="
+Write-Host '== PyInstaller (windowed, one-dir) =='
+& $python -m PyInstaller --noconfirm --clean --distpath $distDir --workpath $workDir $spec
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
+
+if (-not (Test-Path -LiteralPath (Join-Path $appDir 'MediaLibrary.exe'))) {
+    throw "Built executable missing: $appDir\MediaLibrary.exe"
+}
+
+Write-Host '== Copy libmpv runtime + license/third-party notices =='
+$runtimeDir = Join-Path $appDir 'libmpv'
+New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
+foreach ($name in @('libmpv-2.dll', 'LICENSE.LGPL', 'build-details.md')) {
+    $source = Join-Path $libmpvSource $name
+    if (-not (Test-Path -LiteralPath $source)) { throw "Missing runtime file: $source" }
+    Copy-Item -LiteralPath $source -Destination (Join-Path $runtimeDir $name) -Force
+}
+Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\THIRD_PARTY.md') -Destination (Join-Path $appDir 'THIRD_PARTY.md') -Force
+$markerText = @(
+    'Managed by Media Library installer. This app folder may be replaced on upgrade.',
+    'Do not store user data here; data and media folders live one level above app.',
+    "version=$version"
+) -join "`n"
+Set-Content -LiteralPath (Join-Path $appDir '.media-library-install') -Value $markerText -Encoding Ascii
+$builtHash = (Get-FileHash -LiteralPath (Join-Path $runtimeDir 'libmpv-2.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($builtHash -ne $actualHash) { throw 'Copied libmpv runtime hash mismatch.' }
+
+if (-not $SkipPortable) {
+    Write-Host '== Portable zip =='
+    $stageRoot = Join-Path $distDir 'portable-stage'
+    $stageProduct = Join-Path $stageRoot "MediaLibrary-$version"
+    if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
+    New-Item -ItemType Directory -Path (Join-Path $stageProduct 'app') -Force | Out-Null
+    Copy-Item -Path (Join-Path $appDir '*') -Destination (Join-Path $stageProduct 'app') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README-PORTABLE.txt') -Destination (Join-Path $stageProduct 'README-PORTABLE.txt') -Force
+    $portableZip = Join-Path $distDir "MediaLibrary-$version-portable.zip"
+    Compress-Archive -Path (Join-Path $stageProduct '*') -DestinationPath $portableZip -Force
+    Remove-Item -LiteralPath $stageRoot -Recurse -Force
+    Write-Host "Portable zip: $portableZip"
+}
+
+if (-not $SkipInstaller) {
+    Write-Host '== Inno Setup installer =='
+    $iscc = $InnoCompiler
+    if ([string]::IsNullOrWhiteSpace($iscc)) {
+        $command = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+        if ($command) { $iscc = $command.Source }
+    }
+    if ([string]::IsNullOrWhiteSpace($iscc)) {
+        $candidates = New-Object System.Collections.Generic.List[string]
+        if ($env:INNO_SETUP_HOME) { $candidates.Add((Join-Path $env:INNO_SETUP_HOME 'ISCC.exe')) }
+        if ($env:LOCALAPPDATA) {
+            $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Inno\ISCC.exe'))
+            $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'))
+            $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'))
+        }
+        if (${env:ProgramFiles(x86)}) {
+            $candidates.Add((Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 7\ISCC.exe'))
+            $candidates.Add((Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))
+        }
+        if ($env:ProgramFiles) {
+            $candidates.Add((Join-Path $env:ProgramFiles 'Inno Setup 7\ISCC.exe'))
+            $candidates.Add((Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'))
+        }
+        foreach ($candidate in $candidates) {
+            if ($candidate -and (Test-Path -LiteralPath $candidate)) { $iscc = $candidate; break }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($iscc) -or -not (Test-Path -LiteralPath $iscc)) {
+        throw 'ISCC.exe (Inno Setup) not found. Install Inno Setup 7, pass -InnoCompiler <path>, or use -SkipInstaller. See docs\PACKAGING.md.'
+    }
+    $iss = Join-Path $PSScriptRoot 'MediaLibrary.iss'
+    & $iscc "/DAppVersion=$version" "/DSourceDir=$appDir" "/DOutputDir=$installerDir" $iss
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compile failed.' }
+    $installer = Join-Path $installerDir "MediaLibrary-Setup-$version.exe"
+    if (-not (Test-Path -LiteralPath $installer)) { throw "Installer missing: $installer" }
+    Write-Host "Installer: $installer"
+}
+
+Write-Host "Built app folder: $appDir"

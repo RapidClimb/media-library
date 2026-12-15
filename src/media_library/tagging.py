@@ -457,6 +457,37 @@ class TagService:
         result.sort(key=lambda tag: (_kind_rank(tag.kind), tag.name.casefold(), tag.id))
         return result
 
+    def tags_for_bookmarks(self, bookmark_ids: Iterable[int]) -> dict[int, tuple[ItemTag, ...]]:
+        """Batch-load bookmark tags in one query (avoids per-bookmark connections)."""
+        ids = list(dict.fromkeys(int(bookmark_id) for bookmark_id in bookmark_ids))
+        result: dict[int, list[ItemTag]] = {bookmark_id: [] for bookmark_id in ids}
+        if not ids:
+            return {}
+        placeholders = ", ".join("?" for _ in ids)
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT bookmark_tags.bookmark_id, tags.id, tags.name, tags.kind, tags.color
+                FROM bookmark_tags
+                JOIN tags ON tags.id = bookmark_tags.tag_id
+                WHERE bookmark_tags.bookmark_id IN ({placeholders})
+                """,
+                ids,
+            ).fetchall()
+        for row in rows:
+            result[int(row["bookmark_id"])].append(
+                ItemTag(
+                    id=int(row["id"]),
+                    name=str(row["name"]),
+                    kind=str(row["kind"]),
+                    color=str(row["color"]),
+                    origins=("manual",),
+                )
+            )
+        for values in result.values():
+            values.sort(key=lambda tag: (_kind_rank(tag.kind), tag.name.casefold(), tag.id))
+        return {bookmark_id: tuple(values) for bookmark_id, values in result.items()}
+
     def set_bookmark_tags(self, bookmark_id: int, tag_ids: Iterable[int]) -> None:
         """Replace a bookmark's manual tags (bookmarks have no metadata origin)."""
         with self._connection() as connection:

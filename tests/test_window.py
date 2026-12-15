@@ -29,8 +29,8 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window.windowTitle() == "媒体库"
     assert window.current_category == ALL_VIEW
     assert window.findChild(QLabel, "pageTitle").text() == "全部馆藏"
-    assert window.findChild(QLabel, "eyebrow").text() == "阶段 9 · 网站书签与界面完善"
-    assert window._sidebar_stage.text() == "阶段 9 / 10"
+    assert window.findChild(QLabel, "eyebrow").text() == "阶段 10 · 打包与自检"
+    assert window._sidebar_stage.text() == "阶段 10 / 10"
     assert len(window._nav_buttons) == len(NAV_ENTRIES) == 8
     assert window._nav_buttons[ALL_VIEW].isChecked()
     assert window._nav_buttons[ALL_VIEW].text() == "00     全部馆藏"
@@ -60,7 +60,7 @@ def test_language_switch_retranslates_and_persists(
     assert window.windowTitle() == "Media Library"
     assert window.findChild(QLabel, "pageTitle").text() == "All titles"
     assert window.findChild(QLabel, "sectionLabel").text() == "LIBRARY"
-    assert window._sidebar_stage.text() == "Stage 9 of 10"
+    assert window._sidebar_stage.text() == "Stage 10 of 10"
     assert window._scan_button.text() == "Scan library"
     assert window._manage_button.text() == "Manage folders"
     assert window._search_input.placeholderText() == "Search titles or file names…"

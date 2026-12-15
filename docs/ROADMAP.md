@@ -14,7 +14,7 @@
 | 7 | “待整理”入口与安全移动 | 分类建议、确认、整项移动、跨盘复制校验和冲突处理；只用合成文件验证，移动记录可追溯 | 已完成 |
 | 8 | 标签管理与筛选 | 标签增删改、合并、颜色、批量关联；组合筛选与全部/任一匹配；不覆盖手动标签 | 已完成 |
 | 9 | 网站书签与界面完善 | 仅存网址、标题、图标、简介和标签；完善收藏/排序/搜索、双语和 Steam 风格详情页 | **已完成（待用户验收）** |
-| 10 | 打包与安装程序 | PyInstaller + Inno Setup；可写目录检查，生成 `app\`、`data\` 和各类目录；升级/卸载不改媒体与数据 | 下一阶段，未开始 |
+| 10 | 打包与安装程序 | PyInstaller + Inno Setup；可写目录检查，生成 `app\`、`data\` 和各类目录；升级/卸载不改媒体与数据 | **已完成（待用户验收）** |
 
 ## 每阶段工作流
 
@@ -262,11 +262,26 @@
   - 在书签视图打开标签筛选，选“耳かき”任一满足，只剩新建书签，摘要“标签筛选（任一满足）：耳かき”；通过“编辑书签…”把标题改为“阶段 9 已编辑书签”、更新简介并追加 ASMR，保存后标题、简介与标签摘要更新为“特色 / 卖点: ASMR / 情境 / 类型: 耳かき”，筛选结果仍正确。
   - 清除筛选并关闭只看收藏后点“删除书签”，确认框显示只删除 1 个网站书签、不动文件夹 / 媒体 / 数据目录；确认后剩“阶段 9 图标合成书签”1 条。图标副本位于 `.local\verify-home\data\bookmark_icons\`；应用正常退出，未创建书签文件夹、未抓取或打开网页。
   - 最终重启验证：书签详情的字段标题正确显示为“保存时间 / 网址”，素材库仍显示“类型与大小 / 位置”；书签图标、收藏状态与 ASMR / 白髪标签均保留。
-- 范围说明：无浏览器书签导入导出、在线标题 / favicon 抓取、网页归档、书签文件夹层级、批量书签编辑或云同步；没有单独“收藏”侧栏入口（使用控制栏“只看收藏”）；无自动封面 / 在线元数据；阶段 10 打包尚未开始。
+- 范围说明：无浏览器书签导入导出、在线标题 / favicon 抓取、网页归档、书签文件夹层级、批量书签编辑或云同步；没有单独“收藏”侧栏入口（使用控制栏“只看收藏”）；无自动封面 / 在线元数据；阶段 10 打包随后完成，见下节。
+
+## 阶段 10 已交付（v1.0.0）
+
+- 最终版本 **1.0.0**；SQLite 仍为 **schema v8**（本阶段无新迁移）。阶段 1–10 功能全部完成，等待用户整体验收。
+- **打包**：`packaging/entry.py` 用 `media_library.app.main`；`packaging/media_library.spec` 用 PyInstaller onedir / windowed，收集 `locales\*.json` 到 `_internal\media_library\locales`、`hiddenimports=['mpv']`。`packaging/build.ps1` 校验 libmpv SHA-256、构建、复制 libmpv + `LICENSE.LGPL` + `build-details.md` + `THIRD_PARTY.md`、写受管标记 `.media-library-install`、生成便携 zip 与 Inno Setup 安装器。`pyproject.toml` 新增 `build = ['pyinstaller==6.22.3']` 可选依赖；`.gitignore` 放行 `!packaging/*.spec`。
+- **安装器** `packaging/MediaLibrary.iss`：Inno Setup 7.1.1 编译成功；每用户安装（`PrivilegesRequired=lowest`，默认 `{localappdata}\Programs\MediaLibrary`），固定 AppId，输出 `MediaLibrary-Setup-1.0.0.exe`，中 / 英界面与语言文件。`[Files]` 仅 → `{app}\app`；`data`、`待整理` 与五分类用 `uninsneveruninstall`；[InstallDelete] 改为 `CurStepChanged(ssInstall)` 中仅当 `app\.media-library-install` 标记存在时清理受管 app，目录选择页发现已有无标记 `app\` 时阻止安装；目录写探针与 UNC 拒绝；升级只替换 app\；卸载保留数据。文件版本改为 `{#AppVersion}.0` 动态值。
+- **运行时**：`AppPaths.ensure_writable()` 对 `data\`、`logs\`、`covers\` 写读/删除探针；`bootstrap` 使用它；启动 OSError 显示中英双语可写目录提示。`selfcheck.py` / `--self-check` 为无窗口打包与诊断接口：写 `data\self-check.json`（版本、frozen、home、schema ≥ v8、翻译、根数、libmpv 路径 / mpv 版本、标签与书签数、异常回溯），退出码 0/1。
+- **自动测试**：**116 项全部通过**，Ruff 检查与格式检查通过。阶段 10 新增 `--self-check` 与“书签 / 标签同一事务”测试（URL 协议边界也新增断言）；最终审阅后还回归了批量书签标签、可写探针、安全检查与界面阶段 10 徽标。
+- **最终构建实测**：
+  - 工具：PyInstaller 6.22.3、Inno Setup 7.1.1（本机 `%LOCALAPPDATA%\Programs\Inno\ISCC.exe`）；最终构建成功。`dist\MediaLibrary` 约 248 MB，便携 zip `dist\MediaLibrary-1.0.0-portable.zip` 106.6 MB，安装器 `dist\installer\MediaLibrary-Setup-1.0.0.exe` 78.5 MB；Qt 平台插件、locales、libmpv 与许可齐全。0.9.0 旧便携 zip 已从 dist 删除。
+  - 最终便携 zip（`.local\packaging-verify\portable-final`）：`--self-check` 退出码 0、frozen=true、ok=true、schema 8、libmpv loaded、mpv 1.0.8；正常启动后 OS 窗口标题“媒体库”、Responding=True，日志 1.0.0 / schema v8 / 5 roots / 0 errors；CloseMainWindow 后退出码 0；打包内嵌 `stage.badge` 为“阶段 10 · 打包与自检”。
+  - 安装器静默验收 `packaging\verify_install.ps1` **PASS**（`.local\install-verify`）：全新安装 → 目录 / exe / libmpv / data / 分类完整；写入 data 与视频哨兵、app 旧残留 → 再次安装：旧残留被清掉，哨兵 SHA-256 不变；静默卸载后 exe 删除，`data\library.db`、`self-check.json`、哨兵与全部分类 / 待整理目录保留。脚本检测到已有正式安装（注册表卸载项或开始菜单分组）会拒绝执行，避免改写正式安装。
+  - 最终审阅修复已验证：安装标记防误删、验证隔离保护、书签 / 标签同事务、`https:example.com` / 查询串 `://` / host:port URL 边界、书签标签批量查询、data/logs/covers 写探针、Inno 动态版本。
+- **文档**：[PACKAGING.md](PACKAGING.md) 记录构建 / 安装 / 自检与修改接口；[HANDOFF.md](HANDOFF.md) 面向新对话交接；README / DECISIONS 同步。
+- **限制**：CUA 对打包后的 `MediaLibrary.exe` 窗口句柄调用 30–90 秒超时，未用 CUA 做打包后 GUI 交互；改用 OS 窗口标题 / Responding / 日志 / 自检验证启动与 libmpv。未在第二台干净电脑 / 无 Python 环境验证；未签名、无自动更新 / GitHub Release；libmpv 许可与替换库方式在公开分发前需复核。
 
 ## 进入下一阶段前
 
-- 用户验收本阶段界面和工程结构。
-- 用户已指示连续完成剩余阶段（阶段 8 → 9 → 10），完成后统一自检并生成交接文档；各阶段仍保留独立提交、标签与测试。
-- libmpv 运行库不提交到 Git；以后打包阶段必须把 DLL、LGPL 许可文本及第三方声明一起带入安装包并在干净目录验证。
+- 用户验收 v1.0.0 与阶段 10 的打包 / 安装流程；阶段 10 功能上已完成。
+- 用户已指示连续完成阶段 8 → 9 → 10；本会话已完成最终自检、安装验证与交接文档。各阶段均有独立提交、测试与标签（v0.8.0 / v0.9.0 / v1.0.0）。下一对话从 [HANDOFF.md](HANDOFF.md) 开始。
+- libmpv 运行库不提交到 Git；打包脚本会带入 DLL、LGPL 许可文本及第三方声明并校验哈希。正式公开分发前需复核 LGPL 合规与在干净环境验证安装包。
 - GitHub 私有远程已配置：`origin` 指向 `https://github.com/RapidClimb/media-library.git`，`main` 已推送并跟踪 `origin/main`。
