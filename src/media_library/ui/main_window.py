@@ -326,7 +326,14 @@ class MainWindow(QMainWindow):
         note_layout.addWidget(self._note_title)
         note_layout.addWidget(self._note_body)
         layout.addWidget(note)
-        layout.addSpacing(14)
+        layout.addSpacing(10)
+
+        self._settings_button = QPushButton(sidebar)
+        self._settings_button.setObjectName("settingsSidebarButton")
+        self._settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._settings_button.clicked.connect(self._open_settings)
+        layout.addWidget(self._settings_button)
+        layout.addSpacing(6)
 
         self._sidebar_stage = QLabel(sidebar)
         self._sidebar_stage.setObjectName("sidebarStage")
@@ -350,12 +357,6 @@ class MainWindow(QMainWindow):
         heading.addWidget(self._eyebrow)
         heading.addWidget(self._page_title)
         header.addLayout(heading, 1)
-
-        self._settings_button = QPushButton(content)
-        self._settings_button.setObjectName("secondaryButton")
-        self._settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._settings_button.clicked.connect(self._open_settings)
-        header.addWidget(self._settings_button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(header)
         layout.addSpacing(16)
 

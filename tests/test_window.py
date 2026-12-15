@@ -40,6 +40,7 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window._nav_buttons["games"].text() == "01     游戏"
     assert window._nav_buttons["bookmarks"].accessibleName() == "网站书签"
     assert window._settings_button.text() == "设置"
+    assert window._settings_button.objectName() == "settingsSidebarButton"
     assert not hasattr(window, "_language_combo")
     assert window._search_input.isEnabled()
     assert window._search_input.placeholderText() == "搜索馆藏标题或文件名…"

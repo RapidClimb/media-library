@@ -56,6 +56,24 @@ QPushButton#navButton:checked {
     padding-left: 11px;
     font-weight: 600;
 }
+QPushButton#settingsSidebarButton {
+    color: #9db0c4;
+    background-color: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 11px 14px;
+    text-align: left;
+    font-size: 14px;
+    font-weight: 500;
+}
+QPushButton#settingsSidebarButton:hover {
+    background-color: #152636;
+    color: #dceaf6;
+}
+QPushButton#settingsSidebarButton:pressed {
+    background-color: #193442;
+    color: #f0fcfa;
+}
 QFrame#sidebarNote {
     background-color: #122131;
     border: 1px solid #1f3548;
