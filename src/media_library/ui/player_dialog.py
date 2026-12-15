@@ -1,4 +1,9 @@
-"""Embedded mpv player dialog for one library item, with session timing."""
+"""PotPlayer-style embedded mpv player dialog for one library item.
+
+The window keeps the existing session timing rules (wall clock, pauses count)
+while presenting a compact dark layout: video stage, seek bar, transport row,
+volume control, a collapsible playlist and a small playback-record footer.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +11,8 @@ import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QShowEvent
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QCursor, QKeyEvent, QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -15,9 +20,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QProgressBar,
-    QPushButton,
     QSizePolicy,
+    QSlider,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -27,7 +32,8 @@ from ..playback.engine import MpvEngine
 from ..playback.history import PlaybackSessionTracker
 from ..playback.runtime import PlaybackError
 from .formatting import format_clock, format_local_time
-from .theme import PLAYER_STYLE
+from .player_widgets import SeekBar, make_player_icon
+from .theme import MEDIA_PLAYER_STYLE
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -40,12 +46,15 @@ class PlayerDialog(QDialog):
     """Modal embedded player for video/anime/voice items.
 
     A session begins when a file loads successfully and ends at EOF, when
-    another file is selected, or when the dialog closes. Session time is
-    wall-clock time (pauses count). It is recorded against the top-level
-    library item, so files inside a folder accumulate onto that item.
+    another file is selected, when playback is stopped, or when the dialog
+    closes. Session time is wall-clock time (pauses count). It is recorded
+    against the top-level library item, so files inside a folder accumulate
+    onto that item.
     """
 
     SEEK_STEP_SECONDS = 10.0
+    VOLUME_STEP = 5
+    FULLSCREEN_HIDE_MS = 2600
 
     def __init__(
         self,
@@ -69,26 +78,46 @@ class PlayerDialog(QDialog):
         self._state = ""
         self._initial_load_scheduled = False
         self._shut_down = False
-        self._files_heading: QLabel | None = None
+        self._stopped = False
+        self._seeking = False
+        self._seek_preview_seconds: float | None = None
+        self._playlist_visible = True
+        self._playlist_before_fullscreen = True
+        self._controls_hovered = False
+        self._icon_cache: dict[tuple[str, int, str], object] = {}
 
         self.setObjectName("playerDialog")
         self.setWindowTitle(self._t("player.window_title", title=item.effective_title))
         self.setModal(True)
-        self.setStyleSheet(PLAYER_STYLE)
-        self.setMinimumSize(1180, 780)
-        self.resize(1340, 860)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        self.setStyleSheet(MEDIA_PLAYER_STYLE)
+        self.setMinimumSize(960, 600)
+        self.resize(1280, 760)
         self._build_ui()
+        self._install_shortcuts()
 
         self._engine = MpvEngine(
             window_id=int(self._surface.winId()),
             extra_options={"volume": 80, "sub_auto": "fuzzy"},
         )
+        initial_volume = int(max(0, min(100, int(getattr(self._engine, "volume", 80) or 0))))
+        self._volume_slider.blockSignals(True)
+        self._volume_slider.setValue(initial_volume)
+        self._volume_slider.blockSignals(False)
+        self._update_volume_button()
+        self._surface.installEventFilter(self)
+        self._controls_panel.installEventFilter(self)
+
         self._read_stats_into_labels()
         self._refresh_ui()
         self._timer = QTimer(self)
         self._timer.setInterval(100)
         self._timer.timeout.connect(self._on_tick)
         self._timer.start()
+        self._control_hide_timer = QTimer(self)
+        self._control_hide_timer.setSingleShot(True)
+        self._control_hide_timer.setInterval(self.FULLSCREEN_HIDE_MS)
+        self._control_hide_timer.timeout.connect(self._hide_fullscreen_controls)
         self._center_on_parent(parent)
 
     @property
@@ -100,139 +129,190 @@ class PlayerDialog(QDialog):
         return self._current_index
 
     # ------------------------------------------------------------------ UI construction
+    def _icon(self, name: str, size: int, color: str):
+        key = (name, size, color)
+        icon = self._icon_cache.get(key)
+        if icon is None:
+            icon = make_player_icon(name, size, color)
+            self._icon_cache[key] = icon
+        return icon
+
+    def _set_icon_button(self, button: QToolButton, icon_name: str, label: str) -> None:
+        primary = button.objectName() == "playPauseButton"
+        size = 26 if primary else 20
+        color = "#f4f4f4" if primary else "#d6d6d6"
+        button.setIcon(self._icon(icon_name, size, color))
+        button.setText(label)
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+
+    def _icon_button(
+        self,
+        parent: QWidget,
+        icon_name: str,
+        label: str,
+        slot=None,
+        *,
+        primary: bool = False,
+    ) -> QToolButton:
+        button = QToolButton(parent)
+        button.setObjectName("playPauseButton" if primary else "mediaButton")
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        button.setAutoRaise(True)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setIconSize(QSize(26, 26) if primary else QSize(20, 20))
+        button.setFixedSize(QSize(38, 34) if primary else QSize(30, 28))
+        self._set_icon_button(button, icon_name, label)
+        if slot is not None:
+            button.clicked.connect(slot)
+        return button
+
     def _build_ui(self) -> None:
-        t = self._t
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
         root = QWidget(self)
-        root.setObjectName("root")
+        root.setObjectName("playerRoot")
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
-        layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 20, 26, 20)
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        heading = QVBoxLayout()
-        heading.setSpacing(3)
-        badge = QLabel(t("player.badge"), root)
-        badge.setObjectName("eyebrow")
-        title = QLabel(self._item.effective_title, root)
-        title.setObjectName("playerHeaderTitle")
-        title.setWordWrap(True)
+        stage = QWidget(root)
+        stage.setObjectName("playerStage")
+        stage.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        stage_layout = QVBoxLayout(stage)
+        stage_layout.setContentsMargins(0, 0, 0, 0)
+        stage_layout.setSpacing(0)
+
+        self._surface = QWidget(stage)
+        self._surface.setObjectName("videoSurface")
+        self._surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self._surface.setMinimumSize(640, 360)
+        self._surface.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._surface.setMouseTracking(True)
+        stage_layout.addWidget(self._surface, 1)
+        stage_layout.addWidget(self._build_controls(stage))
+
+        layout.addWidget(stage, 1)
+        self._side_panel = self._build_playlist_panel(root)
+        layout.addWidget(self._side_panel)
+
+    def _build_controls(self, parent: QWidget) -> QFrame:
+        t = self._t
+        panel = QFrame(parent)
+        panel.setObjectName("playerControls")
+        panel.setMouseTracking(True)
+        self._controls_panel = panel
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(12, 3, 12, 5)
+        layout.setSpacing(0)
+
+        self._progress = SeekBar(panel)
+        self._progress.previewChanged.connect(self._on_seek_preview)
+        self._progress.seekCommitted.connect(self._on_seek_committed)
+        layout.addWidget(self._progress)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        self._play_button = self._icon_button(
+            panel, "play", t("player.play"), self._toggle_playback, primary=True
+        )
+        self._stop_button = self._icon_button(panel, "stop", t("player.stop"), self._stop_playback)
+        self._prev_button = self._icon_button(
+            panel, "previous", t("player.prev"), lambda: self._play_adjacent(-1)
+        )
+        self._next_button = self._icon_button(
+            panel, "next", t("player.next"), lambda: self._play_adjacent(1)
+        )
+        row.addWidget(self._play_button)
+        row.addWidget(self._stop_button)
+        row.addWidget(self._prev_button)
+        row.addWidget(self._next_button)
+        row.addSpacing(8)
+        self._back_button = self._icon_button(
+            panel,
+            "back10",
+            t("player.back"),
+            lambda: self._seek_relative(-self.SEEK_STEP_SECONDS),
+        )
+        self._forward_button = self._icon_button(
+            panel,
+            "forward10",
+            t("player.forward"),
+            lambda: self._seek_relative(self.SEEK_STEP_SECONDS),
+        )
+        self._replay_button = self._icon_button(panel, "replay", t("player.replay"), self._replay)
+        row.addWidget(self._back_button)
+        row.addWidget(self._forward_button)
+        row.addWidget(self._replay_button)
+        row.addStretch(1)
+
+        self._state_badge = QLabel(t("player.state.ready"), panel)
+        self._state_badge.setObjectName("stateBadge")
+        self._state_badge.setProperty("state", "ready")
+        self._state_badge.setVisible(False)
+        row.addWidget(self._state_badge)
+        self._time_label = QLabel("--:-- / --:--", panel)
+        self._time_label.setObjectName("timeLabel")
+        row.addWidget(self._time_label)
+        row.addStretch(1)
+
+        self._mute_button = self._icon_button(panel, "volume", t("player.mute"), self._toggle_mute)
+        row.addWidget(self._mute_button)
+        self._volume_slider = QSlider(Qt.Orientation.Horizontal, panel)
+        self._volume_slider.setObjectName("volumeSlider")
+        self._volume_slider.setRange(0, 100)
+        self._volume_slider.setValue(80)
+        self._volume_slider.setFixedWidth(108)
+        self._volume_slider.setFixedHeight(22)
+        self._volume_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._volume_slider.setToolTip(t("player.volume"))
+        self._volume_slider.valueChanged.connect(self._on_volume_changed)
+        row.addWidget(self._volume_slider)
+        row.addSpacing(6)
+
+        self._playlist_button = self._icon_button(panel, "playlist", t("player.playlist"), None)
+        self._playlist_button.setCheckable(True)
+        self._playlist_button.setChecked(True)
+        self._playlist_button.clicked.connect(self._on_playlist_button_toggled)
+        row.addWidget(self._playlist_button)
+        self._fullscreen_button = self._icon_button(
+            panel, "fullscreen", t("player.fullscreen"), self._toggle_fullscreen
+        )
+        row.addWidget(self._fullscreen_button)
+        layout.addLayout(row)
+        return panel
+
+    def _build_playlist_panel(self, parent: QWidget) -> QFrame:
+        t = self._t
+        panel = QFrame(parent)
+        panel.setObjectName("playlistPanel")
+        panel.setFixedWidth(310)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        header = QVBoxLayout()
+        header.setContentsMargins(14, 11, 14, 8)
+        header.setSpacing(2)
+        heading = QLabel(t("player.playlist"), panel)
+        heading.setObjectName("playlistTitle")
+        header.addWidget(heading)
         count = len(self._files)
         context_key = "player.context_one" if count == 1 else "player.context_many"
         context = QLabel(
             t(context_key, category=t(f"nav.{self._item.category}"), count=count),
-            root,
+            panel,
         )
-        context.setObjectName("playerContext")
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        heading.addWidget(context)
-        header.addLayout(heading, 1)
-        self._close_button = QPushButton(t("player.close"), root)
-        self._close_button.setObjectName("secondaryButton")
-        self._close_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._close_button.clicked.connect(self.close)
-        header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
+        context.setObjectName("playlistContext")
+        header.addWidget(context)
         layout.addLayout(header)
-        layout.addSpacing(12)
 
-        body = QHBoxLayout()
-        body.setSpacing(18)
-        body.addLayout(self._build_left_column(root), 1)
-        body.addWidget(self._build_side_panel(root))
-        layout.addLayout(body, 1)
-
-    def _build_left_column(self, parent: QWidget) -> QVBoxLayout:
-        t = self._t
-        column = QVBoxLayout()
-        column.setSpacing(0)
-        frame = QFrame(parent)
-        frame.setObjectName("videoFrame")
-        frame_layout = QVBoxLayout(frame)
-        frame_layout.setContentsMargins(2, 2, 2, 2)
-        frame_layout.setSpacing(0)
-        self._surface = QWidget(frame)
-        self._surface.setObjectName("videoSurface")
-        self._surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        self._surface.setMinimumSize(660, 372)
-        self._surface.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        frame_layout.addWidget(self._surface)
-        column.addWidget(frame, 1)
-        column.addSpacing(12)
-
-        transport = QFrame(parent)
-        transport.setObjectName("transportBar")
-        transport_layout = QHBoxLayout(transport)
-        transport_layout.setContentsMargins(12, 10, 14, 10)
-        transport_layout.setSpacing(8)
-        self._play_button = QPushButton(t("player.play"), transport)
-        self._play_button.setObjectName("primaryButton")
-        self._play_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._play_button.clicked.connect(self._toggle_playback)
-        transport_layout.addWidget(self._play_button)
-        self._prev_button = self._secondary_button(transport, t("player.prev"))
-        self._prev_button.clicked.connect(lambda: self._play_adjacent(-1))
-        self._next_button = self._secondary_button(transport, t("player.next"))
-        self._next_button.clicked.connect(lambda: self._play_adjacent(1))
-        transport_layout.addWidget(self._prev_button)
-        transport_layout.addWidget(self._next_button)
-        self._back_button = self._secondary_button(transport, t("player.back"))
-        self._back_button.clicked.connect(lambda: self._seek_relative(-self.SEEK_STEP_SECONDS))
-        self._forward_button = self._secondary_button(transport, t("player.forward"))
-        self._forward_button.clicked.connect(lambda: self._seek_relative(self.SEEK_STEP_SECONDS))
-        self._replay_button = self._secondary_button(transport, t("player.replay"))
-        self._replay_button.clicked.connect(self._replay)
-        transport_layout.addWidget(self._back_button)
-        transport_layout.addWidget(self._forward_button)
-        transport_layout.addWidget(self._replay_button)
-        transport_layout.addStretch(1)
-        self._state_badge = QLabel(t("player.state.ready"), transport)
-        self._state_badge.setObjectName("stateBadge")
-        self._state_badge.setProperty("state", "ready")
-        self._time_label = QLabel("--:-- / --:--", transport)
-        self._time_label.setObjectName("timeLabel")
-        transport_layout.addWidget(self._state_badge)
-        transport_layout.addSpacing(4)
-        transport_layout.addWidget(self._time_label)
-        column.addWidget(transport)
-        column.addSpacing(9)
-
-        self._progress = QProgressBar(parent)
-        self._progress.setObjectName("playbackProgress")
-        self._progress.setRange(0, 1000)
-        self._progress.setValue(0)
-        self._progress.setTextVisible(False)
-        self._progress.setFixedHeight(6)
-        column.addWidget(self._progress)
-        column.addSpacing(8)
-        hint = QLabel(t("player.hint"), parent)
-        hint.setObjectName("hintLabel")
-        hint.setWordWrap(True)
-        column.addWidget(hint)
-        return column
-
-    def _secondary_button(self, parent: QWidget, text: str) -> QPushButton:
-        button = QPushButton(text, parent)
-        button.setObjectName("secondaryButton")
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        return button
-
-    def _build_side_panel(self, parent: QWidget) -> QFrame:
-        t = self._t
-        panel = QFrame(parent)
-        panel.setObjectName("sidePanel")
-        panel.setFixedWidth(300)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 15, 16, 15)
-        layout.setSpacing(0)
-        files_heading = QLabel(t("player.files.heading"), panel)
-        files_heading.setObjectName("sectionHeading")
-        layout.addWidget(files_heading)
-        layout.addSpacing(8)
         self._track_list = QListWidget(panel)
         self._track_list.setObjectName("trackList")
         self._track_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
@@ -247,23 +327,20 @@ class PlayerDialog(QDialog):
         self._track_list.blockSignals(False)
         self._track_list.currentRowChanged.connect(self._on_track_row_changed)
         layout.addWidget(self._track_list, 1)
-        layout.addSpacing(14)
 
-        record_heading = QLabel(t("player.record.heading"), panel)
-        record_heading.setObjectName("sectionHeading")
-        layout.addWidget(record_heading)
-        layout.addSpacing(8)
-        record_panel = QFrame(panel)
-        record_panel.setObjectName("detailPanel")
-        record_layout = QVBoxLayout(record_panel)
-        record_layout.setContentsMargins(13, 11, 13, 12)
-        record_layout.setSpacing(9)
-        self._session_value = self._add_stat_row(
-            record_panel, record_layout, "player.session.current"
-        )
-        self._total_value = self._add_stat_row(record_panel, record_layout, "player.session.total")
-        self._last_value = self._add_stat_row(record_panel, record_layout, "player.session.last")
-        layout.addWidget(record_panel)
+        footer = QFrame(panel)
+        footer.setObjectName("playlistFooter")
+        footer.setToolTip(t("player.hint"))
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(14, 10, 14, 12)
+        footer_layout.setSpacing(7)
+        record_heading = QLabel(t("player.record.heading"), footer)
+        record_heading.setObjectName("footerHeading")
+        footer_layout.addWidget(record_heading)
+        self._session_value = self._add_stat_row(footer, footer_layout, "player.session.current")
+        self._total_value = self._add_stat_row(footer, footer_layout, "player.session.total")
+        self._last_value = self._add_stat_row(footer, footer_layout, "player.session.last")
+        layout.addWidget(footer)
         return panel
 
     def _add_stat_row(self, parent: QWidget, layout: QVBoxLayout, key: str) -> QLabel:
@@ -280,6 +357,85 @@ class PlayerDialog(QDialog):
         row.addWidget(value)
         layout.addLayout(row)
         return value
+
+    # ------------------------------------------------------------------ shortcuts
+    def _install_shortcuts(self) -> None:
+        bindings = [
+            ("Space", self._toggle_playback),
+            ("Left", lambda: self._seek_relative(-self.SEEK_STEP_SECONDS)),
+            ("Right", lambda: self._seek_relative(self.SEEK_STEP_SECONDS)),
+            ("Up", lambda: self._change_volume(self.VOLUME_STEP)),
+            ("Down", lambda: self._change_volume(-self.VOLUME_STEP)),
+            ("M", self._toggle_mute),
+            ("S", self._stop_playback),
+            ("F", self._toggle_fullscreen),
+            ("Esc", self._on_escape),
+        ]
+        self._shortcuts: list[QShortcut] = []
+        for sequence, callback in bindings:
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(callback)
+            self._shortcuts.append(shortcut)
+
+    def _on_escape(self) -> None:
+        if self.isFullScreen():
+            self._set_fullscreen(False)
+        else:
+            self.close()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
+        if event.modifiers() & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        ):
+            super().keyPressEvent(event)
+            return
+        key = event.key()
+        if key == Qt.Key.Key_Space:
+            self._toggle_playback()
+        elif key == Qt.Key.Key_Left:
+            self._seek_relative(-self.SEEK_STEP_SECONDS)
+        elif key == Qt.Key.Key_Right:
+            self._seek_relative(self.SEEK_STEP_SECONDS)
+        elif key == Qt.Key.Key_Up:
+            self._change_volume(self.VOLUME_STEP)
+        elif key == Qt.Key.Key_Down:
+            self._change_volume(-self.VOLUME_STEP)
+        elif key == Qt.Key.Key_M:
+            self._toggle_mute()
+        elif key == Qt.Key.Key_S:
+            self._stop_playback()
+        elif key == Qt.Key.Key_F:
+            self._toggle_fullscreen()
+        elif key == Qt.Key.Key_Escape:
+            self._on_escape()
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+        event_type = event.type()
+        if watched is self._surface:
+            if (
+                event_type == QEvent.Type.MouseButtonDblClick
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self._toggle_fullscreen()
+                return True
+            if event_type == QEvent.Type.MouseMove and self.isFullScreen():
+                self._show_fullscreen_controls()
+        elif watched is self._controls_panel and self.isFullScreen():
+            if event_type in (QEvent.Type.Enter, QEvent.Type.MouseMove):
+                self._controls_hovered = True
+                self._show_fullscreen_controls()
+                self._control_hide_timer.stop()
+            elif event_type == QEvent.Type.Leave:
+                self._controls_hovered = False
+                self._show_fullscreen_controls()
+        return super().eventFilter(watched, event)
 
     # ------------------------------------------------------------------ playback actions
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
@@ -309,6 +465,9 @@ class PlayerDialog(QDialog):
             self._finish_session()
         self._error_message = None
         self._track_duration = None
+        self._stopped = False
+        self._seeking = False
+        self._seek_preview_seconds = None
         self._current_index = index
         self._set_track_row(index)
         media = self._files[index]
@@ -348,6 +507,24 @@ class PlayerDialog(QDialog):
             self._error_message = str(exc)
         self._refresh_ui()
 
+    def _stop_playback(self) -> None:
+        engine = self._engine
+        if engine is None or engine.media_path is None or self._current_index < 0:
+            return
+        if self._tracker.active:
+            self._finish_session()
+        try:
+            engine.stop()
+        except PlaybackError as exc:
+            logger.exception("Could not stop playback")
+            self._error_message = str(exc)
+        self._stopped = True
+        self._seeking = False
+        self._seek_preview_seconds = None
+        self._track_duration = None
+        self._session_value.setText("00:00")
+        self._refresh_ui()
+
     def _seek_relative(self, delta_seconds: float) -> None:
         engine = self._engine
         if engine is None or self._error_message is not None or self._current_index < 0:
@@ -364,6 +541,33 @@ class PlayerDialog(QDialog):
             self._error_message = str(exc)
         self._refresh_ui()
 
+    def _seek_to(self, seconds: float) -> None:
+        engine = self._engine
+        if engine is None or self._error_message is not None or self._current_index < 0:
+            return
+        if engine.media_path is None:
+            return
+        try:
+            engine.seek(seconds)
+        except PlaybackError as exc:
+            logger.exception("Could not seek")
+            self._error_message = str(exc)
+        self._refresh_ui()
+
+    def _on_seek_preview(self, seconds: float) -> None:
+        duration = self._track_duration
+        if duration is None or duration <= 0:
+            return
+        self._seeking = True
+        preview = max(0.0, min(float(seconds), duration))
+        self._seek_preview_seconds = preview
+        self._time_label.setText(f"{format_clock(preview)} / {format_clock(duration)}")
+
+    def _on_seek_committed(self, seconds: float) -> None:
+        self._seeking = False
+        self._seek_preview_seconds = None
+        self._seek_to(seconds)
+
     def _replay(self) -> None:
         if self._current_index >= 0:
             self._play_track(self._current_index)
@@ -374,6 +578,123 @@ class PlayerDialog(QDialog):
         target = self._current_index + delta
         if 0 <= target < len(self._files):
             self._play_track(target)
+
+    # ------------------------------------------------------------------ volume
+    def _update_volume_button(self) -> None:
+        engine = self._engine
+        muted = bool(getattr(engine, "muted", False)) if engine is not None else False
+        volume = (
+            int(getattr(engine, "volume", self._volume_slider.value()) or 0)
+            if engine is not None
+            else self._volume_slider.value()
+        )
+        label = self._t("player.unmute") if muted else self._t("player.mute")
+        self._set_icon_button(
+            self._mute_button,
+            "volume_muted" if muted or volume == 0 else "volume",
+            label,
+        )
+
+    def _on_volume_changed(self, value: int) -> None:
+        engine = self._engine
+        if engine is not None:
+            try:
+                engine.set_volume(int(value))
+                if value > 0 and getattr(engine, "muted", False):
+                    engine.set_muted(False)
+            except Exception:
+                logger.exception("Could not change volume")
+        self._volume_slider.setToolTip(f"{self._t('player.volume')} · {int(value)}%")
+        if hasattr(self, "_mute_button"):
+            self._update_volume_button()
+
+    def _change_volume(self, delta: int) -> None:
+        target = max(0, min(100, self._volume_slider.value() + int(delta)))
+        if target == self._volume_slider.value():
+            return
+        self._volume_slider.setValue(target)
+
+    def _toggle_mute(self) -> None:
+        engine = self._engine
+        if engine is None:
+            return
+        try:
+            if hasattr(engine, "toggle_mute"):
+                engine.toggle_mute()
+            else:
+                engine.set_muted(not bool(getattr(engine, "muted", False)))
+        except Exception:
+            logger.exception("Could not toggle mute")
+        self._update_volume_button()
+
+    # ------------------------------------------------------------------ layout toggles
+    def _set_playlist_visible(self, visible: bool) -> None:
+        self._playlist_visible = bool(visible)
+        if hasattr(self, "_side_panel"):
+            self._side_panel.setVisible(self._playlist_visible)
+        if hasattr(self, "_playlist_button"):
+            self._playlist_button.blockSignals(True)
+            self._playlist_button.setChecked(self._playlist_visible)
+            self._playlist_button.blockSignals(False)
+
+    def _on_playlist_button_toggled(self, checked: bool) -> None:
+        if self.isFullScreen():
+            self._playlist_button.setChecked(False)
+            return
+        self._set_playlist_visible(checked)
+
+    def _toggle_fullscreen(self) -> None:
+        self._set_fullscreen(not self.isFullScreen())
+
+    def _set_fullscreen(self, enabled: bool) -> None:
+        if enabled == self.isFullScreen():
+            return
+        if enabled:
+            self._playlist_before_fullscreen = self._playlist_visible
+            self._set_playlist_visible(False)
+            self._playlist_button.setEnabled(False)
+            self.showFullScreen()
+            self._set_icon_button(
+                self._fullscreen_button,
+                "fullscreen_exit",
+                self._t("player.fullscreen_exit"),
+            )
+            self._controls_panel.show()
+            self._controls_hovered = False
+            self._control_hide_timer.start()
+        else:
+            self._control_hide_timer.stop()
+            self._controls_hovered = False
+            self.showNormal()
+            self._playlist_button.setEnabled(True)
+            self._set_playlist_visible(self._playlist_before_fullscreen)
+            self._controls_panel.show()
+            self.unsetCursor()
+            self._set_icon_button(
+                self._fullscreen_button, "fullscreen", self._t("player.fullscreen")
+            )
+
+    def _show_fullscreen_controls(self) -> None:
+        if not self.isFullScreen():
+            return
+        self._controls_panel.show()
+        self.unsetCursor()
+        if not self._controls_hovered:
+            self._control_hide_timer.start()
+
+    def _hide_fullscreen_controls(self) -> None:
+        if not self.isFullScreen():
+            return
+        if self._controls_hovered or self._seeking:
+            self._control_hide_timer.start()
+            return
+        if self._controls_panel.isVisible():
+            pointer = self._controls_panel.mapFromGlobal(QCursor.pos())
+            if self._controls_panel.rect().contains(pointer):
+                self._control_hide_timer.start()
+                return
+        self._controls_panel.hide()
+        self.setCursor(Qt.CursorShape.BlankCursor)
 
     # ------------------------------------------------------------------ state rendering
     def _read_stats_into_labels(self) -> None:
@@ -428,8 +749,10 @@ class PlayerDialog(QDialog):
         t = self._t
         if self._error_message is not None:
             state = "error"
-        elif self._current_index < 0 or engine.media_path is None:
-            state = "loading" if self._initial_load_scheduled else "ready"
+        elif self._current_index < 0:
+            state = "loading" if self._initial_load_scheduled and not self._stopped else "ready"
+        elif engine.media_path is None:
+            state = "ready"
         elif engine.paused:
             state = "paused"
         elif engine.ended:
@@ -439,32 +762,44 @@ class PlayerDialog(QDialog):
         else:
             state = "playing"
         self._set_state_badge(state)
-        self._play_button.setText(t("player.pause") if state == "playing" else t("player.play"))
+        self._state_badge.setVisible(state in {"loading", "error"})
+        self._state_badge.setToolTip(self._error_message or "")
+        if state == "playing":
+            self._set_icon_button(self._play_button, "pause", t("player.pause"))
+        else:
+            self._set_icon_button(self._play_button, "play", t("player.play"))
 
         pos = engine.time_pos
         duration = self._track_duration
-        if state == "ended" and duration is not None:
-            self._progress.setValue(1000)
-            self._time_label.setText(f"{format_clock(duration)} / {format_clock(duration)}")
-        elif state == "playing" or state == "paused":
-            if duration is not None and duration > 0:
-                shown = max(0.0, min(pos if pos is not None else 0.0, duration))
-                self._progress.setValue(round(shown / duration * 1000))
-                self._time_label.setText(f"{format_clock(shown)} / {format_clock(duration)}")
+        if not self._seeking:
+            if state == "ended" and duration is not None:
+                self._progress.setValue(1000)
+                self._time_label.setText(f"{format_clock(duration)} / {format_clock(duration)}")
+                self._progress.set_duration(duration)
+            elif state in {"playing", "paused"}:
+                if duration is not None and duration > 0:
+                    shown = max(0.0, min(pos if pos is not None else 0.0, duration))
+                    self._progress.setValue(round(shown / duration * 1000))
+                    self._time_label.setText(f"{format_clock(shown)} / {format_clock(duration)}")
+                    self._progress.set_duration(duration)
+                else:
+                    self._progress.setValue(0)
+                    self._time_label.setText("--:-- / --:--")
+                    self._progress.set_duration(0.0)
             else:
                 self._progress.setValue(0)
                 self._time_label.setText("--:-- / --:--")
-        elif state == "error":
-            self._progress.setValue(0)
-            self._time_label.setText("--:-- / --:--")
-        else:
-            self._progress.setValue(0)
-            self._time_label.setText("--:-- / --:--")
+                self._progress.set_duration(0.0)
+            self._progress.setEnabled(
+                duration is not None and duration > 0 and state in {"playing", "paused"}
+            )
 
         has_current = 0 <= self._current_index < len(self._files)
-        self._back_button.setEnabled(has_current and state in {"playing", "paused"})
-        self._forward_button.setEnabled(has_current and state in {"playing", "paused"})
+        scrubbable = has_current and state in {"playing", "paused"}
+        self._back_button.setEnabled(scrubbable)
+        self._forward_button.setEnabled(scrubbable)
         self._replay_button.setEnabled(has_current)
+        self._stop_button.setEnabled(scrubbable)
         previous_ok = has_current and self._current_index > 0
         next_ok = has_current and self._current_index < len(self._files) - 1
         self._prev_button.setEnabled(previous_ok)
@@ -477,6 +812,8 @@ class PlayerDialog(QDialog):
         self._shut_down = True
         if hasattr(self, "_timer"):
             self._timer.stop()
+        if hasattr(self, "_control_hide_timer"):
+            self._control_hide_timer.stop()
         if self._tracker.active:
             self._finish_session()
         engine, self._engine = self._engine, None
