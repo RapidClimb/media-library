@@ -1,0 +1,117 @@
+# 媒体库改进架构与分阶段计划
+
+日期：2026-12-15。基线版本：v1.3.1（schema v9，144 tests）。本文把“与 Bakabase / Neokikoeru / dlsite-async 等相比的不足”转成可逐步推进的架构改造顺序。原则：**先可靠性，后自动化，最后才扩展生态**；每一阶段都能独立验收、可回退，保持本地优先与不修改媒体文件。
+
+## 0. 目标架构（逻辑分层）
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ UI 层  ui/                                                   │
+│  MainWindow 壳 · LibraryPage · DetailPanel · SettingsPage    │
+│  ThemeManager（default/dark tokens） · TaskProgressBar       │
+└───────────────┬──────────────────────────────────────────────┘
+                │ Qt signals / controller APIs（不在 UI 里写 HTTP / SQL）
+┌───────────────▼──────────────────────────────────────────────┐
+│ 应用/任务层  tasks/ + controllers                            │
+│  TaskCenter：scan / metadata-new / refetch / full / import   │
+│  · 单一队列、取消事件、进度(done,total,current)、结果汇总       │
+│  · 持久化失败任务（可重试），关闭窗口可恢复                    │
+└───────────────┬──────────────────────────────────────────────┘
+┌───────────────▼──────────────────────────────────────────────┐
+│ 领域服务层  library / tagging / metadata / playback / games  │
+│  · MetadataGateway：Provider 接口（主源 null-base，占位后备）  │
+│    - fetch(rj) -> NormalizedWork；能力声明（description 长度、 │
+│      是否提供声优/画师、封面、语言）                            │
+│    - 结果缓存（按 RJ + provider，TTL / 失败原因 / 冷却期）       │
+│    - 统一错误模型：unavailable / rate_limited / network / parse │
+│    - 请求策略：串行、间隔、退避、403/429 全局冷却、取消           │
+└───────────────┬──────────────────────────────────────────────┘
+┌───────────────▼──────────────────────────────────────────────┐
+│ 基础设施层 infra/                                             │
+│  AppPaths · Database（迁移）· SettingsStore（schema v2）       │
+│  HttpTransport（代理策略、超时、Retry-After、日志）             │
+│  ThumbnailCache · BackupService · Release/Version             │
+└───────────────┬──────────────────────────────────────────────┘
+┌───────────────▼──────────────────────────────────────────────┐
+│ 存储  SQLite(WAL)：library / metadata / tags / bookmarks /    │
+│  playback / bookmarks / game / move 记录；data/covers/        │
+│  data/thumbs/（新增）· data/backups/（新增）                  │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 关键架构改造点
+
+1. **拆 `main_window.py` 巨类**：先抽 `MetadataController`（现有按钮/进度/信号）、`ThemeManager`（theme 应用与 QSS 刷新）、`SettingsController`；主窗口只保留导航与装配。目标：新功能不再往 2000+ 行主窗口叠加。
+2. **统一任务中心 `TaskCenter`**：现有 `_ScanWorker` 与 `_MetadataSyncWorker` 合并为带类型的任务；UI 只订阅 `progress(done,total,current)`、`itemUpdated`、`finished(report)`。支持取消、失败明细、持久化待重试列表。进度条泛化到扫描 / 获取 / 导入。
+3. **元数据网关 + Provider 层**：`MetadataGateway` 不依赖 UI；`NullBaseProvider` 是当前主源；`ProviderCapabilities` 声明数据完整度；可选后备 provider；响应按 `(provider, rj)` 缓存在 `metadata_cache` 表（迁移 v10），缓存优先 + 手动刷新；403/429 写入全局冷却时间，启动时不清除；错误信息中文可读（连接拒绝 / 超时 / SSL / 429 / 404）。**失败默认不回退直连 DLsite**，仅当设置显式启用才尝试。
+4. **网络设置与统一代理**：`HttpTransport` 读取设置页里的 `proxy_mode`（system / none / custom）与 `proxy_url`，替代目前只靠系统代理 / `MEDIA_LIBRARY_METADATA_PROXY`；设置页新增“网络与元数据”卡片：代理模式、地址、测试连接（1 次 HEAD/POST 检查）、上次状态；所有出站请求（元数据、封面、未来更新检查）共用。
+5. **设置模型 v2**：`AppSettings` 增加 `proxy_mode="system"`, `proxy_url=""`, `metadata_cache_ttl_days=30`, `auto_scan_on_start=True`, `confirm_full_fetch=True`; `SETTINGS_SCHEMA_VERSION=2` 带 v1→v2 兼容读取；`SettingsDialog` 左侧分类变为“外观与语言 / 网络与元数据 / 存储与备份 / 关于”。
+6. **封面缩略图缓存与性能**：生成 `data/thumbs/<provider>_<id>_<w>.jpg`，`LibraryCardDelegate` 读缩略图而非原图；异步预取（worker + QCache）；`LibraryService.list_items` 分页 / 索引审查；新增 1k / 10k / 50k 合成条目基准测试；启动 scan 只做增量 upsert（已有）。
+7. **自动监听与导入队列（可选开启）**：`watchdog` 或 Qt `QFileSystemWatcher` 监听注册根目录，去抖 3–5 秒后触发增量 scan；新条目进入“新媒体待获取”队列；不自动联网，需点击“获取新媒体”或在设置中显式允许新条目自动获取（默认仍半自动）。
+8. **播放位置记忆 / 播放增强**：新表 `playback_positions(item_id, file_relative_path, position_s, duration_s, updated_at)`；打开视频/音声自动续播；mpv engine 暴露音轨/字幕轨选择、倍速、A-B 循环状态；播放器 UI 增加对应按钮；仍不改变外层 PotPlayer 风格。
+9. **数据安全与可迁移**：设置页“备份/恢复/导出”按钮：VACUUM INTO 生成带时间戳的 `library-YYYYMMDD-HHMMSS.db`；导出元数据 JSON；导入前校验 schema 并在失败时回滚；移动/删除仍先备份 / 可撤销（移动历史已有，可加 Undo）。
+10. **发布工程**：`LICENSE`（需用户选）、`.github/workflows/ci.yml`（Windows：ruff + pytest；无 libmpv 的测试需 skip）、Release 流程（构建 → 安装器 / 便携 zip → `SHA256SUMS` → GitHub Release 资产 → 版本说明）、代码签名、`CONTRIBUTING.md`、Issue 模板、截图进 `docs/screenshots/`、CHANGELOG。当前无 CI、无 LICENSE、dist 不入库、未签名。
+11. **UI 向 Steam 靠拢的下一步**：设置页已达标的基础版本；后续可做 Steam 风顶部栏（设置已左下）、库页左侧收藏/分类分组、选中项 Hero 区、详情侧栏布局密度、设置页增加分类与搜索；主题支持“跟随系统”与自定义强调色（当前 default = 浅色，dark = Steam 深色，亮度反转生成浅色 QSS）。
+12. **可选生态扩展（不优先）**：只读 Web 视图（FastAPI/Bottle，局域网单用户）、多设备同步、插件化 Provider、下载中心 / 自动重命名（Bakabase 式功能；与“不动媒体文件”原则冲突，需单独开关并明确风险）。
+
+## 1. 分阶段路线（每一步可独立提交 / 验收）
+
+### Step 0（已完成，v1.3.1）：基线
+- 版本号 / 设置页 / 默认与黑暗主题 / 设置左下；`docs/IMPROVEMENT_ARCHITECTURE.md` 本文。
+
+### Step 1（下一版 v1.4.0，P0）：发布工程与工程基线
+目标：让别人能从 GitHub 下载并信任，让每次改动有自动门禁。
+- [ ] 用户二选一许可证（建议 **MIT** 如果希望广泛复用；**GPL-3.0** 如果希望衍生作品保持开源）；新增根 `LICENSE`。
+- [ ] 新增 `.github/workflows/ci.yml`：Windows runner 安装 `.[dev]`，`ruff check .`、`ruff format --check .`、`pytest -q`；对缺 libmpv 时 `test_playback` / `test_selfcheck` 相应测试用 `skipif` 或准备 libmpv 缓存（先让纯测试稳定绿）。
+- [ ] 新增 `CONTRIBUTING.md`、`.github/ISSUE_TEMPLATE/bug_report.md`、`feature_request.md`；把 `stage15_*` 截图复制到 `docs/screenshots/` 并在 README 顶部放使用截图与下载说明。
+- [ ] 新增 `scripts/release.ps1`（或扩展现有 build）：构建 → 生成 `SHA256SUMS.txt` → 创建 GitHub Release（可先手工上传）；不提交 dist。
+- 验收：GitHub Actions 绿；从 Releases 下载安装器，`--self-check` / 安装 / 升级 / 卸载通过。
+- 决策点：许可证、是否启用 GitHub Release、是否接受 GitHub Actions 云端构建（不上传 libmpv 二进制则 CI 仅跑纯测试）。
+
+### Step 2（v1.4.x / v1.5.0，P1）：元数据可靠性与网络设置（最高用户价值）
+- [ ] schema v10：`metadata_cache(provider_id, provider_item_id, payload_json, fetched_at, last_error, error_code, PRIMARY KEY)`；`app_meta` 存 `metadata_cooldown_until`。
+- [ ] `MetadataGateway` + `NullBaseProvider` + 缓存优先/立即重取；手动三按钮继续；错误分型中文提示；429 冷却持久化（冷却期间按钮禁用或提示剩余时间）。
+- [ ] 设置页新增“网络与元数据”：代理模式（系统 / 不使用 / 自定义）+ 地址 + “测试连接”；`HttpTransport` 统一读取；保留 `MEDIA_LIBRARY_METADATA_PROXY` 兼容。
+- [ ] 设置页显示“已缓存 X 条 / 失败 Y 条”，失败条目可手动重试；缓存清理按钮。
+- 验收：断网时已有缓存可显示；恢复网络后重试可更新；代理自定义 http://127.0.0.1:端口 生效；测试覆盖设置存储 v2 迁移。
+- 说明：不默认直连 DLsite；其他来源（Bangumi/Steam/IGDB/TMDB）留到后面单独设计合规与 KEY 管理。
+
+### Step 3（v1.5.0）：任务中心与主窗口解耦
+- [ ] 抽 `TaskCenter`、`MetadataController`、`ThemeManager`；`_MetadataSyncWorker` / `_ScanWorker` 迁入统一任务模型，进度条泛化。
+- [ ] 失败任务列表持久化到 `data/pending_tasks.json` 或 DB；重启后可继续。
+- [ ] 细分 `metadata_sync` 日志与错误上报，不改变现有 UI 行为。
+- 验收：现有 144+ 测试全过；新增任务取消 / 恢复 / 并发互斥测试；主窗口代码显著变薄（目标 < 1200 行）。
+
+### Step 4（v1.6.0）：自动化与播放体验
+- [ ] 可选文件监听（默认关）+ 去抖增量 scan + 新媒体队列；仍需用户点击“获取新媒体”或显式允许。
+- [ ] 播放位置记忆表 + 播放器续播/忽略续播；音轨/字幕轨选择、倍速、A-B 循环（mpv engine 与 UI 同步）。
+- [ ] 封面缩略图缓存 + 异步预取；大库 1k/10k 基准测试；必要时优化 list_items 查询/分页。
+- [ ] 备份 / 恢复 / 导出设置页面（VACUUM INTO + 元数据 JSON）。
+- 验收：关播再开从上次位置续播；10k 条目扫描/滚动无明显卡顿；备份 DB 能在新 home 恢复。
+
+### Step 5（v1.7+ / 2.0 可选）：工作流与生态
+- [ ] 批量标签 / 批量移动 / 撤销；导入规则模板（可选）。
+- [ ] 其他元数据 provider（Bangumi/TMDB/Steam/IGDB 需 API key，设置页保存于系统凭据）；多语言标题 fallback。
+- [ ] 只读 Web / 局域网多设备（单独可选服务）；插件 / 主题包；自动更新与代码签名。
+- 验收：只有用户明确优先才做，不把可选项塞进核心。
+
+## 2. 重点不足 → 对应步骤
+
+| 不足 | 对应步骤 |
+|---|---|
+| 无 LICENSE / CI / Releases / 未签名 / 文档偏开发向 | Step 1 |
+| 元数据单一来源、无缓存、失败不可重试、代理只能环境变量 | Step 2 |
+| main_window 巨类、worker 分散、失败任务不持久 | Step 3 |
+| 无文件监听、无播放位置记忆/选轨/倍速、封面无缩略图缓存、大库未压测 | Step 4 |
+| 批量 / 撤销 / 多源 / 远程 / 插件 / 自动更新 | Step 5 |
+
+## 3. 测试与验收策略（每步遵守）
+- 单元测试（pytest）+ Qt offscreen UI 测试 + 新功能至少一条主窗口集成测试。
+- `ruff check .` / `ruff format --check .` 必须通过。
+- 大功能后重建 `dist`（`packaging\build.ps1`）、跑新版本 `--self-check`、便携启动与隔离身份安装器验证；旧 dist 删除。
+- 更新 `README.md` / `docs/ROADMAP.md` / `docs/PACKAGING.md` / `docs/HANDOFF.md`，记录实测截图与未验证项。
+- 不把真实 `C:\MediaLibrary` 用户数据用于测试；只用 `.local` 合成 home。
+
+## 4. 立即可做的选择
+1. 许可证：MIT（宽松，适合复用） / GPL-3.0（衍生保持开源） / 暂不公开。
+2. Step 1 先做 CI + Release + 文档，还是先做 Step 2 的元数据缓存 / 网络设置？（建议先 Step 1 的 CI + README 截图，紧接着 Step 2 代理设置，因为这是你最近遇到的真实痛点。）
