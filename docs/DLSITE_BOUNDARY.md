@@ -68,3 +68,9 @@
 - **仍没有做的边界**：没有做插件里的 Nuxt 页面兜底（接口技术性失败只记失败，不再额外请求 HTML）；没有用 `PlayAPI`、登录、购买历史或下载内容；没有绕过验证码或年龄确认流程（仅使用插件同款 `loginchecked=1` 声明 Cookie）；没有凭据输入。
 - **网络验证记录**：本机（与阶段 6 相同直连环境）对 `https://www.dlsite.com/api/product/maniax/fetchProduct/RJ294126?...` 的请求 20 秒超时，无 HTTP 响应；另一个工具通道也超时。因此没有在本机完成真实在线验证；实现与解析使用 Mysterken/DLsiteMetadata 仓库 MIT 许可的录制响应 fixture（`tests/fixtures/dlsite/`，7 个）离线测试。后续在能访问 DLsite 的网络（必要时使用系统代理或 `HTTPS_PROXY`）复验前，不要把在线抓取称为“真实环境已验证”。
 - 相关实现：`src/media_library/metadata/dlsite_online.py`、`dlsite_sync.py`、`covers.py`；自动触发在 `ui/main_window.py` 扫描完成后；测试 `tests/test_dlsite_online.py`、`test_dlsite_sync.py`、`test_dlsite_ui.py`；界面与真实媒体文件仍不被修改。
+
+## v1.2.1 更新（2026-12-15）：取消自动触发，改为用户点击
+
+- 用户要求取消自动获取，因此 `MainWindow._on_scan_finished()` **不再**自动调用 metadata sync；扫描只索引并刷新按钮计数。所有联网请求都来自明确点击：详情“重新获取”（当前单条）、工具栏“获取新媒体（N）”（尚无 provider 元数据字段的符合条件条目，含新入库 / 之前失败 / 仅本地编号绑定）、工具栏“全量获取（N）”（全部符合分类 + 单 RJ 条目，确认后执行）。获取时主窗口显示“正在获取：RJ…（done/total）”进度条。
+- 原有边界继续有效：仅游戏 / 番剧 / 音声、仅顶层条目 title/name 中恰好一个 RJ、串行请求且间隔 ≥10 秒、403/429 立即停止整批、仅插件同款 `locale` / `loginchecked=1` 非账号 Cookie、不使用浏览器会话、不解析搜索页、无 Nuxt 兜底、无其他元数据来源。
+- 本机网络记录更新：系统代理开启后（FlClashCore 127.0.0.1:7890）新 Python 进程单次请求 `RJ01123467` 成功返回全部字段；旧运行进程在代理生效前 cached 直连 opener 而超时。实际 UI 的自动获取未用 CUA 完整点验，由 fixture / 假客户端测试与真实客户端单次请求覆盖。

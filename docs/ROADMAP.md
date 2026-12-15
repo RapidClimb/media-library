@@ -17,6 +17,7 @@
 | 10 | 打包与安装程序 | PyInstaller + Inno Setup；可写目录检查，生成 `app\`、`data\` 和各类目录；升级/卸载不改媒体与数据 | **已完成（待用户验收）** |
 | 10.1 | v1.1.0 播放器与安装路径改进（用户验收反馈） | 播放器改为 PotPlayer 风格：可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表与底部播放记录；安装器全新安装默认第一个非系统固定硬盘，升级沿用旧目录 | **已完成（待用户验收）** |
 | 10.2 | v1.2.0 DLsite 新条目自动元数据（用户验收反馈） | 仿照 Mysterken/DLsiteMetadata v1.17：只对新增的 games / anime / voice 且恰好匹配一个 RJ 的条目，调用 fetchProduct 获取标题、社团、发售日、简介、标签、封面；已有 / 其他条目 / 其他编号不查；10 秒间隔、403/429 停止 | **已完成（待用户验收；本机直连网络未通）** |
+| 10.2.1 | v1.2.1 半自动获取与进度条（用户验收反馈） | 取消扫描后的自动联网；新增详情“重新获取”、工具栏“获取新媒体（N）”“全量获取（N）”；获取时显示“正在获取：RJ…”进度条；仅新 / 未获取条目进入“获取新媒体”；小功能只升修订号 | **已完成（待用户验收）** |
 
 ## 每阶段工作流
 
@@ -303,6 +304,20 @@
 - **测试**：**140 项**全部通过，Ruff check / format 通过。新增 `test_dlsite_online.py`（11 项）、`test_dlsite_sync.py`（6 项）、`test_dlsite_ui.py`（1 项）、`test_database.py` v9 迁移（1 项）；fixture 来自 Mysterken/DLsiteMetadata 的 MIT 录制响应，放在 `tests/fixtures/dlsite/`，不联网。本机离屏预览图 `.local\verification\stage12_dlsite_preview.png`。
 - **真实网络**：本机直连 `fetchProduct` 20 秒超时（与阶段 6 的直连超时一致），另一工具通道也超时；没有收到任何 HTTP 响应。因此**未在本机完成真实在线验证**；需要在能访问 DLsite 的网络 / 代理（系统代理或 `HTTPS_PROXY`）中复验。不得把 fixture 测试说成真实网络已验证。
 - **未包含**：其他元数据来源、按名称搜索、批量 / 重新抓取已有条目按钮、声优 / 画师等细分创作者字段、富文本 / 内嵌图片简介、Nuxt 页面兜底、代理设置界面。
+
+## v1.2.1 已交付（2026-12-15，DLsite 半自动获取）
+
+- 用户反馈：添加手动重新获取和全量获取按钮；取消自动获取、改为半自动（仅当新的符合条件媒体入库时才获取新媒体）；获取时显示“正在获取的”进度条；小功能不要升大版本。版本号采用 **1.2.1**，schema 仍 v9，无迁移。
+- **取消自动触发**：`MainWindow._on_scan_finished()` 不再排队 / 启动 `_MetadataSyncWorker`；扫描只做索引与按钮计数。测试验证扫描新条目后 `FakeClient.calls == []`，手动重扫也不产生请求。
+- **手动入口**：
+  - 详情徽标旁 `重新获取`（仅 library view 中符合分类 + 单 RJ 当前条目显示）：`_refetch_current_metadata` → `sync.target_for_item(id)` → 单条 `force=True` 获取，已绑定 / 已获取的也会重查。
+  - 工具栏 `获取新媒体（N）`：`DlsiteMetadataSync.new_media_targets()` = 符合分类 + 单 RJ + 尚无 `origin='provider'` 元数据字段的条目（新增、之前失败、仅本地编号绑定都算；已成功获取后从计数消失）。
+  - 工具栏 `全量获取（N）`：`DlsiteMetadataSync.full_targets()` = 全部符合分类 + 单 RJ 的条目（含已获取）；点击后弹确认框说明数量 / 10 秒间隔 / 会重查 / 保留手动字段与标签。
+  - `DlsiteMetadataSync.sync(..., force=True, on_started=...)` 增加允许已绑定条目的开关与开始回调；`_MetadataSyncWorker` 固定 `force=True`。
+- **进度条**：主窗口信息行下方新增 `metadataProgressPanel`（`QLabel#metadataProgressLabel` + `QProgressBar#metadataProgress`，APP_STYLE 青绿色）；`_MetadataSyncSignals` 增加 `item_started(str RJ)`，进度面板显示 `正在获取：RJ…（done/total）`，按 worker `progress(done,total)` 更新，结束隐藏；获取期间新 / 全量 / 重新获取按钮禁用；状态行完成汇总沿用 v1.2.0；403/429 停止机制保留。`theme.py` 的进度样式最初误放进 METADATA_STYLE，已移到 APP_STYLE 并重渲染截图确认。
+- **测试**：**142 项**全部通过，Ruff check / format 通过。新增 `test_manual_action_targets_and_force_refetch`（full / new 目标列表、仅编号绑定仍算未获取、force 重查、默认跳过已绑定、on_started）；重写 `test_dlsite_ui.py` 为 2 项：手动获取新媒体→重查→重扫→确认全量流程 + 请求被 gate 阻塞时进度面板文字 / 进度值 / 按钮禁用检查。离屏证据 `.local\verification\stage13_v121_toolbar.png`、`stage13_v121_progress.png`、`stage13_v121_done.png`。
+- **实际网络**：本机系统代理由 FlClashCore 监听 `127.0.0.1:7890`，新 Python 进程经系统代理 `fetch_work("RJ01123467")` 1.35 秒成功（标题 / 社团 Lusty*Kiss Production / 2023-12-23 / 8 个标签 / 封面 URL / 简介 2134 字）。`urllib` 默认 opener 在进程内首次调用时读取代理，之前 19:22 启动的 E 盘进程超时；重启后新进程可读取当前代理。本机实际 UI 自动获取仍未用 CUA 完整点验，由 fixture / 假客户端测试与真实客户端单次请求验证。
+- **未新增**：不自动重试、不后台轮询、不改已有自动规则之外的条件；不新增其他来源 / 代理设置界面。
 
 ## 进入下一阶段前
 
