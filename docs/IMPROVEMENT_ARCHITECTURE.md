@@ -2,7 +2,7 @@
 
 日期：2026-12-15。基线版本：v1.3.1（schema v9，144 tests）。本文把“与 Bakabase / Neokikoeru / dlsite-async 等相比的不足”转成可逐步推进的架构改造顺序。原则：**先可靠性，后自动化，最后才扩展生态**；每一阶段都能独立验收、可回退，保持本地优先与不修改媒体文件。
 
-> **发布说明（2026-12-15 用户明确要求）**：先不公开发布，等用户认为可以发布再发布，不要擅自发布。未获用户明确授权前：不把 GitHub 仓库改为公开、不创建 GitHub Release / 上传安装包或 zip 到 Releases、不发公告 / 不对外宣传、不提交许可证以外的公开发布准备（许可证本身也等用户选定后再加）。可以继续在GitHub 仓库提交代码与文档，并在本地 `.local` / `dist` 构建与验证。Step 1 中的“发布工程”拆成“GitHub 仓库内可做”与“等用户授权再做”两部分；下方带 `[发布门禁]` 的条目须用户明确说“可以发布”之后才执行。
+> **发布说明（2026-12-15 用户明确要求）**：先不公开发布，等用户认为可以发布再发布，不要擅自发布。未获用户明确授权前：不把 GitHub 仓库改为公开、不创建 GitHub Release / 上传安装包或 zip 到 Releases、不发公告 / 不对外宣传、不提交许可证以外的公开发布准备（许可证已由用户选定为 GPL-3.0-only，2026-12-15）。可以继续在GitHub 仓库提交代码与文档，并在本地 `.local` / `dist` 构建与验证。Step 1 中的“发布工程”拆成“GitHub 仓库内可做”与“等用户授权再做”两部分；下方带 `[发布门禁]` 的条目须用户明确说“可以发布”之后才执行。
 
 ## 0. 目标架构（逻辑分层）
 
@@ -61,16 +61,16 @@
 ### Step 0（已完成，v1.3.1）：基线
 - 版本号 / 设置页 / 默认与黑暗主题 / 设置左下；`docs/IMPROVEMENT_ARCHITECTURE.md` 本文。
 
-### Step 1（下一版 v1.4.0，P0）：发布工程与工程基线
-目标：让别人能从 GitHub 下载并信任，让每次改动有自动门禁。
-- [ ] **[待用户决策，暂缓]** 许可证选择：MIT / GPL-3.0 / 暂不选择（未选择前不添加 `LICENSE`）；新增根 `LICENSE` 也需用户确认。
-- [ ] **GitHub 仓库内可做**：新增 `.github/workflows/ci.yml`（只跑测试/检查，不发布、不上传资产）：Windows runner 安装 `.[dev]`，`ruff check .`、`ruff format --check .`、`pytest -q`；对缺 libmpv 的 `test_playback` / `test_selfcheck` 相应测试用 `skipif` 或准备 libmpv 缓存（先让纯测试稳定绿）。注意：CI 文件只要没有 push 到公开仓库就仍属私有；若不想引入 CI 也可先本地跑脚本。
-- [ ] **GitHub 仓库/本地可做**：新增 `CONTRIBUTING.md`、`.github/ISSUE_TEMPLATE/bug_report.md`、`feature_request.md`；把 `stage15_*` 截图复制到 `docs/screenshots/` 并在 README 顶部放使用截图与本地安装说明（不写公开下载链接）。
+### Step 1（已完成，v1.3.2，P0）：发布工程与工程基线
+目标：让别人能从 GitHub 下载并信任，让每次改动有自动门禁。**公开发布仍未授权，以下完成项均只进入GitHub 仓库 / 本地构建。**
+- [x] **许可证**：2026-12-15 用户选定 **GPL-3.0-only**；新增根 `LICENSE`（GNU GPL v3.0 官方文本）和 `pyproject.toml` 的 SPDX/`license-files` 声明；打包脚本把 `LICENSE` 复制进 `app/`。
+- [x] **GitHub 仓库 CI**：新增 `.github/workflows/ci.yml`（只跑测试/检查，不发布、不上传资产）：Windows runner、Python 3.12、安装 `.[dev]`、`ruff check .`、`ruff format --check .`、`pytest -q`；`test_selfcheck` 在无 libmpv 的 runner 上 `pytest.skip`（`test_playback` 已有 skip）。**GitHub Actions 尚未在该GitHub 仓库实际触发（需要在 GitHub 页面启用并 push 后确认）**。
+- [x] **文档/贡献**：新增 `CONTRIBUTING.md`、`.github/ISSUE_TEMPLATE/bug_report.md`、`feature_request.md`；把 `stage15_*` 截图复制到 `docs/screenshots/` 并在 README 顶部放使用截图；README 增加许可证 / 贡献说明；把 `SQLite v8` 陈旧描述改为 v9。
 - [ ] **[发布门禁，暂缓]** 新增 `scripts/release.ps1`（或扩展现有 build）：构建 → 生成 `SHA256SUMS.txt` → 创建 GitHub Release；未获用户明确授权前不创建 GitHub Release、不上传安装器或便携 zip。
 - 验收：`[发布门禁]` 用户明确说“可以发布”后，Actions 绿；从 Releases 下载安装器，`--self-check` / 安装 / 升级 / 卸载通过。
 - 决策点：许可证、发布时机、是否启用 GitHub Release、是否接受 GitHub Actions 云端构建（不上传 libmpv 二进制则 CI 仅跑纯测试）。
 
-### Step 2（v1.4.x / v1.5.0，P1）：元数据可靠性与网络设置（最高用户价值）
+### Step 2（下一版 v1.4.0，P1）：元数据可靠性与网络设置（最高用户价值）
 - [ ] schema v10：`metadata_cache(provider_id, provider_item_id, payload_json, fetched_at, last_error, error_code, PRIMARY KEY)`；`app_meta` 存 `metadata_cooldown_until`。
 - [ ] `MetadataGateway` + `NullBaseProvider` + 缓存优先/立即重取；手动三按钮继续；错误分型中文提示；429 冷却持久化（冷却期间按钮禁用或提示剩余时间）。
 - [ ] 设置页新增“网络与元数据”：代理模式（系统 / 不使用 / 自定义）+ 地址 + “测试连接”；`HttpTransport` 统一读取；保留 `MEDIA_LIBRARY_METADATA_PROXY` 兼容。
@@ -114,6 +114,6 @@
 - 更新 `README.md` / `docs/ROADMAP.md` / `docs/PACKAGING.md` / `docs/HANDOFF.md`，记录实测截图与未验证项。
 - 不把真实 `C:\MediaLibrary` 用户数据用于测试；只用 `.local` 合成 home。
 
-## 4. 立即可做的选择
-1. 许可证：MIT（宽松，适合复用） / GPL-3.0（衍生保持开源） / 暂不公开。
-2. 在不发布的前提下，下一步先做 Step 2 的元数据缓存 / 网络设置（代理 UI），还是先做 Step 1 中“GitHub 仓库/本地可做”的 CI + 文档截图？（推荐 Step 2 代理设置与缓存，因为这是你最近遇到的真实痛点；发布相关事项等你说可以发布再做。）
+## 4. 下一步
+1. 许可证已定：**GPL-3.0-only**。
+2. 下一步：**Step 2（v1.4.0）元数据缓存 + 设置页网络 / 代理设置 + 错误重试**；公开发布仍等用户明确授权。

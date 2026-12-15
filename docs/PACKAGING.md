@@ -202,3 +202,12 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **版本 / 测试**：`pyproject.toml` / `__init__.py` 升到 **1.3.1**（patch）；schema 仍 v9。完整测试 **144 passed**，Ruff 通过（92 文件）。仅改动：设置按钮从主 header 移到侧栏左下（提示卡下、版本号上），新增 `settingsSidebarButton` 样式；`tests/test_window.py` 增加按钮 objectName 断言。离屏截图 `stage15_default_preview.png` 等已重渲染确认按钮位于左下。
 - **产物**：`dist\MediaLibrary-1.3.1-portable.zip`（106.7 MB，SHA-256 `A949A041E0DC0A0933D74C17485AA2FBEC2AD3D0582386C6B0BD266B3258D805`）、`dist\installer\MediaLibrary-Setup-1.3.1.exe`（78.6 MB，SHA-256 `69BC0BD5A6A0DE52D0E7B7F0DF5C02B7051EA86F1502D1A676936A047AA5DA7C`）；旧 1.3.0 dist 产物已删；构建日志 `.local\verification\stage16_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v131` 自检 exit 0（ok、version 1.3.1、schema 9、mpv 1.0.8）；GUI 标题“媒体库”、Responding、关闭 exit 0；`.local\install-verify-v131` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage16_install_verify_variant.log`）。验证时真实安装为用户运行的 `Media Library 1.3.0 @ C:\MediaLibrary`（PID 38732，本会话未触碰）。
+
+## v1.3.2 实测摘要（2026-12-15，Step 1 发布工程基线）
+
+- **版本 / 许可证**：`pyproject.toml` / `__init__.py` 升到 **1.3.2**；用户选定 **GPL-3.0-only**，新增根 `LICENSE`（GNU GPL v3.0 官方文本，34,674 字节，232 行）；`pyproject.toml` 设 `license = "GPL-3.0-only"`、`license-files = ["LICENSE"]`；`packaging/build.ps1` 构建时把 `LICENSE` 复制进 `app/`，便携包与安装版都会带 license。schema 仍 v9，无迁移。
+- **工程基线**：新增 `.github/workflows/ci.yml`（Windows runner、Python 3.12、`pip install -e ".[dev]"`、ruff check / format / pytest；只读权限，不发布资产）；`tests/test_selfcheck.py` 在缺 libmpv 时 skip（`test_playback` 已有 skip）。新增 `CONTRIBUTING.md`、`.github/ISSUE_TEMPLATE/bug_report.md`、`feature_request.md`、`docs/screenshots/{default-light,dark,settings}.png`，README 增加截图、许可证、贡献说明并修正 SQLite v8→v9 陈旧描述。**GitHub Actions 尚未在远端实际运行验证；未改公开状态、未创建 Release，遵守“不公开发布”。**
+- **测试 / lint**：完整 **144 passed**，Ruff check / format 通过（96 个文件）。
+- **产物**：`dist\MediaLibrary-1.3.2-portable.zip`（106.7 MB，SHA-256 `7DC5F2A55D73566458A7D4D55BBB236D3A51808DF6584912FE656793E7AC4D4D`）、`dist\installer\MediaLibrary-Setup-1.3.2.exe`（78.6 MB，SHA-256 `28455285D0060C01649E0FBBB927EB9B4C1375513144CF2A33D1FF1C68CCB4FC`）；旧 1.3.1 dist 产物已删；构建日志 `.local\verification\stage17_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v132` 自检 exit 0（ok、version 1.3.2、schema 9、mpv 1.0.8）、GUI 正常启动关闭；`app\LICENSE` 存在于 dist 与便携包（34,674 字节）；`.local\install-verify-v132` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage17_install_verify_variant.log`）。验证时真实安装为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+- **下一步**：Step 2（v1.4.0）：元数据缓存（schema v10）、设置页网络 / 代理 UI、错误分型与重试。

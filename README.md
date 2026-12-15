@@ -2,13 +2,21 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**v1.3.1（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
+> 当前进度：**v1.3.2（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
+
+## 界面预览
+
+| 默认模式（浅色） | 黑暗模式（Steam 风格） |
+|---|---|
+| ![默认模式](docs/screenshots/default-light.png) | ![黑暗模式](docs/screenshots/dark.png) |
+
+![设置页面](docs/screenshots/settings.png)
 
 ## 技术栈
 
 - Python 3.12+（本机开发环境为 Python 3.14.6）
 - PySide6（Qt Widgets）
-- SQLite（v8：馆藏目录配置、顶层条目索引、播放 / 游戏会话、元数据与来源绑定、整理记录、标签与条目关联、网站书签与收藏）
+- SQLite（v9：馆藏目录配置、顶层条目索引、播放 / 游戏会话、元数据与来源绑定、整理记录、标签与条目关联、网站书签与收藏、DLsite 元数据标签）
 - Git；GitHub 仓库计划先设为私有
 - 播放内核：libmpv + python-mpv（阶段 2 已验证内嵌视频、音声、暂停、跳转与外挂 SRT/ASS 字幕）
 - 图片解码：Pillow（程序内查看，自动处理 EXIF 方向）
@@ -331,3 +339,13 @@ C:\path\to\media-library\         源码与 Git 仓库
 - 在移动、删除或批量处理任何真实媒体之前，先用合成测试数据验证。
 
 详细需求与范围见 [docs/DECISIONS.md](docs/DECISIONS.md)，阶段状态见 [docs/ROADMAP.md](docs/ROADMAP.md)，第三方运行库来源与校验值见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)，打包与自检见 [docs/PACKAGING.md](docs/PACKAGING.md)，继续开发的交接说明见 [docs/HANDOFF.md](docs/HANDOFF.md)。
+
+## 许可证
+
+本项目采用 **GNU General Public License v3.0 only（GPL-3.0-only）**，完整条款见根目录 [LICENSE](LICENSE)。你可以使用、研究、修改和分发本项目；对外分发修改版或衍生作品时，须遵守 GPL-3.0 的源代码提供与许可证保留等义务。项目当前仍为私有，尚未公开发布；任何公开释放、Release 资产上传或公告需维护者明确同意。
+
+分发时同时遵守随附第三方组件的许可证（见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) 与打包后的 `THIRD_PARTY.md` / `libmpv/LICENSE.LGPL`）。
+
+## 贡献
+
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。请不要提交真实媒体文件、数据库、缓存、API 密钥或 Cookie。

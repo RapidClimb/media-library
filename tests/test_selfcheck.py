@@ -3,11 +3,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from media_library.paths import ENV_HOME
+from media_library.playback.runtime import find_libmpv_dir
 from media_library.selfcheck import run_self_check
 
 
 def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path: Path) -> None:
+    if find_libmpv_dir() is None:
+        pytest.skip("libmpv runtime is not installed in .local/libmpv")
     home = tmp_path / "self-check-home"
     monkeypatch.setenv(ENV_HOME, str(home))
 

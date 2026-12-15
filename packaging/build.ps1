@@ -65,6 +65,7 @@ foreach ($name in @('libmpv-2.dll', 'LICENSE.LGPL', 'build-details.md')) {
     Copy-Item -LiteralPath $source -Destination (Join-Path $runtimeDir $name) -Force
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\THIRD_PARTY.md') -Destination (Join-Path $appDir 'THIRD_PARTY.md') -Force
+Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $appDir 'LICENSE') -Force
 $markerText = @(
     'Managed by Media Library installer. This app folder may be replaced on upgrade.',
     'Do not store user data here; data and media folders live one level above app.',
