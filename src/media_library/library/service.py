@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..database import Database
+from ..metadata.covers import cover_filename
 from ..paths import AppPaths
 from .models import (
     CATEGORY_FOLDER_NAMES,
@@ -278,6 +279,8 @@ class LibraryService:
                 "SELECT id, relative_path FROM library_items WHERE root_id = ?",
                 (root_id,),
             ).fetchall()
+            old_paths = {str(old_row["relative_path"]) for old_row in old_rows}
+            new_item_ids: list[int] = []
             for old_row in old_rows:
                 if is_ignored_name(str(old_row["relative_path"])):
                     connection.execute(
@@ -332,6 +335,13 @@ class LibraryService:
                         now,
                     ),
                 )
+                if name not in old_paths:
+                    inserted = connection.execute(
+                        "SELECT id FROM library_items WHERE root_id = ? AND relative_path = ?",
+                        (root_id, name),
+                    ).fetchone()
+                    if inserted is not None:
+                        new_item_ids.append(int(inserted["id"]))
                 indexed += 1
             missing_row = connection.execute(
                 "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND is_missing = 1",
@@ -344,7 +354,13 @@ class LibraryService:
             )
             connection.commit()
             return RootScanResult(
-                root_id, category, "scanned", str(root_dir), indexed, missing_count
+                root_id,
+                category,
+                "scanned",
+                str(root_dir),
+                indexed,
+                missing_count,
+                new_item_ids=tuple(new_item_ids),
             )
         except Exception as exc:
             connection.rollback()
@@ -424,7 +440,9 @@ class LibraryService:
             clauses.append("library_items.favorite = 1")
         sql = """
             SELECT library_items.*,
-                   COALESCE(manual_title.value, provider_title.value) AS metadata_title
+                   COALESCE(manual_title.value, provider_title.value) AS metadata_title,
+                   metadata_link.provider_id AS metadata_provider_id,
+                   metadata_link.provider_item_id AS metadata_provider_item_id
             FROM library_items
             LEFT JOIN item_metadata_fields AS manual_title
                 ON manual_title.item_id = library_items.id
@@ -432,6 +450,8 @@ class LibraryService:
             LEFT JOIN item_metadata_fields AS provider_title
                 ON provider_title.item_id = library_items.id
                 AND provider_title.field = 'title' AND provider_title.origin = 'provider'
+            LEFT JOIN item_metadata_links AS metadata_link
+                ON metadata_link.item_id = library_items.id
         """
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
@@ -452,6 +472,14 @@ class LibraryService:
                 else Path(root.last_known_path)
             )
             full_path = base_root / str(row["relative_path"])
+            cover_path: str | None = None
+            if row["metadata_provider_id"] and row["metadata_provider_item_id"]:
+                candidate_cover = self.paths.covers_dir / cover_filename(
+                    str(row["metadata_provider_id"]),
+                    str(row["metadata_provider_item_id"]),
+                )
+                if candidate_cover.is_file():
+                    cover_path = str(candidate_cover)
             items.append(
                 LibraryItem(
                     id=int(row["id"]),
@@ -470,6 +498,7 @@ class LibraryService:
                     full_path=str(full_path),
                     display_title=(str(row["metadata_title"]) if row["metadata_title"] else None),
                     is_favorite=bool(row["favorite"]),
+                    cover_path=cover_path,
                 )
             )
 

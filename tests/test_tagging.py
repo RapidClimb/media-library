@@ -40,6 +40,7 @@ def test_tag_kinds_match_dlsite_groups_and_validation(tmp_path: Path) -> None:
         "characters",
         "appearance",
         "mania",
+        "dlsite_genres",
     )
     assert list(TAG_KIND_SOURCE.values()) == [
         "こだわり/アピール",
@@ -49,6 +50,7 @@ def test_tag_kinds_match_dlsite_groups_and_validation(tmp_path: Path) -> None:
         "キャラクター/衣装",
         "外見/身体的特徴",
         "R-18G/マニア",
+        "DLsite ジャンル",
     ]
     context = bootstrap(tmp_path / "home", console_log=False)
     service = TagService(context.database)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -46,7 +47,12 @@ from ..media_files import (
     is_item_action_available,
     media_action,
 )
-from ..metadata import EffectiveMetadata
+from ..metadata import (
+    DlsiteMetadataSync,
+    DlsiteSyncReport,
+    DlsiteSyncTarget,
+    EffectiveMetadata,
+)
 from ..tagging import TAG_KINDS, ItemTag
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
@@ -125,6 +131,49 @@ class _ScanWorker(QRunnable):
             pass
 
 
+class _MetadataSyncSignals(QObject):
+    item_updated = Signal(int)
+    progress = Signal(int, int)
+    finished = Signal(object)
+
+
+class _MetadataSyncWorker(QRunnable):
+    """Fetch DLsite metadata for newly indexed items off the UI thread."""
+
+    def __init__(
+        self,
+        sync: DlsiteMetadataSync,
+        targets: list[DlsiteSyncTarget],
+        cancel_event: threading.Event,
+        signals: _MetadataSyncSignals,
+    ) -> None:
+        super().__init__()
+        self._sync = sync
+        self._targets = targets
+        self._cancel_event = cancel_event
+        self._signals = signals
+        self.setAutoDelete(True)
+
+    def run(self) -> None:
+        try:
+            report = self._sync.sync(
+                self._targets,
+                cancel_event=self._cancel_event,
+                on_updated=self._signals.item_updated.emit,
+                on_progress=self._signals.progress.emit,
+            )
+        except Exception as exc:  # pragma: no cover - defensive UI guard
+            logger.exception("Unexpected DLsite metadata sync failure")
+            report = DlsiteSyncReport(
+                total=len(self._targets),
+                stop_reason=f"error: {type(exc).__name__}: {exc}",
+            )
+        try:
+            self._signals.finished.emit(report)
+        except RuntimeError:
+            pass
+
+
 class MainWindow(QMainWindow):
     """Top-level library window with live language switching and search."""
 
@@ -153,6 +202,18 @@ class MainWindow(QMainWindow):
         self._last_scan_report: ScanReport | None = None
         self._scan_signals: _ScanSignals | None = None
         self._scan_worker: _ScanWorker | None = None
+        self._dlsite_sync: DlsiteMetadataSync | None = getattr(context, "dlsite_sync", None)
+        self._metadata_sync_active = False
+        self._metadata_sync_worker: _MetadataSyncWorker | None = None
+        self._metadata_sync_signals: _MetadataSyncSignals | None = None
+        self._metadata_sync_cancel: threading.Event | None = None
+        self._metadata_sync_total = 0
+        self._metadata_sync_done = 0
+        self._metadata_sync_updated = 0
+        self._metadata_sync_failed = 0
+        self._metadata_sync_stop_reason: str | None = None
+        self._metadata_sync_summary_visible = False
+        self._pending_metadata_targets: list[DlsiteSyncTarget] = []
         self._nav_buttons: dict[str, QPushButton] = {}
         self._detail_key_labels: dict[str, QLabel] = {}
         self._detail_values: dict[str, QLabel] = {}
@@ -788,6 +849,27 @@ class MainWindow(QMainWindow):
             parts.append(t("library.scan.offline", count=report.offline_count))
         if report.error_count:
             parts.append(t("library.scan.errors", count=report.error_count))
+        if self._metadata_sync_active:
+            parts.append(
+                t(
+                    "library.scan.metadata_progress",
+                    done=self._metadata_sync_done,
+                    total=self._metadata_sync_total,
+                )
+            )
+        elif self._metadata_sync_summary_visible:
+            summary_key = (
+                "library.scan.metadata_stopped"
+                if self._metadata_sync_stop_reason in {"rate_limited", "blocked"}
+                else "library.scan.metadata_done"
+            )
+            parts.append(
+                t(
+                    summary_key,
+                    updated=self._metadata_sync_updated,
+                    failed=self._metadata_sync_failed,
+                )
+            )
         return t("library.scan.prefix") + " · ".join(parts)
 
     def _start_scan(self) -> None:
@@ -798,6 +880,8 @@ class MainWindow(QMainWindow):
         self._scan_started_once = True
         self._pending_rescan = False
         self._scan_error = None
+        if not self._metadata_sync_active:
+            self._metadata_sync_summary_visible = False
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         if self._current_item is None:
@@ -820,6 +904,7 @@ class MainWindow(QMainWindow):
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         self._reload_items(preserve_selection=True)
+        self._queue_metadata_for_new_items(report.new_item_ids)
         if self._pending_rescan:
             self._pending_rescan = False
             self._start_scan()
@@ -834,6 +919,104 @@ class MainWindow(QMainWindow):
         if self._pending_rescan:
             self._pending_rescan = False
             self._start_scan()
+
+    # ------------------------------------------------------------------ DLsite metadata (new items)
+    def _queue_metadata_for_new_items(self, new_item_ids) -> None:
+        sync = self._dlsite_sync
+        if sync is None or not new_item_ids:
+            return
+        try:
+            targets = sync.eligible_targets(new_item_ids)
+        except Exception:
+            logger.exception("Could not determine DLsite lookup targets")
+            return
+        if not targets:
+            return
+        queued_ids = {target.item_id for target in self._pending_metadata_targets}
+        for target in targets:
+            if target.item_id not in queued_ids:
+                self._pending_metadata_targets.append(target)
+                queued_ids.add(target.item_id)
+        if not self._metadata_sync_active:
+            self._start_next_metadata_batch()
+
+    def _start_next_metadata_batch(self) -> None:
+        sync = self._dlsite_sync
+        if sync is None or not self._pending_metadata_targets:
+            self._scan_status_label.setText(self._scan_status_text())
+            return
+        targets, self._pending_metadata_targets = self._pending_metadata_targets, []
+        self._metadata_sync_active = True
+        self._metadata_sync_cancel = threading.Event()
+        self._metadata_sync_total = len(targets)
+        self._metadata_sync_done = 0
+        self._metadata_sync_updated = 0
+        self._metadata_sync_failed = 0
+        self._metadata_sync_stop_reason = None
+        self._metadata_sync_summary_visible = False
+        signals = _MetadataSyncSignals(self)
+        signals.item_updated.connect(self._on_metadata_item_updated)
+        signals.progress.connect(self._on_metadata_sync_progress)
+        signals.finished.connect(self._on_metadata_sync_finished)
+        worker = _MetadataSyncWorker(
+            sync,
+            targets,
+            self._metadata_sync_cancel,
+            signals,
+        )
+        self._metadata_sync_signals = signals
+        self._metadata_sync_worker = worker
+        self._scan_status_label.setText(self._scan_status_text())
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_metadata_item_updated(self, item_id: int) -> None:
+        logger.info("DLsite metadata updated; refreshing item %s", item_id)
+        if self._metadata_sync_active:
+            self._metadata_sync_updated += 1
+        self._reload_items(preserve_selection=True)
+
+    def _on_metadata_sync_progress(self, done: int, total: int) -> None:
+        if not self._metadata_sync_active:
+            return
+        self._metadata_sync_done = done
+        self._metadata_sync_total = total
+        self._scan_status_label.setText(self._scan_status_text())
+
+    def _on_metadata_sync_finished(self, report: object) -> None:
+        self._metadata_sync_active = False
+        self._metadata_sync_worker = None
+        self._metadata_sync_signals = None
+        self._metadata_sync_cancel = None
+        self._metadata_sync_done = self._metadata_sync_total
+        if isinstance(report, DlsiteSyncReport):
+            self._metadata_sync_updated = len(report.updated)
+            self._metadata_sync_failed = len(report.failed)
+            self._metadata_sync_stop_reason = report.stop_reason
+            for failure in report.failed:
+                logger.warning(
+                    "DLsite metadata failed: item=%s code=%s message=%s",
+                    failure.item_id,
+                    failure.code,
+                    failure.message,
+                )
+            self._metadata_sync_summary_visible = bool(
+                report.updated or report.failed or report.stop_reason
+            )
+            if report.updated:
+                self._reload_items(preserve_selection=True)
+        else:
+            logger.warning("Unexpected DLsite metadata sync result: %r", report)
+            self._metadata_sync_stop_reason = "error"
+            self._metadata_sync_summary_visible = True
+        if self._pending_metadata_targets:
+            self._start_next_metadata_batch()
+        else:
+            self._scan_status_label.setText(self._scan_status_text())
+
+    def _cancel_metadata_sync(self) -> None:
+        if self._metadata_sync_cancel is not None:
+            self._metadata_sync_cancel.set()
+        self._pending_metadata_targets.clear()
 
     # ------------------------------------------------------------------ catalog display
     def _on_category_clicked(self, category: str) -> None:
@@ -1316,6 +1499,21 @@ class MainWindow(QMainWindow):
                     icon_pixmap.scaled(
                         96,
                         96,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+        elif not is_inbox and item.cover_path:
+            cover_pixmap = QPixmap(item.cover_path)
+            if not cover_pixmap.isNull():
+                self._detail_cover.setText("")
+                self._detail_cover.setStyleSheet(
+                    "QLabel#detailCover { background-color: #0b1621; border-radius: 12px; }"
+                )
+                self._detail_cover.setPixmap(
+                    cover_pixmap.scaled(
+                        max(280, self._detail_cover.width()),
+                        116,
                         Qt.AspectRatioMode.KeepAspectRatio,
                         Qt.TransformationMode.SmoothTransformation,
                     )
@@ -1803,6 +2001,7 @@ class MainWindow(QMainWindow):
                 self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
             self._game_timer.stop()
             self._update_game_status_label()
+        self._cancel_metadata_sync()
         super().closeEvent(event)
 
     # ------------------------------------------------------------------ media viewing

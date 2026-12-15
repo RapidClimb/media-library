@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**v1.1.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 根据用户对 v1.0.0 的验收反馈完成两项改动：内嵌播放器改为 PotPlayer 风格（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表，播放记录收进播放列表底部）；安装器全新安装默认选择第一个非系统固定硬盘（本机为 `D:\MediaLibrary`，升级仍沿用原目录）。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。DLsite 等在线元数据抓取仍需确认方案，当前只有本地编号识别与手动录入；后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)。
+> 当前进度：**v1.2.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
 ## 技术栈
 
@@ -190,6 +190,25 @@ Set-Location C:\path\to\media-library
 - **验证**：完整 pytest 122 项、`ruff check .`、`ruff format --check .` 通过。真实 libmpv 冒烟：合成 8 秒 MP4 在桌面窗口中内嵌播放、绝对跳转、暂停、±10 秒、停止并写入会话均正常。打包后便携 `--self-check` 退出码 0（`app_version=1.1.0`、frozen、schema 8、libmpv 1.0.8）；正常启动窗口标题“媒体库”、Responding=True，关闭退出码 0。新产物 `dist\MediaLibrary-1.1.0-portable.zip`（106.6 MB）与 `dist\installer\MediaLibrary-Setup-1.1.0.exe`（78.5 MB）。因本机已安装正式 v1.0.0 且正在运行，`packaging\verify_install.ps1` 的防误改保护按设计会拒绝；本轮改用相同安装内容、仅 AppId / 显示名称不同的隔离验证安装器，对 `.local\install-verify-v110` 完成 安装→`--self-check`→重装 / 升级→静默卸载 并 **PASS**，且核对正式安装的卸载注册表项（1.0.0 @ `C:\MediaLibrary\`）、开始菜单分组、exe 与运行中进程均未被改动。验证细节与命令见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 - **未包含**：DLsite 或其他来源的在线元数据抓取 / 封面下载仍未启用（仍为本地识别 RJ 编号 + 手动字段 + 可选来源链接）；本项目实际安装目录、真实媒体与已有玩家数据均未被本轮自动化改动。
 
+### DLsite 新条目自动元数据（v1.2.0）
+
+- **版本 / 数据库**：版本 **1.2.0**；schema 升到 **v9**（`dlsite_metadata_genres`：在 `tags.kind` 的 CHECK 中加入 `dlsite_genres`；重建 `tags` 时先备份并恢复 `item_tags` / `bookmark_tags`，旧标签关联不丢）。自动测试 **140 项**。
+- **请求方式（仿照 [Mysterken/DLsiteMetadata](https://github.com/Mysterken/DLsiteMetadata) v1.17）**：`DlsiteOnlineClient` 调用 DLsite 前端自身使用的 `GET https://www.dlsite.com/api/product/{site}/fetchProduct/{RJ}?product_id={RJ}&product_type=work&locale=ja_JP`。先用 `maniax` 站；若响应 `meta.code=400` 并在 `meta.correct.site_id` 指明正确站点则重试一次。请求带插件的浏览器 User-Agent 和非账号 Cookie `locale=ja_JP; loginchecked=1`（不读取 / 不使用浏览器 Cookie 或账号登录态）；不使用 Playwright，不解析游戏搜索页，不做插件里的 Nuxt 页面兜底。
+- **触发范围（严格限制）**：`LibraryService.scan()` 现在在 `ScanReport.new_item_ids` 中返回**本次扫描首次插入**的条目 id；已有条目、文件缺失后恢复的旧行都不算新增。`MainWindow` 只把 `new_item_ids` 交给 `DlsiteMetadataSync.eligible_targets()`，再按以下条件过滤：
+  1. 分类只允许 `games`、`anime`、`voice`（**视频 / 图片 / 书签 / 待整理永不查询**）；
+  2. 条目 `title` 或 `name` 中恰好能提取**一个** `RJ` + 6–8 位编号（多个 RJ、没有 RJ、其他编号类型都不查询）；
+  3. 条目还没有 `item_metadata_links` 绑定（避免覆盖用户已做的操作）。
+  响应里的 `data.product_id` 必须与请求的 RJ 相同，否则拒绝写入。
+- **节流与停止**：每个请求（含换站重试）之间至少间隔 **10 秒**（`DLSITE_MIN_INTERVAL_SECONDS = 10.0`，对应第三方保存的 robots 快照 `Crawl-delay: 10`），同步在后台 `QRunnable` 线程顺序执行、不阻塞界面；已存在的同名 RJ 结果不会因为再次扫描重复请求。遇到 HTTP 403 / 429 或 `meta.restriction.hiddenByCountry`、404 等停止 / 跳过；**403 / 429 会立刻停止整批剩余条目**，状态栏显示 `DLsite 元数据：更新 X 条，失败 Y 条（请求受限，已停止自动查询）`；网络超时 / 解析错误只记失败并继续下一个。关闭窗口会设置取消事件，等待中的节流会被唤醒退出。
+- **写入内容**：
+  - `work_name` → `title`（provider 来源元数据，手动标题仍优先）；`maker.maker_name`（缺失时回退 `creators` 中 `created_by` 的姓名）→ `creator`；`release_date`（Unix 时间戳按日本时间 UTC+9 取日期）→ `release_date`；`introductions`（文字块 / 图片说明 / 曲目列表，转成纯文本并截断到 6000 字符）→ `description`；`source_url` 指向作品页；`confidence=100`、`reason=dlsite_product_api`。
+  - `genres[].genre_name` → 本机 `tags`（kind 为新增的 `dlsite_genres`，界面显示“DLsite 标签（元数据）”；已有同名标签直接复用而不改其 kind / 颜色；只写 `origin='metadata'` 关联，手动标签完全保留）。
+  - `image_main.original_url` → 下载并校验（Pillow）后转 JPEG、最长边 ≤640，保存到 `data\covers\dlsite_<RJ>.jpg`；网格卡片居中裁切显示封面，右侧详情显示完整封面。缓存文件名由 `item_metadata_links` 的 provider + RJ 推导（`metadata/covers.py`），无需新列；封面下载失败不影响已写入的元数据。
+- **对话框文案 / 兼容行为**：元数据对话框里的 DLsite 候选仍是本地识别（不在此处联网）；新增自动查询的条目若再点“绑定所选候选”，`MetadataService.apply_candidate()` 对“同 provider + 同编号且候选字段为空”的情况保留已抓取的 provider 字段（不会因空候选清掉在线数据）。
+- **测试覆盖**：新增 `tests/test_dlsite_online.py`（离线 fixture 映射、JST 日期、标签/封面/简介、站点重试、403/404/429/地区限制、间隔、拒绝非 RJ / 错编号）、`tests/test_dlsite_sync.py`（新条目判定、分类 / 单 RJ 过滤、手动字段与手动标签保留、元数据标签与封面、限流停止、错编号、封面失败、空候选保留在线字段）、`tests/test_dlsite_ui.py`（真实主窗口启动扫描只对符合条件的 voice 条目调用假客户端并刷新封面与详情）、`tests/test_database.py`（v8→v9 标签表重建不丢条目 / 书签标签关联）。fixture 来自 MIT 的 Mysterken/DLsiteMetadata，离线使用，测试期间不访问 DLsite。
+- **本机真实网络限制（诚实说明）**：本机直接请求 DLsite 的 `fetchProduct` 在 20 秒后超时（与阶段 6 记录的直连超时一致），没有拿到任何 HTTP 响应；因此无法在本机完成真实在线验证。功能实现 / 解析以插件 v1.17 录制响应 fixture 验证，界面 / 覆盖逻辑用合成客户端验证。若运行程序需要代理，设置系统代理或启动前设置 `HTTPS_PROXY` 环境变量（`urllib` 会读取），本版本未新增代理设置界面。
+- **仍未包含**：其他来源（Steam / Bangumi / IGDB / TMDB）、按名称搜索、批量查询已有条目、手动“重新抓取”按钮、简介 HTML 富文本 / 图片内嵌、创作者声优 / 画师独立字段、Nuxt 页面兜底。
+
 ### 播放验证窗口（阶段 2）
 
 ```powershell
@@ -217,7 +236,7 @@ Set-Location C:\path\to\media-library
 
 窗口测试使用 Qt 的 `offscreen` 平台，不会在桌面上弹出测试窗口。
 
-测试覆盖路径/翻译/设置/迁移、真实 libmpv 播放、馆藏卷标识与顶层扫描、目录增删、搜索、离线保留、缺失恢复，阶段 4 的媒体发现与播放 / 图片查看，阶段 5 的游戏主程序选择与真实 Job Object 进程树计时，阶段 6 的手动字段锁存、来源绑定、RJ 编号 / 置信度、有效标题与元数据对话框，以及阶段 7 的待整理顶层过滤 / 搜索、文件与文件夹分类建议、同盘重命名、文件 / 目录重名保留两者、模拟跨盘复制校验删除、校验失败清理与失败记录、目标竞态不覆盖、参数校验、待整理界面与详情、移动对话框建议 / 重名预览 / 执行 / 完成、主窗口移动后刷新与重扫、整理记录空态 / 多条历史 / 工具按钮等，以及阶段 8 的 DLsite 七类标签校验 / 名称唯一、手动与元数据来源分离、重新刮削保留手动标签、合并去重、删除只解除关联、any/all 标签 SQL 组合筛选、标签管理新建 / 编辑 / 合并 / 删除、单条目标签对话框与元数据只读、网格多选批量添加、活动筛选条 / 空态 / 双语 / 清理，批量移除仅删手动来源并保留元数据等，以及阶段 9 的书签网址 / 字段校验、书签 CRUD / 搜索 / 标签与收藏筛选 / 排序、本地图标规范化与清理、素材收藏与排序 / 重扫保留、书签视图详情 / 排序 / 标签筛选 / 新建编辑删除 / 打开网站调用、书签对话框图标与英文、`--self-check` 自检报告 / 可写目录探针、URL 协议边界与书签 / 标签同事务保存等；v1.1.0 新增拖动预览 / 释放提交进度条、音量与静音、10 秒键盘快退快进、停止结算与重播、播放列表开关与全屏恢复、libmpv 音量 / 静音 API 及安装器默认目录脚本断言；当前共 **122 项**。阶段 2 的 libmpv 构建包含 LuaJIT，会在 Windows 上产生被 LuaJIT 内部处理的首次机会异常，默认的 pytest `faulthandler` 会把它打印成很长的“Windows fatal exception”。因此项目的 pytest 配置使用 `-p no:faulthandler`；应用自身不启用 faulthandler，libmpv 日志仍正常写入 `data\logs\application.log`。
+测试覆盖路径/翻译/设置/迁移、真实 libmpv 播放、馆藏卷标识与顶层扫描、目录增删、搜索、离线保留、缺失恢复，阶段 4 的媒体发现与播放 / 图片查看，阶段 5 的游戏主程序选择与真实 Job Object 进程树计时，阶段 6 的手动字段锁存、来源绑定、RJ 编号 / 置信度、有效标题与元数据对话框，以及阶段 7 的待整理顶层过滤 / 搜索、文件与文件夹分类建议、同盘重命名、文件 / 目录重名保留两者、模拟跨盘复制校验删除、校验失败清理与失败记录、目标竞态不覆盖、参数校验、待整理界面与详情、移动对话框建议 / 重名预览 / 执行 / 完成、主窗口移动后刷新与重扫、整理记录空态 / 多条历史 / 工具按钮等，以及阶段 8 的 DLsite 七类标签校验 / 名称唯一、手动与元数据来源分离、重新刮削保留手动标签、合并去重、删除只解除关联、any/all 标签 SQL 组合筛选、标签管理新建 / 编辑 / 合并 / 删除、单条目标签对话框与元数据只读、网格多选批量添加、活动筛选条 / 空态 / 双语 / 清理，批量移除仅删手动来源并保留元数据等，以及阶段 9 的书签网址 / 字段校验、书签 CRUD / 搜索 / 标签与收藏筛选 / 排序、本地图标规范化与清理、素材收藏与排序 / 重扫保留、书签视图详情 / 排序 / 标签筛选 / 新建编辑删除 / 打开网站调用、书签对话框图标与英文、`--self-check` 自检报告 / 可写目录探针、URL 协议边界与书签 / 标签同事务保存等；v1.1.0 新增拖动预览 / 释放提交进度条、音量与静音、10 秒键盘快退快进、停止结算与重播、播放列表开关与全屏恢复、libmpv 音量 / 静音 API 及安装器默认目录脚本断言；v1.2.0 新增 DLsite 商品 JSON 映射 / 站点重试 / 限流 / 错误响应、新条目判定与分类 + 单 RJ 过滤、元数据字段 / 元数据标签 / 封面缓存、手动数据保留、v9 标签迁移、主窗口自动刷新与空候选保留在线字段等；当前共 **140 项**。阶段 2 的 libmpv 构建包含 LuaJIT，会在 Windows 上产生被 LuaJIT 内部处理的首次机会异常，默认的 pytest `faulthandler` 会把它打印成很长的“Windows fatal exception”。因此项目的 pytest 配置使用 `-p no:faulthandler`；应用自身不启用 faulthandler，libmpv 日志仍正常写入 `data\logs\application.log`。
 
 ## 目录约定
 

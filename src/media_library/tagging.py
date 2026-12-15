@@ -19,6 +19,7 @@ TAG_KINDS: tuple[str, ...] = (
     "characters",
     "appearance",
     "mania",
+    "dlsite_genres",
 )
 TAG_KIND_SOURCE: dict[str, str] = {
     "highlights": "こだわり/アピール",
@@ -28,6 +29,7 @@ TAG_KIND_SOURCE: dict[str, str] = {
     "characters": "キャラクター/衣装",
     "appearance": "外見/身体的特徴",
     "mania": "R-18G/マニア",
+    "dlsite_genres": "DLsite ジャンル",
 }
 TAG_ORIGINS: tuple[str, ...] = ("manual", "metadata")
 TAG_NAME_MAX_LENGTH = 40

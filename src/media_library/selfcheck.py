@@ -36,7 +36,7 @@ def run_self_check() -> int:
         paths.ensure_writable()
         context = bootstrap(paths.home, console_log=False)
         checks["schema"] = context.schema_version
-        checks["schema_at_least_8"] = context.schema_version >= 8
+        checks["schema_at_least_9"] = context.schema_version >= 9
         checks["translation_keys"] = {
             language: bool(Translator(language).tr("app.name")) for language in ("zh_CN", "en")
         }
@@ -55,7 +55,7 @@ def run_self_check() -> int:
         report["checks"] = checks
         report["home"] = str(paths.home)
         required = (
-            "schema_at_least_8",
+            "schema_at_least_9",
             "libmpv_found",
             "libmpv_loaded",
         )
