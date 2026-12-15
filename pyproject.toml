@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-library"
-version = "0.9.0"
+version = "1.0.0"
 description = "A local-first, bilingual Windows desktop library for games, anime, videos, images, voice works, and website bookmarks."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -19,6 +19,9 @@ dev = [
   "imageio-ffmpeg==0.8.2",
   "pytest>=8.4",
   "ruff>=0.9",
+]
+build = [
+  "pyinstaller==6.22.3",
 ]
 
 [project.scripts]

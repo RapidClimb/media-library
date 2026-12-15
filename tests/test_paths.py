@@ -23,6 +23,9 @@ def test_runtime_paths_live_under_the_home_directory(tmp_path: Path) -> None:
     assert paths.covers_dir.is_dir()
     assert paths.logs_dir.is_dir()
 
+    paths.ensure_writable()
+    assert not list(paths.data_dir.glob(".media-library-write-test-*"))
+
 
 def test_environment_override_has_priority(monkeypatch, tmp_path: Path) -> None:
     override = tmp_path / "custom-home"

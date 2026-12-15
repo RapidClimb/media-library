@@ -8,6 +8,7 @@ from PIL import Image
 from media_library.app import bootstrap
 from media_library.bookmarks import BookmarkError, normalize_bookmark_url
 from media_library.library import LibraryError
+from media_library.tagging import TagError
 
 
 def _write(path: Path, data: bytes = b"x") -> None:
@@ -19,6 +20,13 @@ def test_bookmark_url_and_field_validation(tmp_path: Path) -> None:
     assert normalize_bookmark_url(" example.com/path ") == "https://example.com/path"
     assert normalize_bookmark_url("http://Example.com:8080/a") == "http://Example.com:8080/a"
     assert normalize_bookmark_url("https://example.com/?q=1") == "https://example.com/?q=1"
+    assert normalize_bookmark_url("https:example.com/path") == "https://example.com/path"
+    assert (
+        normalize_bookmark_url("example.com/search?q=https://x")
+        == "https://example.com/search?q=https://x"
+    )
+    assert normalize_bookmark_url("localhost:8000/a") == "https://localhost:8000/a"
+    assert normalize_bookmark_url("example.com:8080/a") == "https://example.com:8080/a"
     for raw in (
         "",
         "   ",
@@ -58,6 +66,49 @@ def test_bookmark_url_and_field_validation(tmp_path: Path) -> None:
     with pytest.raises(BookmarkError):
         service.get_bookmark(99999)
     assert len(service.list_bookmarks()) == 1
+
+
+def test_bookmark_and_tags_are_saved_in_one_transaction(tmp_path: Path) -> None:
+    context = bootstrap(tmp_path / "home", console_log=False)
+    service = context.bookmarks
+    tag = context.tags.create_tag("ASMR", "highlights")
+    with pytest.raises(TagError):
+        service.create_bookmark(
+            "https://example.com/atomic",
+            "Must not persist",
+            tag_ids=[99999],
+        )
+    assert service.list_bookmarks() == []
+
+    bookmark = service.create_bookmark(
+        "https://example.com/atomic",
+        "Original title",
+        tag_ids=[tag.id],
+    )
+    assert [item.name for item in bookmark.tags] == ["ASMR"]
+    with pytest.raises(TagError):
+        service.update_bookmark(
+            bookmark.id,
+            url="https://example.com/changed",
+            title="Must not partially persist",
+            description="changed",
+            icon_filename=None,
+            tag_ids=[99999],
+        )
+    unchanged = service.get_bookmark(bookmark.id)
+    assert unchanged.title == "Original title"
+    assert unchanged.url == "https://example.com/atomic"
+    assert [item.name for item in unchanged.tags] == ["ASMR"]
+    cleared = service.update_bookmark(
+        bookmark.id,
+        url="https://example.com/atomic",
+        title="Updated title",
+        description="",
+        icon_filename=None,
+        tag_ids=[],
+    )
+    assert cleared.title == "Updated title"
+    assert cleared.tags == ()
 
 
 def test_bookmark_crud_search_tags_favorites_and_sorts(tmp_path: Path) -> None:

@@ -73,3 +73,17 @@ class AppPaths:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.covers_dir.mkdir(parents=True, exist_ok=True)
+
+    def ensure_writable(self) -> None:
+        """Ensure the data folders exist and accept a real write/delete probe."""
+        self.ensure_runtime_dirs()
+        for directory in (self.data_dir, self.logs_dir, self.covers_dir):
+            probe = directory / f".media-library-write-test-{os.getpid()}.tmp"
+            try:
+                probe.write_text("write probe", encoding="utf-8")
+                probe.read_text(encoding="utf-8")
+            finally:
+                try:
+                    probe.unlink(missing_ok=True)
+                except OSError:
+                    pass

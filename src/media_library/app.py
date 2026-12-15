@@ -59,7 +59,7 @@ def bootstrap(
 ) -> AppContext:
     """Prepare runtime folders, logging, database, settings, and translations."""
     paths = AppPaths.for_home(home) if home is not None else AppPaths.discover()
-    paths.ensure_runtime_dirs()
+    paths.ensure_writable()
     configure_logging(paths.logs_dir, console=console_log)
     logger = logging.getLogger(LOGGER_NAME)
     database = Database(paths.database_path)
@@ -107,6 +107,10 @@ def bootstrap(
 def main(argv: Sequence[str] | None = None) -> int:
     """Start the desktop application and return its exit code."""
     qt_argv = list(sys.argv if argv is None else argv)
+    if "--self-check" in qt_argv:
+        from .selfcheck import run_self_check
+
+        return run_self_check()
     app = QApplication(qt_argv)
     app.setApplicationName("MediaLibrary")
     app.setOrganizationName("MediaLibrary")
@@ -115,6 +119,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         context = bootstrap()
+    except OSError as exc:
+        logging.getLogger(__name__).exception("Application startup failed (writable folder)")
+        QMessageBox.critical(
+            None,
+            "Media Library",
+            "Media Library could not write its runtime data.\n\n"
+            "无法写入运行数据目录。请把程序放到本机可写文件夹，或把 "
+            "MEDIA_LIBRARY_HOME 指向可写目录；不要使用 Program Files、"
+            "只读网络位置或受保护的系统目录。\n\n"
+            f"{exc}",
+        )
+        return 1
     except Exception as exc:
         logging.getLogger(__name__).exception("Application startup failed")
         QMessageBox.critical(

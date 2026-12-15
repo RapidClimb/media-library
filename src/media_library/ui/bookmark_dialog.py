@@ -317,6 +317,7 @@ class BookmarkDialog(QDialog):
                     self._title_input.text(),
                     self._description_input.toPlainText(),
                     icon_filename=self._icon_filename,
+                    tag_ids=selected_tag_ids,
                 )
             else:
                 saved = self._service.update_bookmark(
@@ -325,9 +326,8 @@ class BookmarkDialog(QDialog):
                     title=self._title_input.text(),
                     description=self._description_input.toPlainText(),
                     icon_filename=self._icon_filename,
+                    tag_ids=selected_tag_ids,
                 )
-            self._context.tags.set_bookmark_tags(saved.id, selected_tag_ids)
-            saved = self._service.get_bookmark(saved.id)
         except (BookmarkError, TagError) as exc:
             self._error_label.setText(bookmark_error_text(self._context, exc))
             return
