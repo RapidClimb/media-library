@@ -364,6 +364,8 @@
   "metadata.fetch.all_confirm": "DLsite metadata will be fetched one item at a time for {count} qualifying items, with at least 10 seconds between requests. Items already fetched will be fetched again. Manual fields and manual tags are kept. Continue?",
   "metadata.fetch.progress_start": "Fetching DLsite metadata (0/{total})",
   "metadata.fetch.progress_label": "Fetching: {rj} ({done}/{total})",
+  "metadata.retry.pending_button": "Retry failed ({count})",
+  "metadata.retry.pending_tooltip": "Retry DLsite metadata items that failed last time; manual fields and manual tags are kept.",
   "metadata.summary.key": "Metadata",
   "metadata.summary.original_title": "Original title: {value}",
   "metadata.summary.creator": "Creator: {value}",

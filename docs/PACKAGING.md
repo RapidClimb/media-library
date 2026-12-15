@@ -220,3 +220,10 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.4.0-portable.zip`（106.7 MB，SHA-256 `EF7C32900D93BEA65037AD446F4BB760544D0011B5A7B5B01F8BCF640D7F7415`）、`dist\installer\MediaLibrary-Setup-1.4.0.exe`（78.6 MB，SHA-256 `F479B4891876525C6CD0E36C00FA4A2798BF25599B8B837F22F53125B1A9048A`）；旧 1.3.2 dist 产物已删；构建日志 `.local\verification\stage18_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v140` 自检 exit 0（ok、version 1.4.0、schema 10、schema_at_least_10 true、LICENSE 34,674 字节）、GUI 正常启动关闭；`.local\install-verify-v140` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage18_install_verify_variant.log`）。验证时真实安装注册表为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰，app 未运行）。
 - **未验证 / 限制**：GitHub Actions 仍未在远端实际触发；设置页测试连接与真实代理模式未做本轮真实联网（离屏预览 `.local\verification\stage15_settings_preview.png` 检查通过，缓存标签因测试环境禁用在线元数据显示 disabled）；无 SOCKS；仅单一 null-base 来源；封面缓存未做。
+
+## v1.4.1 实测摘要（2026-12-15，Step 3 第一阶段）
+
+- **版本 / 测试**：**1.4.1**（patch）；schema 仍 v10、settings schema 2 未变。完整 **160 passed**（新增 `tests/test_tasks.py` 4 项：pending 存储 / 合并 / 损坏、失败落盘 + 新控制器重试、TaskCenter 并发互斥 / 取消；`tests/test_dlsite_ui.py` 新增失败后“重试失败（1）→成功→按钮隐藏”UI 流程），Ruff 通过（102 文件）。
+- **架构改动**：新增 `tasks/center.py::TaskCenter`（`_ScanWorker` / `_MetadataWorker` 从主窗口迁出、统一信号、单并发与取消）；`tasks/pending.py::PendingTaskStore`（`data/pending_tasks.json` 原子写、合并 touched、损坏容错）；`ui/metadata_controller.py::MetadataController`（元数据状态 / 行为 / 完成信号）；MainWindow 接入控制器并新增 `重试失败（N）` 工具栏按钮；`MainWindow` 现约 2,182 行（原 2,274 行），**仍未到 <1200 目标**，`ThemeManager` 与详情 / 游戏等拆分留待下一轮；Step 3 标记为进行中。
+- **产物**：`dist\MediaLibrary-1.4.1-portable.zip`（106.7 MB，SHA-256 `A73677857C2E2919CD83DB1769BE17C927D9887B9E7C4DDF02143E495C32A9FB`）、`dist\installer\MediaLibrary-Setup-1.4.1.exe`（78.6 MB，SHA-256 `19C02D37501630C7E2151793141023553B29BE7C9C5CEDA99863CCEC7E93133B`）；旧 1.4.0 dist 已删；构建日志 `.local\verification\stage19_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v141` 自检 exit 0（version 1.4.1、schema 10、ok）、GUI 启动关闭正常；`.local\install-verify-v141` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage19_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。

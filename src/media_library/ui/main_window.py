@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import logging
-import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -42,7 +41,7 @@ from ..games import (
     launch_game_process,
 )
 from ..inbox import INBOX_CATEGORY
-from ..library import FOLDER_CATEGORIES, LibraryError, LibraryItem, LibraryService, ScanReport
+from ..library import FOLDER_CATEGORIES, LibraryError, LibraryItem, ScanReport
 from ..media_files import (
     TRACKED_CATEGORIES,
     discover_media_files,
@@ -57,6 +56,7 @@ from ..metadata import (
 )
 from ..settings import PROXY_MODES, normalize_proxy_url
 from ..tagging import TAG_KINDS, ItemTag
+from ..tasks import PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
 from .formatting import format_clock, format_local_time, format_size
@@ -70,6 +70,7 @@ from .library_view import (
     LibraryCardDelegate,
     LibraryListModel,
 )
+from .metadata_controller import MetadataController
 from .metadata_dialog import MetadataDialog
 from .move_dialog import MoveDialog
 from .move_history_dialog import MoveHistoryDialog
@@ -105,86 +106,6 @@ class _ActiveGame:
         return max(0.0, time.monotonic() - self.started_monotonic)
 
 
-class _ScanSignals(QObject):
-    finished = Signal(object)
-    failed = Signal(str)
-
-
-class _ScanWorker(QRunnable):
-    """Run a top-level scan off the UI thread using short-lived SQLite connections."""
-
-    def __init__(self, service: LibraryService, signals: _ScanSignals) -> None:
-        super().__init__()
-        self._service = service
-        self._signals = signals
-        self.setAutoDelete(True)
-
-    def run(self) -> None:
-        try:
-            report = self._service.scan(FOLDER_CATEGORIES)
-        except Exception as exc:  # pragma: no cover - defensive UI guard
-            logger.exception("Unexpected library scan failure")
-            try:
-                self._signals.failed.emit(str(exc))
-            except RuntimeError:
-                pass
-            return
-        try:
-            self._signals.finished.emit(report)
-        except RuntimeError:
-            pass
-
-
-class _MetadataSyncSignals(QObject):
-    item_updated = Signal(int)
-    item_started = Signal(str)
-    progress = Signal(int, int)
-    finished = Signal(object)
-
-
-class _MetadataSyncWorker(QRunnable):
-    """Run one user-requested DLsite metadata fetch off the UI thread."""
-
-    def __init__(
-        self,
-        sync: DlsiteMetadataSync,
-        targets: list[DlsiteSyncTarget],
-        cancel_event: threading.Event,
-        signals: _MetadataSyncSignals,
-        *,
-        prefer_cache: bool = False,
-    ) -> None:
-        super().__init__()
-        self._sync = sync
-        self._targets = targets
-        self._cancel_event = cancel_event
-        self._signals = signals
-        self._prefer_cache = prefer_cache
-        self.setAutoDelete(True)
-
-    def run(self) -> None:
-        try:
-            report = self._sync.sync(
-                self._targets,
-                force=True,
-                prefer_cache=self._prefer_cache,
-                cancel_event=self._cancel_event,
-                on_updated=self._signals.item_updated.emit,
-                on_progress=self._signals.progress.emit,
-                on_started=lambda target: self._signals.item_started.emit(target.rj_code),
-            )
-        except Exception as exc:  # pragma: no cover - defensive UI guard
-            logger.exception("Unexpected DLsite metadata sync failure")
-            report = DlsiteSyncReport(
-                total=len(self._targets),
-                stop_reason=f"error: {type(exc).__name__}: {exc}",
-            )
-        try:
-            self._signals.finished.emit(report)
-        except RuntimeError:
-            pass
-
-
 class MainWindow(QMainWindow):
     """Top-level library window with live language switching and search."""
 
@@ -211,20 +132,12 @@ class MainWindow(QMainWindow):
         self._pending_rescan = False
         self._scan_error: str | None = None
         self._last_scan_report: ScanReport | None = None
-        self._scan_signals: _ScanSignals | None = None
-        self._scan_worker: _ScanWorker | None = None
         self._dlsite_sync: DlsiteMetadataSync | None = getattr(context, "dlsite_sync", None)
-        self._metadata_sync_active = False
-        self._metadata_sync_worker: _MetadataSyncWorker | None = None
-        self._metadata_sync_signals: _MetadataSyncSignals | None = None
-        self._metadata_sync_cancel: threading.Event | None = None
-        self._metadata_sync_total = 0
-        self._metadata_sync_done = 0
-        self._metadata_sync_updated = 0
-        self._metadata_sync_failed = 0
-        self._metadata_sync_stop_reason: str | None = None
-        self._metadata_sync_summary_visible = False
-        self._metadata_current_rj = ""
+        self._task_center = TaskCenter(self)
+        self._pending_task_store = PendingTaskStore(self._paths.data_dir / "pending_tasks.json")
+        self._metadata_ctl = MetadataController(
+            self._dlsite_sync, self._task_center, self._pending_task_store, self
+        )
         self._nav_buttons: dict[str, QPushButton] = {}
         self._detail_key_labels: dict[str, QLabel] = {}
         self._detail_values: dict[str, QLabel] = {}
@@ -246,6 +159,12 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1120, 800)
         self.resize(1380, 860)
         self._build_ui()
+        self._task_center.scan_finished.connect(self._on_scan_finished)
+        self._task_center.scan_failed.connect(self._on_scan_failed)
+        self._metadata_ctl.item_updated.connect(self._on_metadata_item_updated)
+        self._metadata_ctl.progress_changed.connect(self._on_metadata_progress_changed)
+        self._metadata_ctl.state_changed.connect(self._on_metadata_state_changed)
+        self._metadata_ctl.finished.connect(self._on_metadata_sync_finished)
         self._game_timer = QTimer(self)
         self._game_timer.setInterval(500)
         self._game_timer.timeout.connect(self._poll_games)
@@ -257,6 +176,14 @@ class MainWindow(QMainWindow):
     @property
     def current_category(self) -> str:
         return self._current_category
+
+    @property
+    def _metadata_sync_active(self) -> bool:
+        return self._metadata_ctl.active
+
+    @property
+    def _metadata_sync_worker(self) -> object | None:
+        return self._task_center.metadata_worker
 
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
@@ -396,6 +323,12 @@ class MainWindow(QMainWindow):
         self._fetch_all_metadata_button.clicked.connect(self._fetch_all_metadata)
         self._fetch_all_metadata_button.hide()
         toolbar.addWidget(self._fetch_all_metadata_button)
+        self._retry_failed_metadata_button = QPushButton(content)
+        self._retry_failed_metadata_button.setObjectName("secondaryButton")
+        self._retry_failed_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._retry_failed_metadata_button.clicked.connect(self._retry_failed_metadata)
+        self._retry_failed_metadata_button.hide()
+        toolbar.addWidget(self._retry_failed_metadata_button)
         self._scan_button = QPushButton(content)
         self._scan_button.setObjectName("primaryButton")
         self._scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -928,6 +861,7 @@ class MainWindow(QMainWindow):
 
     def _scan_status_text(self) -> str:
         t = self._t
+        ctl = self._metadata_ctl
         if self._scanning:
             return t("library.scan.scanning")
         if self._scan_error is not None:
@@ -942,25 +876,25 @@ class MainWindow(QMainWindow):
             parts.append(t("library.scan.offline", count=report.offline_count))
         if report.error_count:
             parts.append(t("library.scan.errors", count=report.error_count))
-        if self._metadata_sync_active:
+        if ctl.active:
             parts.append(
                 t(
                     "library.scan.metadata_progress",
-                    done=self._metadata_sync_done,
-                    total=self._metadata_sync_total,
+                    done=ctl.done,
+                    total=ctl.total,
                 )
             )
-        elif self._metadata_sync_summary_visible:
+        elif ctl.summary_visible:
             summary_key = (
                 "library.scan.metadata_stopped"
-                if self._metadata_sync_stop_reason in {"rate_limited", "blocked"}
+                if ctl.stop_reason in {"rate_limited", "blocked"}
                 else "library.scan.metadata_done"
             )
             parts.append(
                 t(
                     summary_key,
-                    updated=self._metadata_sync_updated,
-                    failed=self._metadata_sync_failed,
+                    updated=ctl.updated,
+                    failed=ctl.failed,
                 )
             )
         return t("library.scan.prefix") + " · ".join(parts)
@@ -973,19 +907,16 @@ class MainWindow(QMainWindow):
         self._scan_started_once = True
         self._pending_rescan = False
         self._scan_error = None
-        if not self._metadata_sync_active:
-            self._metadata_sync_summary_visible = False
+        if not self._metadata_ctl.active:
+            self._metadata_ctl.clear_summary()
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         if self._current_item is None:
             self._reload_items(preserve_selection=True)
-        signals = _ScanSignals(self)
-        signals.finished.connect(self._on_scan_finished)
-        signals.failed.connect(self._on_scan_failed)
-        worker = _ScanWorker(self._library, signals)
-        self._scan_signals = signals
-        self._scan_worker = worker
-        QThreadPool.globalInstance().start(worker)
+        if not self._task_center.start_scan(self._library):
+            self._scanning = False
+            self._update_scan_button()
+            self._scan_status_label.setText(self._scan_status_text())
 
     def _on_scan_finished(self, report: object) -> None:
         if not isinstance(report, ScanReport):
@@ -1018,26 +949,36 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_fetch_new_metadata_button"):
             return
         sync = self._dlsite_sync
+        ctl = self._metadata_ctl
         if sync is None or not self._is_library_view():
             self._fetch_new_metadata_button.hide()
             self._fetch_all_metadata_button.hide()
+            self._retry_failed_metadata_button.hide()
             self._update_refetch_button()
             return
         try:
-            new_count = len(sync.new_media_targets())
-            all_count = len(sync.full_targets())
+            new_count = len(ctl.new_targets())
+            all_count = len(ctl.all_targets())
+            pending_count = ctl.pending_count()
         except Exception:
             logger.exception("Could not count DLsite metadata targets")
-            new_count = all_count = 0
+            new_count = all_count = pending_count = 0
         t = self._t
+        active = ctl.active
         self._fetch_new_metadata_button.setText(t("metadata.fetch.new_button", count=new_count))
         self._fetch_new_metadata_button.setToolTip(t("metadata.fetch.new_tooltip"))
-        self._fetch_new_metadata_button.setEnabled(not self._metadata_sync_active and new_count > 0)
+        self._fetch_new_metadata_button.setEnabled(not active and new_count > 0)
         self._fetch_all_metadata_button.setText(t("metadata.fetch.all_button", count=all_count))
         self._fetch_all_metadata_button.setToolTip(t("metadata.fetch.all_tooltip"))
-        self._fetch_all_metadata_button.setEnabled(not self._metadata_sync_active and all_count > 0)
+        self._fetch_all_metadata_button.setEnabled(not active and all_count > 0)
         self._fetch_new_metadata_button.show()
         self._fetch_all_metadata_button.show()
+        self._retry_failed_metadata_button.setText(
+            t("metadata.retry.pending_button", count=pending_count)
+        )
+        self._retry_failed_metadata_button.setToolTip(t("metadata.retry.pending_tooltip"))
+        self._retry_failed_metadata_button.setEnabled(not active and pending_count > 0)
+        self._retry_failed_metadata_button.setVisible(pending_count > 0)
         self._update_refetch_button()
 
     def _update_refetch_button(self) -> None:
@@ -1045,36 +986,31 @@ class MainWindow(QMainWindow):
             return
         item = self._current_item
         sync = self._dlsite_sync
+        ctl = self._metadata_ctl
         eligible = False
         if item is not None and sync is not None and self._is_library_view():
             try:
-                eligible = sync.target_for_item(item.id) is not None
+                eligible = ctl.target_for_item(item.id) is not None
             except Exception:
                 logger.exception("Could not check DLsite refetch eligibility")
         self._refetch_metadata_button.setVisible(eligible)
-        self._refetch_metadata_button.setEnabled(eligible and not self._metadata_sync_active)
+        self._refetch_metadata_button.setEnabled(eligible and not ctl.active)
         if eligible:
             self._refetch_metadata_button.setText(self._t("metadata.refetch.button"))
             self._refetch_metadata_button.setToolTip(self._t("metadata.refetch.tooltip"))
 
     def _fetch_new_metadata(self) -> None:
-        sync = self._dlsite_sync
-        if sync is None or self._metadata_sync_active:
+        ctl = self._metadata_ctl
+        if ctl.sync is None or ctl.active:
             return
-        try:
-            targets = sync.new_media_targets()
-        except Exception:
-            logger.exception("Could not determine new-media DLsite targets")
-            return
-        if targets:
-            self._start_metadata_sync(targets, prefer_cache=True)
+        ctl.start_new()
 
     def _fetch_all_metadata(self) -> None:
-        sync = self._dlsite_sync
-        if sync is None or self._metadata_sync_active:
+        ctl = self._metadata_ctl
+        if ctl.sync is None or ctl.active:
             return
         try:
-            targets = sync.full_targets()
+            targets = ctl.all_targets()
         except Exception:
             logger.exception("Could not determine full DLsite metadata targets")
             return
@@ -1089,107 +1025,85 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self._start_metadata_sync(targets)
+        ctl.start(targets)
 
     def _refetch_current_metadata(self) -> None:
-        sync = self._dlsite_sync
+        ctl = self._metadata_ctl
         item = self._current_item
-        if sync is None or item is None or self._metadata_sync_active:
+        if ctl.sync is None or item is None or ctl.active:
             return
         try:
-            target = sync.target_for_item(item.id)
+            target = ctl.target_for_item(item.id)
         except Exception:
             logger.exception("Could not prepare DLsite refetch")
             return
         if target is not None:
-            self._start_metadata_sync([target])
+            ctl.start([target])
+
+    def _retry_failed_metadata(self) -> None:
+        ctl = self._metadata_ctl
+        if ctl.sync is None or ctl.active:
+            return
+        try:
+            ctl.retry_pending()
+        except Exception:
+            logger.exception("Could not retry pending DLsite metadata tasks")
 
     def _start_metadata_sync(
         self, targets: list[DlsiteSyncTarget], *, prefer_cache: bool = False
     ) -> None:
-        sync = self._dlsite_sync
-        if sync is None or not targets or self._metadata_sync_active:
+        ctl = self._metadata_ctl
+        if ctl.sync is None or ctl.active or not targets:
             return
-        self._metadata_sync_active = True
-        self._metadata_sync_cancel = threading.Event()
-        self._metadata_sync_total = len(targets)
-        self._metadata_sync_done = 0
-        self._metadata_sync_updated = 0
-        self._metadata_sync_failed = 0
-        self._metadata_sync_stop_reason = None
-        self._metadata_sync_summary_visible = False
-        self._metadata_current_rj = ""
-        signals = _MetadataSyncSignals(self)
-        signals.item_updated.connect(self._on_metadata_item_updated)
-        signals.item_started.connect(self._on_metadata_item_started)
-        signals.progress.connect(self._on_metadata_sync_progress)
-        signals.finished.connect(self._on_metadata_sync_finished)
-        worker = _MetadataSyncWorker(
-            sync,
-            targets,
-            self._metadata_sync_cancel,
-            signals,
-            prefer_cache=prefer_cache,
-        )
-        self._metadata_sync_signals = signals
-        self._metadata_sync_worker = worker
-        self._metadata_progress.setRange(0, len(targets))
-        self._metadata_progress.setValue(0)
-        self._update_metadata_progress_label()
-        self._metadata_progress_panel.show()
-        self._update_metadata_action_buttons()
-        self._scan_status_label.setText(self._scan_status_text())
-        QThreadPool.globalInstance().start(worker)
+        try:
+            ctl.start(targets, prefer_cache=prefer_cache)
+        except Exception:
+            logger.exception("Could not start DLsite metadata sync")
 
     def _update_metadata_progress_label(self) -> None:
         if not hasattr(self, "_metadata_progress_label"):
             return
-        if self._metadata_current_rj:
+        ctl = self._metadata_ctl
+        if ctl.current_rj:
             text = self._t(
                 "metadata.fetch.progress_label",
-                rj=self._metadata_current_rj,
-                done=self._metadata_sync_done,
-                total=self._metadata_sync_total,
+                rj=ctl.current_rj,
+                done=ctl.done,
+                total=ctl.total,
             )
         else:
-            text = self._t(
-                "metadata.fetch.progress_start",
-                total=self._metadata_sync_total,
-            )
+            text = self._t("metadata.fetch.progress_start", total=ctl.total)
         self._metadata_progress_label.setText(text)
 
-    def _on_metadata_item_started(self, rj_code: str) -> None:
-        self._metadata_current_rj = rj_code
+    def _on_metadata_progress_changed(self) -> None:
+        if not hasattr(self, "_metadata_progress"):
+            return
+        ctl = self._metadata_ctl
+        self._metadata_progress.setRange(0, max(1, ctl.total))
+        self._metadata_progress.setValue(ctl.done)
         self._update_metadata_progress_label()
+        if hasattr(self, "_scan_status_label"):
+            self._scan_status_label.setText(self._scan_status_text())
+
+    def _on_metadata_state_changed(self) -> None:
+        ctl = self._metadata_ctl
+        if ctl.active:
+            self._metadata_progress.setRange(0, max(1, ctl.total))
+            self._metadata_progress.setValue(ctl.done)
+            self._update_metadata_progress_label()
+            self._metadata_progress_panel.show()
+        else:
+            self._metadata_progress_panel.hide()
+        self._update_metadata_action_buttons()
+        self._scan_status_label.setText(self._scan_status_text())
 
     def _on_metadata_item_updated(self, item_id: int) -> None:
         logger.info("DLsite metadata updated; refreshing item %s", item_id)
-        if self._metadata_sync_active:
-            self._metadata_sync_updated += 1
         self._reload_items(preserve_selection=True)
 
-    def _on_metadata_sync_progress(self, done: int, total: int) -> None:
-        if not self._metadata_sync_active:
-            return
-        self._metadata_sync_done = done
-        self._metadata_sync_total = total
-        self._metadata_progress.setRange(0, total)
-        self._metadata_progress.setValue(done)
-        self._update_metadata_progress_label()
-        self._scan_status_label.setText(self._scan_status_text())
-
     def _on_metadata_sync_finished(self, report: object) -> None:
-        self._metadata_sync_active = False
-        self._metadata_sync_worker = None
-        self._metadata_sync_signals = None
-        self._metadata_sync_cancel = None
-        self._metadata_current_rj = ""
-        self._metadata_sync_done = self._metadata_sync_total
         self._metadata_progress_panel.hide()
         if isinstance(report, DlsiteSyncReport):
-            self._metadata_sync_updated = len(report.updated)
-            self._metadata_sync_failed = len(report.failed)
-            self._metadata_sync_stop_reason = report.stop_reason
             for failure in report.failed:
                 logger.warning(
                     "DLsite metadata failed: item=%s code=%s message=%s",
@@ -1197,21 +1111,15 @@ class MainWindow(QMainWindow):
                     failure.code,
                     failure.message,
                 )
-            self._metadata_sync_summary_visible = bool(
-                report.updated or report.failed or report.stop_reason
-            )
             if report.updated:
                 self._reload_items(preserve_selection=True)
         else:
             logger.warning("Unexpected DLsite metadata sync result: %r", report)
-            self._metadata_sync_stop_reason = "error"
-            self._metadata_sync_summary_visible = True
         self._update_metadata_action_buttons()
         self._scan_status_label.setText(self._scan_status_text())
 
     def _cancel_metadata_sync(self) -> None:
-        if self._metadata_sync_cancel is not None:
-            self._metadata_sync_cancel.set()
+        self._metadata_ctl.cancel()
 
     # ------------------------------------------------------------------ catalog display
     def _on_category_clicked(self, category: str) -> None:

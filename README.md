@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**v1.4.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
+> 当前进度：**v1.4.1（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。**v1.4.1**：Step 3 第一阶段——抽出 `TaskCenter`、`MetadataController` 与 `PendingTaskStore`，元数据失败任务持久化到 `data/pending_tasks.json`，重启后可点“重试失败（N）”；扫描与元数据同步共用统一任务中心。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
 
 ## 界面预览
 
@@ -272,6 +272,16 @@ Set-Location C:\path\to\media-library
 - **客户端**：`DlsiteOnlineClient` 新增 `proxy_mode` / `proxy_url`、`set_proxy()` 与一次性的 `check_connection()`；每次请求仍动态构建带 `ProxyHandler` 的 opener；`bootstrap` 把设置传入同步器。API 与封面请求都用所选代理。设置页 `网络与元数据` 卡片截图更新于 [docs/screenshots/settings.png](docs/screenshots/settings.png)。
 - **测试**：新增设置 v1→v2 默认值 / 代理校验 / 旧字段回退；客户端代理模式 / 环境变量优先级 / `set_proxy` / `check_connection`；缓存成功/错误存储与清空、新鲜缓存零请求、过期缓存网络失败回退、429 冷却持久化与 60 秒后恢复；设置页网络保存 / 无效地址 / 测试连接结果 / 主窗口持久化与热更新。共 **156 passed**。
 - **仍待后续**：仍是单一 `dlsite.null-base.com` 来源；缓存只存元数据（不缓存封面二进制）；测试连接与获取都会请求元数据 API（手动触发）；其他元数据来源、Step 3 任务中心 / 主窗口解耦留待下一步。
+
+### 任务中心、元数据控制器与失败任务重试（v1.4.1，Step 3 第一阶段）
+
+- **版本 / 测试**：**1.4.1**（patch）；schema 仍 v10；本次不新增设置字段。测试 **160 passed**（新增 TaskCenter / MetadataController / PendingTaskStore 测试 4 项），Ruff 通过。
+- **`tasks/center.py::TaskCenter`**：统一后台任务执行器，持有 `_ScanWorker` / `_MetadataWorker` 与信号；`start_scan()` 拒绝并发扫描、`start_metadata()` 拒绝并发元数据同步；`cancel_metadata()`、`metadata_active` / `scan_active`、`metadata_worker` 属性。扫描与元数据 worker 已从 `main_window.py` 迁出。
+- **`ui/metadata_controller.py::MetadataController`**：接管 DLsite 同步状态（active / total / done / updated / failed / stop_reason / summary_visible / current_rj）、开始 / 取消 / 新条目 / 全量 / 单条目标解析、完成信号；`MainWindow` 仅保留按钮事件与进度条 / 标签刷新。
+- **`tasks/pending.py::PendingTaskStore`**：把失败条目（item_id、RJ、分类、错误码、消息、failed_at）原子写入 `data/pending_tasks.json`；新一次同步按 touched item 合并（成功清除旧失败，跳过项保留），损坏文件安全返回空。
+- **重试失败按钮**：工具栏新增 **`重试失败（N）`**，在存在持久化失败记录时显示；点击后以 `prefer_cache=False` 重试这些条目，成功后清除记录。重启应用后保留（由文件读取）。
+- **验收**：`tests/test_tasks.py` 覆盖 pending 存储 / 合并 / 损坏、失败落盘后新控制器重试成功、TaskCenter 拒绝并发元数据任务与取消流程；`tests/test_dlsite_ui.py` 新增失败后“重试失败（1）→ 重试成功 → 按钮隐藏”的 UI 流程。全套 **160 passed**。
+- **Step 3 尚未完成的部分**：`main_window.py` 现约 2180 行（从 2274 行减少约 90 行），尚未达到 `< 1200` 行目标；`ThemeManager` 与 `DetailPanel` / 游戏控制器等大块仍在主窗口，下一轮继续拆分。真实安装未触碰。
 
 ### 播放验证窗口（阶段 2）
 

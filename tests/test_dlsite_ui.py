@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -8,7 +9,7 @@ from PIL import Image
 from PySide6.QtWidgets import QMessageBox
 
 from media_library.app import bootstrap
-from media_library.metadata import DlsiteMetadataSync, DlsiteWork
+from media_library.metadata import DlsiteFetchError, DlsiteMetadataSync, DlsiteWork
 from media_library.ui.main_window import MainWindow
 
 
@@ -204,5 +205,47 @@ def test_progress_panel_shows_current_rj_while_request_is_in_flight(
         assert win._metadata_progress_panel.isHidden() is True
     finally:
         gate.set()
+        win.close()
+        qapp.processEvents()
+
+
+def test_failed_metadata_offers_persisted_retry_button(qapp, tmp_path: Path, wait_for_scan) -> None:
+    win, client, context, home = _window_with_voice_item(qapp, tmp_path, wait_for_scan)
+    original_fetch = client.fetch_work
+    state = {"fail": True}
+
+    def fetch_work(product_id: str, *, cancel_event=None):
+        if state["fail"]:
+            client.calls.append(product_id)
+            raise DlsiteFetchError("network down")
+        return original_fetch(product_id, cancel_event=cancel_event)
+
+    client.fetch_work = fetch_work
+    try:
+        assert win._retry_failed_metadata_button.isHidden() is True
+        win._fetch_new_metadata_button.click()
+        assert _wait_for_idle(qapp, win) is True
+
+        assert win._retry_failed_metadata_button.isHidden() is False
+        assert win._retry_failed_metadata_button.text() == "重试失败（1）"
+        assert win._retry_failed_metadata_button.isEnabled() is True
+        pending = json.loads((home / "data" / "pending_tasks.json").read_text(encoding="utf-8"))
+        assert pending["metadata_failures"][0]["rj_code"] == "RJ01234567"
+        voice_id = next(
+            item.id for item in context.library.list_items("voice") if item.name.startswith("RJ")
+        )
+        assert context.metadata.effective(voice_id).link is None
+
+        state["fail"] = False
+        win._retry_failed_metadata_button.click()
+        assert win._metadata_ctl.active is True
+        assert win._retry_failed_metadata_button.isEnabled() is False
+        assert _wait_for_idle(qapp, win) is True
+        assert context.metadata.effective(voice_id).link is not None
+        assert win._retry_failed_metadata_button.isHidden() is True
+        pending = json.loads((home / "data" / "pending_tasks.json").read_text(encoding="utf-8"))
+        assert pending["metadata_failures"] == []
+        assert client.calls == ["RJ01234567", "RJ01234567"]
+    finally:
         win.close()
         qapp.processEvents()

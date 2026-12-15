@@ -78,11 +78,12 @@
 - 验收（已测）：新鲜缓存零网络请求、过期缓存网络失败回退、错误记录不覆盖 payload、429 冷却 60 秒内不再发请求 / 过期后恢复、代理模式与自定义 URL、环境变量优先级、设置页保存 / 非法地址 / 测试连接 / 主窗口热更新；**156 passed**。真实联网验证沿用 v1.2.2 的三条成功记录，本轮未重复请求。
 - 说明：不默认直连 DLsite；其他来源（Bangumi/Steam/IGDB/TMDB）留到后面单独设计合规与 KEY 管理。
 
-### Step 3（v1.5.0）：任务中心与主窗口解耦
-- [ ] 抽 `TaskCenter`、`MetadataController`、`ThemeManager`；`_MetadataSyncWorker` / `_ScanWorker` 迁入统一任务模型，进度条泛化。
-- [ ] 失败任务列表持久化到 `data/pending_tasks.json` 或 DB；重启后可继续。
-- [ ] 细分 `metadata_sync` 日志与错误上报，不改变现有 UI 行为。
-- 验收：现有 156+ 测试全过；新增任务取消 / 恢复 / 并发互斥测试；主窗口代码显著变薄（目标 < 1200 行）。
+### Step 3（进行中，v1.4.1 第一阶段）：任务中心与主窗口解耦
+- [x] `tasks/center.py::TaskCenter`：统一持有 `_ScanWorker` / `_MetadataWorker` 与信号；`start_scan` / `start_metadata` 单并发；`cancel_metadata()`；`metadata_active` / `scan_active` / `metadata_worker`。`ui/metadata_controller.py::MetadataController` 接管元数据状态、新 / 全量 / 单条 / 取消、进度与完成信号；`MainWindow` 只留按钮与 UI 刷新。**`ThemeManager` 尚未抽出。**
+- [x] `tasks/pending.py::PendingTaskStore`：失败任务原子写入 `data/pending_tasks.json`（item_id / rj / category / code / message / failed_at）；`apply_metadata_result` 合并 touched；损坏文件安全为空；工具栏 **重试失败（N）** 按钮加载并重试（`prefer_cache=False`），成功后清除。
+- [ ] 主窗口进一步拆分（`ThemeManager`、详情/游戏/设置控制器），目标 `< 1200` 行；**当前约 2182 行（原 2274 行）**，尚未达标。
+- [ ] 更细的 metadata_sync 日志 / 错误上报（当前沿用原日志 + 控制器集中状态）。
+- 验收：**160 passed**；新增 `tests/test_tasks.py`（pending 存储、失败落盘 + 新控制器重试成功、并发互斥 / 取消）与 UI 重试按钮测试。主窗口尚未达到行数目标，下一轮继续。
 
 ### Step 4（v1.6.0）：自动化与播放体验
 - [ ] 可选文件监听（默认关）+ 去抖增量 scan + 新媒体队列；仍需用户点击“获取新媒体”或显式允许。
