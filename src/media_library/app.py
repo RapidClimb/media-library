@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
+from .backup import BackupService
 from .bookmarks import BookmarkService
 from .database import Database
 from .games import GameService
@@ -44,6 +45,7 @@ class AppContext:
     library: LibraryService
     history: PlaybackHistory
     playback_positions: PlaybackPositions
+    backup_service: BackupService
     games: GameService
     metadata: MetadataService
     metadata_matcher: MetadataMatcher
@@ -76,6 +78,7 @@ def bootstrap(
     library.ensure_default_library()
     history = PlaybackHistory(database)
     playback_positions = PlaybackPositions(database)
+    backup_service = BackupService(database, paths)
     games = GameService(database)
     metadata = MetadataService(database)
     metadata_matcher = MetadataMatcher(default_registry())
@@ -119,6 +122,7 @@ def bootstrap(
         library=library,
         history=history,
         playback_positions=playback_positions,
+        backup_service=backup_service,
         games=games,
         metadata=metadata,
         metadata_matcher=metadata_matcher,

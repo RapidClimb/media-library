@@ -90,8 +90,8 @@
 - [x] **播放位置记忆（v1.5.0，Step 4 第一项）**：schema v11 `playback_positions`；`PlaybackPositions` 服务、`is_resumable`（≥3 秒且距结尾 ≥3 秒）；`PlayerDialog` 打开时定位上次文件并续播，播放中约每 2 秒及关闭 / 停止 / 切文件保存，EOF 清除；“重新播放”忽略续播并清除；测试 166 passed。**Step 4 尚未全部完成，版本暂用 v1.5.0。**
 - [ ] 音轨 / 字幕轨选择、倍速、A-B 循环（mpv engine 与 UI 同步）。
 - [ ] 封面缩略图缓存 + 异步预取；大库 1k/10k 基准测试；必要时优化 list_items 查询/分页。
-- [ ] 备份 / 恢复 / 导出设置页面（VACUUM INTO + 元数据 JSON）。
-- 验收：关播再开从上次位置续播；10k 条目扫描/滚动无明显卡顿；备份 DB 能在新 home 恢复。
+- [x] **备份 / 恢复 / 导出（v1.6.0）**：`backup.py::BackupService`，`VACUUM INTO` 备份到 `data/backups/library-*.db`（完整性 / 必需表 / schema 校验、原子替换）；元数据 JSON 导出到 `data/exports/metadata-*.json`（条目 / 元数据 / 标签 / 书签 / 游戏目标 / 播放位置）；恢复前校验 + 自动 `library-pre-restore-*.db` 安全备份，SQLite backup API 写回并迁移；设置页新增“存储与备份”卡片（备份 / 导出 / 恢复按钮，恢复后提示重启）。测试 **170 passed**。
+- 验收：关播再开从上次位置续播（已测）；10k 条目扫描/滚动无明显卡顿（未做）；备份 DB 能在新 home 恢复（已测 `restore_database`）。Step 4 仍未全部完成（文件监听 / 缩略图 / 音轨倍速等）。
 
 ### Step 5（v1.7+ / 2.0 可选）：工作流与生态
 - [ ] 批量标签 / 批量移动 / 撤销；导入规则模板（可选）。

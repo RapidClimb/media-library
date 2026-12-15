@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
@@ -11,10 +13,12 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -24,6 +28,8 @@ from .. import __version__
 from ..settings import PROXY_MODES, THEMES, normalize_proxy_url
 from .theme import style_for
 from .widgets import LanguageComboBox
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -44,8 +50,8 @@ class SettingsDialog(QDialog):
         self._theme_buttons: dict[str, QPushButton] = {}
         self.setObjectName("settingsDialog")
         self.setModal(True)
-        self.setMinimumSize(860, 680)
-        self.resize(940, 760)
+        self.setMinimumSize(860, 720)
+        self.resize(940, 860)
         self.setStyleSheet(style_for("metadata"))
         self._build_ui()
         self._retranslate()
@@ -230,6 +236,41 @@ class SettingsDialog(QDialog):
         network_layout.addLayout(cache_row)
         content_layout.addWidget(network_card)
 
+        storage_card, storage_layout = self._make_card(content)
+        self._storage_title = QLabel(storage_card)
+        self._storage_title.setObjectName("settingsSectionTitle")
+        storage_layout.addWidget(self._storage_title)
+        self._storage_hint = QLabel(storage_card)
+        self._storage_hint.setObjectName("settingsHint")
+        self._storage_hint.setWordWrap(True)
+        storage_layout.addWidget(self._storage_hint)
+        storage_actions = QHBoxLayout()
+        storage_actions.setSpacing(10)
+        self._backup_button = QPushButton(storage_card)
+        self._backup_button.setObjectName("secondaryButton")
+        self._backup_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._backup_button.clicked.connect(self._on_backup_clicked)
+        self._export_button = QPushButton(storage_card)
+        self._export_button.setObjectName("secondaryButton")
+        self._export_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._export_button.clicked.connect(self._on_export_clicked)
+        self._restore_button = QPushButton(storage_card)
+        self._restore_button.setObjectName("secondaryButton")
+        self._restore_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._restore_button.clicked.connect(self._on_restore_clicked)
+        storage_actions.addWidget(self._backup_button)
+        storage_actions.addWidget(self._export_button)
+        storage_actions.addWidget(self._restore_button)
+        storage_actions.addStretch(1)
+        storage_layout.addSpacing(4)
+        storage_layout.addLayout(storage_actions)
+        self._storage_status_label = QLabel(storage_card)
+        self._storage_status_label.setObjectName("settingsHint")
+        self._storage_status_label.setWordWrap(True)
+        self._storage_status_label.hide()
+        storage_layout.addWidget(self._storage_status_label)
+        content_layout.addWidget(storage_card)
+
         self._footer_hint = QLabel(content)
         self._footer_hint.setObjectName("settingsHint")
         self._footer_hint.setWordWrap(True)
@@ -361,6 +402,65 @@ class SettingsDialog(QDialog):
         self._refresh_cache_label()
         self._network_status_label.setText(self._t("settings.cache.cleared"))
 
+    def _set_storage_status(self, text: str) -> None:
+        self._storage_status_label.setText(text)
+        self._storage_status_label.show()
+
+    def _on_backup_clicked(self) -> None:
+        try:
+            path = self._context.backup_service.backup_database()
+        except Exception as exc:
+            logger.exception("Could not create database backup")
+            self._set_storage_status(self._t("settings.storage.backup_failed", detail=str(exc)))
+            return
+        self._set_storage_status(self._t("settings.storage.backup_done", path=str(path)))
+
+    def _on_export_clicked(self) -> None:
+        try:
+            path = self._context.backup_service.export_metadata()
+        except Exception as exc:
+            logger.exception("Could not export metadata JSON")
+            self._set_storage_status(self._t("settings.storage.export_failed", detail=str(exc)))
+            return
+        self._set_storage_status(self._t("settings.storage.export_done", path=str(path)))
+
+    def _on_restore_clicked(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.restore_dialog_title"),
+            str(self._context.backup_service.backups_dir),
+            self._t("settings.storage.db_filter"),
+        )
+        if selected:
+            self._restore_from_path(Path(selected))
+
+    def _restore_from_path(self, path: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.restore_confirm_title"),
+            self._t("settings.storage.restore_confirm", name=path.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self._context.backup_service.restore_database(path)
+        except Exception as exc:
+            logger.exception("Could not restore database backup")
+            self._set_storage_status(self._t("settings.storage.restore_failed", detail=str(exc)))
+            return False
+        self._set_storage_status(
+            self._t("settings.storage.restore_done", path=str(result.restored_from))
+        )
+        self._refresh_cache_label()
+        QMessageBox.information(
+            self,
+            self._t("settings.storage.restore_title"),
+            self._t("settings.storage.restore_restart", safety=str(result.safety_backup)),
+        )
+        return True
+
     def _on_external_language(self, _language: str | None = None) -> None:
         if self._closed:
             return
@@ -401,6 +501,11 @@ class SettingsDialog(QDialog):
         if not self._network_status_label.text():
             self._network_status_label.setText(t("settings.network.env_note"))
         self._refresh_cache_label()
+        self._storage_title.setText(t("settings.storage.title"))
+        self._storage_hint.setText(t("settings.storage.hint"))
+        self._backup_button.setText(t("settings.storage.backup"))
+        self._export_button.setText(t("settings.storage.export"))
+        self._restore_button.setText(t("settings.storage.restore"))
         self._footer_hint.setText(t("settings.footer_hint"))
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override

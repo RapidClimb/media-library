@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-library"
-version = "1.5.0"
+version = "1.6.0"
 description = "A local-first, bilingual Windows desktop library for games, anime, videos, images, voice works, and website bookmarks."
 readme = "README.md"
 license = "GPL-3.0-only"

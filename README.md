@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**v1.5.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。**v1.4.1**：Step 3 第一阶段——抽出 `TaskCenter`、`MetadataController` 与 `PendingTaskStore`，元数据失败任务持久化到 `data/pending_tasks.json`，重启后可点“重试失败（N）”；扫描与元数据同步共用统一任务中心。**v1.4.2**：抽出 `SettingsController`（语言 / 主题 / 网络设置的校验、保存、应用与失败回滚），网络设置应用失败时恢复原设置；按用户要求不再追求固定代码行数，以职责清晰和稳定性为准。**v1.5.0**：Step 4 第一项——播放位置记忆与续播（schema v11，`playback_positions`）；重新打开条目会回到上次播放的文件与位置，播完自动清除，“重新播放”忽略续播从头开始。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
+> 当前进度：**v1.6.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。**v1.4.1**：Step 3 第一阶段——抽出 `TaskCenter`、`MetadataController` 与 `PendingTaskStore`，元数据失败任务持久化到 `data/pending_tasks.json`，重启后可点“重试失败（N）”；扫描与元数据同步共用统一任务中心。**v1.4.2**：抽出 `SettingsController`（语言 / 主题 / 网络设置的校验、保存、应用与失败回滚），网络设置应用失败时恢复原设置；按用户要求不再追求固定代码行数，以职责清晰和稳定性为准。**v1.5.0**：Step 4 第一项——播放位置记忆与续播（schema v11，`playback_positions`）；重新打开条目会回到上次播放的文件与位置，播完自动清除，“重新播放”忽略续播从头开始。**v1.6.0**：新增数据库备份 / 元数据 JSON 导出 / 从备份恢复（含校验、自动安全备份、恢复后需重启）；设置页新增“存储与备份”卡片。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
 
 ## 界面预览
 
@@ -300,6 +300,17 @@ Set-Location C:\path\to\media-library
   - **`重新播放`** 以及结束后按播放都会忽略续播并从该文件开头开始，并清除已保存位置；仍保留原有会话计时规则。
 - **测试**：`tests/test_playback_positions.py` 覆盖位置边界、保存 / 截断 / upsert / 清空；`tests/test_media_dialogs.py` 新增：从上次文件与位置续播并在关闭时保存、接近片尾不续播、`重新播放` 忽略并清除位置、播放中 tick 保存与 EOF 清除。
 - **Step 4 仍待后续**：可选文件监听 / 新媒体队列、封面缩略图缓存与大库基准、备份 / 恢复 / 导出、音轨 / 字幕 / 倍速 / A-B 循环。
+
+### 数据库备份、元数据导出与恢复（v1.6.0，Step 4）
+
+- **版本 / 测试**：**1.6.0**（minor）；schema 仍 v11（无新表）；测试 **170 passed**（新增 `tests/test_backup.py` 3 项 + 设置页存储按钮 UI 测试 1 项），Ruff 通过（107 个文件）。
+- **`backup.py::BackupService`**（`AppContext.backup_service`）：
+  - **数据库备份**：`backup_database()` 使用 SQLite `VACUUM INTO` 写入 `data/backups/library-YYYYMMDD-HHMMSS.db`（自动唯一命名），临时文件 + 原子替换，并对快照做 `PRAGMA integrity_check`、必需表与 schema 版本校验；不覆盖已有目标。
+  - **元数据 JSON 导出**：`export_metadata()` 导出可读 JSON 到 `data/exports/metadata-*.json`，包含馆藏根 / 条目、元数据链接与字段、标签与关联、书签与关联、游戏目标、播放位置（不含 `metadata_cache`）；带格式版本与导出时间。
+  - **从备份恢复**：`restore_database(source)` 先校验源文件完整性 / 必需表 / 不是未来 schema；自动先在 `data/backups` 创建 `library-pre-restore-*.db` 安全备份，再用 SQLite backup API 写回当前数据库并迁移到当前 schema（v11）。恢复期间不删除用户文件。
+- **设置页“存储与备份”卡片**（设置对话框高度增至 860）：`立即备份数据库` / `导出元数据 JSON` / `从备份恢复…` 三个按钮；操作结果在卡片状态行显示完整路径；恢复前会弹确认框，完成后提示**关闭并重新打开应用**。截图更新于 [docs/screenshots/settings.png](docs/screenshots/settings.png)。
+- **测试**：备份一致性 / 唯一命名 / 恢复回滚与安全备份、导出 JSON 表内容、非法文件 / 非本应用 DB / 未来 schema 拒绝、已有目标不覆盖、设置页按钮 / 状态 / 恢复确认流程。共 **170 passed**。
+- **Step 4 仍待后续**：可选文件监听与新媒体队列、封面缩略图缓存与大库基准、音轨 / 字幕 / 倍速 / A-B 循环。
 
 ### 播放验证窗口（阶段 2）
 

@@ -26,6 +26,7 @@
 | 10.6 | v1.4.1 Step 3 第一阶段：任务中心与元数据控制器 | 抽出 TaskCenter / MetadataController / PendingTaskStore；扫描与元数据 worker 迁出主窗口；失败任务持久化并在重启后可通过“重试失败（N）”重试；测试 160 通过；主窗口仍约 2180 行，继续拆分 | **进行中（尚未达到 <1200 行目标）** |
 | 10.7 | v1.4.2 Step 3 收尾：设置控制器与回滚 | 抽出 SettingsController（语言 / 主题 / 网络校验、保存、应用）；网络设置应用失败时回滚旧配置与 client；按用户要求不再追求行数硬指标，Step 3 完成；测试 161 通过 | **已完成（待用户验收）** |
 | 10.8 | v1.5.0 Step 4 第一项：播放位置记忆与续播 | schema v11 playback_positions；PlaybackPositions 服务与 is_resumable 边界；PlayerDialog 定位上次文件并续播、播放中 / 关闭 / 切换保存、EOF 清除、“重新播放”忽略续播；测试 166 通过 | **已完成（Step 4 部分完成，待用户验收）** |
+| 10.9 | v1.6.0 Step 4 第二项：数据库备份 / 元数据导出 / 恢复 | BackupService：VACUUM INTO 备份 + 校验 + 原子替换；metadata JSON 导出；恢复前校验 / 自动安全备份 / SQLite backup API + 迁移；设置页“存储与备份”卡片与按钮；测试 170 通过 | **已完成（Step 4 部分完成，待用户验收）** |
 
 ## 每阶段工作流
 

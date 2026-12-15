@@ -243,3 +243,11 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.5.0-portable.zip`（106.7 MB，SHA-256 `75AF91F9E781E7F58D8A06451C67B072A94754E57E21480F3F20F56D5637CA4A`）、`dist\installer\MediaLibrary-Setup-1.5.0.exe`（78.6 MB，SHA-256 `2D770DF8F7F816422733470913EFB023DD67F65CF58EC2D7F35DB0E040FB0DA3`）；旧 1.4.2 dist 已删；构建日志 `.local\verification\stage21_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v150` 自检 exit 0（version 1.5.0、schema 11、schema_at_least_11 true、ok）、GUI 正常启动关闭；`.local\install-verify-v150` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage21_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
 - **Step 4 未完成项**：文件监听 / 新媒体队列、封面缩略图缓存与大库基准、备份 / 恢复 / 导出、音轨 / 字幕 / 倍速 / A-B 循环；本版只完成播放位置记忆。实际续播在本机用 FakeEngine 验证，未对真实音频 / 视频点验续播（已有 libmpv 测试未改）。
+
+## v1.6.0 实测摘要（2026-12-15，Step 4 第二项：备份 / 导出 / 恢复）
+
+- **版本 / 测试**：**1.6.0**（minor）；schema 仍 v11、settings schema 2 未变。完整 **170 passed**（新增 `tests/test_backup.py` 3 项 + 设置页存储按钮 UI 测试 1 项），Ruff 通过（107 文件）。
+- **改动**：新增 `backup.py::BackupService`（`AppContext.backup_service`）：`VACUUM INTO` 备份到 `data/backups/library-*.db` + integrity / 必需表 / schema 校验 + 原子替换；元数据 JSON 导出到 `data/exports/metadata-*.json`（不含 metadata_cache）；`restore_database` 校验源文件、自动创建 `library-pre-restore-*.db` 安全备份，再以 SQLite backup API 覆盖并迁移到 v11。设置页 940×860 新增“存储与备份”卡片（立即备份 / 导出元数据 JSON / 从备份恢复…）；恢复需确认并提示重启。离屏截图 `stage15_settings_preview.png` 已重渲染、`docs/screenshots/settings.png` 更新并检查。
+- **产物**：`dist\MediaLibrary-1.6.0-portable.zip`（106.7 MB，SHA-256 `E4B3DB627B1D92F1F7AFF129E6C622D31FFD41EE8F99121C558F8A33438EFC85`）、`dist\installer\MediaLibrary-Setup-1.6.0.exe`（78.6 MB，SHA-256 `52BB4AE562E85564B71B8A024CE41FA55CA4385CC1E0754F66ED765F958C1A67`）；旧 1.5.0 dist 已删；构建日志 `.local\verification\stage22_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v160` 自检 exit 0（version 1.6.0、schema 11、ok）、GUI 正常启动关闭；`.local\install-verify-v160` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage22_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+- **限制 / 未验证**：恢复后不自动重载内存中的上下文，界面提示用户重启；真实用户数据上的恢复操作未点验（只用 `.local`/tmp 测试）；备份体积未压缩（约等于数据库大小）；已选备份文件不存在时的提示仅走服务层 / UI 状态行。Step 4 仍未全部完成（文件监听 / 缩略图 / 音轨倍速等）。

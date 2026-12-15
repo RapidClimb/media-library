@@ -287,3 +287,40 @@ def test_settings_dialog_network_section_saves_and_tests_connection(
         dialog.close()
         qapp.processEvents()
         window.set_network_settings("system", "")
+
+
+def test_settings_dialog_storage_backup_export_and_restore(
+    qapp, window: MainWindow, tmp_path: Path, monkeypatch
+) -> None:
+    dialog = SettingsDialog(window._context, window)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog._backup_button.text() == "立即备份数据库"
+        assert dialog._export_button.text() == "导出元数据 JSON"
+        assert dialog._restore_button.text() == "从备份恢复…"
+
+        dialog._on_backup_clicked()
+        assert "数据库备份已创建" in dialog._storage_status_label.text()
+        backups = list((tmp_path / "home" / "data" / "backups").glob("library-*.db"))
+        assert len(backups) == 1
+
+        dialog._on_export_clicked()
+        assert "元数据 JSON 已导出" in dialog._storage_status_label.text()
+        exports = list((tmp_path / "home" / "data" / "exports").glob("metadata-*.json"))
+        assert len(exports) == 1
+
+        info: list[str] = []
+        monkeypatch.setattr(
+            QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
+        )
+        monkeypatch.setattr(
+            QMessageBox, "information", lambda *args, **kwargs: info.append(args[2])
+        )
+        assert dialog._restore_from_path(backups[0]) is True
+        assert "数据库已恢复" in dialog._storage_status_label.text()
+        assert info and "安全备份" in info[-1]
+        assert list((tmp_path / "home" / "data" / "backups").glob("library-pre-restore-*.db"))
+    finally:
+        dialog.close()
+        qapp.processEvents()
