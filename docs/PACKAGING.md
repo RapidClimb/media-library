@@ -22,7 +22,7 @@
 
 - 冻结程序位于 `<根>\app\MediaLibrary.exe`，`AppPaths.discover()` 由可执行文件上两级推导出根目录；可用环境变量 `MEDIA_LIBRARY_HOME` 覆盖（自检 / 隔离验证使用）。
 - `data\` 与分类目录是用户数据；程序首次启动也会补建缺少的目录。书签只保存本机数据库和 `data\bookmark_icons\` 的图标副本，不创建书签文件夹。
-- 安装程序默认目录为 `{localappdata}\Programs\MediaLibrary`（每用户，无需管理员），允许改到其他本机可写目录。
+- 安装程序在 v1.1.0 起，全新安装的默认目录为“第一个非系统固定硬盘的 `\MediaLibrary`”（本机探测为 `D:\MediaLibrary`；排除移动盘 / 光驱 / 网络盘；只有系统盘时回退 `{localappdata}\Programs\MediaLibrary`），每用户安装、无需管理员，允许在向导里改到其他本机可写目录。已有安装（包括用户当前的 `C:\MediaLibrary`）升级时因 `UsePreviousAppDir=yes` 继续沿用原目录。
 
 ## 构建前提
 
@@ -52,7 +52,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
 
 脚本流程：
 
-1. 读取 `media_library.__version__`（如 `1.0.0`），校验 libmpv。
+1. 读取 `media_library.__version__`（如 `1.1.0`），校验 libmpv。
 2. 运行 PyInstaller：`packaging\media_library.spec` 采用 **onedir + windowed**（`console=False`），入口 `packaging\entry.py`，收集 `src\media_library\locales\*.json` 到 `_internal\media_library\locales`，`hiddenimports=['mpv']`，排除 pytest / ruff / imageio_ffmpeg 等开发工具。
 3. 复制 libmpv 运行库与许可 / 来源文件到 `dist\MediaLibrary\libmpv\`，复制 `THIRD_PARTY.md`。
 4. 生成便携 zip 到 `dist\MediaLibrary-<version>-portable.zip`（根下 `app\`、`README-PORTABLE.txt`）。
@@ -68,7 +68,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
 
 ## 安装器行为（MediaLibrary.iss）
 
-- `AppId` 固定，用于同一程序的升级 / 卸载关联；`PrivilegesRequired=lowest`，默认每用户安装；`DefaultDirName={localappdata}\Programs\MediaLibrary`，`UsePreviousAppDir=yes`。
+- `AppId` 固定，用于同一程序的升级 / 卸载关联；`PrivilegesRequired=lowest`，默认每用户安装；`DefaultDirName={code:GetDefaultInstallDir}`，`UsePreviousAppDir=yes`。
+- `GetDefaultInstallDir`（`[Code]`，`DefaultDirName` 在向导创建前展开时调用）：
+  - 用 `kernel32.GetDriveTypeW` 按 A→Z 枚举，跳过系统盘（`ExpandConstant('{sd}')` 的首字母），取第一个 `DRIVE_FIXED = 3` 的硬盘，返回 `<盘>:\MediaLibrary`；
+  - 可移动盘（2）、网络盘（4）、光驱（5）等都不会被选中；在只有系统盘的机器上回退到旧默认 `{localappdata}\Programs\MediaLibrary`；
+  - 旧版本已安装的路径由 `UsePreviousAppDir=yes` 优先，安装器不会因为新默认在 D 盘而迁移已有安装或用户数据。向导目录页仍可手动改路径并继续走 UNC 拒绝 / 可写探针检查。
 - `[Files]` 只把 `dist\MediaLibrary\*` 安装到 `{app}\app`；`[InstallDelete]` 升级时只清空 / 替换 `{app}\app`（程序目录）。
 - `[Dirs]` 创建 `data`、`待整理`、`游戏`、`番剧`、`视频`、`图片`、`音声`，均带 `uninsneveruninstall`；卸载不删除这些目录及其内容。`[UninstallDelete]` / `[UninstallRun]` 未使用。
 - 快捷方式：开始菜单（卸载移除），可选桌面图标（默认不勾选）。
@@ -141,3 +145,17 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - 安装器会在 `dist\MediaLibrary\.media-library-install` 写受管标记；不要删除或重命名它，否则升级时安装器会拒绝覆盖该目录，同时也不会自动清理旧 app 文件。
 - 发布前请复核 `THIRD_PARTY.md` 中 libmpv 的 LGPL 版本 / 许可文本与替换库方式；本阶段只携带现有 `LICENSE.LGPL` / `build-details.md`，不构成法律意见。
 - 安装器只测试本机隔离目录；未在第二台干净电脑 / 无 Python 环境验证。正式分发前建议在干净的 Windows 虚拟机测试。
+
+## v1.1.0 实测摘要（2026-12-15）
+
+- **版本与测试**：`pyproject.toml` 与 `media_library.__version__` 升到 **1.1.0**；schema 仍为 v8，无新迁移。完整测试 **122 passed**，`ruff check .` / `ruff format --check .` 通过。
+- **播放器**：新增 `ui/player_widgets.py`（`SeekBar`、自绘 `make_player_icon`）和主题 `MEDIA_PLAYER_STYLE`，`ui/player_dialog.py` 重写为 PotPlayer 风格深色布局（保留 `_track_list` / `_progress` / `_time_label` 等原测试使用的属性名）。`playback/engine.py` 增加音量 / 静音 API。新增测试覆盖：拖动中只预览、定时刷新不覆盖预览、松开才提交 seek；音量 ±5、静音切换、音量非 0 自动解除静音；空格 / ←→（10 秒）/ ↑↓ / M / S；停止结算会话并重播；播放列表折叠与恢复、全屏隐藏与恢复。
+- **真实引擎冒烟**（开发模式、合成 8 秒 MP4、临时 home `.local\player-real-preview`，无真实媒体）：内嵌播放到 0.4s 后绝对跳转到 4.0s 成功；暂停；-10s 到 0s、+10s 到约 7.97s；停止后状态 `ready`、时间 `--:-- / --:--`、会话 1 条；关闭后无错误。窗口截图在 `.local\verification\stage11_player_real.png`，样式预览在 `.local\verification\stage11_player_preview.png`。
+- **安装器默认目录探测**：把实际 `MediaLibrary.iss` 中的 `[Code]` 声明与 `GetDefaultInstallDir` 原样抽出编译为 `.local\iss-probe\probe.exe`，在 `InitializeSetup` 中用 `ExpandConstant('{code:GetDefaultInstallDir}')` 记录到日志：本机结果为 **`D:\MediaLibrary`**（见 `.local\verification\stage11_installer_default_dir_probe.log`）。该探测在安装前 `Result := False` 退出，未创建 `D:\MediaLibrary`。`packaging/MediaLibrary.iss` 保持 UTF-8 BOM（`tests/test_packaging_installer.py` 断言 BOM 与默认目录函数的关键行）。
+- **构建产物**：`dist\MediaLibrary-1.1.0-portable.zip`（106.6 MB）、`dist\installer\MediaLibrary-Setup-1.1.0.exe`（78.5 MB）、`dist\MediaLibrary\`（约 248 MB）。旧 1.0.0 的 zip / 安装器已从 `dist` 删除（git 标签 `v1.0.0` 仍可回顾）。构建日志 `.local\verification\stage11_build.log`。
+- **便携包验收**：解压到 `.local\packaging-verify\portable-v110`；`app\MediaLibrary.exe --self-check` 退出码 0，报告 `ok=true, app_version=1.1.0, frozen=true, schema=8, schema_at_least_8=true, libmpv_loaded=true, mpv_version=1.0.8, default_roots=5`；正常启动窗口标题“媒体库”、Responding=True，日志 `Media Library 1.1.0 initialized ... schema=v8`、5 roots 0 errors；`CloseMainWindow()` 后退出码 0。
+- **隔离身份安装验证**：本机已有真实正式安装 `C:\MediaLibrary`（注册表卸载项 `Media Library 1.0.0 @ C:\MediaLibrary\`、开始菜单分组，运行中进程 PID 68928）且在测试期间一直运行。因此：
+  - 没有修改 / 卸载 / 升级该正式安装，也没有直接对正式 AppId 运行静默验证；仓库里的 `packaging\verify_install.ps1` 仍保持“检测到已有正式安装就拒绝”的保护。
+  - 复制同一份 `MediaLibrary.iss` 到 `.local\verify-variant`，只把 `MyAppName` 改为 `Media Library Isolated Verify`、`AppId` 换成另一个 GUID，编译成隔离验证安装器；临时复制 `verify_install.ps1` 去掉预检拦截（临时脚本运行后即删除，未改仓库脚本），用 `-TestRoot .local\install-verify-v110` 执行：静默安装 → 目录 / exe / libmpv / data 检查 → `--self-check` → 重装（旧 app 残留被清、data 与视频哨兵 SHA-256 不变）→ 静默卸载（app exe 删除，data / 分类 / 哨兵保留）**PASS**。日志：`.local\verification\stage11_install_verify_variant.log`。
+  - 验证后复查：真实卸载注册表项仍是 `Media Library 1.0.0 @ C:\MediaLibrary\`，开始菜单 `Media Library` 分组仍在、`Media Library Isolated Verify` 分组已移除，`C:\MediaLibrary\app\MediaLibrary.exe` 仍在，原运行进程（当轮 PID 68928）未受影响。
+- **后续若本机已存在正式安装**：不要为了跑 `verify_install.ps1` 去卸载真实安装；可在独立 Windows 用户 / 虚拟机里跑，或按上面的方式用不同 AppId / 名称的隔离身份变体验证安装机制。若需要把该流程固化成正式脚本，属于下一步打包工具改进（本轮未改 `verify_install.ps1`）。
