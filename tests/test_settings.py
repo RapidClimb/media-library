@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from media_library.settings import AppSettings, SettingsStore
+from media_library.settings import AppSettings, SettingsStore, normalize_proxy_url
 
 
 def test_missing_file_uses_defaults(tmp_path: Path) -> None:
@@ -21,7 +21,14 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
 
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw == {"schema_version": 1, "language": "en", "theme": "default"}
+    assert raw == {
+        "schema_version": 2,
+        "language": "en",
+        "theme": "default",
+        "proxy_mode": "system",
+        "proxy_url": "",
+        "metadata_cache_ttl_days": 30,
+    }
     assert not path.with_name("config.json.tmp").exists()
 
 
@@ -53,3 +60,50 @@ def test_theme_round_trips_and_rejects_unknown_theme(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en", theme="dark")
     with pytest.raises(ValueError):
         store.save(AppSettings(theme="neon"))
+
+
+def test_v1_settings_load_with_new_network_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"schema_version": 1, "language": "en", "theme": "dark"}', encoding="utf-8")
+    assert SettingsStore(path).load() == AppSettings(language="en", theme="dark")
+
+
+def test_proxy_settings_round_trip_normalize_and_validate(tmp_path: Path) -> None:
+    store = SettingsStore(tmp_path / "config.json")
+    settings = AppSettings(proxy_mode="custom", proxy_url="127.0.0.1:7890")
+    store.save(settings)
+    loaded = store.load()
+    assert loaded.proxy_mode == "custom"
+    assert loaded.proxy_url == "http://127.0.0.1:7890"
+
+    store.save(AppSettings(proxy_mode="none"))
+    assert store.load().proxy_mode == "none"
+    assert store.load().proxy_url == ""
+
+    with pytest.raises(ValueError):
+        store.save(AppSettings(proxy_mode="custom", proxy_url=""))
+    with pytest.raises(ValueError):
+        store.save(AppSettings(proxy_mode="custom", proxy_url="ftp://127.0.0.1:21"))
+    with pytest.raises(ValueError):
+        store.save(AppSettings(proxy_mode="neon"))
+    with pytest.raises(ValueError):
+        store.save(AppSettings(metadata_cache_ttl_days=0))
+    assert normalize_proxy_url("https://proxy.local:8443") == "https://proxy.local:8443"
+
+
+def test_invalid_or_missing_network_fields_fall_back_safely(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        '{"language": "en", "proxy_mode": "custom", "proxy_url": "ftp://bad", '
+        '"metadata_cache_ttl_days": -3}',
+        encoding="utf-8",
+    )
+    loaded = SettingsStore(path).load()
+    assert loaded.proxy_mode == "system"
+    assert loaded.proxy_url == ""
+    assert loaded.metadata_cache_ttl_days == 30
+
+    path.write_text('{"proxy_mode": "weird", "proxy_url": 123}', encoding="utf-8")
+    loaded = SettingsStore(path).load()
+    assert loaded.proxy_mode == "system"
+    assert loaded.proxy_url == ""

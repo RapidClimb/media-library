@@ -210,6 +210,7 @@ def test_client_waits_between_requests_and_site_retry() -> None:
 
 
 def test_client_resolves_dynamic_system_proxy_and_explicit_override(monkeypatch) -> None:
+    monkeypatch.delenv("MEDIA_LIBRARY_METADATA_PROXY", raising=False)
     state: dict[str, str] = {}
     monkeypatch.setattr(
         "media_library.metadata.dlsite_online.getproxies",
@@ -261,3 +262,66 @@ def test_client_downloads_cover_bytes_and_maps_cdn_statuses() -> None:
 
     with pytest.raises(DlsiteFetchError, match="Invalid"):
         client.download_cover("file:///c:/secret.jpg")
+
+
+def test_client_proxy_modes_custom_and_set_proxy(monkeypatch) -> None:
+    monkeypatch.delenv("MEDIA_LIBRARY_METADATA_PROXY", raising=False)
+    client = DlsiteOnlineClient(
+        min_interval=0,
+        http_get=lambda url, headers: (200, b"{}"),
+        proxy_mode="custom",
+        proxy_url="127.0.0.1:7891",
+    )
+    assert client._proxy_map() == {
+        "http": "http://127.0.0.1:7891",
+        "https": "http://127.0.0.1:7891",
+    }
+    client.set_proxy("none", "")
+    assert client._proxy_map() == {}
+    client.set_proxy("custom", "http://127.0.0.1:7892")
+    assert client._proxy_map()["https"] == "http://127.0.0.1:7892"
+    with pytest.raises(ValueError):
+        client.set_proxy("custom", "")
+    with pytest.raises(ValueError):
+        client.set_proxy("neon", "")
+
+
+def test_env_proxy_takes_priority_over_settings(monkeypatch) -> None:
+    monkeypatch.setenv("MEDIA_LIBRARY_METADATA_PROXY", "http://127.0.0.1:7999")
+    client = DlsiteOnlineClient(
+        min_interval=0,
+        http_get=lambda url, headers: (200, b"{}"),
+        proxy_mode="none",
+    )
+    assert client._proxy_map() == {
+        "http": "http://127.0.0.1:7999",
+        "https": "http://127.0.0.1:7999",
+    }
+    monkeypatch.setenv("MEDIA_LIBRARY_METADATA_PROXY", "none")
+    assert client._proxy_map() == {}
+
+
+def test_check_connection_reports_success_and_failure() -> None:
+    urls: list[str] = []
+
+    def ok(url: str, headers) -> tuple[int, bytes]:
+        urls.append(url)
+        return 200, b"{}"
+
+    client = DlsiteOnlineClient(min_interval=0, http_get=ok)
+    assert client.check_connection() == (True, "HTTP 200")
+    assert urls == ["https://dlsite.null-base.com/v1/works/RJ01123467"]
+
+    for status, expected in ((404, (True, "HTTP 404")), (429, (False, "HTTP 429 (rate limited)"))):
+        client = DlsiteOnlineClient(
+            min_interval=0, http_get=lambda url, headers, value=status: (value, b"")
+        )
+        assert client.check_connection() == expected
+
+    def fail(url: str, headers) -> tuple[int, bytes]:
+        raise OSError("connection refused")
+
+    client = DlsiteOnlineClient(min_interval=0, http_get=fail)
+    ok_result, detail = client.check_connection()
+    assert ok_result is False
+    assert "connection refused" in detail

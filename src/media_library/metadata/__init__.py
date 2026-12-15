@@ -1,5 +1,6 @@
 """Metadata framework: fields, provider candidates, and manual overrides."""
 
+from .cache import DlsiteCacheEntry, DlsiteMetadataCache, MetadataCacheStats
 from .covers import cover_filename
 from .dlsite_online import (
     DLSITE_CATEGORIES,
@@ -52,9 +53,11 @@ __all__ = [
     "METADATA_FIELD_MAX_LENGTHS",
     "METADATA_FIELDS",
     "ApplyResult",
+    "DlsiteCacheEntry",
     "DlsiteCancelled",
     "DlsiteFetchError",
     "DlsiteMetadataSync",
+    "DlsiteMetadataCache",
     "DlsiteOnlineClient",
     "DlsiteProvider",
     "DlsiteRateLimited",
@@ -65,6 +68,7 @@ __all__ = [
     "DlsiteWork",
     "EffectiveMetadata",
     "MetadataCandidate",
+    "MetadataCacheStats",
     "MetadataError",
     "MetadataLink",
     "MetadataMatcher",

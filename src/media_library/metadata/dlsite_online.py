@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -24,6 +25,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener, getproxies
 
+from ..settings import PROXY_MODES, normalize_proxy_url
 from .models import METADATA_FIELD_MAX_LENGTHS, MetadataCandidate
 from .providers import dlsite_product_url, extract_rj_codes
 
@@ -103,6 +105,41 @@ class DlsiteWork:
             release_date=self.release_date,
             description=self.description,
             source_url=self.source_url,
+        )
+
+    def to_payload(self) -> dict[str, Any]:
+        """Store a normalized work in the metadata cache."""
+        return {
+            "product_id": self.product_id,
+            "title": self.title,
+            "creator": self.creator,
+            "release_date": self.release_date,
+            "description": self.description,
+            "genres": list(self.genres),
+            "cover_url": self.cover_url,
+            "source_url": self.source_url,
+            "work_type": self.work_type,
+            "site_id": self.site_id,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> DlsiteWork:
+        """Restore a normalized work previously written by ``to_payload``."""
+        product_id = (_text(payload.get("product_id")) or "").upper()
+        title = _text(payload.get("title"))
+        if not product_id or not title:
+            raise DlsiteFetchError("Cached DLsite work has no product id or title")
+        return cls(
+            product_id=product_id,
+            title=title,
+            creator=_text(payload.get("creator")),
+            release_date=_text(payload.get("release_date")),
+            description=_text(payload.get("description")),
+            genres=_genre_names(payload.get("genres")),
+            cover_url=_text(payload.get("cover_url")),
+            source_url=_text(payload.get("source_url")),
+            work_type=_text(payload.get("work_type")),
+            site_id=_text(payload.get("site_id")),
         )
 
 
@@ -282,6 +319,8 @@ class DlsiteOnlineClient:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         proxy: str | None = None,
+        proxy_mode: str = "system",
+        proxy_url: str = "",
     ) -> None:
         self._locale = locale
         self._min_interval = max(0.0, float(min_interval))
@@ -291,21 +330,57 @@ class DlsiteOnlineClient:
         self._sleep = sleep
         self._clock = clock
         self._proxy = proxy
+        self._proxy_mode = proxy_mode if proxy_mode in PROXY_MODES else "system"
+        self._proxy_url = proxy_url.strip()
+        if self._proxy_mode == "custom" and self._proxy_url:
+            try:
+                self._proxy_url = normalize_proxy_url(self._proxy_url)
+            except ValueError:
+                self._proxy_mode = "system"
+                self._proxy_url = ""
+        elif self._proxy_mode == "custom":
+            self._proxy_mode = "system"
         self._last_request_at: float | None = None
 
     @property
     def locale(self) -> str:
         return self._locale
 
+    def set_proxy(self, proxy_mode: str, proxy_url: str = "") -> None:
+        """Apply a saved proxy mode without rebuilding the client."""
+        if proxy_mode not in PROXY_MODES:
+            raise ValueError(f"Unsupported proxy mode: {proxy_mode}")
+        raw_url = proxy_url.strip()
+        if proxy_mode == "custom":
+            if not raw_url:
+                raise ValueError("Custom proxy mode needs a proxy URL")
+            normalized = normalize_proxy_url(raw_url)
+        else:
+            normalized = normalize_proxy_url(raw_url) if raw_url else ""
+        self._proxy = None
+        self._proxy_mode = proxy_mode
+        self._proxy_url = normalized
+
     def _proxy_map(self) -> dict[str, str]:
         """Resolve proxies for each request so freshly enabled system proxies work."""
         if self._proxy is not None:
             configured = self._proxy.strip()
             if configured and configured.casefold() not in {"system", "none", "direct", "off"}:
-                url = configured if "://" in configured else f"http://{configured}"
+                url = normalize_proxy_url(configured)
                 return {"http": url, "https": url}
             if configured.casefold() in {"none", "direct", "off"}:
                 return {}
+        env_proxy = os.environ.get("MEDIA_LIBRARY_METADATA_PROXY", "").strip()
+        if env_proxy:
+            if env_proxy.casefold() in {"none", "direct", "off"}:
+                return {}
+            url = normalize_proxy_url(env_proxy)
+            return {"http": url, "https": url}
+        if self._proxy_mode == "none":
+            return {}
+        if self._proxy_mode == "custom":
+            url = normalize_proxy_url(self._proxy_url)
+            return {"http": url, "https": url}
         raw = getproxies()
         return {key: str(value) for key, value in raw.items() if key in {"http", "https"} and value}
 
@@ -357,6 +432,21 @@ class DlsiteOnlineClient:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
         return payload if isinstance(payload, dict) else None
+
+    def check_connection(self) -> tuple[bool, str]:
+        """Probe the metadata API once with the current proxy settings."""
+        url = f"{DLSITE_PUBLIC_API_BASE}/v1/works/RJ01123467"
+        headers = self._headers(accept="application/json")
+        try:
+            status, body = self._get(url, headers)
+        except DlsiteFetchError as exc:
+            return False, str(exc)
+        del body
+        if status in (200, 404):
+            return True, f"HTTP {status}"
+        if status == 429:
+            return False, "HTTP 429 (rate limited)"
+        return False, f"HTTP {status}"
 
     def fetch_work(
         self, product_id: str, *, cancel_event: threading.Event | None = None

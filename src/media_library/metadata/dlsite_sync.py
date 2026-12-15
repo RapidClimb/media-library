@@ -15,6 +15,7 @@ from PIL import Image, UnidentifiedImageError
 from ..database import Database
 from ..paths import AppPaths
 from ..tagging import TagError, TagService
+from .cache import DEFAULT_CACHE_TTL_DAYS, DlsiteMetadataCache
 from .covers import cover_filename
 from .dlsite_online import (
     DLSITE_CATEGORIES,
@@ -74,16 +75,27 @@ class DlsiteMetadataSync:
         *,
         client: DlsiteOnlineClient | None = None,
         categories: Iterable[str] = DLSITE_CATEGORIES,
+        proxy_mode: str = "system",
+        proxy_url: str = "",
+        cache: DlsiteMetadataCache | None = None,
+        cache_ttl_days: int = DEFAULT_CACHE_TTL_DAYS,
     ) -> None:
         self.database = database
         self.metadata = metadata
         self.tags = tags
         self.paths = paths
         if client is None:
-            proxy = os.environ.get("MEDIA_LIBRARY_METADATA_PROXY") or None
-            client = DlsiteOnlineClient(proxy=proxy)
+            client = DlsiteOnlineClient(proxy_mode=proxy_mode, proxy_url=proxy_url)
         self.client = client
+        self.cache = cache or DlsiteMetadataCache(database)
+        self._cache_ttl_days = max(1, int(cache_ttl_days))
         self.categories = frozenset(categories)
+
+    def set_network(self, proxy_mode: str, proxy_url: str = "") -> None:
+        """Apply proxy settings to the client used by later metadata lookups."""
+        setter = getattr(self.client, "set_proxy", None)
+        if callable(setter):
+            setter(proxy_mode, proxy_url)
 
     # ------------------------------------------------------------------ eligibility
     def _target_from_row(self, row) -> DlsiteSyncTarget | None:
@@ -291,11 +303,57 @@ class DlsiteMetadataSync:
             logger.exception("Could not store DLsite cover for item %s", item_id)
 
     # ------------------------------------------------------------------ worker body
+    def _lookup_work(
+        self,
+        target: DlsiteSyncTarget,
+        *,
+        prefer_cache: bool,
+        cancel_event: threading.Event | None,
+    ) -> DlsiteWork:
+        code = target.rj_code
+        entry = None
+        try:
+            entry = self.cache.get(code)
+        except Exception:
+            logger.exception("Could not read the DLsite metadata cache for %s", code)
+        if prefer_cache and entry is not None and entry.work is not None:
+            if entry.is_fresh(self._cache_ttl_days):
+                logger.info("DLsite metadata cache hit: %s", code)
+                return entry.work
+        try:
+            work = self.client.fetch_work(code, cancel_event=cancel_event)
+            if work.product_id.upper() != code.upper():
+                raise DlsiteFetchError("DLsite product id did not match the RJ code")
+        except DlsiteCancelled:
+            raise
+        except DlsiteRateLimited as exc:
+            try:
+                self.cache.put_error(code, exc.code, str(exc))
+                self.cache.set_cooldown(exc.code)
+            except Exception:
+                logger.exception("Could not record DLsite rate-limit cooldown")
+            raise
+        except DlsiteFetchError as exc:
+            try:
+                self.cache.put_error(code, exc.code, str(exc))
+            except Exception:
+                logger.exception("Could not record DLsite metadata error for %s", code)
+            if prefer_cache and entry is not None and entry.work is not None:
+                logger.warning("DLsite lookup failed for %s (%s); using cached metadata", code, exc)
+                return entry.work
+            raise
+        try:
+            self.cache.put_success(work)
+        except Exception:
+            logger.exception("Could not cache DLsite metadata for %s", code)
+        return work
+
     def sync(
         self,
         targets: Sequence[DlsiteSyncTarget],
         *,
         force: bool = False,
+        prefer_cache: bool = False,
         cancel_event: threading.Event | None = None,
         on_updated: Callable[[int], None] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
@@ -309,6 +367,18 @@ class DlsiteMetadataSync:
         skipped: list[int] = []
         stop_reason: str | None = None
         processed = 0
+        try:
+            cooldown_active, cooldown_reason = self.cache.active_cooldown()
+        except Exception:
+            logger.exception("Could not read DLsite rate-limit cooldown")
+            cooldown_active, cooldown_reason = False, ""
+        if cooldown_active:
+            logger.warning("DLsite metadata lookup skipped: cooldown (%s)", cooldown_reason)
+            return DlsiteSyncReport(
+                total=total,
+                skipped=tuple(item.item_id for item in items),
+                stop_reason=cooldown_reason,
+            )
         for index, target in enumerate(items):
             if cancel_event is not None and cancel_event.is_set():
                 stop_reason = "cancelled"
@@ -323,9 +393,9 @@ class DlsiteMetadataSync:
             if on_started is not None:
                 on_started(target)
             try:
-                work = self.client.fetch_work(target.rj_code, cancel_event=cancel_event)
-                if work.product_id.upper() != target.rj_code.upper():
-                    raise DlsiteFetchError("DLsite product id did not match the RJ code")
+                work = self._lookup_work(
+                    target, prefer_cache=prefer_cache, cancel_event=cancel_event
+                )
             except DlsiteCancelled as exc:
                 stop_reason = "cancelled"
                 skipped.extend(item.item_id for item in items[index:])

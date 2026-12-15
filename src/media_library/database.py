@@ -338,6 +338,27 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE bookmark_tags_backup_v9",
         ),
     ),
+    Migration(
+        version=10,
+        name="metadata_cache",
+        statements=(
+            """
+            CREATE TABLE metadata_cache (
+                provider_id TEXT NOT NULL,
+                provider_item_id TEXT NOT NULL,
+                payload_json TEXT,
+                fetched_at TEXT,
+                last_error TEXT,
+                error_code TEXT,
+                PRIMARY KEY (provider_id, provider_item_id)
+            )
+            """,
+            """
+            CREATE INDEX idx_metadata_cache_fetched_at
+            ON metadata_cache(fetched_at)
+            """,
+        ),
+    ),
 )
 
 

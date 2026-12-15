@@ -1,4 +1,4 @@
-"""Steam-style settings page: interface language and appearance mode."""
+"""Steam-style settings page: appearance, language, network, and cache."""
 
 from __future__ import annotations
 
@@ -7,18 +7,21 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .. import __version__
-from ..settings import THEMES
+from ..settings import PROXY_MODES, THEMES, normalize_proxy_url
 from .theme import style_for
 from .widgets import LanguageComboBox
 
@@ -41,8 +44,8 @@ class SettingsDialog(QDialog):
         self._theme_buttons: dict[str, QPushButton] = {}
         self.setObjectName("settingsDialog")
         self.setModal(True)
-        self.setMinimumSize(820, 540)
-        self.resize(900, 600)
+        self.setMinimumSize(860, 680)
+        self.resize(940, 760)
         self.setStyleSheet(style_for("metadata"))
         self._build_ui()
         self._retranslate()
@@ -154,6 +157,79 @@ class SettingsDialog(QDialog):
         theme_layout.addLayout(theme_row)
         content_layout.addWidget(theme_card)
 
+        network_card, network_layout = self._make_card(content)
+        self._network_title = QLabel(network_card)
+        self._network_title.setObjectName("settingsSectionTitle")
+        network_layout.addWidget(self._network_title)
+        self._network_hint = QLabel(network_card)
+        self._network_hint.setObjectName("settingsHint")
+        self._network_hint.setWordWrap(True)
+        network_layout.addWidget(self._network_hint)
+        network_layout.addSpacing(4)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(10)
+        self._proxy_mode_label = QLabel(network_card)
+        self._proxy_mode_label.setObjectName("settingsHint")
+        self._proxy_mode_label.setMinimumWidth(88)
+        self._proxy_mode_combo = QComboBox(network_card)
+        self._proxy_mode_combo.setObjectName("languageCombo")
+        self._proxy_mode_combo.setMinimumWidth(230)
+        for mode in PROXY_MODES:
+            self._proxy_mode_combo.addItem("", mode)
+        self._proxy_mode_combo.currentIndexChanged.connect(self._on_proxy_mode_changed)
+        mode_row.addWidget(self._proxy_mode_label)
+        mode_row.addWidget(self._proxy_mode_combo)
+        mode_row.addStretch(1)
+        network_layout.addLayout(mode_row)
+
+        url_row = QHBoxLayout()
+        url_row.setSpacing(10)
+        self._proxy_url_label = QLabel(network_card)
+        self._proxy_url_label.setObjectName("settingsHint")
+        self._proxy_url_label.setMinimumWidth(88)
+        self._proxy_url_edit = QLineEdit(network_card)
+        self._proxy_url_edit.setObjectName("metadataInput")
+        self._proxy_url_edit.setMinimumWidth(300)
+        self._proxy_url_edit.setMaximumWidth(430)
+        url_row.addWidget(self._proxy_url_label)
+        url_row.addWidget(self._proxy_url_edit)
+        url_row.addStretch(1)
+        network_layout.addLayout(url_row)
+
+        network_actions = QHBoxLayout()
+        network_actions.setSpacing(10)
+        self._test_connection_button = QPushButton(network_card)
+        self._test_connection_button.setObjectName("secondaryButton")
+        self._test_connection_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._test_connection_button.clicked.connect(self._on_test_connection_clicked)
+        self._save_network_button = QPushButton(network_card)
+        self._save_network_button.setObjectName("primaryButton")
+        self._save_network_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._save_network_button.clicked.connect(self._on_save_network_clicked)
+        network_actions.addWidget(self._test_connection_button)
+        network_actions.addWidget(self._save_network_button)
+        network_actions.addStretch(1)
+        network_layout.addLayout(network_actions)
+        self._network_status_label = QLabel(network_card)
+        self._network_status_label.setObjectName("settingsHint")
+        self._network_status_label.setWordWrap(True)
+        network_layout.addWidget(self._network_status_label)
+
+        cache_row = QHBoxLayout()
+        cache_row.setSpacing(10)
+        self._cache_label = QLabel(network_card)
+        self._cache_label.setObjectName("settingsHint")
+        self._cache_label.setWordWrap(True)
+        self._clear_cache_button = QPushButton(network_card)
+        self._clear_cache_button.setObjectName("secondaryButton")
+        self._clear_cache_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_cache_button.clicked.connect(self._on_clear_cache_clicked)
+        cache_row.addWidget(self._cache_label, 1)
+        cache_row.addWidget(self._clear_cache_button, 0)
+        network_layout.addLayout(cache_row)
+        content_layout.addWidget(network_card)
+
         self._footer_hint = QLabel(content)
         self._footer_hint.setObjectName("settingsHint")
         self._footer_hint.setWordWrap(True)
@@ -180,6 +256,15 @@ class SettingsDialog(QDialog):
         theme = self._context.settings.theme
         for key, button in self._theme_buttons.items():
             button.setChecked(key == theme)
+        mode = self._context.settings.proxy_mode
+        mode_index = self._proxy_mode_combo.findData(mode)
+        if mode_index >= 0:
+            self._proxy_mode_combo.blockSignals(True)
+            self._proxy_mode_combo.setCurrentIndex(mode_index)
+            self._proxy_mode_combo.blockSignals(False)
+        self._proxy_url_edit.setText(self._context.settings.proxy_url)
+        self._on_proxy_mode_changed()
+        self._refresh_cache_label()
 
     def _on_language_combo_changed(self, index: int) -> None:
         language = self._language_combo.itemData(index)
@@ -194,6 +279,87 @@ class SettingsDialog(QDialog):
             if self._host.set_theme(theme):
                 self.setStyleSheet(style_for("metadata"))
         self._sync_controls()
+
+    def _on_proxy_mode_changed(self, _index: int | None = None) -> None:
+        mode = self._proxy_mode_combo.currentData()
+        self._proxy_url_edit.setEnabled(mode == "custom")
+        self._proxy_url_edit.setAccessibleName(self._t("settings.network.proxy_url"))
+        self._proxy_mode_combo.setAccessibleName(self._t("settings.network.proxy_mode"))
+
+    def _on_save_network_clicked(self) -> None:
+        mode = str(self._proxy_mode_combo.currentData() or "system")
+        url = self._proxy_url_edit.text().strip() if mode == "custom" else ""
+        if mode == "custom":
+            try:
+                url = normalize_proxy_url(url)
+            except ValueError:
+                self._network_status_label.setText(self._t("settings.network.invalid_proxy"))
+                return
+        if self._host.set_network_settings(mode, url):
+            self._network_status_label.setText(self._t("settings.network.saved"))
+            self._sync_controls()
+
+    def _run_connection_test(self, mode: str, url: str) -> tuple[bool, str]:
+        from ..metadata.dlsite_online import DlsiteOnlineClient
+
+        client = DlsiteOnlineClient(
+            timeout=8.0,
+            min_interval=0.0,
+            proxy_mode=mode,
+            proxy_url=url,
+        )
+        return client.check_connection()
+
+    def _on_test_connection_clicked(self) -> None:
+        mode = str(self._proxy_mode_combo.currentData() or "system")
+        url = self._proxy_url_edit.text().strip() if mode == "custom" else ""
+        if mode == "custom":
+            try:
+                url = normalize_proxy_url(url)
+            except ValueError:
+                self._network_status_label.setText(self._t("settings.network.invalid_proxy"))
+                return
+        self._test_connection_button.setEnabled(False)
+        self._network_status_label.setText(self._t("settings.network.testing"))
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        QApplication.processEvents()
+        try:
+            ok, detail = self._run_connection_test(mode, url)
+        except Exception as exc:
+            ok, detail = False, str(exc)
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._test_connection_button.setEnabled(True)
+        if ok:
+            text = self._t("settings.network.test_ok", detail=detail)
+        else:
+            text = self._t("settings.network.test_failed", detail=detail)
+        self._network_status_label.setText(text)
+
+    def _refresh_cache_label(self) -> None:
+        sync = self._context.dlsite_sync
+        if sync is None:
+            self._cache_label.setText(self._t("settings.cache.disabled"))
+            self._clear_cache_button.setEnabled(False)
+            return
+        stats = sync.cache.stats()
+        self._cache_label.setText(
+            self._t(
+                "settings.cache.summary",
+                cached=stats.cached,
+                failed=stats.failed,
+                total=stats.total,
+            )
+        )
+        self._clear_cache_button.setEnabled(True)
+
+    def _on_clear_cache_clicked(self) -> None:
+        sync = self._context.dlsite_sync
+        if sync is None:
+            return
+        sync.cache.clear()
+        self._refresh_cache_label()
+        self._network_status_label.setText(self._t("settings.cache.cleared"))
 
     def _on_external_language(self, _language: str | None = None) -> None:
         if self._closed:
@@ -218,6 +384,23 @@ class SettingsDialog(QDialog):
         for theme, button in self._theme_buttons.items():
             button.setText(t(f"settings.theme.{theme}"))
             button.setToolTip(t(f"settings.theme.{theme}_hint"))
+        self._network_title.setText(t("settings.network.title"))
+        self._network_hint.setText(t("settings.network.hint"))
+        self._proxy_mode_label.setText(t("settings.network.proxy_mode"))
+        for mode in PROXY_MODES:
+            index = self._proxy_mode_combo.findData(mode)
+            if index >= 0:
+                self._proxy_mode_combo.setItemText(index, t(f"settings.network.mode.{mode}"))
+        self._proxy_url_label.setText(t("settings.network.proxy_url"))
+        self._proxy_url_edit.setPlaceholderText(t("settings.network.proxy_placeholder"))
+        self._proxy_url_edit.setAccessibleName(t("settings.network.proxy_url"))
+        self._proxy_mode_combo.setAccessibleName(t("settings.network.proxy_mode"))
+        self._test_connection_button.setText(t("settings.network.test"))
+        self._save_network_button.setText(t("settings.network.save"))
+        self._clear_cache_button.setText(t("settings.cache.clear"))
+        if not self._network_status_label.text():
+            self._network_status_label.setText(t("settings.network.env_note"))
+        self._refresh_cache_label()
         self._footer_hint.setText(t("settings.footer_hint"))
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override

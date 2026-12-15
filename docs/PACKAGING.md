@@ -211,3 +211,12 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.3.2-portable.zip`（106.7 MB，SHA-256 `7DC5F2A55D73566458A7D4D55BBB236D3A51808DF6584912FE656793E7AC4D4D`）、`dist\installer\MediaLibrary-Setup-1.3.2.exe`（78.6 MB，SHA-256 `28455285D0060C01649E0FBBB927EB9B4C1375513144CF2A33D1FF1C68CCB4FC`）；旧 1.3.1 dist 产物已删；构建日志 `.local\verification\stage17_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v132` 自检 exit 0（ok、version 1.3.2、schema 9、mpv 1.0.8）、GUI 正常启动关闭；`app\LICENSE` 存在于 dist 与便携包（34,674 字节）；`.local\install-verify-v132` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage17_install_verify_variant.log`）。验证时真实安装为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
 - **下一步**：Step 2（v1.4.0）：元数据缓存（schema v10）、设置页网络 / 代理 UI、错误分型与重试。
+
+## v1.4.0 实测摘要（2026-12-15，Step 2：元数据缓存与网络设置）
+
+- **版本 / 存储**：`pyproject.toml` / `__init__.py` 升到 **1.4.0**（minor）；schema **v10**（`metadata_cache` 表 + `fetched_at` 索引）；settings schemaVersion **2**（`proxy_mode` / `proxy_url` / `metadata_cache_ttl_days`，旧 v1 config 自动默认）。本轮未新增真实联网请求。
+- **改动**：`metadata/cache.py`（缓存成功 / 错误记录、统计、清除、60 秒限流冷却持久化到 `app_meta`）；`DlsiteMetadataSync` 支持 `prefer_cache`（“获取新媒体”缓存优先 / 过期网络失败回退；“重新获取” / “全量获取”仍联网刷新）；`DlsiteOnlineClient` 支持 proxy_mode / proxy_url / set_proxy / check_connection，保留 `MEDIA_LIBRARY_METADATA_PROXY` 优先；设置页新增 940×760“界面与网络”卡片（代理模式、地址、测试连接、应用网络设置、缓存统计与清除），主窗口 `set_network_settings` 持久化并热更新 client；自检新增 `schema_at_least_10` 必需项；README/docs/screenshots 更新。
+- **测试 / lint**：完整 **156 passed**（新增缓存 / 代理 / 设置 v2 / 网络 UI 测试 12 项），Ruff check / format 通过（97 文件）。
+- **产物**：`dist\MediaLibrary-1.4.0-portable.zip`（106.7 MB，SHA-256 `EF7C32900D93BEA65037AD446F4BB760544D0011B5A7B5B01F8BCF640D7F7415`）、`dist\installer\MediaLibrary-Setup-1.4.0.exe`（78.6 MB，SHA-256 `F479B4891876525C6CD0E36C00FA4A2798BF25599B8B837F22F53125B1A9048A`）；旧 1.3.2 dist 产物已删；构建日志 `.local\verification\stage18_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v140` 自检 exit 0（ok、version 1.4.0、schema 10、schema_at_least_10 true、LICENSE 34,674 字节）、GUI 正常启动关闭；`.local\install-verify-v140` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage18_install_verify_variant.log`）。验证时真实安装注册表为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰，app 未运行）。
+- **未验证 / 限制**：GitHub Actions 仍未在远端实际触发；设置页测试连接与真实代理模式未做本轮真实联网（离屏预览 `.local\verification\stage15_settings_preview.png` 检查通过，缓存标签因测试环境禁用在线元数据显示 disabled）；无 SOCKS；仅单一 null-base 来源；封面缓存未做。

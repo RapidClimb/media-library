@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**v1.3.2（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
+> 当前进度：**v1.4.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
 
 ## 界面预览
 
@@ -16,7 +16,7 @@
 
 - Python 3.12+（本机开发环境为 Python 3.14.6）
 - PySide6（Qt Widgets）
-- SQLite（v9：馆藏目录配置、顶层条目索引、播放 / 游戏会话、元数据与来源绑定、整理记录、标签与条目关联、网站书签与收藏、DLsite 元数据标签）
+- SQLite（v10：馆藏目录配置、顶层条目索引、播放 / 游戏会话、元数据与来源绑定、整理记录、标签与条目关联、网站书签与收藏、DLsite 元数据标签、元数据缓存）
 - Git；GitHub 仓库计划先设为私有
 - 播放内核：libmpv + python-mpv（阶段 2 已验证内嵌视频、音声、暂停、跳转与外挂 SRT/ASS 字幕）
 - 图片解码：Pillow（程序内查看，自动处理 EXIF 方向）
@@ -256,6 +256,22 @@ Set-Location C:\path\to\media-library
 - **主题系统**：`AppSettings` 新增 `theme: str = "default"`（`settings.py` 校验 `default` / `dark` 并随配置保存）；`theme.py` 保留原深色蒸汽风格样式为 `dark`，并通过同色相亮度反转生成完整的 `default` 浅色 QSS（`app` / `lab` / `player` / `metadata` 四套）；`style_for(kind, theme)`、`theme_color()`、`card_palette()`、`set_active_theme()` 供各界面使用。`MainWindow` 启动按 `settings.theme` 应用；`set_theme()` 写配置、调用 `setStyleSheet`、刷新网格代理绘制颜色与详情内联封面颜色。`LibraryCardDelegate` 的卡片 / 标题 / 元数据 / 离线状态颜色改为调色板；`bookmark_dialog`、`metadata_dialog`、`move_dialog`、`tag_manager_dialog`、`tag_picker_dialog`、`roots_dialog`、`image_viewer`、历史窗口都改为 `style_for(...)`（播放器仍保持 PotPlayer 风格不随主题变化）。
 - **验证 / 截图**：离屏预览 `.local\verification\stage15_default_preview.png`（默认浅色）、`stage15_dark_preview.png`（黑暗）、`stage15_settings_preview.png`（设置页）已检查；`tests/test_window.py` 覆盖：初始版本号文案、通过设置页切换语言 / 主题并立即重译 + 重绘 + 写入 config.json、保存失败回滚、未知语言 / 主题拒绝。构建与安装验收见 [docs/PACKAGING.md](docs/PACKAGING.md) v1.3.0 节。
 - **说明**：`默认模式`按常见叫法实现为浅色界面，`黑暗模式`为深色 Steam 蓝灰风格；若之后希望默认保持当前深色、把“黑暗”改为更深配色，只需调整两套主题映射，不影响设置页与持久化。
+
+### 元数据缓存、网络代理与错误冷却（v1.4.0）
+
+- **版本 / 存储**：**1.4.0**（minor）；schema **v10** 新增 `metadata_cache(provider_id, provider_item_id, payload_json, fetched_at, last_error, error_code)` 表与 `fetched_at` 索引；设置 schemaVersion 升 **2**，新增 `proxy_mode`（`system` / `none` / `custom`）、`proxy_url`、`metadata_cache_ttl_days`（默认 30）；旧 v1 config 与 v9 数据自动兼容读取 / 迁移。测试 **156 passed**，Ruff 通过。
+- **缓存**：`metadata/cache.py` 的 `DlsiteMetadataCache` 存储归一化后的作品 JSON（成功）与最近错误（`put_error` 不覆盖已有 payload）；`clear()` 清空缓存但不重置限流冷却。`DlsiteMetadataSync` 新增 `prefer_cache`：
+  - 工具栏 **`获取新媒体（N）`** 用 `prefer_cache=True`：若缓存中的作品仍在 TTL（30 天）内，直接应用缓存、不向元数据 API 发请求；若已过期则照常联网，网络失败时回退到旧的缓存作品并记录错误（封面缺失时会尝试下载，失败不影响元数据）。
+  - **`重新获取` / `全量获取（N）`** 仍联网刷新，不用缓存结果掩盖刷新失败。
+  - 成功与失败写入 `metadata_cache`；设置页显示“缓存 X 条可用 · 失败 Y 条 · 共 Z 条”。
+- **限流冷却**：元数据 API 返回 403/429 时，除停止当前队列外，把 `metadata_cooldown_until`（60 秒）与原因写入 `app_meta`；冷却期内再次点获取会直接跳过整批（界面沿用“请求受限，已停止自动查询”汇总），不会向 API 发新请求。过期后自动恢复；重启应用仍生效。
+- **设置页「界面与网络」**：`SettingsDialog`（940×760）新增“网络与元数据”卡片：
+  - 代理模式：`使用系统代理`、`不使用代理`、`自定义代理`；自定义地址支持 `127.0.0.1:7890` 自动补 `http://`，仅接受 HTTP/HTTPS 代理（不支持 SOCKS），保存前校验。
+  - **`测试连接`**：用当前选择的代理发 1 次元数据 API 请求（`RJ01123467`），显示成功 / 失败原因；**`应用网络设置`**：校验并写入 config.json，同时热更新当前 `DlsiteOnlineClient`，无需重启。测试连接同步执行，最长约 8 秒，期间显示等待光标。
+  - 缓存统计与 **`清除元数据缓存`** 按钮。环境变量 `MEDIA_LIBRARY_METADATA_PROXY` 仍存在时优先于设置页。
+- **客户端**：`DlsiteOnlineClient` 新增 `proxy_mode` / `proxy_url`、`set_proxy()` 与一次性的 `check_connection()`；每次请求仍动态构建带 `ProxyHandler` 的 opener；`bootstrap` 把设置传入同步器。API 与封面请求都用所选代理。设置页 `网络与元数据` 卡片截图更新于 [docs/screenshots/settings.png](docs/screenshots/settings.png)。
+- **测试**：新增设置 v1→v2 默认值 / 代理校验 / 旧字段回退；客户端代理模式 / 环境变量优先级 / `set_proxy` / `check_connection`；缓存成功/错误存储与清空、新鲜缓存零请求、过期缓存网络失败回退、429 冷却持久化与 60 秒后恢复；设置页网络保存 / 无效地址 / 测试连接结果 / 主窗口持久化与热更新。共 **156 passed**。
+- **仍待后续**：仍是单一 `dlsite.null-base.com` 来源；缓存只存元数据（不缓存封面二进制）；测试连接与获取都会请求元数据 API（手动触发）；其他元数据来源、Step 3 任务中心 / 主窗口解耦留待下一步。
 
 ### 播放验证窗口（阶段 2）
 

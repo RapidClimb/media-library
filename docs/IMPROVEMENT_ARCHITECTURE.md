@@ -70,19 +70,19 @@
 - 验收：`[发布门禁]` 用户明确说“可以发布”后，Actions 绿；从 Releases 下载安装器，`--self-check` / 安装 / 升级 / 卸载通过。
 - 决策点：许可证、发布时机、是否启用 GitHub Release、是否接受 GitHub Actions 云端构建（不上传 libmpv 二进制则 CI 仅跑纯测试）。
 
-### Step 2（下一版 v1.4.0，P1）：元数据可靠性与网络设置（最高用户价值）
-- [ ] schema v10：`metadata_cache(provider_id, provider_item_id, payload_json, fetched_at, last_error, error_code, PRIMARY KEY)`；`app_meta` 存 `metadata_cooldown_until`。
-- [ ] `MetadataGateway` + `NullBaseProvider` + 缓存优先/立即重取；手动三按钮继续；错误分型中文提示；429 冷却持久化（冷却期间按钮禁用或提示剩余时间）。
-- [ ] 设置页新增“网络与元数据”：代理模式（系统 / 不使用 / 自定义）+ 地址 + “测试连接”；`HttpTransport` 统一读取；保留 `MEDIA_LIBRARY_METADATA_PROXY` 兼容。
-- [ ] 设置页显示“已缓存 X 条 / 失败 Y 条”，失败条目可手动重试；缓存清理按钮。
-- 验收：断网时已有缓存可显示；恢复网络后重试可更新；代理自定义 http://127.0.0.1:端口 生效；测试覆盖设置存储 v2 迁移。
+### Step 2（已完成，v1.4.0，P1）：元数据可靠性与网络设置（最高用户价值）
+- [x] schema v10：`metadata_cache(provider_id, provider_item_id, payload_json, fetched_at, last_error, error_code, PRIMARY KEY)`；`app_meta` 存 `metadata_cooldown_until` / `metadata_cooldown_reason`；`settings` schemaVersion 升 2（旧 v1 配置自动默认值）。
+- [x] 缓存与错误：`metadata/cache.py::DlsiteMetadataCache`；`DlsiteMetadataSync.sync(..., prefer_cache=True)` 用于“获取新媒体”（缓存新鲜则不请求；过期或失败时回退旧缓存），`重新获取` / `全量获取` 仍优先联网刷新；错误与成功分开存储；403/429 后 60 秒冷却写入 `app_meta`，重启仍生效，冷却期再次获取直接跳过整批（界面沿用“请求受限，已停止自动查询”）。**未拆出独立 MetadataGateway 类**，缓存直接嵌入现有 `DlsiteMetadataSync`，Provider 接口留到 Step 5。
+- [x] 设置页“网络与元数据”卡片（`SettingsDialog` 940×760）：代理模式（系统 / 不使用 / 自定义）+ 地址 + `测试连接`（1 次 `RJ01123467` 请求，超时 8 秒）+ `应用网络设置`（写 config + 热更新当前 client）+ 缓存统计 / 清除缓存；保留 `MEDIA_LIBRARY_METADATA_PROXY` 优先。`DlsiteOnlineClient` 新增 `proxy_mode` / `proxy_url` / `set_proxy` / `check_connection`，API 与封面共用代理；仅 HTTP/HTTPS，不支持 SOCKS。
+- [x] 缓存统计：设置页显示“元数据缓存：可用 X · 失败 Y · 共 Z”；清除缓存保留限流冷却。
+- 验收（已测）：新鲜缓存零网络请求、过期缓存网络失败回退、错误记录不覆盖 payload、429 冷却 60 秒内不再发请求 / 过期后恢复、代理模式与自定义 URL、环境变量优先级、设置页保存 / 非法地址 / 测试连接 / 主窗口热更新；**156 passed**。真实联网验证沿用 v1.2.2 的三条成功记录，本轮未重复请求。
 - 说明：不默认直连 DLsite；其他来源（Bangumi/Steam/IGDB/TMDB）留到后面单独设计合规与 KEY 管理。
 
 ### Step 3（v1.5.0）：任务中心与主窗口解耦
 - [ ] 抽 `TaskCenter`、`MetadataController`、`ThemeManager`；`_MetadataSyncWorker` / `_ScanWorker` 迁入统一任务模型，进度条泛化。
 - [ ] 失败任务列表持久化到 `data/pending_tasks.json` 或 DB；重启后可继续。
 - [ ] 细分 `metadata_sync` 日志与错误上报，不改变现有 UI 行为。
-- 验收：现有 144+ 测试全过；新增任务取消 / 恢复 / 并发互斥测试；主窗口代码显著变薄（目标 < 1200 行）。
+- 验收：现有 156+ 测试全过；新增任务取消 / 恢复 / 并发互斥测试；主窗口代码显著变薄（目标 < 1200 行）。
 
 ### Step 4（v1.6.0）：自动化与播放体验
 - [ ] 可选文件监听（默认关）+ 去抖增量 scan + 新媒体队列；仍需用户点击“获取新媒体”或显式允许。

@@ -55,6 +55,7 @@ from ..metadata import (
     DlsiteSyncTarget,
     EffectiveMetadata,
 )
+from ..settings import PROXY_MODES, normalize_proxy_url
 from ..tagging import TAG_KINDS, ItemTag
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
@@ -150,12 +151,15 @@ class _MetadataSyncWorker(QRunnable):
         targets: list[DlsiteSyncTarget],
         cancel_event: threading.Event,
         signals: _MetadataSyncSignals,
+        *,
+        prefer_cache: bool = False,
     ) -> None:
         super().__init__()
         self._sync = sync
         self._targets = targets
         self._cancel_event = cancel_event
         self._signals = signals
+        self._prefer_cache = prefer_cache
         self.setAutoDelete(True)
 
     def run(self) -> None:
@@ -163,6 +167,7 @@ class _MetadataSyncWorker(QRunnable):
             report = self._sync.sync(
                 self._targets,
                 force=True,
+                prefer_cache=self._prefer_cache,
                 cancel_event=self._cancel_event,
                 on_updated=self._signals.item_updated.emit,
                 on_progress=self._signals.progress.emit,
@@ -816,6 +821,39 @@ class MainWindow(QMainWindow):
         if self._current_item is not None:
             self._populate_detail(self._current_item)
 
+    def set_network_settings(self, proxy_mode: str, proxy_url: str = "") -> bool:
+        """Persist metadata proxy settings and apply them to the live client."""
+        if proxy_mode not in PROXY_MODES:
+            raise ValueError(f"Unsupported proxy mode: {proxy_mode}")
+        raw_url = proxy_url.strip()
+        if proxy_mode == "custom":
+            normalized_url = normalize_proxy_url(raw_url)
+        else:
+            normalized_url = normalize_proxy_url(raw_url) if raw_url else ""
+        candidate = replace(self._settings, proxy_mode=proxy_mode, proxy_url=normalized_url)
+        if candidate != self._settings:
+            try:
+                self._settings_store.save(candidate)
+            except (OSError, ValueError):
+                logger.exception("Could not save metadata network settings")
+                QMessageBox.warning(
+                    self,
+                    self._translator.tr("error.title"),
+                    self._translator.tr("error.save_network"),
+                )
+                return False
+            self._settings = candidate
+            self._context.settings = candidate
+        sync = self._dlsite_sync
+        if sync is not None:
+            try:
+                sync.set_network(proxy_mode, normalized_url)
+            except Exception:
+                logger.exception("Could not apply metadata network settings")
+                return False
+        logger.info("Metadata network settings changed: proxy_mode=%s", proxy_mode)
+        return True
+
     def _retranslate_ui(self, _language: str | None = None) -> None:
         t = self._t
         self.setWindowTitle(t("app.name"))
@@ -1029,7 +1067,7 @@ class MainWindow(QMainWindow):
             logger.exception("Could not determine new-media DLsite targets")
             return
         if targets:
-            self._start_metadata_sync(targets)
+            self._start_metadata_sync(targets, prefer_cache=True)
 
     def _fetch_all_metadata(self) -> None:
         sync = self._dlsite_sync
@@ -1066,7 +1104,9 @@ class MainWindow(QMainWindow):
         if target is not None:
             self._start_metadata_sync([target])
 
-    def _start_metadata_sync(self, targets: list[DlsiteSyncTarget]) -> None:
+    def _start_metadata_sync(
+        self, targets: list[DlsiteSyncTarget], *, prefer_cache: bool = False
+    ) -> None:
         sync = self._dlsite_sync
         if sync is None or not targets or self._metadata_sync_active:
             return
@@ -1089,6 +1129,7 @@ class MainWindow(QMainWindow):
             targets,
             self._metadata_sync_cancel,
             signals,
+            prefer_cache=prefer_cache,
         )
         self._metadata_sync_signals = signals
         self._metadata_sync_worker = worker

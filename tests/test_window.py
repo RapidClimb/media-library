@@ -94,7 +94,7 @@ def test_settings_dialog_changes_language_and_theme_live(
         dialog.show()
         qapp.processEvents()
         assert dialog.windowTitle() == "设置"
-        assert dialog._page_title.text() == "外观与语言"
+        assert dialog._page_title.text() == "界面与网络"
         assert dialog._language_combo.currentData() == "zh_CN"
         assert dialog._theme_buttons["default"].isChecked() is True
         assert dialog._theme_buttons["dark"].isChecked() is False
@@ -104,10 +104,10 @@ def test_settings_dialog_changes_language_and_theme_live(
         qapp.processEvents()
         assert window._translator.language == "en"
         assert dialog.windowTitle() == "Settings"
-        assert dialog._page_title.text() == "Appearance & language"
+        assert dialog._page_title.text() == "Interface & network"
         assert dialog._theme_buttons["dark"].text() == "Dark mode"
         assert window.findChild(QLabel, "pageTitle").text() == "All titles"
-        assert dialog._page_title.text() == "Appearance & language"
+        assert dialog._page_title.text() == "Interface & network"
 
         dialog._theme_buttons["dark"].click()
         qapp.processEvents()
@@ -117,7 +117,14 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert window.styleSheet() == style_for("app", "dark")
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
-        assert saved == {"schema_version": 1, "language": "en", "theme": "dark"}
+        assert saved == {
+            "schema_version": 2,
+            "language": "en",
+            "theme": "dark",
+            "proxy_mode": "system",
+            "proxy_url": "",
+            "metadata_cache_ttl_days": 30,
+        }
 
         dialog._theme_buttons["default"].click()
         qapp.processEvents()
@@ -182,3 +189,78 @@ def test_unknown_language_and_theme_are_rejected(window: MainWindow) -> None:
         window.set_language("fr")
     with pytest.raises(ValueError):
         window.set_theme("neon")
+
+
+def test_set_network_settings_persists_and_updates_live_sync(
+    qapp, window: MainWindow, tmp_path: Path
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    class FakeSync:
+        def set_network(self, mode: str, url: str) -> None:
+            calls.append((mode, url))
+
+    fake_sync = FakeSync()
+    original_sync = window._dlsite_sync
+    original_context_sync = window._context.dlsite_sync
+    window._dlsite_sync = fake_sync  # type: ignore[assignment]
+    window._context.dlsite_sync = fake_sync  # type: ignore[assignment]
+    try:
+        assert window.set_network_settings("custom", "127.0.0.1:7890") is True
+        assert calls == [("custom", "http://127.0.0.1:7890")]
+        assert window._settings.proxy_mode == "custom"
+        assert window._settings.proxy_url == "http://127.0.0.1:7890"
+        assert window._context.settings.proxy_mode == "custom"
+        saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
+        assert saved["proxy_mode"] == "custom"
+        assert saved["proxy_url"] == "http://127.0.0.1:7890"
+
+        assert window.set_network_settings("none", "") is True
+        assert calls[-1] == ("none", "")
+        with pytest.raises(ValueError):
+            window.set_network_settings("custom", "")
+        with pytest.raises(ValueError):
+            window.set_network_settings("neon", "")
+    finally:
+        window._dlsite_sync = original_sync
+        window._context.dlsite_sync = original_context_sync
+
+
+def test_settings_dialog_network_section_saves_and_tests_connection(
+    qapp, window: MainWindow, tmp_path: Path
+) -> None:
+    dialog = SettingsDialog(window._context, window)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog._proxy_mode_combo.currentData() == "system"
+        assert dialog._proxy_url_edit.isEnabled() is False
+        assert "在线元数据未启用" in dialog._cache_label.text()
+
+        dialog._proxy_mode_combo.setCurrentIndex(dialog._proxy_mode_combo.findData("custom"))
+        qapp.processEvents()
+        assert dialog._proxy_url_edit.isEnabled() is True
+        dialog._proxy_url_edit.setText("127.0.0.1:7890")
+        dialog._on_save_network_clicked()
+        qapp.processEvents()
+        assert window._settings.proxy_mode == "custom"
+        assert window._settings.proxy_url == "http://127.0.0.1:7890"
+        assert "网络设置已保存" in dialog._network_status_label.text()
+
+        dialog._proxy_url_edit.setText("ftp://bad")
+        dialog._on_save_network_clicked()
+        assert "请输入有效" in dialog._network_status_label.text()
+        assert window._settings.proxy_url == "http://127.0.0.1:7890"
+
+        dialog._proxy_url_edit.setText("127.0.0.1:7890")
+        dialog._run_connection_test = lambda mode, url: (True, "HTTP 200")  # type: ignore[method-assign]
+        dialog._on_test_connection_clicked()
+        assert "连接成功：HTTP 200" in dialog._network_status_label.text()
+
+        dialog._run_connection_test = lambda mode, url: (False, "HTTP 503")  # type: ignore[method-assign]
+        dialog._on_test_connection_clicked()
+        assert "连接失败：HTTP 503" in dialog._network_status_label.text()
+    finally:
+        dialog.close()
+        qapp.processEvents()
+        window.set_network_settings("system", "")

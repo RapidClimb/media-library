@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from PIL import Image
@@ -333,3 +334,111 @@ def test_identify_only_rebind_preserves_online_provider_fields(tmp_path: Path) -
     )
     context.metadata.apply_candidate(target.item_id, other)
     assert context.metadata.effective(target.item_id).fields == {}
+
+
+def test_cache_round_trip_error_record_and_clear(tmp_path: Path) -> None:
+    context, report, _items = _make_library(tmp_path / "home")
+    target = _sync_for(context, FakeClient()).eligible_targets(report.new_item_ids)[0]
+    cache = _sync_for(context, FakeClient()).cache
+    work = _work(target.rj_code, title="缓存标题", creator="缓存社团")
+
+    cache.put_success(work)
+    entry = cache.get(target.rj_code)
+    assert entry is not None and entry.work is not None
+    assert entry.work.title == "缓存标题"
+    assert entry.work.creator == "缓存社团"
+    assert entry.work.genres == ("ASMR", "癒し")
+
+    cache.put_error(target.rj_code, "fetch_error", "offline")
+    entry = cache.get(target.rj_code)
+    assert entry is not None and entry.work is not None
+    assert entry.last_error == "offline" and entry.error_code == "fetch_error"
+    stats = cache.stats()
+    assert stats.total == 1 and stats.cached == 1 and stats.failed == 1
+
+    assert cache.clear() == 1
+    assert cache.stats().total == 0
+
+
+def test_prefer_cache_uses_fresh_cache_without_metadata_request(tmp_path: Path) -> None:
+    context, report, _items = _make_library(tmp_path / "home")
+    target = _sync_for(context, FakeClient()).eligible_targets(report.new_item_ids)[0]
+    cache = _sync_for(context, FakeClient()).cache
+    cache.put_success(_work(target.rj_code, title="缓存标题", creator="缓存社团"))
+    client = FakeClient()
+    sync = _sync_for(context, client)
+
+    result = sync.sync([target], prefer_cache=True)
+
+    assert result.updated == (target.item_id,)
+    assert result.failed == ()
+    assert client.calls == []
+    effective = context.metadata.effective(target.item_id)
+    assert effective.fields["title"] == "缓存标题"
+    assert effective.fields["creator"] == "缓存社团"
+
+
+def test_prefer_cache_falls_back_to_stale_cache_after_network_failure(tmp_path: Path) -> None:
+    context, report, _items = _make_library(tmp_path / "home")
+    target = _sync_for(context, FakeClient()).eligible_targets(report.new_item_ids)[0]
+    cache = _sync_for(context, FakeClient()).cache
+    cache.put_success(_work(target.rj_code, title="旧缓存标题", creator="旧缓存社团"))
+    connection = context.database.connect()
+    try:
+        with connection:
+            connection.execute(
+                "UPDATE metadata_cache SET fetched_at = ?", ("2000-01-01T00:00:00+00:00",)
+            )
+    finally:
+        connection.close()
+    client = FakeClient(failing={target.rj_code: DlsiteFetchError("network down")})
+    sync = _sync_for(context, client)
+
+    result = sync.sync([target], prefer_cache=True)
+
+    assert result.updated == (target.item_id,)
+    assert result.failed == ()
+    assert client.calls == [target.rj_code]
+    effective = context.metadata.effective(target.item_id)
+    assert effective.fields["title"] == "旧缓存标题"
+    entry = cache.get(target.rj_code)
+    assert entry is not None and entry.last_error is not None
+    assert entry.work is not None and entry.work.title == "旧缓存标题"
+
+
+def test_rate_limit_cooldown_is_persisted_and_blocks_follow_up_requests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import media_library.metadata.cache as cache_module
+
+    now = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(cache_module, "_utc_now", lambda: now[0])
+    context, report, _items = _make_library(tmp_path / "home")
+    targets = _sync_for(context, FakeClient()).eligible_targets(report.new_item_ids)
+    failing_client = FakeClient(
+        failing={targets[0].rj_code: DlsiteRateLimited("too many requests", code="rate_limited")}
+    )
+    sync = _sync_for(context, failing_client)
+
+    first = sync.sync(targets)
+    assert first.stop_reason == "rate_limited"
+    assert first.failed[0].code == "rate_limited"
+    assert sync.cache.active_cooldown() == (True, "rate_limited")
+    calls_before = list(failing_client.calls)
+
+    blocked = sync.sync(targets)
+    assert blocked.updated == ()
+    assert blocked.failed == ()
+    assert blocked.skipped == tuple(target.item_id for target in targets)
+    assert blocked.stop_reason == "rate_limited"
+    assert failing_client.calls == calls_before
+
+    now[0] += timedelta(seconds=61)
+    healthy = FakeClient()
+    sync_after = _sync_for(context, healthy)
+    recovered = sync_after.sync(targets)
+    assert recovered.stop_reason is None
+    assert len(recovered.updated) == len(targets)
+    assert len(healthy.calls) == len(targets)
+    # The previous cooldown is no longer active after 61 seconds.
+    assert sync.cache.active_cooldown() == (False, "")
