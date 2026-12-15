@@ -208,6 +208,28 @@ QPushButton#secondaryButton:disabled {
     background-color: #101c29;
     border-color: #1b2c3c;
 }
+QPushButton#miniButton {
+    color: #bfe4e1;
+    background-color: #162b38;
+    border: 1px solid #2a4858;
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QPushButton#miniButton:hover {
+    color: #f0fffc;
+    background-color: #1d3a4a;
+    border-color: #3f6b7e;
+}
+QPushButton#miniButton:pressed {
+    background-color: #102531;
+}
+QPushButton#miniButton:disabled {
+    color: #5f768a;
+    background-color: #101c29;
+    border-color: #1b2c3c;
+}
 QLineEdit#searchInput {
     color: #e3eef7;
     background-color: #101d2a;
@@ -234,6 +256,14 @@ QLabel#resultsLabel {
 QLabel#scanStatus {
     color: #7e98ae;
     font-size: 12px;
+}
+QLabel#gameStatus {
+    color: #ffdaa2;
+    background-color: #3a2c1a;
+    border-radius: 9px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
 }
 QListView#libraryView {
     background-color: transparent;
@@ -273,6 +303,32 @@ QFrame#itemDetailPanel {
     background-color: #0f1b27;
     border: 1px solid #203446;
     border-radius: 16px;
+}
+QScrollArea#detailScroll {
+    background: transparent;
+    border: none;
+}
+QScrollArea#detailScroll > QWidget > QWidget {
+    background: transparent;
+}
+QScrollArea#detailScroll QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 2px 0;
+}
+QScrollArea#detailScroll QScrollBar::handle:vertical {
+    background-color: #2a4257;
+    border-radius: 4px;
+    min-height: 28px;
+}
+QScrollArea#detailScroll QScrollBar::add-line:vertical,
+QScrollArea#detailScroll QScrollBar::sub-line:vertical {
+    height: 0;
+    width: 0;
+}
+QScrollArea#detailScroll QScrollBar::add-page:vertical,
+QScrollArea#detailScroll QScrollBar::sub-page:vertical {
+    background: transparent;
 }
 QLabel#detailTitle {
     color: #f3f9fd;

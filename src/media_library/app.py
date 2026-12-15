@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
 from .database import Database
+from .games import GameService
 from .i18n import Translator
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
@@ -35,6 +36,7 @@ class AppContext:
     database: Database
     library: LibraryService
     history: PlaybackHistory
+    games: GameService
     schema_version: int
 
 
@@ -57,6 +59,7 @@ def bootstrap(
     library = LibraryService(database, paths, resolver=volume_resolver)
     library.ensure_default_library()
     history = PlaybackHistory(database)
+    games = GameService(database)
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -72,6 +75,7 @@ def bootstrap(
         database=database,
         library=library,
         history=history,
+        games=games,
         schema_version=schema_version,
     )
 

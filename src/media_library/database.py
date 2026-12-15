@@ -102,6 +102,36 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=4,
+        name="game_launching",
+        statements=(
+            """
+            CREATE TABLE game_targets (
+                item_id INTEGER PRIMARY KEY,
+                executable_relative_path TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE TABLE game_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT NOT NULL,
+                duration_seconds REAL NOT NULL CHECK(duration_seconds >= 0),
+                executable_relative_path TEXT,
+                exit_code INTEGER,
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE INDEX idx_game_sessions_item
+            ON game_sessions(item_id, started_at)
+            """,
+        ),
+    ),
 )
 
 

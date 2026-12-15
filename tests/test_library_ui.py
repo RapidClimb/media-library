@@ -164,8 +164,14 @@ def test_detail_actions_and_playback_activity(qapp, populated) -> None:
     win, context, _home = populated
     win._nav_buttons["games"].click()
     qapp.processEvents()
-    assert win._play_button.isHidden() is True
+    assert win._play_button.isHidden() is False
+    assert win._play_button.text() == "启动游戏"
+    assert win._play_button.isEnabled() is True
     assert win._detail_field_widgets["activity"].isHidden() is True
+    assert win._detail_field_widgets["executable"].isHidden() is False
+    assert win._detail_field_widgets["game_activity"].isHidden() is False
+    assert "最近启动：尚未启动" in win._detail_values["game_activity"].text()
+    assert "累计时长：00:00" in win._detail_values["game_activity"].text()
 
     win._nav_buttons["voice"].click()
     qapp.processEvents()
@@ -174,6 +180,8 @@ def test_detail_actions_and_playback_activity(qapp, populated) -> None:
     assert win._play_button.isHidden() is False
     assert win._play_button.text() == "播放"
     assert win._play_button.isEnabled() is True
+    assert win._detail_field_widgets["executable"].isHidden() is True
+    assert win._detail_field_widgets["game_activity"].isHidden() is True
     assert win._detail_field_widgets["activity"].isHidden() is False
     assert "最近播放：尚未播放" in win._detail_values["activity"].text()
     assert "累计时长：00:00" in win._detail_values["activity"].text()

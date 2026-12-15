@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
+import time
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QCloseEvent, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -19,12 +23,20 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from ..games import (
+    GameError,
+    GameProcessSession,
+    LaunchTarget,
+    is_game_launch_candidate,
+    launch_game_process,
+)
 from ..library import FOLDER_CATEGORIES, LibraryItem, LibraryService, ScanReport
 from ..media_files import (
     TRACKED_CATEGORIES,
@@ -34,6 +46,7 @@ from ..media_files import (
 )
 from .branding import BrandMark, make_app_icon
 from .formatting import format_clock, format_local_time, format_size
+from .game_history_dialog import GameHistoryDialog
 from .image_viewer import ImageViewerDialog
 from .library_view import (
     CATEGORY_GRADIENTS,
@@ -57,6 +70,19 @@ ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
 NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
+
+
+@dataclass(slots=True)
+class _ActiveGame:
+    item_id: int
+    title: str
+    started_at: str
+    started_monotonic: float
+    executable_relative_path: str | None
+    process: GameProcessSession
+
+    def elapsed(self) -> float:
+        return max(0.0, time.monotonic() - self.started_monotonic)
 
 
 class _ScanSignals(QObject):
@@ -101,6 +127,7 @@ class MainWindow(QMainWindow):
         self._settings_store = context.settings_store
         self._settings = context.settings
         self._t = context.translator.tr
+        self._games = context.games
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None
@@ -115,7 +142,9 @@ class MainWindow(QMainWindow):
         self._detail_key_labels: dict[str, QLabel] = {}
         self._detail_values: dict[str, QLabel] = {}
         self._detail_field_widgets: dict[str, QWidget] = {}
+        self._detail_field_layouts: dict[str, QVBoxLayout] = {}
         self._selection_sync_pending = False
+        self._active_games: dict[int, _ActiveGame] = {}
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
 
@@ -124,6 +153,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1120, 800)
         self.resize(1380, 860)
         self._build_ui()
+        self._game_timer = QTimer(self)
+        self._game_timer.setInterval(500)
+        self._game_timer.timeout.connect(self._poll_games)
         self._translator.language_changed.connect(self._retranslate_ui)
         self._retranslate_ui()
         self._center_on_screen()
@@ -276,6 +308,12 @@ class MainWindow(QMainWindow):
         info_row.setSpacing(12)
         self._results_label = QLabel(content)
         self._results_label.setObjectName("resultsLabel")
+        self._game_status_label = QLabel(content)
+        self._game_status_label.setObjectName("gameStatus")
+        self._game_status_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._game_status_label.hide()
         self._scan_status_label = QLabel(content)
         self._scan_status_label.setObjectName("scanStatus")
         self._scan_status_label.setAlignment(
@@ -283,6 +321,7 @@ class MainWindow(QMainWindow):
         )
         info_row.addWidget(self._results_label)
         info_row.addStretch(1)
+        info_row.addWidget(self._game_status_label)
         info_row.addWidget(self._scan_status_label)
         layout.addLayout(info_row)
         layout.addSpacing(10)
@@ -390,7 +429,12 @@ class MainWindow(QMainWindow):
         empty_layout.addStretch(1)
         self._detail_stack.addWidget(empty_page)
 
-        detail_page = QWidget(self._detail_stack)
+        detail_scroll = QScrollArea(self._detail_stack)
+        detail_scroll.setObjectName("detailScroll")
+        detail_scroll.setWidgetResizable(True)
+        detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        detail_page = QWidget()
         detail_layout = QVBoxLayout(detail_page)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.setSpacing(0)
@@ -435,6 +479,8 @@ class MainWindow(QMainWindow):
             ("root", "library.detail.root"),
             ("indexed", "library.detail.indexed"),
             ("activity", "library.detail.activity"),
+            ("executable", "game.executable.key"),
+            ("game_activity", "game.activity.key"),
         )
         for index, (field, key) in enumerate(specs):
             field_widget = QWidget(detail_page)
@@ -452,13 +498,41 @@ class MainWindow(QMainWindow):
             field_layout.addWidget(value_label)
             detail_layout.addWidget(field_widget)
             self._detail_field_widgets[field] = field_widget
+            self._detail_field_layouts[field] = field_layout
             self._detail_key_labels[field] = key_label
             self._detail_values[field] = value_label
             if index < len(specs) - 1:
                 detail_layout.addSpacing(7)
         self._detail_field_widgets["activity"].hide()
+        self._detail_field_widgets["executable"].hide()
+        self._detail_field_widgets["game_activity"].hide()
+        self._choose_exe_button = QPushButton(self._detail_field_widgets["executable"])
+        self._choose_exe_button.setObjectName("miniButton")
+        self._choose_exe_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._choose_exe_button.clicked.connect(self._choose_game_executable_clicked)
+        self._game_history_button = QPushButton(self._detail_field_widgets["game_activity"])
+        self._game_history_button.setObjectName("miniButton")
+        self._game_history_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._game_history_button.clicked.connect(self._open_game_history)
+        for field, button in (
+            ("executable", self._choose_exe_button),
+            ("game_activity", self._game_history_button),
+        ):
+            field_layout = self._detail_field_layouts[field]
+            key_label = self._detail_key_labels[field]
+            value_label = self._detail_values[field]
+            field_layout.removeWidget(key_label)
+            field_layout.removeWidget(value_label)
+            field_layout.addWidget(key_label)
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            row.addWidget(value_label, 1)
+            row.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
+            field_layout.addLayout(row)
         detail_layout.addStretch(1)
-        self._detail_stack.addWidget(detail_page)
+        detail_scroll.setWidget(detail_page)
+        self._detail_stack.addWidget(detail_scroll)
         self._detail_stack.setCurrentIndex(0)
         return panel
 
@@ -538,6 +612,7 @@ class MainWindow(QMainWindow):
         )
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
+        self._update_game_status_label()
         self._reload_items(preserve_selection=True)
 
     # ------------------------------------------------------------------ scanning
@@ -787,13 +862,27 @@ class MainWindow(QMainWindow):
         style.polish(self._detail_status)
         self._detail_status.update()
 
-        action = media_action(item.category)
-        if action is None:
-            self._play_button.hide()
+        is_game = item.category == "games"
+        if is_game:
+            if not is_game_launch_candidate(item):
+                self._play_button.hide()
+            else:
+                self._play_button.show()
+                active = self._active_games.get(item.id)
+                if active is not None:
+                    self._play_button.setText(t("game.launch.running"))
+                    self._play_button.setEnabled(False)
+                else:
+                    self._play_button.setText(t("game.launch.button"))
+                    self._play_button.setEnabled(item.availability == "available")
         else:
-            self._play_button.show()
-            self._play_button.setText(t("action.view" if action == "view" else "action.play"))
-            self._play_button.setEnabled(is_item_action_available(item))
+            action = media_action(item.category)
+            if action is None:
+                self._play_button.hide()
+            else:
+                self._play_button.show()
+                self._play_button.setText(t("action.view" if action == "view" else "action.play"))
+                self._play_button.setEnabled(is_item_action_available(item))
 
         show_activity = item.category in TRACKED_CATEGORIES
         self._detail_field_widgets["activity"].setVisible(show_activity)
@@ -818,6 +907,42 @@ class MainWindow(QMainWindow):
         else:
             self._detail_values["activity"].setText("")
 
+        show_executable = is_game and (
+            item.kind == "folder" or Path(item.name).suffix.casefold() == ".exe"
+        )
+        self._detail_field_widgets["executable"].setVisible(show_executable)
+        self._detail_field_widgets["game_activity"].setVisible(is_game)
+        if is_game:
+            if show_executable:
+                target = (
+                    self._games.target_for_item(item) if item.availability == "available" else None
+                )
+                if item.kind == "folder":
+                    self._detail_values["executable"].setText(
+                        target.relative_path if target is not None else t("game.executable.none")
+                    )
+                    self._choose_exe_button.setVisible(True)
+                    self._choose_exe_button.setEnabled(item.availability == "available")
+                    self._choose_exe_button.setText(
+                        t("game.choose.change" if target is not None else "game.choose.button")
+                    )
+                else:
+                    self._detail_values["executable"].setText(item.name)
+                    self._choose_exe_button.setVisible(False)
+            else:
+                self._detail_values["executable"].setText("")
+                self._choose_exe_button.setVisible(False)
+            self._detail_values["game_activity"].setText(self._game_activity_text(item))
+            stats = self._games.stats(item.id)
+            self._game_history_button.setVisible(True)
+            self._game_history_button.setEnabled(stats.session_count > 0)
+            self._game_history_button.setText(t("game.history.button"))
+        else:
+            self._choose_exe_button.hide()
+            self._game_history_button.hide()
+            self._detail_values["executable"].setText("")
+            self._detail_values["game_activity"].setText("")
+
         self._detail_values["category"].setText(t(f"nav.{item.category}"))
         if item.kind == "folder":
             kind_label = t("library.kind.folder")
@@ -830,14 +955,236 @@ class MainWindow(QMainWindow):
         self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
         self._detail_stack.setCurrentIndex(1)
 
+    # ------------------------------------------------------------------ game launching
+    def _game_activity_text(self, item: LibraryItem) -> str:
+        t = self._t
+        stats = self._games.stats(item.id)
+        active = self._active_games.get(item.id)
+        lines: list[str] = []
+        elapsed = active.elapsed() if active is not None else 0.0
+        if active is not None:
+            lines.append(t("game.activity.running", value=format_clock(elapsed)))
+        if active is not None:
+            last_started = format_local_time(active.started_at)
+        elif stats.last_started_at:
+            last_started = format_local_time(stats.last_started_at)
+        else:
+            last_started = t("game.never")
+        lines.append(t("game.last_started", value=last_started))
+        lines.append(
+            t(
+                "game.total_played",
+                value=format_clock(stats.total_seconds + elapsed),
+            )
+        )
+        return "\n".join(lines)
+
+    def _update_game_status_label(self) -> None:
+        active_games = list(self._active_games.values())
+        if not active_games:
+            self._game_status_label.clear()
+            self._game_status_label.hide()
+            return
+        if len(active_games) == 1:
+            game = active_games[0]
+            text = self._t(
+                "game.status.running_one",
+                title=game.title,
+                elapsed=format_clock(game.elapsed()),
+            )
+        else:
+            longest = max(game.elapsed() for game in active_games)
+            text = self._t(
+                "game.status.running_many",
+                count=len(active_games),
+                elapsed=format_clock(longest),
+            )
+        self._game_status_label.setText(text)
+        self._game_status_label.show()
+
+    def _choose_game_executable_clicked(self) -> None:
+        if self._current_item is not None:
+            self._choose_game_executable(self._current_item)
+
+    def _choose_game_executable(self, item: LibraryItem) -> LaunchTarget | None:
+        t = self._t
+        if item.category != "games" or item.kind != "folder" or item.availability != "available":
+            return None
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            t("game.choose.title"),
+            item.full_path,
+            t("game.choose.filter"),
+        )
+        if not selected:
+            return None
+        try:
+            target = self._games.set_target(item, Path(selected))
+        except GameError:
+            logger.exception("Could not set game executable for %s", item.full_path)
+            QMessageBox.warning(self, t("game.choose.title"), t("game.choose.invalid"))
+            return None
+        self._reload_items(preserve_selection=True)
+        return target
+
+    def _launch_game_item(self, item: LibraryItem) -> None:
+        t = self._t
+        if item.category != "games" or item.id in self._active_games:
+            return
+        target = self._games.target_for_item(item)
+        if target is None and item.kind == "folder":
+            target = self._choose_game_executable(item)
+            if target is None:
+                return
+        if target is None:
+            if is_game_launch_candidate(item):
+                QMessageBox.warning(self, t("game.launch.failed_title"), t("game.choose.invalid"))
+            return
+        try:
+            process = launch_game_process(target.path)
+        except Exception as exc:
+            logger.exception("Could not launch game %s", target.path)
+            QMessageBox.warning(
+                self,
+                t("game.launch.failed_title"),
+                t("game.launch.failed_message", detail=str(exc)),
+            )
+            return
+        active = _ActiveGame(
+            item_id=item.id,
+            title=item.title,
+            started_at=datetime.now(UTC).isoformat(timespec="microseconds"),
+            started_monotonic=time.monotonic(),
+            executable_relative_path=target.relative_path,
+            process=process,
+        )
+        self._active_games[item.id] = active
+        logger.info(
+            "Game launched: item=%s title=%s pid=%s executable=%s",
+            item.id,
+            item.title,
+            process.pid,
+            target.path,
+        )
+        if not self._game_timer.isActive():
+            self._game_timer.start()
+        self._update_game_status_label()
+        self._reload_items(preserve_selection=True)
+
+    def _finish_game_session(
+        self,
+        active: _ActiveGame,
+        *,
+        now_monotonic: float | None = None,
+        now_utc: datetime | None = None,
+    ) -> None:
+        if active.item_id not in self._active_games:
+            return
+        now_mono = time.monotonic() if now_monotonic is None else now_monotonic
+        now_dt = datetime.now(UTC) if now_utc is None else now_utc
+        duration = max(0.0, now_mono - active.started_monotonic)
+        ended_at = now_dt.isoformat(timespec="microseconds")
+        try:
+            exit_code = active.process.exit_code()
+        except Exception:
+            logger.exception("Could not read exit code for game '%s'", active.title)
+            exit_code = None
+        try:
+            self._games.record_session(
+                active.item_id,
+                active.started_at,
+                ended_at,
+                duration,
+                active.executable_relative_path,
+                exit_code,
+            )
+        except Exception:
+            logger.exception("Could not record game session for '%s'", active.title)
+        finally:
+            self._active_games.pop(active.item_id, None)
+            try:
+                active.process.close_tracking()
+            except Exception:
+                logger.exception("Could not close game tracking for '%s'", active.title)
+        logger.info(
+            "Game session ended: title=%s duration=%.3fs exit_code=%s",
+            active.title,
+            duration,
+            exit_code,
+        )
+
+    def _poll_games(self) -> None:
+        if not self._active_games:
+            self._game_timer.stop()
+            self._update_game_status_label()
+            return
+        now_monotonic = time.monotonic()
+        now_utc = datetime.now(UTC)
+        finished = False
+        for active in list(self._active_games.values()):
+            try:
+                remaining = active.process.active_process_count()
+            except Exception:
+                logger.exception("Could not query process tree for game '%s'", active.title)
+                remaining = 0
+            if remaining <= 0:
+                self._finish_game_session(active, now_monotonic=now_monotonic, now_utc=now_utc)
+                finished = True
+        if not self._active_games:
+            self._game_timer.stop()
+        self._update_game_status_label()
+        if finished:
+            self._reload_items(preserve_selection=True)
+        elif (
+            self._current_item is not None
+            and self._current_item.category == "games"
+            and self._current_item.id in self._active_games
+        ):
+            self._detail_values["game_activity"].setText(
+                self._game_activity_text(self._current_item)
+            )
+
+    def _open_game_history(self) -> None:
+        item = self._current_item
+        if item is None or item.category != "games":
+            return
+        dialog = GameHistoryDialog(self._games, item, self._translator, self)
+        dialog.exec()
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+        if self._active_games:
+            answer = QMessageBox.question(
+                self,
+                self._t("game.close.confirm_title"),
+                self._t("game.close.confirm_message", count=len(self._active_games)),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            now_mono = time.monotonic()
+            now_dt = datetime.now(UTC)
+            for active in list(self._active_games.values()):
+                self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
+            self._game_timer.stop()
+            self._update_game_status_label()
+        super().closeEvent(event)
+
     # ------------------------------------------------------------------ media viewing
     def _open_current_media(self) -> None:
         if self._current_item is not None:
-            self._open_media_for_item(self._current_item)
+            self._open_item_action(self._current_item)
 
     def _on_item_double_clicked(self, index) -> None:
         item = self._model.item(index.row())
         if item is not None:
+            self._open_item_action(item)
+
+    def _open_item_action(self, item: LibraryItem) -> None:
+        if item.category == "games":
+            self._launch_game_item(item)
+        else:
             self._open_media_for_item(item)
 
     def _open_media_for_item(self, item: LibraryItem) -> None:
