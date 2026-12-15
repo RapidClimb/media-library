@@ -1,10 +1,11 @@
-"""DLsite's own product API client and mapping used for new library items.
+"""DLsite metadata through the public read-only dlsite.null-base.com API.
 
-The request shape mirrors Mysterken/DLsiteMetadata v1.17 (MIT): the JSON
-endpoint DLsite's frontend calls at ``/api/product/{site}/fetchProduct/{id}``.
-Only public product metadata is read. No account credentials are accepted or
-sent; the short-lived ``locale`` / ``loginchecked`` cookies only carry the
-requested locale and the site's age-acknowledgement flag.
+The former direct-DLsite ``fetchProduct`` route was replaced because the local
+DLsite connection was refused / timed out. Requests to the public API use a
+browser-like User-Agent and no account cookies. The client reads the current
+proxy configuration for every HTTP request (system proxy or an explicit
+override), and cover images still come from the DLsite image CDN through the
+same proxy-aware opener.
 """
 
 from __future__ import annotations
@@ -21,8 +22,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, getproxies
 
 from .models import METADATA_FIELD_MAX_LENGTHS, MetadataCandidate
 from .providers import dlsite_product_url, extract_rj_codes
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 DLSITE_CATEGORIES = frozenset({"games", "anime", "voice"})
 DLSITE_LOCALE = "ja_JP"
 DLSITE_MIN_INTERVAL_SECONDS = 10.0
-DLSITE_API_BASE = "https://www.dlsite.com/"
+DLSITE_PUBLIC_API_BASE = "https://dlsite.null-base.com"
 DLSITE_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
@@ -40,11 +40,10 @@ DLSITE_USER_AGENT = (
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 _JST = timezone(timedelta(hours=9))
 _RJ_ONLY_RE = re.compile(r"^RJ\d{6,8}$")
-_SITE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
 class DlsiteFetchError(RuntimeError):
-    """A DLsite product could not be fetched or parsed."""
+    """DLsite metadata could not be fetched or parsed."""
 
     code = "fetch_error"
 
@@ -55,13 +54,13 @@ class DlsiteFetchError(RuntimeError):
 
 
 class DlsiteUnavailable(DlsiteFetchError):
-    """The product is removed, unknown, or region-restricted."""
+    """The work is unknown or not available on the public metadata API."""
 
     code = "unavailable"
 
 
 class DlsiteRateLimited(DlsiteFetchError):
-    """DLsite answered 403/429; callers should stop the whole queue."""
+    """The API answered 403/429; callers should stop the whole queue."""
 
     code = "rate_limited"
 
@@ -80,7 +79,7 @@ def extract_item_rj_code(title: str, name: str) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class DlsiteWork:
-    """The subset of a DLsite product response stored by this application."""
+    """The subset of a public DLsite work response stored by this application."""
 
     product_id: str
     title: str
@@ -107,7 +106,7 @@ class DlsiteWork:
         )
 
 
-# --------------------------------------------------------------------------- HTML/text helpers
+# --------------------------------------------------------------------------- text helpers
 class _HtmlTextExtractor(HTMLParser):
     _BLOCK_TAGS = frozenset(
         {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "ul", "ol"}
@@ -193,12 +192,6 @@ def _child(value: Any, key: str) -> Any:
     return value.get(key) if isinstance(value, Mapping) else None
 
 
-def _dict_items(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
 def _absolute_url(value: str | None) -> str | None:
     if not value:
         return None
@@ -212,6 +205,12 @@ def _absolute_url(value: str | None) -> str | None:
 
 # --------------------------------------------------------------------------- mapping
 def _format_release_date(value: Any) -> str | None:
+    text = _text(value)
+    if text:
+        try:
+            return datetime.strptime(text[:10], "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            return text
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
@@ -220,97 +219,48 @@ def _format_release_date(value: Any) -> str | None:
         return None
 
 
-def _creator_names(data: Mapping[str, Any], role: str) -> list[str]:
+def _genre_names(value: Any) -> tuple[str, ...]:
     names: list[str] = []
-    for group in _dict_items(data.get("creators")):
-        if _text(_child(group, "role")) != role:
-            continue
-        for creator in _dict_items(_child(group, "creators")):
-            name = _text(_child(creator, "name"))
-            if name and name not in names:
-                names.append(name)
-    return names
-
-
-def _genre_names(data: Mapping[str, Any]) -> tuple[str, ...]:
-    names: list[str] = []
-    for genre in _dict_items(data.get("genres")):
-        name = _text(_child(genre, "genre_name"))
+    if not isinstance(value, list):
+        return ()
+    for entry in value:
+        name = _text(entry)
         if name and name not in names:
             names.append(name)
     return tuple(names)
 
 
-def _build_description(data: Mapping[str, Any]) -> str | None:
-    parts: list[str] = []
-    for block in _dict_items(data.get("introductions")):
-        title = _text(_child(block, "title"))
-        block_type = _text(_child(block, "type"))
-        body = _dict_items(_child(block, "body"))
-        block_lines: list[str] = []
-        if title:
-            block_lines.append(title)
-        if block_type == "track_list":
-            for track in body:
-                name = _text(_child(track, "name"))
-                if not name:
-                    continue
-                duration = _text(_child(track, "duration"))
-                block_lines.append(f"- {name} ({duration})" if duration else f"- {name}")
-        else:
-            for item in body:
-                raw_intro = _string(_child(item, "intro"))
-                if not raw_intro:
-                    continue
-                text = _normalize_plain_text(_html_to_text(raw_intro))
-                if text:
-                    block_lines.extend(text.split("\n"))
-        if block_lines:
-            parts.append("\n".join(block_lines).strip())
-    description = _normalize_plain_text("\n\n".join(parts))
-    if not description:
-        for key in ("description", "short_introduction"):
-            raw = _string(data.get(key))
-            if raw:
-                description = _normalize_plain_text(_html_to_text(raw))
-                if description:
-                    break
-    return _clamp(description or None, METADATA_FIELD_MAX_LENGTHS["description"])
+def _description(value: Any) -> str | None:
+    raw = _string(value)
+    if raw is None:
+        return None
+    text = _normalize_plain_text(_html_to_text(raw))
+    return _clamp(text or None, METADATA_FIELD_MAX_LENGTHS["description"])
 
 
 def map_product(data: Mapping[str, Any], *, requested_id: str) -> DlsiteWork:
-    """Map one DLsite ``data`` object, rejecting a mismatched product id."""
-    product_id = (_text(data.get("product_id")) or "").upper()
+    """Map one public-API work object, rejecting a mismatched product id."""
+    product_id = (_text(data.get("id")) or "").upper()
     requested = requested_id.strip().upper()
     if not product_id or product_id != requested:
         raise DlsiteFetchError(
             f"DLsite returned product {product_id or '?'} for requested {requested}"
         )
-    title = _text(data.get("work_name")) or _text(data.get("title"))
+    title = _text(data.get("title"))
     if not title:
-        raise DlsiteFetchError("DLsite product has no title")
-    maker = _child(data, "maker")
-    creator = _text(_child(maker, "maker_name"))
-    if creator is None:
-        authors = _creator_names(data, "created_by")
-        creator = " / ".join(authors) if authors else None
-    work_type = _text(_child(_child(data, "work_type"), "work_type_name"))
-    source_url = _absolute_url(_text(data.get("url"))) or dlsite_product_url(product_id)
-    image_main = _child(data, "image_main")
-    cover_url = _absolute_url(
-        _text(_child(image_main, "original_url")) or _text(_child(image_main, "resized_url"))
-    )
+        raise DlsiteFetchError("DLsite work has no title")
+    circle = _child(data, "circle")
+    images = _child(data, "images")
     return DlsiteWork(
         product_id=product_id,
         title=_clamp(title, METADATA_FIELD_MAX_LENGTHS["title"]) or title,
-        creator=_clamp(creator, METADATA_FIELD_MAX_LENGTHS["creator"]),
-        release_date=_format_release_date(data.get("release_date")),
-        description=_build_description(data),
-        genres=_genre_names(data),
-        cover_url=cover_url,
-        source_url=source_url,
-        work_type=work_type,
-        site_id=_text(data.get("site_id")),
+        creator=_clamp(_text(_child(circle, "name")), METADATA_FIELD_MAX_LENGTHS["creator"]),
+        release_date=_format_release_date(data.get("releaseDate")),
+        description=_description(data.get("description")),
+        genres=_genre_names(data.get("genres")),
+        cover_url=_absolute_url(_text(_child(images, "main"))),
+        source_url=_absolute_url(_text(data.get("url"))) or dlsite_product_url(product_id),
+        work_type=_text(data.get("workType")),
     )
 
 
@@ -319,7 +269,7 @@ HttpGet = Callable[[str, Mapping[str, str]], tuple[int, bytes]]
 
 
 class DlsiteOnlineClient:
-    """Small synchronous client for DLsite's product API (one request at a time)."""
+    """Synchronous public-metadata client with proxy-aware HTTP requests."""
 
     def __init__(
         self,
@@ -331,6 +281,7 @@ class DlsiteOnlineClient:
         http_get: HttpGet | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        proxy: str | None = None,
     ) -> None:
         self._locale = locale
         self._min_interval = max(0.0, float(min_interval))
@@ -339,24 +290,37 @@ class DlsiteOnlineClient:
         self._http_get = http_get or self._default_http_get
         self._sleep = sleep
         self._clock = clock
+        self._proxy = proxy
         self._last_request_at: float | None = None
 
     @property
     def locale(self) -> str:
         return self._locale
 
+    def _proxy_map(self) -> dict[str, str]:
+        """Resolve proxies for each request so freshly enabled system proxies work."""
+        if self._proxy is not None:
+            configured = self._proxy.strip()
+            if configured and configured.casefold() not in {"system", "none", "direct", "off"}:
+                url = configured if "://" in configured else f"http://{configured}"
+                return {"http": url, "https": url}
+            if configured.casefold() in {"none", "direct", "off"}:
+                return {}
+        raw = getproxies()
+        return {key: str(value) for key, value in raw.items() if key in {"http", "https"} and value}
+
     def _headers(self, *, accept: str) -> dict[str, str]:
         return {
             "User-Agent": self._user_agent,
             "Accept": accept,
-            # Same two non-account flags the Playnite plugin uses. No login/session cookies.
-            "Cookie": f"locale={self._locale}; loginchecked=1",
+            "Accept-Language": "ja-JP,ja;q=0.9",
         }
 
     def _default_http_get(self, url: str, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        opener = build_opener(ProxyHandler(self._proxy_map()))
         request = Request(url, headers=dict(headers), method="GET")
         try:
-            with urlopen(request, timeout=self._timeout) as response:
+            with opener.open(request, timeout=self._timeout) as response:
                 return int(response.status), response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
             try:
@@ -400,59 +364,34 @@ class DlsiteOnlineClient:
         code = product_id.strip().upper()
         if not _RJ_ONLY_RE.fullmatch(code):
             raise DlsiteFetchError(f"Not an RJ product id: {product_id}")
-        site = "maniax"
-        headers = self._headers(accept="application/json, text/plain, */*")
-        for attempt in range(2):
+        headers = self._headers(accept="application/json")
+        last_status = 404
+        # Default RJ lookup is the maniax site; all-ages works may live under home.
+        for site in (None, "home"):
             self._wait_turn(cancel_event)
-            query = urlencode({"product_id": code, "product_type": "work", "locale": self._locale})
-            url = f"{DLSITE_API_BASE}api/product/{site}/fetchProduct/{code}?{query}"
+            url = f"{DLSITE_PUBLIC_API_BASE}/v1/works/{code}"
+            if site is not None:
+                url += f"?site={site}"
             status, body = self._get(url, headers)
+            last_status = status
+            if status == 404:
+                continue
             if status in (403, 429):
                 raise DlsiteRateLimited(
-                    f"DLsite answered HTTP {status}",
+                    f"DLsite metadata API answered HTTP {status}",
                     code="blocked" if status == 403 else "rate_limited",
                 )
+            if status != 200:
+                raise DlsiteFetchError(f"DLsite metadata API answered HTTP {status}")
             if len(body) > MAX_RESPONSE_BYTES:
-                raise DlsiteFetchError("DLsite response is too large")
+                raise DlsiteFetchError("DLsite metadata response is too large")
             payload = self._parse_json(body)
             if payload is None:
-                if status == 404:
-                    raise DlsiteUnavailable("DLsite product was not found")
-                raise DlsiteFetchError(f"DLsite answered HTTP {status} without JSON")
-            if status not in (200, 404):
-                raise DlsiteFetchError(f"DLsite answered HTTP {status}")
-            meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
-            try:
-                meta_code = int(meta.get("code") or 0)
-            except (TypeError, ValueError):
-                meta_code = 0
-            restriction = meta.get("restriction")
-            if isinstance(restriction, dict) and restriction.get("hiddenByCountry") is True:
-                raise DlsiteUnavailable("DLsite product is restricted in this region")
-            if meta_code == 404:
-                detail = _text(meta.get("errorDetail")) or _text(meta.get("errorType"))
-                raise DlsiteUnavailable(detail or "DLsite product was not found")
-            if meta_code == 400:
-                correct = meta.get("correct")
-                correct_site = _text(_child(correct, "site_id"))
-                if (
-                    attempt == 0
-                    and correct_site
-                    and correct_site != site
-                    and _SITE_RE.fullmatch(correct_site)
-                ):
-                    logger.info("%s belongs to DLsite site %s, not %s", code, correct_site, site)
-                    site = correct_site
-                    continue
-                raise DlsiteFetchError("DLsite rejected the product site")
-            if meta_code != 200:
-                detail = _text(meta.get("errorType")) or _text(meta.get("errorDetail")) or ""
-                raise DlsiteFetchError(f"DLsite answered code {meta_code}: {detail}".strip())
-            data = payload.get("data")
-            if not isinstance(data, dict):
-                raise DlsiteFetchError("DLsite product API returned no data")
-            return map_product(data, requested_id=code)
-        raise DlsiteFetchError("DLsite kept redirecting to another site")
+                raise DlsiteFetchError("DLsite metadata API returned invalid JSON")
+            return map_product(payload, requested_id=code)
+        if last_status == 404:
+            raise DlsiteUnavailable("DLsite work was not found")
+        raise DlsiteFetchError(f"DLsite metadata API answered HTTP {last_status}")
 
     def download_cover(self, url: str, *, cancel_event: threading.Event | None = None) -> bytes:
         if cancel_event is not None and cancel_event.is_set():

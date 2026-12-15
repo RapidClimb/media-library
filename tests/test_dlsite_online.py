@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -14,76 +13,77 @@ from media_library.metadata.dlsite_online import (
     map_product,
 )
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "dlsite"
+
+def _payload(product_id: str = "RJ01123467", **overrides) -> dict:
+    data = {
+        "id": product_id,
+        "title": "【合成】夜の作品 ～ささやきと癒しの時間～",
+        "circle": {"id": "RG12345", "name": "Lusty*Kiss Production"},
+        "price": {"amount": 1320, "currency": "JPY"},
+        "rating": {"average": 4.7, "count": 123},
+        "releaseDate": "2023-12-23",
+        "genres": ["ASMR", "淫語", "ASMR", "ささやき"],
+        "images": {
+            "main": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01124000/"
+            "RJ01123467_img_main.jpg",
+            "samples": [],
+        },
+        "workType": "ボイス・ASMR",
+        "ageRating": "adult",
+        "description": "一行简介<br />第二行简介",
+        "url": f"https://www.dlsite.com/maniax/work/=/product_id/{product_id}.html",
+    }
+    data.update(overrides)
+    return data
 
 
-def _fixture(name: str) -> dict:
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+def _json_bytes(data: dict) -> bytes:
+    return json.dumps(data, ensure_ascii=False).encode("utf-8")
 
 
-def _payload(name: str) -> bytes:
-    return (FIXTURES / name).read_bytes()
+def test_map_public_work_extracts_requested_fields() -> None:
+    work = map_product(_payload(), requested_id="RJ01123467")
 
-
-def test_map_product_extracts_requested_fields_from_voice_fixture() -> None:
-    fixture = _fixture("api_voice_en.json")
-    work = map_product(fixture["data"], requested_id="RJ01005844")
-
-    assert work.product_id == "RJ01005844"
-    assert work.title == (
-        "(17-Hour ASMR) Soothing Girl Helps You Sleep Immediately "
-        "(Ear Cleaning, Massage, Whispering)"
-    )
-    assert work.creator == "Patra Suou"
-    assert work.release_date == "2023-05-26"
-    assert work.genres == (
-        "ASMR",
-        "VTuber",
-        "Healing",
-        "Wholesome",
-        "Binaural",
-        "Ear Cleaning",
-        "Whispering",
-    )
+    assert work.product_id == "RJ01123467"
+    assert work.title == "【合成】夜の作品 ～ささやきと癒しの時間～"
+    assert work.creator == "Lusty*Kiss Production"
+    assert work.release_date == "2023-12-23"
+    assert work.genres == ("ASMR", "淫語", "ささやき")
     assert work.cover_url == (
-        "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01006000/RJ01005844_img_main.jpg"
+        "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01124000/RJ01123467_img_main.jpg"
     )
-    assert work.source_url == "https://www.dlsite.com/home/work/=/product_id/RJ01005844.html"
-    assert work.work_type == "Voice / ASMR"
-    assert work.site_id == "home"
-    assert work.description is not None
-    assert "Superior audio with warmth" in work.description
-    assert "Track List" in work.description
-    assert "<br" not in work.description
-    assert "<h3>" not in work.description
-    assert len(work.description) <= 6000
+    assert work.source_url == ("https://www.dlsite.com/maniax/work/=/product_id/RJ01123467.html")
+    assert work.work_type == "ボイス・ASMR"
+    assert work.description == "一行简介\n第二行简介"
 
     candidate = work.to_candidate()
     assert candidate.provider_id == "dlsite"
-    assert candidate.provider_item_id == "RJ01005844"
+    assert candidate.provider_item_id == "RJ01123467"
     assert candidate.confidence == 100
     assert candidate.reason == "dlsite_product_api"
     assert candidate.title == work.title
-    assert candidate.creator == "Patra Suou"
-    assert candidate.release_date == "2023-05-26"
+    assert candidate.creator == work.creator
+    assert candidate.release_date == work.release_date
     assert candidate.description == work.description
     assert candidate.source_url == work.source_url
 
 
-def test_map_product_track_list_uses_plain_text_and_jst_date() -> None:
-    fixture = _fixture("api_tracklist_en.json")
-    work = map_product(fixture["data"], requested_id="RJ01638386")
-    assert work.release_date == "2026-06-21"
-    assert work.description is not None
-    assert "\n- " in work.description
-    assert "<li>" not in work.description
-    assert len(work.genres) == 8
+def test_map_public_work_handles_missing_optional_fields_and_rejects_mismatch() -> None:
+    work = map_product(
+        {"id": "RJ01123467", "title": "只有标题"},
+        requested_id="RJ01123467",
+    )
+    assert work.creator is None
+    assert work.release_date is None
+    assert work.description is None
+    assert work.genres == ()
+    assert work.cover_url is None
+    assert work.source_url == ("https://www.dlsite.com/maniax/work/=/product_id/RJ01123467.html")
 
-
-def test_map_product_rejects_a_different_product_id() -> None:
-    fixture = _fixture("api_voice_en.json")
     with pytest.raises(DlsiteFetchError, match="requested RJ09999999"):
-        map_product(fixture["data"], requested_id="RJ09999999")
+        map_product(_payload(), requested_id="RJ09999999")
+    with pytest.raises(DlsiteFetchError, match="no title"):
+        map_product({"id": "RJ01123467"}, requested_id="RJ01123467")
 
 
 def test_extract_item_rj_code_requires_exactly_one_code() -> None:
@@ -94,78 +94,79 @@ def test_extract_item_rj_code_requires_exactly_one_code() -> None:
     assert extract_item_rj_code("", "RJ12345 太短.mp3") is None
 
 
-def test_client_retries_with_the_site_named_by_the_api() -> None:
+def test_client_fetches_public_api_with_browser_headers() -> None:
     calls: list[tuple[str, dict[str, str]]] = []
-    wrong_site = _payload("api_wrong_site.json")
 
     def http_get(url: str, headers) -> tuple[int, bytes]:
         calls.append((url, dict(headers)))
-        if "/api/product/maniax/" in url:
-            return 200, wrong_site
-        return 200, _payload("api_voice_en.json")
+        return 200, _json_bytes(_payload())
 
     client = DlsiteOnlineClient(min_interval=0, http_get=http_get, locale="ja_JP")
-    work = client.fetch_work("rj01005844")
+    work = client.fetch_work("rj01123467")
 
-    assert work.product_id == "RJ01005844"
-    assert len(calls) == 2
-    first_url, first_headers = calls[0]
-    second_url, _ = calls[1]
-    assert first_url.startswith(
-        "https://www.dlsite.com/api/product/maniax/fetchProduct/RJ01005844?"
-    )
-    assert "product_id=RJ01005844" in first_url
-    assert "product_type=work" in first_url
-    assert "locale=ja_JP" in first_url
-    assert second_url.startswith(
-        "https://www.dlsite.com/api/product/girls/fetchProduct/RJ01005844?"
-    )
-    assert first_headers["Cookie"] == "locale=ja_JP; loginchecked=1"
-    assert first_headers["User-Agent"].startswith("Mozilla/5.0 ")
+    assert work.product_id == "RJ01123467"
+    assert len(calls) == 1
+    url, headers = calls[0]
+    assert url == "https://dlsite.null-base.com/v1/works/RJ01123467"
+    assert headers["User-Agent"].startswith("Mozilla/5.0 ")
+    assert headers["Accept"] == "application/json"
+    assert "ja" in headers["Accept-Language"].lower()
+    assert "Cookie" not in headers
 
 
-def test_client_reports_unavailable_region_and_rate_limit_answers() -> None:
+def test_client_retries_home_site_after_404_and_then_reports_unavailable() -> None:
+    urls: list[str] = []
+
+    def http_get(url: str, headers) -> tuple[int, bytes]:
+        del headers
+        urls.append(url)
+        if url.endswith("?site=home"):
+            return 200, _json_bytes(_payload())
+        return 404, b'{"error":{"code":"WORK_NOT_FOUND"}}'
+
+    client = DlsiteOnlineClient(min_interval=0, http_get=http_get)
+    assert client.fetch_work("RJ01123467").product_id == "RJ01123467"
+    assert urls == [
+        "https://dlsite.null-base.com/v1/works/RJ01123467",
+        "https://dlsite.null-base.com/v1/works/RJ01123467?site=home",
+    ]
+
+    missing_calls: list[str] = []
+
+    def missing(url: str, headers) -> tuple[int, bytes]:
+        del headers
+        missing_calls.append(url)
+        return 404, b'{"error":{"code":"WORK_NOT_FOUND"}}'
+
+    unavailable = DlsiteOnlineClient(min_interval=0, http_get=missing)
+    with pytest.raises(DlsiteUnavailable, match="not found"):
+        unavailable.fetch_work("RJ09999999")
+    assert len(missing_calls) == 2
+
+
+def test_client_reports_statuses_rate_limits_and_bad_json() -> None:
     def client_for(status: int, body: bytes) -> DlsiteOnlineClient:
         return DlsiteOnlineClient(
             min_interval=0,
             http_get=lambda url, headers: (status, body),
         )
 
-    with pytest.raises(DlsiteUnavailable, match="販売されていません") as not_found:
-        client_for(200, _payload("api_not_found.json")).fetch_work("RJ01481010")
-    assert not_found.value.code == "unavailable"
-
-    with pytest.raises(DlsiteUnavailable, match="not found"):
-        client_for(404, b"").fetch_work("RJ01481010")
-
-    with pytest.raises(DlsiteUnavailable, match="restricted"):
-        client_for(200, _payload("api_hidden_by_country.json")).fetch_work("RJ01099639")
-
     with pytest.raises(DlsiteRateLimited) as limited:
-        client_for(429, b"").fetch_work("RJ01481010")
+        client_for(429, b"").fetch_work("RJ01123467")
     assert limited.value.code == "rate_limited"
 
     with pytest.raises(DlsiteRateLimited) as blocked:
-        client_for(403, b"").fetch_work("RJ01481010")
+        client_for(403, b"").fetch_work("RJ01123467")
     assert blocked.value.code == "blocked"
 
-    with pytest.raises(DlsiteFetchError, match="without JSON"):
-        client_for(200, b"<html>not json</html>").fetch_work("RJ01481010")
+    with pytest.raises(DlsiteFetchError, match="HTTP 503"):
+        client_for(503, b"").fetch_work("RJ01123467")
 
+    with pytest.raises(DlsiteFetchError, match="invalid JSON"):
+        client_for(200, b"<html>not json</html>").fetch_work("RJ01123467")
 
-def test_client_does_not_loop_when_wrong_site_repeats() -> None:
-    calls = 0
-
-    def http_get(url: str, headers) -> tuple[int, bytes]:
-        nonlocal calls
-        del url, headers
-        calls += 1
-        return 200, _payload("api_wrong_site.json")
-
-    client = DlsiteOnlineClient(min_interval=0, http_get=http_get)
-    with pytest.raises(DlsiteFetchError, match="rejected"):
-        client.fetch_work("RJ01723044")
-    assert calls == 2
+    with pytest.raises(DlsiteFetchError, match="requested RJ09999999"):
+        client_for(200, _json_bytes(_payload())).fetch_work("RJ09999999")
 
 
 def test_client_rejects_non_rj_ids_without_any_request() -> None:
@@ -182,7 +183,7 @@ def test_client_rejects_non_rj_ids_without_any_request() -> None:
     assert requested == []
 
 
-def test_client_waits_between_requests_including_site_retry() -> None:
+def test_client_waits_between_requests_and_site_retry() -> None:
     now = [0.0]
     sleeps: list[float] = []
 
@@ -194,9 +195,9 @@ def test_client_waits_between_requests_including_site_retry() -> None:
         now[0] += seconds
 
     def http_get(url: str, headers) -> tuple[int, bytes]:
-        if "/maniax/" in url:
-            return 200, _payload("api_wrong_site.json")
-        return 200, _payload("api_voice_en.json")
+        if url.endswith("?site=home"):
+            return 200, _json_bytes(_payload())
+        return 404, b"{}"
 
     client = DlsiteOnlineClient(
         min_interval=10.0,
@@ -204,8 +205,40 @@ def test_client_waits_between_requests_including_site_retry() -> None:
         sleep=sleep,
         clock=clock,
     )
-    assert client.fetch_work("RJ01005844").product_id == "RJ01005844"
+    assert client.fetch_work("RJ01123467").product_id == "RJ01123467"
     assert sleeps == [pytest.approx(10.0)]
+
+
+def test_client_resolves_dynamic_system_proxy_and_explicit_override(monkeypatch) -> None:
+    state: dict[str, str] = {}
+    monkeypatch.setattr(
+        "media_library.metadata.dlsite_online.getproxies",
+        lambda: dict(state),
+    )
+    client = DlsiteOnlineClient(min_interval=0, http_get=lambda url, headers: (200, b"{}"))
+    assert client._proxy_map() == {}
+
+    state.update({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
+    assert client._proxy_map() == {
+        "http": "http://127.0.0.1:7890",
+        "https": "http://127.0.0.1:7890",
+    }
+
+    fixed = DlsiteOnlineClient(
+        min_interval=0,
+        http_get=lambda url, headers: (200, b"{}"),
+        proxy="127.0.0.1:7890",
+    )
+    assert fixed._proxy_map() == {
+        "http": "http://127.0.0.1:7890",
+        "https": "http://127.0.0.1:7890",
+    }
+    direct = DlsiteOnlineClient(
+        min_interval=0,
+        http_get=lambda url, headers: (200, b"{}"),
+        proxy="none",
+    )
+    assert direct._proxy_map() == {}
 
 
 def test_client_downloads_cover_bytes_and_maps_cdn_statuses() -> None:

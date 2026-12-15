@@ -131,10 +131,11 @@ def test_metadata_dialog_dlsite_candidate_manual_roundtrip(
         assert "RJ01234567" in candidate_text
         assert "置信度 95%" in candidate_text
         assert "不会在对话框中联网查询" in candidate_text
+        assert "获取新媒体 / 重新获取 / 全量获取" in candidate_text
         assert dialog._unbind_button.isEnabled() is False
         assert dialog._binding_label.text() == "尚未绑定来源。"
         assert (
-            "DLsite — 仅识别编号 / 链接（对话框不联网；新增条目后台自动查询）"
+            "DLsite — 仅识别编号 / 链接（对话框不联网；请用主界面的获取按钮）"
             in dialog._providers_label.text()
         )
         assert "IGDB — 未配置（接口已预留）" in dialog._providers_label.text()

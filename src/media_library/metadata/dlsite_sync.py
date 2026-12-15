@@ -79,7 +79,10 @@ class DlsiteMetadataSync:
         self.metadata = metadata
         self.tags = tags
         self.paths = paths
-        self.client = client or DlsiteOnlineClient()
+        if client is None:
+            proxy = os.environ.get("MEDIA_LIBRARY_METADATA_PROXY") or None
+            client = DlsiteOnlineClient(proxy=proxy)
+        self.client = client
         self.categories = frozenset(categories)
 
     # ------------------------------------------------------------------ eligibility
