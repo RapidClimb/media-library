@@ -6,6 +6,8 @@ from pathlib import Path
 
 # Must be set before Qt creates a QGuiApplication; keeps tests off the desktop.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Unit tests never contact DLsite; new metadata tests inject a fake client explicitly.
+os.environ.setdefault("MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE", "1")
 
 import pytest
 from PySide6.QtWidgets import QApplication

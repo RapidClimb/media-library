@@ -74,6 +74,7 @@ class LibraryItem:
     display_title: str | None = None
     is_favorite: bool = False
     icon_path: str | None = None
+    cover_path: str | None = None
 
     @property
     def effective_title(self) -> str:
@@ -89,11 +90,17 @@ class RootScanResult:
     indexed: int
     missing: int
     error: str | None = None
+    new_item_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class ScanReport:
     roots: tuple[RootScanResult, ...]
+
+    @property
+    def new_item_ids(self) -> tuple[int, ...]:
+        """Ids inserted for the first time by this scan (existing rows are not included)."""
+        return tuple(item_id for result in self.roots for item_id in result.new_item_ids)
 
     @property
     def indexed_count(self) -> int:

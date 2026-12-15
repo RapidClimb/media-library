@@ -147,7 +147,24 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.drawEllipse(QRectF(cover.left() - 32, cover.bottom() - 50, 124, 124))
 
         icon_drawn = False
-        if item.icon_path:
+        if item.cover_path:
+            cover_pixmap = QPixmap(item.cover_path)
+            if not cover_pixmap.isNull():
+                scaled_cover = cover_pixmap.scaled(
+                    int(cover.width()),
+                    int(cover.height()),
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                source = QRectF(
+                    max(0.0, (scaled_cover.width() - cover.width()) / 2.0),
+                    max(0.0, (scaled_cover.height() - cover.height()) / 2.0),
+                    cover.width(),
+                    cover.height(),
+                )
+                painter.drawPixmap(cover, scaled_cover, source)
+                icon_drawn = True
+        if not icon_drawn and item.icon_path:
             icon_pixmap = QPixmap(item.icon_path)
             if not icon_pixmap.isNull():
                 scaled = icon_pixmap.scaled(

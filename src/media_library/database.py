@@ -270,6 +270,74 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=9,
+        name="dlsite_metadata_genres",
+        statements=(
+            # SQLite cannot alter a CHECK constraint. Rebuild tags while temporarily
+            # detaching both child tables so ON DELETE CASCADE cannot erase tag links.
+            """
+            CREATE TABLE item_tags_backup_v9 AS
+            SELECT item_id, tag_id, origin, created_at FROM item_tags
+            """,
+            """
+            CREATE TABLE bookmark_tags_backup_v9 AS
+            SELECT bookmark_id, tag_id, created_at FROM bookmark_tags
+            """,
+            "DROP TABLE item_tags",
+            "DROP TABLE bookmark_tags",
+            """
+            CREATE TABLE tags_v9 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                name_key TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL CHECK(kind IN (
+                    'highlights', 'situations', 'play', 'items',
+                    'characters', 'appearance', 'mania', 'dlsite_genres'
+                )),
+                color TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            INSERT INTO tags_v9 (id, name, name_key, kind, color, created_at, updated_at)
+            SELECT id, name, name_key, kind, color, created_at, updated_at FROM tags
+            """,
+            "DROP TABLE tags",
+            "ALTER TABLE tags_v9 RENAME TO tags",
+            """
+            CREATE TABLE item_tags (
+                item_id INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                origin TEXT NOT NULL CHECK(origin IN ('manual', 'metadata')),
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (item_id, tag_id, origin)
+            )
+            """,
+            "CREATE INDEX idx_item_tags_tag ON item_tags(tag_id)",
+            "CREATE INDEX idx_item_tags_item ON item_tags(item_id)",
+            """
+            INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+            SELECT item_id, tag_id, origin, created_at FROM item_tags_backup_v9
+            """,
+            """
+            CREATE TABLE bookmark_tags (
+                bookmark_id INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (bookmark_id, tag_id)
+            )
+            """,
+            "CREATE INDEX idx_bookmark_tags_tag ON bookmark_tags(tag_id)",
+            """
+            INSERT INTO bookmark_tags (bookmark_id, tag_id, created_at)
+            SELECT bookmark_id, tag_id, created_at FROM bookmark_tags_backup_v9
+            """,
+            "DROP TABLE item_tags_backup_v9",
+            "DROP TABLE bookmark_tags_backup_v9",
+        ),
+    ),
 )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ from .i18n import Translator
 from .inbox import InboxService
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
-from .metadata import MetadataMatcher, MetadataService, default_registry
+from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, default_registry
 from .moving import MoveService
 from .paths import AppPaths
 from .playback.history import PlaybackHistory
@@ -49,6 +50,7 @@ class AppContext:
     tags: TagService
     bookmarks: BookmarkService
     schema_version: int
+    dlsite_sync: DlsiteMetadataSync | None = None
 
 
 def bootstrap(
@@ -56,6 +58,7 @@ def bootstrap(
     *,
     console_log: bool = True,
     volume_resolver: VolumeResolver | None = None,
+    online_metadata: bool | None = None,
 ) -> AppContext:
     """Prepare runtime folders, logging, database, settings, and translations."""
     paths = AppPaths.for_home(home) if home is not None else AppPaths.discover()
@@ -78,6 +81,13 @@ def bootstrap(
     mover = MoveService(database, paths.inbox_dir)
     tags = TagService(database)
     bookmarks = BookmarkService(database, paths, tags)
+    if online_metadata is None:
+        online_metadata = os.environ.get("MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE", "").strip() not in {
+            "1",
+            "true",
+            "yes",
+        }
+    dlsite_sync = DlsiteMetadataSync(database, metadata, tags, paths) if online_metadata else None
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -101,6 +111,7 @@ def bootstrap(
         tags=tags,
         bookmarks=bookmarks,
         schema_version=schema_version,
+        dlsite_sync=dlsite_sync,
     )
 
 

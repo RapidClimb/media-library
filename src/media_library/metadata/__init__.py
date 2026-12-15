@@ -1,5 +1,26 @@
 """Metadata framework: fields, provider candidates, and manual overrides."""
 
+from .covers import cover_filename
+from .dlsite_online import (
+    DLSITE_CATEGORIES,
+    DLSITE_LOCALE,
+    DLSITE_MIN_INTERVAL_SECONDS,
+    DlsiteCancelled,
+    DlsiteFetchError,
+    DlsiteOnlineClient,
+    DlsiteRateLimited,
+    DlsiteUnavailable,
+    DlsiteWork,
+    extract_item_rj_code,
+    map_product,
+)
+from .dlsite_sync import (
+    DLSITE_TAG_KIND,
+    DlsiteMetadataSync,
+    DlsiteSyncFailure,
+    DlsiteSyncReport,
+    DlsiteSyncTarget,
+)
 from .models import (
     METADATA_FIELD_MAX_LENGTHS,
     METADATA_FIELDS,
@@ -24,10 +45,24 @@ from .providers import (
 from .service import ApplyResult, MetadataService
 
 __all__ = [
+    "DLSITE_CATEGORIES",
+    "DLSITE_LOCALE",
+    "DLSITE_MIN_INTERVAL_SECONDS",
+    "DLSITE_TAG_KIND",
     "METADATA_FIELD_MAX_LENGTHS",
     "METADATA_FIELDS",
     "ApplyResult",
+    "DlsiteCancelled",
+    "DlsiteFetchError",
+    "DlsiteMetadataSync",
+    "DlsiteOnlineClient",
     "DlsiteProvider",
+    "DlsiteRateLimited",
+    "DlsiteSyncFailure",
+    "DlsiteSyncReport",
+    "DlsiteSyncTarget",
+    "DlsiteUnavailable",
+    "DlsiteWork",
     "EffectiveMetadata",
     "MetadataCandidate",
     "MetadataError",
@@ -40,7 +75,10 @@ __all__ = [
     "MetadataValidationError",
     "PlaceholderProvider",
     "ProviderStatus",
+    "cover_filename",
     "default_registry",
     "dlsite_product_url",
+    "extract_item_rj_code",
     "extract_rj_codes",
+    "map_product",
 ]

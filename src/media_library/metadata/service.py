@@ -178,6 +178,10 @@ class MetadataService:
             _validate_length(field_name, value)
         now = _utc_now()
         with self._connection() as connection:
+            existing_link = connection.execute(
+                "SELECT provider_id, provider_item_id FROM item_metadata_links WHERE item_id = ?",
+                (item_id,),
+            ).fetchone()
             manual_rows = connection.execute(
                 """
                 SELECT field FROM item_metadata_fields
@@ -186,22 +190,32 @@ class MetadataService:
                 (item_id,),
             ).fetchall()
             manual_fields = {str(row["field"]) for row in manual_rows}
-            connection.execute(
-                """
-                DELETE FROM item_metadata_fields
-                WHERE item_id = ? AND origin = 'provider'
-                """,
-                (item_id,),
+            # Binding the same work again without new provider fields (for example the
+            # local identifier-only candidate) must not wipe data fetched online.
+            preserving_provider_fields = (
+                not values
+                and existing_link is not None
+                and str(existing_link["provider_id"]) == candidate.provider_id
+                and str(existing_link["provider_item_id"]).casefold()
+                == candidate.provider_item_id.casefold()
             )
-            for field_name, value in values.items():
+            if not preserving_provider_fields:
                 connection.execute(
                     """
-                    INSERT INTO item_metadata_fields (
-                        item_id, field, origin, value, provider_id, updated_at
-                    ) VALUES (?, ?, 'provider', ?, ?, ?)
+                    DELETE FROM item_metadata_fields
+                    WHERE item_id = ? AND origin = 'provider'
                     """,
-                    (item_id, field_name, value, candidate.provider_id, now),
+                    (item_id,),
                 )
+                for field_name, value in values.items():
+                    connection.execute(
+                        """
+                        INSERT INTO item_metadata_fields (
+                            item_id, field, origin, value, provider_id, updated_at
+                        ) VALUES (?, ?, 'provider', ?, ?, ?)
+                        """,
+                        (item_id, field_name, value, candidate.provider_id, now),
+                    )
             connection.execute(
                 """
                 INSERT INTO item_metadata_links (
