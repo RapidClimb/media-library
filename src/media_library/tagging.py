@@ -1,0 +1,464 @@
+"""Tag management with DLsite-style kinds and separate manual / metadata links."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections.abc import Iterable, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from .database import Database
+
+TAG_KINDS: tuple[str, ...] = (
+    "highlights",
+    "situations",
+    "play",
+    "items",
+    "characters",
+    "appearance",
+    "mania",
+)
+TAG_KIND_SOURCE: dict[str, str] = {
+    "highlights": "こだわり/アピール",
+    "situations": "シチュエーション/系統",
+    "play": "プレイ/えっち傾向",
+    "items": "アイテム/道具",
+    "characters": "キャラクター/衣装",
+    "appearance": "外見/身体的特徴",
+    "mania": "R-18G/マニア",
+}
+TAG_ORIGINS: tuple[str, ...] = ("manual", "metadata")
+TAG_NAME_MAX_LENGTH = 40
+DEFAULT_TAG_COLOR = "#5ad5c6"
+TAG_COLOR_CHOICES: tuple[tuple[str, str], ...] = (
+    ("teal", "#5ad5c6"),
+    ("amber", "#f5c56b"),
+    ("coral", "#ff9eaa"),
+    ("violet", "#b8a1ff"),
+    ("sky", "#7fc8ff"),
+    ("mint", "#91dc9b"),
+    ("rose", "#e3a7d8"),
+    ("slate", "#a9bccb"),
+)
+_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+class TagError(ValueError):
+    """Invalid tag data or operation, with a message suitable for the UI."""
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class Tag:
+    id: int
+    name: str
+    kind: str
+    color: str
+    manual_count: int
+    metadata_count: int
+    total_count: int
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class ItemTag:
+    id: int
+    name: str
+    kind: str
+    color: str
+    origins: tuple[str, ...]
+
+    @property
+    def is_manual(self) -> bool:
+        return "manual" in self.origins
+
+    @property
+    def is_metadata(self) -> bool:
+        return "metadata" in self.origins
+
+
+@dataclass(frozen=True, slots=True)
+class TagMergeResult:
+    source_id: int
+    target_id: int
+    moved_manual: int
+    moved_metadata: int
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def validate_tag_name(name: str) -> str:
+    if not isinstance(name, str):
+        raise TagError("标签名必须是文字。", code="tag.error.name_type")
+    cleaned = " ".join(name.split())
+    if not cleaned:
+        raise TagError("标签名不能为空。", code="tag.error.name_empty")
+    if len(cleaned) > TAG_NAME_MAX_LENGTH:
+        raise TagError(
+            f"标签名不能超过 {TAG_NAME_MAX_LENGTH} 个字符。",
+            code="tag.error.name_too_long",
+        )
+    if any(ord(character) < 32 for character in cleaned):
+        raise TagError("标签名不能包含控制字符。", code="tag.error.name_control")
+    return cleaned
+
+
+def validate_tag_kind(kind: str) -> str:
+    if kind not in TAG_KINDS:
+        raise TagError("请选择一个 DLsite 标签类型。", code="tag.error.kind")
+    return kind
+
+
+def validate_tag_color(color: str) -> str:
+    if not isinstance(color, str) or not _COLOR_RE.fullmatch(color):
+        raise TagError("标签颜色必须是 #RRGGBB 格式。", code="tag.error.color")
+    return color.lower()
+
+
+def _kind_rank(kind: str) -> int:
+    return TAG_KINDS.index(kind) if kind in TAG_KINDS else len(TAG_KINDS)
+
+
+class TagService:
+    """Persists tags and their item associations; never touches media files."""
+
+    def __init__(self, database: Database) -> None:
+        self.database = database
+
+    @contextmanager
+    def _connection(self):
+        connection = self.database.connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    def _require_item(self, connection, item_id: int) -> None:
+        row = connection.execute(
+            "SELECT 1 FROM library_items WHERE id = ?", (int(item_id),)
+        ).fetchone()
+        if row is None:
+            raise TagError("这个条目已经不在馆藏中。", code="tag.error.item_missing")
+
+    def _require_tags(self, connection, tag_ids: Iterable[int]) -> list[int]:
+        ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
+        if not ids:
+            return []
+        placeholders = ", ".join("?" for _ in ids)
+        rows = connection.execute(
+            f"SELECT id FROM tags WHERE id IN ({placeholders})", ids
+        ).fetchall()
+        found = {int(row["id"]) for row in rows}
+        if len(found) != len(ids):
+            raise TagError(
+                "一个或多个标签已经不存在，请重新打开标签列表。",
+                code="tag.error.tag_missing",
+            )
+        return ids
+
+    def _tag_from_row(self, row) -> Tag:
+        return Tag(
+            id=int(row["id"]),
+            name=str(row["name"]),
+            kind=str(row["kind"]),
+            color=str(row["color"]),
+            manual_count=int(row["manual_count"]),
+            metadata_count=int(row["metadata_count"]),
+            total_count=int(row["total_count"]),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    _TAG_SELECT = """
+        SELECT tags.id, tags.name, tags.kind, tags.color,
+               tags.created_at, tags.updated_at,
+               (SELECT COUNT(DISTINCT item_id) FROM item_tags
+                  WHERE tag_id = tags.id AND origin = 'manual') AS manual_count,
+               (SELECT COUNT(DISTINCT item_id) FROM item_tags
+                  WHERE tag_id = tags.id AND origin = 'metadata') AS metadata_count,
+               (SELECT COUNT(DISTINCT item_id) FROM item_tags
+                  WHERE tag_id = tags.id) AS total_count
+        FROM tags
+    """
+
+    def list_tags(self) -> list[Tag]:
+        with self._connection() as connection:
+            rows = connection.execute(self._TAG_SELECT).fetchall()
+        tags = [self._tag_from_row(row) for row in rows]
+        tags.sort(key=lambda tag: (_kind_rank(tag.kind), tag.name.casefold(), tag.id))
+        return tags
+
+    def get_tag(self, tag_id: int) -> Tag:
+        with self._connection() as connection:
+            row = connection.execute(
+                self._TAG_SELECT + " WHERE tags.id = ?", (int(tag_id),)
+            ).fetchone()
+        if row is None:
+            raise TagError("这个标签已经不存在。", code="tag.error.tag_gone")
+        return self._tag_from_row(row)
+
+    def create_tag(self, name: str, kind: str, color: str = DEFAULT_TAG_COLOR) -> Tag:
+        cleaned_name = validate_tag_name(name)
+        cleaned_kind = validate_tag_kind(kind)
+        cleaned_color = validate_tag_color(color)
+        now = _utc_now()
+        try:
+            with self._connection() as connection:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO tags (name, name_key, kind, color, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (cleaned_name, cleaned_name.casefold(), cleaned_kind, cleaned_color, now, now),
+                )
+                connection.commit()
+                tag_id = int(cursor.lastrowid)
+        except sqlite3.IntegrityError as exc:
+            raise TagError(
+                "已经有同名标签；如果它们相同，可以使用“合并”。",
+                code="tag.error.duplicate",
+            ) from exc
+        return self.get_tag(tag_id)
+
+    def update_tag(
+        self,
+        tag_id: int,
+        *,
+        name: str | None = None,
+        kind: str | None = None,
+        color: str | None = None,
+    ) -> Tag:
+        current = self.get_tag(tag_id)
+        cleaned_name = validate_tag_name(name) if name is not None else current.name
+        cleaned_kind = validate_tag_kind(kind) if kind is not None else current.kind
+        cleaned_color = validate_tag_color(color) if color is not None else current.color
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    """
+                    UPDATE tags
+                    SET name = ?, name_key = ?, kind = ?, color = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        cleaned_name,
+                        cleaned_name.casefold(),
+                        cleaned_kind,
+                        cleaned_color,
+                        _utc_now(),
+                        current.id,
+                    ),
+                )
+                connection.commit()
+        except sqlite3.IntegrityError as exc:
+            raise TagError(
+                "已经有同名标签；如果它们相同，可以使用“合并”。",
+                code="tag.error.duplicate",
+            ) from exc
+        return self.get_tag(current.id)
+
+    def delete_tag(self, tag_id: int) -> None:
+        self.get_tag(tag_id)
+        with self._connection() as connection:
+            connection.execute("DELETE FROM tags WHERE id = ?", (int(tag_id),))
+            connection.commit()
+
+    def merge_tags(self, source_id: int, target_id: int) -> TagMergeResult:
+        source_id = int(source_id)
+        target_id = int(target_id)
+        if source_id == target_id:
+            raise TagError("不能把标签合并到它自己。", code="tag.error.same_merge")
+        self.get_tag(source_id)
+        self.get_tag(target_id)
+        moved_manual = 0
+        moved_metadata = 0
+        with self._connection() as connection:
+            try:
+                rows = connection.execute(
+                    """
+                    SELECT item_id, origin, created_at FROM item_tags
+                    WHERE tag_id = ? ORDER BY item_id, origin
+                    """,
+                    (source_id,),
+                ).fetchall()
+                for row in rows:
+                    cursor = connection.execute(
+                        """
+                        INSERT OR IGNORE INTO item_tags
+                            (item_id, tag_id, origin, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (row["item_id"], target_id, row["origin"], row["created_at"]),
+                    )
+                    if cursor.rowcount > 0:
+                        if row["origin"] == "manual":
+                            moved_manual += 1
+                        else:
+                            moved_metadata += 1
+                connection.execute("DELETE FROM tags WHERE id = ?", (source_id,))
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
+        return TagMergeResult(
+            source_id=source_id,
+            target_id=target_id,
+            moved_manual=moved_manual,
+            moved_metadata=moved_metadata,
+        )
+
+    # ------------------------------------------------------------------ item links
+    def tags_for_item(self, item_id: int) -> list[ItemTag]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT tags.id, tags.name, tags.kind, tags.color, item_tags.origin
+                FROM item_tags
+                JOIN tags ON tags.id = item_tags.tag_id
+                WHERE item_tags.item_id = ?
+                ORDER BY tags.name_key, item_tags.origin
+                """,
+                (int(item_id),),
+            ).fetchall()
+        origins: dict[int, list[str]] = {}
+        metadata: dict[int, tuple[int, str, str, str]] = {}
+        for row in rows:
+            tag_id = int(row["id"])
+            metadata.setdefault(
+                tag_id,
+                (tag_id, str(row["name"]), str(row["kind"]), str(row["color"])),
+            )
+            if row["origin"] not in origins.setdefault(tag_id, []):
+                origins[tag_id].append(str(row["origin"]))
+        result = [
+            ItemTag(
+                id=tag_id,
+                name=name,
+                kind=kind,
+                color=color,
+                origins=tuple(sorted(origins.get(tag_id, ()))),
+            )
+            for tag_id, (_, name, kind, color) in metadata.items()
+        ]
+        result.sort(key=lambda tag: (_kind_rank(tag.kind), tag.name.casefold(), tag.id))
+        return result
+
+    def set_manual_tags(self, item_id: int, tag_ids: Iterable[int]) -> None:
+        """Replace manual links only; metadata links are always preserved."""
+        with self._connection() as connection:
+            self._require_item(connection, item_id)
+            ids = self._require_tags(connection, tag_ids)
+            now = _utc_now()
+            try:
+                connection.execute(
+                    "DELETE FROM item_tags WHERE item_id = ? AND origin = 'manual'",
+                    (int(item_id),),
+                )
+                for tag_id in ids:
+                    connection.execute(
+                        """
+                        INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+                        VALUES (?, ?, 'manual', ?)
+                        """,
+                        (int(item_id), tag_id, now),
+                    )
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
+
+    def set_metadata_tags(self, item_id: int, tag_ids: Iterable[int]) -> None:
+        """Model a future re-scrape: replace metadata links without manual loss."""
+        with self._connection() as connection:
+            self._require_item(connection, item_id)
+            ids = self._require_tags(connection, tag_ids)
+            now = _utc_now()
+            try:
+                connection.execute(
+                    "DELETE FROM item_tags WHERE item_id = ? AND origin = 'metadata'",
+                    (int(item_id),),
+                )
+                for tag_id in ids:
+                    connection.execute(
+                        """
+                        INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+                        VALUES (?, ?, 'metadata', ?)
+                        """,
+                        (int(item_id), tag_id, now),
+                    )
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
+
+    def add_tags_to_items(
+        self,
+        item_ids: Sequence[int],
+        tag_ids: Sequence[int],
+        *,
+        origin: str = "manual",
+    ) -> int:
+        if origin not in TAG_ORIGINS:
+            raise TagError("标签来源无效。", code="tag.error.origin")
+        item_values = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+        with self._connection() as connection:
+            for item_id in item_values:
+                self._require_item(connection, item_id)
+            ids = self._require_tags(connection, tag_ids)
+            if not item_values or not ids:
+                return 0
+            added = 0
+            now = _utc_now()
+            try:
+                for item_id in item_values:
+                    for tag_id in ids:
+                        cursor = connection.execute(
+                            """
+                            INSERT OR IGNORE INTO item_tags
+                                (item_id, tag_id, origin, created_at)
+                            VALUES (?, ?, ?, ?)
+                            """,
+                            (item_id, tag_id, origin, now),
+                        )
+                        if cursor.rowcount > 0:
+                            added += 1
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
+        return added
+
+    def remove_tags_from_items(
+        self,
+        item_ids: Sequence[int],
+        tag_ids: Sequence[int],
+        *,
+        origin: str = "manual",
+    ) -> int:
+        if origin not in TAG_ORIGINS:
+            raise TagError("标签来源无效。", code="tag.error.origin")
+        item_values = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+        ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
+        if not item_values or not ids:
+            return 0
+        item_placeholders = ", ".join("?" for _ in item_values)
+        tag_placeholders = ", ".join("?" for _ in ids)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                f"""
+                DELETE FROM item_tags
+                WHERE origin = ? AND item_id IN ({item_placeholders})
+                  AND tag_id IN ({tag_placeholders})
+                """,
+                [origin, *item_values, *ids],
+            )
+            connection.commit()
+            return int(cursor.rowcount)

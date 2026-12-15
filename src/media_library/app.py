@@ -22,6 +22,7 @@ from .moving import MoveService
 from .paths import AppPaths
 from .playback.history import PlaybackHistory
 from .settings import AppSettings, SettingsStore
+from .tagging import TagService
 from .ui.main_window import MainWindow
 from .ui.theme import apply_app_style
 
@@ -44,6 +45,7 @@ class AppContext:
     metadata_matcher: MetadataMatcher
     inbox: InboxService
     mover: MoveService
+    tags: TagService
     schema_version: int
 
 
@@ -72,6 +74,7 @@ def bootstrap(
     inbox = InboxService(paths)
     inbox.ensure_inbox()
     mover = MoveService(database, paths.inbox_dir)
+    tags = TagService(database)
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -92,6 +95,7 @@ def bootstrap(
         metadata_matcher=metadata_matcher,
         inbox=inbox,
         mover=mover,
+        tags=tags,
         schema_version=schema_version,
     )
 

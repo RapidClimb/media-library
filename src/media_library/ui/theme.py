@@ -780,6 +780,41 @@ QListWidget#candidateList QScrollBar::add-page:vertical,
 QListWidget#candidateList QScrollBar::sub-page:vertical {
     background: transparent;
 }
+QListWidget#tagList {
+    color: #cfe0ee;
+    background-color: #0b1621;
+    border: 1px solid #1e3346;
+    border-radius: 10px;
+    padding: 5px;
+    outline: 0;
+    font-size: 12px;
+}
+QListWidget#tagList::item {
+    padding: 7px 7px;
+    border-radius: 6px;
+}
+QListWidget#tagList::item:selected {
+    background-color: #193a46;
+    color: #f0fcfa;
+}
+QListWidget#tagList::item:hover {
+    background-color: #122434;
+}
+QFrame#tagFilterBar {
+    background-color: #0e1c29;
+    border: 1px solid #20384d;
+    border-radius: 10px;
+}
+QLabel#tagFilterSummary {
+    color: #c9e2f4;
+    font-size: 12px;
+    font-weight: 600;
+}
+QRadioButton#tagMatchRadio {
+    color: #d6e6f4;
+    spacing: 7px;
+    font-size: 12px;
+}
 """
 )
 
