@@ -23,6 +23,7 @@ from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, defa
 from .moving import MoveService
 from .paths import AppPaths
 from .playback.history import PlaybackHistory
+from .playback.positions import PlaybackPositions
 from .settings import AppSettings, SettingsStore
 from .tagging import TagService
 from .ui.main_window import MainWindow
@@ -42,6 +43,7 @@ class AppContext:
     database: Database
     library: LibraryService
     history: PlaybackHistory
+    playback_positions: PlaybackPositions
     games: GameService
     metadata: MetadataService
     metadata_matcher: MetadataMatcher
@@ -73,6 +75,7 @@ def bootstrap(
     library = LibraryService(database, paths, resolver=volume_resolver)
     library.ensure_default_library()
     history = PlaybackHistory(database)
+    playback_positions = PlaybackPositions(database)
     games = GameService(database)
     metadata = MetadataService(database)
     metadata_matcher = MetadataMatcher(default_registry())
@@ -115,6 +118,7 @@ def bootstrap(
         database=database,
         library=library,
         history=history,
+        playback_positions=playback_positions,
         games=games,
         metadata=metadata,
         metadata_matcher=metadata_matcher,

@@ -2,7 +2,7 @@
 
 一个本地优先的 Windows 10/11 桌面多媒体库管理程序。目标是统一管理游戏、番剧、视频、图片、DLsite 音声/ASMR 和仅作书签的网站，并提供类似 Steam 的馆藏界面。
 
-> 当前进度：**v1.4.2（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。**v1.4.1**：Step 3 第一阶段——抽出 `TaskCenter`、`MetadataController` 与 `PendingTaskStore`，元数据失败任务持久化到 `data/pending_tasks.json`，重启后可点“重试失败（N）”；扫描与元数据同步共用统一任务中心。**v1.4.2**：抽出 `SettingsController`（语言 / 主题 / 网络设置的校验、保存、应用与失败回滚），网络设置应用失败时恢复原设置；按用户要求不再追求固定代码行数，以职责清晰和稳定性为准。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
+> 当前进度：**v1.5.0（阶段 10 之上的用户验收改进）**。阶段 1–10 的功能均已实现并验证：媒体馆藏、内嵌播放 / 查看、游戏启动计时、元数据与 DLsite 编号边界、待整理与安全移动、DLsite 七类标签、网站书签 / 收藏 / 排序，以及 PyInstaller + Inno Setup 发行版。v1.1.0 完成了 PotPlayer 风格播放器（可拖动进度条、停止、音量 / 静音、快捷键、全屏、可折叠播放列表）与安装器默认选第一个非系统固定硬盘。**v1.2.0** 仿照 Playnite 插件 Mysterken/DLsiteMetadata 的 v1.17 数据接口，实现了“**只对新增的 游戏 / 番剧 / 音声 条目、且标题/文件名中恰好有一个 RJ 编号**”的 DLsite 自动元数据：标题、社团、发售日、简介、DLsite 标签、封面；其余条目与已有条目都不会自动查询。安装包与便携 zip 由 `packaging\build.ps1` 生成；正式安装布局为 `app\` + `data\` + 分类 / `待整理` 目录，升级只替换 `app\`，卸载保留用户数据。**v1.2.1** 按用户反馈取消了扫描后的自动联网：所有 DLsite 获取都需点击按钮——详情里的“重新获取”（当前条目）、工具栏的“获取新媒体（N）”（仅尚无 DLsite 来源元数据的符合条件条目）与“全量获取（N）”（全部符合条件条目）；获取时显示“正在获取：RJ…”文字与进度条，不再自动请求。**v1.2.2** 因本机直连 DLsite 的 `fetchProduct` 被拒绝/超时，改用公开只读的 `dlsite.null-base.com` 作品 API；应用每次请求动态读取系统代理（或 `MEDIA_LIBRARY_METADATA_PROXY` 内代理），封面仍从 `img.dlsite.jp` 经代理下载；实测三个测试 RJ 均成功。**v1.3.0**：界面内的“阶段 10”文案全部换成版本号；新增 Steam 风格“设置”页面（顶部按钮打开），把界面语言与外观模式（默认浅色 / 黑暗模式）集中到设置页，切换立即生效并保存；新增基于同一套 Steam 风格配色的默认/黑暗两套主题。**v1.3.1** 把“设置”按钮从右上角移动到左侧栏左下部分（本地优先提示卡下方、版本号上方）。**v1.3.2** 采用 **GPL-3.0-only**（安装包 / 便携包随附 `LICENSE`）；新增 Windows CI、贡献指南、问题模板与界面截图；按用户要求仍**不公开发布**。**v1.4.0**：Step 2——新增元数据缓存（schema v10）与限流冷却；设置页新增“网络与元数据”卡片，可在系统 / 不使用 / 自定义代理间切换并测试连接、管理元数据缓存。**v1.4.1**：Step 3 第一阶段——抽出 `TaskCenter`、`MetadataController` 与 `PendingTaskStore`，元数据失败任务持久化到 `data/pending_tasks.json`，重启后可点“重试失败（N）”；扫描与元数据同步共用统一任务中心。**v1.4.2**：抽出 `SettingsController`（语言 / 主题 / 网络设置的校验、保存、应用与失败回滚），网络设置应用失败时恢复原设置；按用户要求不再追求固定代码行数，以职责清晰和稳定性为准。**v1.5.0**：Step 4 第一项——播放位置记忆与续播（schema v11，`playback_positions`）；重新打开条目会回到上次播放的文件与位置，播完自动清除，“重新播放”忽略续播从头开始。后续交接见 [docs/HANDOFF.md](docs/HANDOFF.md)；后续改进架构与分阶段计划见 [docs/IMPROVEMENT_ARCHITECTURE.md](docs/IMPROVEMENT_ARCHITECTURE.md)。
 
 ## 界面预览
 
@@ -289,6 +289,17 @@ Set-Location C:\path\to\media-library
 - **`ui/settings_controller.py::SettingsController`**：集中处理界面语言、主题、网络代理设置的校验 / 持久化 / 应用；保存失败记录 `last_error_key`，由 MainWindow 弹原有警告；`set_language` 仍触发翻译器信号，`set_theme` 通过 `theme_changed` 让窗口刷新样式；`_settings` / `_settings_store` 在 MainWindow 保留只读 property 兼容现有测试与调用。
 - **网络设置回滚**：`set_network_settings` 先保存新配置并应用到当前 client；如果应用失败，恢复旧配置、写回 config.json 并尽量把 client 恢复到旧设置，返回 `error.apply_network` 提示。避免“配置已变但运行状态没变”的半成功状态。
 - **Step 3 收尾说明**：按用户 2026-12-15 的指示“不用太执着代码行数，只要程序简洁可读，鲁棒性和稳定性较好就可以”，不再以 `<1200` 行作为验收硬指标。实际已将 worker、元数据状态 / 重试、设置持久化与回滚迁出 MainWindow；剩余 UI 装配仍留在主窗口，`main_window.py` 约 2136 行。Step 3 视为完成，下一阶段进入 Step 4（自动化与播放体验：播放位置记忆、缩略图缓存、备份等）。
+
+### 播放位置记忆与续播（v1.5.0，Step 4 第一项）
+
+- **版本 / 存储**：**1.5.0**（minor）；schema **v11** 新增 `playback_positions(item_id PRIMARY KEY, media_relative_path, position_seconds, duration_seconds, updated_at)`，外键随条目删除级联；`AppContext.playback_positions` 由 `bootstrap` 构造。自检新增必需项 `schema_at_least_11`；测试 **166 passed**（新增 5 项），Ruff 通过。
+- **位置服务**：`playback/positions.py::PlaybackPositions`（`get` / `save` 原子 upsert / `clear`）与 `is_resumable(position, duration)`：只有距开头 ≥3 秒且距结尾 ≥3 秒的位置才自动续播（太短或接近片尾不续播，避免“打开就结束”）。
+- **`PlayerDialog` 续播行为**：
+  - 打开条目时先读取位置：若保存的文件仍在文件列表中，**默认选中并加载上次播放的那个文件**；加载完成后自动 seek 到保存的位置，并记录日志。
+  - 播放 / 暂停期间每约 2 秒及关闭 / 停止 / 切换文件时保存当前位置与时长（不保存到媒体文件，只写本地 SQLite）；到达片尾、接近结尾或已结束时清除记录。
+  - **`重新播放`** 以及结束后按播放都会忽略续播并从该文件开头开始，并清除已保存位置；仍保留原有会话计时规则。
+- **测试**：`tests/test_playback_positions.py` 覆盖位置边界、保存 / 截断 / upsert / 清空；`tests/test_media_dialogs.py` 新增：从上次文件与位置续播并在关闭时保存、接近片尾不续播、`重新播放` 忽略并清除位置、播放中 tick 保存与 EOF 清除。
+- **Step 4 仍待后续**：可选文件监听 / 新媒体队列、封面缩略图缓存与大库基准、备份 / 恢复 / 导出、音轨 / 字幕 / 倍速 / A-B 循环。
 
 ### 播放验证窗口（阶段 2）
 

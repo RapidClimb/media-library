@@ -359,6 +359,22 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=11,
+        name="playback_positions",
+        statements=(
+            """
+            CREATE TABLE playback_positions (
+                item_id INTEGER PRIMARY KEY,
+                media_relative_path TEXT NOT NULL,
+                position_seconds REAL NOT NULL CHECK(position_seconds >= 0),
+                duration_seconds REAL NOT NULL CHECK(duration_seconds > 0),
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+        ),
+    ),
 )
 
 

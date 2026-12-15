@@ -235,3 +235,11 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.4.2-portable.zip`（106.7 MB，SHA-256 `6563D0B74B16CA9E9C075043AAB8402ECA31312B542D36110F06E0B45107DE40`）、`dist\installer\MediaLibrary-Setup-1.4.2.exe`（78.6 MB，SHA-256 `562A3E6EDC5B054D9227384CA98F3AE3C1E87484CACC35A04830CAF3123B3E04`）；旧 1.4.1 dist 已删；构建日志 `.local\verification\stage20_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v142` 自检 exit 0（version 1.4.2、schema 10、ok）、GUI 启动关闭正常；`.local\install-verify-v142` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage20_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
 - **下一步**：Step 4（v1.6.0）自动化与播放体验：播放位置记忆、可选文件监听、封面缩略图缓存、备份 / 恢复；按用户要求以可读、鲁棒、稳定为先，不追求行数数字。
+
+## v1.5.0 实测摘要（2026-12-15，Step 4 第一项：播放位置记忆）
+
+- **版本 / 存储**：**1.5.0**（minor）；schema **v11**（新增 `playback_positions` 表）；settings schema 2 未变。完整 **166 passed**（新增 5 项），Ruff 通过（105 文件）。
+- **改动**：`playback/positions.py::PlaybackPositions` + `is_resumable`（≥3s 且距结尾 ≥3s）；`AppContext.playback_positions` 由 bootstrap 创建；自检必需 `schema_at_least_11`；`PlayerDialog` 打开时定位上次文件并续播，播放中约每 2 秒及关闭 / 停止 / 切文件保存位置，EOF / 接近片尾清除，“重新播放”忽略续播并清除。新增 `tests/test_playback_positions.py` 与 `tests/test_media_dialogs.py` 3 项续播测试。
+- **产物**：`dist\MediaLibrary-1.5.0-portable.zip`（106.7 MB，SHA-256 `75AF91F9E781E7F58D8A06451C67B072A94754E57E21480F3F20F56D5637CA4A`）、`dist\installer\MediaLibrary-Setup-1.5.0.exe`（78.6 MB，SHA-256 `2D770DF8F7F816422733470913EFB023DD67F65CF58EC2D7F35DB0E040FB0DA3`）；旧 1.4.2 dist 已删；构建日志 `.local\verification\stage21_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v150` 自检 exit 0（version 1.5.0、schema 11、schema_at_least_11 true、ok）、GUI 正常启动关闭；`.local\install-verify-v150` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage21_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+- **Step 4 未完成项**：文件监听 / 新媒体队列、封面缩略图缓存与大库基准、备份 / 恢复 / 导出、音轨 / 字幕 / 倍速 / A-B 循环；本版只完成播放位置记忆。实际续播在本机用 FakeEngine 验证，未对真实音频 / 视频点验续播（已有 libmpv 测试未改）。

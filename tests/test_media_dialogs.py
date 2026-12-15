@@ -524,3 +524,73 @@ def test_image_viewer_handles_corrupt_image(qapp, tmp_path: Path) -> None:
         assert dialog._canvas._source is not None
     finally:
         dialog.close()
+
+
+def test_player_resumes_last_played_file_and_persists_position_on_close(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    context.playback_positions.save(item.id, files[1].relative_path, 4.0, 8.0)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog._load_initial_track()
+        assert dialog._current_index == 1
+        assert fake.loaded_paths[-1] == files[1].path
+        assert fake.seek_calls == [4.0]
+        assert fake.position == 4.0
+        assert dialog._time_label.text() == "00:04 / 00:08"
+    finally:
+        dialog.close()
+    saved = context.playback_positions.get(item.id)
+    assert saved is not None
+    assert saved.media_relative_path == files[1].relative_path
+    assert saved.position_seconds == 4.0
+
+
+def test_player_skips_near_end_resume_and_replay_ignores_saved_position(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    context.playback_positions.save(item.id, files[0].relative_path, 7.5, 8.0)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog._play_track(0)
+        assert fake.seek_calls == []
+
+        fake.position = 4.0
+        context.playback_positions.save(item.id, files[0].relative_path, 4.0, 8.0)
+        dialog._replay()
+        assert fake.seek_calls == []
+        assert context.playback_positions.get(item.id) is None
+    finally:
+        dialog.close()
+
+
+def test_player_saves_position_during_playback_and_clears_at_eof(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog._play_track(0)
+        assert context.playback_positions.get(item.id) is None
+        fake.position = 4.0
+        dialog._on_tick()
+        saved = context.playback_positions.get(item.id)
+        assert saved is not None and saved.position_seconds == 4.0
+        assert saved.media_relative_path == files[0].relative_path
+
+        fake.ended = True
+        dialog._on_tick()
+        assert context.playback_positions.get(item.id) is None
+    finally:
+        dialog.close()

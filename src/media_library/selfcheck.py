@@ -38,6 +38,7 @@ def run_self_check() -> int:
         checks["schema"] = context.schema_version
         checks["schema_at_least_9"] = context.schema_version >= 9
         checks["schema_at_least_10"] = context.schema_version >= 10
+        checks["schema_at_least_11"] = context.schema_version >= 11
         checks["translation_keys"] = {
             language: bool(Translator(language).tr("app.name")) for language in ("zh_CN", "en")
         }
@@ -56,7 +57,7 @@ def run_self_check() -> int:
         report["checks"] = checks
         report["home"] = str(paths.home)
         required = (
-            "schema_at_least_10",
+            "schema_at_least_11",
             "libmpv_found",
             "libmpv_loaded",
         )

@@ -8,6 +8,7 @@ volume control, a collapsible playlist and a small playback-record footer.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
 from ..media_files import MediaFile
 from ..playback.engine import MpvEngine
 from ..playback.history import PlaybackSessionTracker
+from ..playback.positions import RESUME_NEAR_END_SECONDS, is_resumable
 from ..playback.runtime import PlaybackError
 from .formatting import format_clock, format_local_time
 from .player_widgets import SeekBar, make_player_icon
@@ -69,6 +71,7 @@ class PlayerDialog(QDialog):
         self._files = list(files)
         self._t = context.translator.tr
         self._history = context.history
+        self._positions = getattr(context, "playback_positions", None)
         self._tracker = PlaybackSessionTracker(self._history, item.id)
 
         self._engine: MpvEngine | None = None
@@ -79,6 +82,8 @@ class PlayerDialog(QDialog):
         self._initial_load_scheduled = False
         self._shut_down = False
         self._stopped = False
+        self._last_position_saved_at = 0.0
+        self._position_save_interval_seconds = 2.0
         self._seeking = False
         self._seek_preview_seconds: float | None = None
         self._playlist_visible = True
@@ -446,7 +451,21 @@ class PlayerDialog(QDialog):
 
     def _load_initial_track(self) -> None:
         if self._current_index < 0 and not self._shut_down:
-            self._play_track(0)
+            self._play_track(self._initial_track_index())
+
+    def _initial_track_index(self) -> int:
+        if self._positions is None or not self._files:
+            return 0
+        try:
+            saved = self._positions.get(self._item.id)
+        except Exception:
+            logger.exception("Could not read playback position for item %s", self._item.id)
+            return 0
+        if saved is not None:
+            for index, media in enumerate(self._files):
+                if media.relative_path == saved.media_relative_path:
+                    return index
+        return 0
 
     def _set_track_row(self, index: int) -> None:
         self._track_list.blockSignals(True)
@@ -458,7 +477,7 @@ class PlayerDialog(QDialog):
             return
         self._play_track(row)
 
-    def _play_track(self, index: int) -> None:
+    def _play_track(self, index: int, *, allow_resume: bool = True) -> None:
         if self._engine is None or not 0 <= index < len(self._files):
             return
         if self._tracker.active:
@@ -483,8 +502,49 @@ class PlayerDialog(QDialog):
         loaded_duration = self._engine.duration
         if loaded_duration is not None and loaded_duration > 0:
             self._track_duration = loaded_duration
+        self._resume_loaded_track(
+            media,
+            loaded_duration or self._track_duration,
+            allow_resume=allow_resume,
+        )
         self._read_stats_into_labels()
         self._refresh_ui()
+
+    def _resume_loaded_track(
+        self,
+        media: MediaFile,
+        duration: float | None,
+        *,
+        allow_resume: bool,
+    ) -> None:
+        if self._positions is None:
+            return
+        if not allow_resume:
+            self._clear_position()
+            return
+        try:
+            saved = self._positions.get(self._item.id)
+        except Exception:
+            logger.exception("Could not read playback position for item %s", self._item.id)
+            return
+        if saved is None or saved.media_relative_path != media.relative_path:
+            return
+        effective_duration = duration if duration and duration > 0 else saved.duration_seconds
+        if not is_resumable(saved.position_seconds, effective_duration):
+            return
+        if self._engine is None:
+            return
+        try:
+            self._engine.seek(saved.position_seconds)
+            self._last_position_saved_at = time.monotonic()
+            logger.info(
+                "Resuming item %s at %.1fs of %.1fs",
+                self._item.id,
+                saved.position_seconds,
+                effective_duration,
+            )
+        except Exception:
+            logger.exception("Could not resume playback position for item %s", self._item.id)
 
     def _toggle_playback(self) -> None:
         engine = self._engine
@@ -498,7 +558,10 @@ class PlayerDialog(QDialog):
             or engine.time_pos is None
         )
         if needs_reload:
-            self._play_track(self._current_index if self._current_index >= 0 else 0)
+            self._play_track(
+                self._current_index if self._current_index >= 0 else 0,
+                allow_resume=False,
+            )
             return
         try:
             engine.toggle_pause()
@@ -532,7 +595,7 @@ class PlayerDialog(QDialog):
         if engine.media_path is None:
             return
         if engine.ended:
-            self._play_track(self._current_index)
+            self._play_track(self._current_index, allow_resume=False)
             return
         try:
             engine.seek_relative(delta_seconds)
@@ -570,7 +633,7 @@ class PlayerDialog(QDialog):
 
     def _replay(self) -> None:
         if self._current_index >= 0:
-            self._play_track(self._current_index)
+            self._play_track(self._current_index, allow_resume=False)
 
     def _play_adjacent(self, delta: int) -> None:
         if self._current_index < 0:
@@ -707,6 +770,43 @@ class PlayerDialog(QDialog):
         )
         self._last_value.setText(last_played)
 
+    def _clear_position(self) -> None:
+        if self._positions is None:
+            return
+        try:
+            self._positions.clear(self._item.id)
+        except Exception:
+            logger.exception("Could not clear playback position for item %s", self._item.id)
+
+    def _save_position(self) -> None:
+        positions = self._positions
+        engine = self._engine
+        if (
+            positions is None
+            or engine is None
+            or not 0 <= self._current_index < len(self._files)
+            or self._error_message is not None
+            or engine.media_path is None
+        ):
+            return
+        duration = engine.duration or self._track_duration
+        position = engine.time_pos
+        try:
+            if engine.ended or position is None or duration is None or duration <= 0:
+                positions.clear(self._item.id)
+                return
+            if position >= duration - RESUME_NEAR_END_SECONDS:
+                positions.clear(self._item.id)
+                return
+            positions.save(
+                self._item.id,
+                self._files[self._current_index].relative_path,
+                position,
+                duration,
+            )
+        except Exception:
+            logger.exception("Could not persist playback position for item %s", self._item.id)
+
     def _finish_session(self) -> None:
         """Persist the active session; must not interrupt dialog shutdown on failure."""
         if not self._tracker.active:
@@ -715,8 +815,9 @@ class PlayerDialog(QDialog):
             self._tracker.finish()
         except Exception:
             logger.exception("Could not persist playback session for item %s", self._item.id)
-            return
-        self._read_stats_into_labels()
+        else:
+            self._read_stats_into_labels()
+        self._save_position()
 
     def _on_tick(self) -> None:
         engine = self._engine
@@ -729,6 +830,10 @@ class PlayerDialog(QDialog):
             self._track_duration = duration
         if self._tracker.active:
             self._session_value.setText(format_clock(self._tracker.elapsed()))
+            now = time.monotonic()
+            if now - self._last_position_saved_at >= self._position_save_interval_seconds:
+                self._last_position_saved_at = now
+                self._save_position()
         self._refresh_ui()
 
     def _set_state_badge(self, state: str) -> None:
