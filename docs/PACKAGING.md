@@ -187,3 +187,12 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.2.2-portable.zip`（106.7 MB，SHA-256 `80184A6F3889121A779CE1106B52E7F3C64BBF1652DD3F9ED9D631E54F053F9E`）、`dist\installer\MediaLibrary-Setup-1.2.2.exe`（78.6 MB，SHA-256 `558DC74B8044DD0EA00B8F57BC7AEFF62391047C745708CAEF062D70A08A9773`）；旧 1.2.1 产物已删。构建日志 `.local\verification\stage14_build.log`。
 - **便携包**：`.local\packaging-verify\portable-v122`；`--self-check` exit 0（version 1.2.2、frozen、schema 9、libmpv 1.0.8）；GUI 标题“媒体库”、Responding=True、关闭 exit 0；日志 `Media Library 1.2.2 initialized ... schema=v9`、5 roots 0 errors。
 - **安装器隔离验证**：同 v1.2.1 流程，`.local\install-verify-v122` 安装→自检→重装→卸载 **PASS**（`.local\verification\stage14_install_verify_variant.log`）；验证时真实安装仍是用户自行运行的 `Media Library 1.2.1 @ C:\MediaLibrary\`（PID 57892，本会话未触碰），开始菜单 / exe 不变，隔离分组已移除。
+
+## v1.3.0 实测摘要（2026-12-15）
+
+- **版本 / 测试**：`pyproject.toml` / `__init__.py` 升到 **1.3.0**；schema 仍 **v9**，无迁移。完整测试 **144 passed**，`ruff check .` / `ruff format --check .` 通过（92 个文件格式正确）。
+- **新增 / 改动**：`ui/settings_dialog.py`（Steam 风格设置页：语言 + 外观模式）；`AppSettings.theme` 与 SettingsStore 持久化；`ui/theme.py` 双主题（默认浅色通过 HSL 亮度反转生成 + 深色 Steam 风）；`style_for` 替换所有对话框样式常量；`LibraryCardDelegate` 调色板；主界面右上角“设置”按钮、版本号眉标题 / 侧栏；元数据对话框文案修复。详见 README v1.3.0 与 ROADMAP v1.3.0。
+- **离屏预览**：`.local\verification\stage15_default_preview.png`（默认浅色 1440×900）、`stage15_dark_preview.png`（黑暗）、`stage15_settings_preview.png`（设置页 900×600）；均检查可读，设置页左侧分类 + 两张卡片显示正常。真实 E 盘安装未做 CUA 交互验收。
+- **产物**：`dist\MediaLibrary-1.3.0-portable.zip`（106.7 MB，SHA-256 `A258C1116417BFB9FEFE2968FEA5C7CD1FA9991EFA228CDE2A22680E202C1BB4`）、`dist\installer\MediaLibrary-Setup-1.3.0.exe`（78.6 MB，SHA-256 `D2992B4822FA9B0AACA5AB64ABA5D7C55EC312213FD522D63D8ECD851AF58549`，文件版本 1.3.0.0）；旧 1.2.2 产物已删；构建日志 `.local\verification\stage15_build.log`。
+- **便携包**：`.local\packaging-verify\portable-v130`；`--self-check` exit 0（`app_version=1.3.0, frozen=true, schema=9, schema_at_least_9=true, libmpv_loaded=true, mpv_version=1.0.8, default_roots=5`）；GUI 标题“媒体库”、Responding=True、关闭 exit 0；日志 `Media Library 1.3.0 initialized ... schema=v9`、5 roots 0 errors。
+- **安装器隔离验证**：不同 AppId / 名称验证安装器（临时脚本去掉预检）对 `.local\install-verify-v130` 执行安装→自检→重装→静默卸载 **PASS**（`.local\verification\stage15_install_verify_variant.log`）。验证时真实注册表是用户自行运行的 `Media Library 1.2.2 @ C:\MediaLibrary\`（PID 64308，本会话未触碰）；开始菜单 / exe 仍在、隔离分组已移除。v1.3.0 保留 AppId、`UsePreviousAppDir=yes`，升级仍装回 `C:\MediaLibrary` 且 schema v9 / 数据不变；新设置 `theme` 缺省为 default（浅色），已有 config.json 无 theme 字段会自动使用默认浅色。

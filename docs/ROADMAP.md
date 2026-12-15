@@ -19,6 +19,7 @@
 | 10.2 | v1.2.0 DLsite 新条目自动元数据（用户验收反馈） | 仿照 Mysterken/DLsiteMetadata v1.17：只对新增的 games / anime / voice 且恰好匹配一个 RJ 的条目，调用 fetchProduct 获取标题、社团、发售日、简介、标签、封面；已有 / 其他条目 / 其他编号不查；10 秒间隔、403/429 停止 | **已完成（待用户验收；本机直连网络未通）** |
 | 10.2.1 | v1.2.1 半自动获取与进度条（用户验收反馈） | 取消扫描后的自动联网；新增详情“重新获取”、工具栏“获取新媒体（N）”“全量获取（N）”；获取时显示“正在获取：RJ…”进度条；仅新 / 未获取条目进入“获取新媒体”；小功能只升修订号 | **已完成（待用户验收）** |
 | 10.2.2 | v1.2.2 公开 API 与内代理（用户反馈直连被拒） | 改用 `dlsite.null-base.com` 归一化作品 API；每次请求动态读取系统代理并支持 `MEDIA_LIBRARY_METADATA_PROXY` 内代理；封面经代理从 img.dlsite.jp 下载；三个测试 RJ 实测成功 | **已完成（待用户验收）** |
+| 10.3 | v1.3.0 Steam 风格设置页、默认/黑暗主题、版本号 | 界面不再显示“阶段 10”，改显示版本号；右上角“设置”打开 Steam 风格设置页，语言与外观模式（默认浅色 / 黑暗深色）移入设置页，切换即时生效并保存；两套 Steam 风格主题 | **已完成（待用户验收）** |
 
 ## 每阶段工作流
 
@@ -330,6 +331,17 @@
 - **文案修复**：元数据对话框 `intro` / `id_only` / `provider.identify_only` 去掉“后台自动查询”，改为提示用主界面的获取按钮（用户截图所示过时文案）。
 - **测试**：142 项全过；新增客户端：公开 API 映射、缺失可选字段 / 错编号、请求头和 URL、404→home 重试、403/429/503/非法 JSON、非 RJ 不发请求、10 秒重试间隔、动态系统代理 / 显式内代理 / none、封面与 CDN 状态码。未新增网络请求依赖；`tests/fixtures/dlsite` 旧 fixture 已删。
 - **已知限制**：null-base 为个人免费服务无 SLA；简介比旧插件 `introductions` 短；creator 仅 `circle.name`（无细分作者/声优）；失败不回退直连 DLsite。
+
+## v1.3.0 已交付（2026-12-15，Steam 风格设置页与主题）
+
+- 用户要求：软件内“阶段 10”改成版本号；添加黑暗模式与默认模式；添加设置页面，把语言、黑夜/默认开关放进去；整体 UI 仿照 Steam。版本 **1.3.0**（minor，含设置页 / 主题系统 / 界面改版），schema 仍 v9。
+- **版本号文案**：`stage.badge` → `v{version} · 本地优先的媒体馆藏`（en：`v{version} · A local-first home for your media`）；`sidebar.stage` → `版本 v{version}`（en：`Version v{version}`）。MainWindow 重译时传 `__version__`。主界面顶部旧语言下拉移除，换 `设置` 按钮。
+- **设置页**：新增 `ui/settings_dialog.py::SettingsDialog`（Steam 风格：左侧“外观与语言”分类 + 底部版本号，右侧两张设置卡片）。界面语言下拉 + 外观模式两个可切换选项（默认模式 / 黑暗模式），更改立即生效并写 `config.json`；对话框随语言实时重译、切换主题后重设自身样式。MainWindow `_open_settings()` 用模态 `exec()` 打开。
+- **设置模型**：`AppSettings.theme = "default"`；`THEMES=("default","dark")`；SettingsStore 校验并保存 `theme`（旧 config 无 theme 时默认 default）。`test_settings` 更新 payload 断言并增加 theme 往返 / 非法主题回退 / 保存拒绝。MainWindow `set_language` 与新增 `set_theme` 都更新 `context.settings` 并持久化，失败则回滚并弹双语警告。
+- **主题系统**：保留深色主题为 `dark`；用 HSL 亮度反转（同色相）由现有 QSS 生成 `default` 浅色主题（四套 app/lab/player/metadata）；`style_for(kind, theme=None)`、`set_active_theme`、`active_theme`、`theme_color`、`card_palette`。所有对话框（bookmark / metadata / move / tag manager / tag picker / roots / image viewer / history）改为 `style_for`，播放器保持 PotPlayer 风格；网格卡片 delegate 的颜色改为 `card_palette`；详情封面背景使用 `theme_color`。APP_STYLE 中新增设置页专用 QSS（settingsSidebar / settingsCard / themeChoiceButton 等）。
+- **测试**：**144 passed**（新增设置页切换语言 / 主题实时生效与持久化、主题保存失败回滚、未知主题拒绝、设置存储 theme 往返等）；Ruff 通过。离屏预览（1440×900、900×600）：`.local\verification\stage15_default_preview.png`、`stage15_dark_preview.png`、`stage15_settings_preview.png`，默认浅色蓝灰界面与深色 Steam 风界面均可读；设置页左侧栏 + 卡片布局正常。
+- **说明**：将“默认模式”实现为浅色，“黑暗模式”为现有深色 Steam 风格；如果用户意图相反（默认=深色、黑暗=更深），只需交换/调整 `_DARK_STYLES`/`_LIGHT_STYLES` 映射，设置页与存储不变。旧 `hero.*` / `status.*` 阶段文案未用，不在本轮。
+- **构建 / 安装验收**：见 `docs/PACKAGING.md` v1.3.0 节；旧 1.2.2 dist 产物删除。
 
 ## 进入下一阶段前
 
