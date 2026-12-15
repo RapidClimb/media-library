@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QGuiApplication
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..bookmarks import Bookmark, BookmarkError
 from ..games import (
     GameError,
     GameProcessSession,
@@ -38,7 +39,7 @@ from ..games import (
     launch_game_process,
 )
 from ..inbox import INBOX_CATEGORY
-from ..library import FOLDER_CATEGORIES, LibraryItem, LibraryService, ScanReport
+from ..library import FOLDER_CATEGORIES, LibraryError, LibraryItem, LibraryService, ScanReport
 from ..media_files import (
     TRACKED_CATEGORIES,
     discover_media_files,
@@ -47,6 +48,7 @@ from ..media_files import (
 )
 from ..metadata import EffectiveMetadata
 from ..tagging import TAG_KINDS, ItemTag
+from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
 from .formatting import format_clock, format_local_time, format_size
 from .game_history_dialog import GameHistoryDialog
@@ -140,6 +142,7 @@ class MainWindow(QMainWindow):
         self._inbox = context.inbox
         self._mover = context.mover
         self._tags = context.tags
+        self._bookmarks = context.bookmarks
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None
@@ -158,6 +161,9 @@ class MainWindow(QMainWindow):
         self._selection_sync_pending = False
         self._selected_tag_ids: list[int] = []
         self._tag_match_mode = "any"
+        self._bookmark_map: dict[int, Bookmark] = {}
+        self._favorites_only = False
+        self._sort_key = "default"
         self._active_games: dict[int, _ActiveGame] = {}
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
@@ -305,24 +311,6 @@ class MainWindow(QMainWindow):
         self._search_input.setMaxLength(160)
         self._search_input.textChanged.connect(self._on_search_changed)
         toolbar.addWidget(self._search_input, 1)
-        self._tag_filter_button = QPushButton(content)
-        self._tag_filter_button.setObjectName("secondaryButton")
-        self._tag_filter_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._tag_filter_button.clicked.connect(self._open_tag_filter_dialog)
-        self._tag_filter_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        toolbar.addWidget(self._tag_filter_button)
-        self._bulk_tags_button = QPushButton(content)
-        self._bulk_tags_button.setObjectName("secondaryButton")
-        self._bulk_tags_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._bulk_tags_button.clicked.connect(self._open_bulk_tags_dialog)
-        self._bulk_tags_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        toolbar.addWidget(self._bulk_tags_button)
-        self._tag_manager_button = QPushButton(content)
-        self._tag_manager_button.setObjectName("secondaryButton")
-        self._tag_manager_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._tag_manager_button.clicked.connect(self._open_tag_manager)
-        self._tag_manager_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        toolbar.addWidget(self._tag_manager_button)
         self._manage_button = QPushButton(content)
         self._manage_button.setObjectName("secondaryButton")
         self._manage_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -340,7 +328,10 @@ class MainWindow(QMainWindow):
         self._scan_button.clicked.connect(self._start_scan)
         toolbar.addWidget(self._scan_button)
         layout.addLayout(toolbar)
-        layout.addSpacing(12)
+        layout.addSpacing(9)
+        self._library_controls = self._build_view_controls(content)
+        layout.addWidget(self._library_controls)
+        layout.addSpacing(11)
 
         info_row = QHBoxLayout()
         info_row.setSpacing(12)
@@ -373,6 +364,44 @@ class MainWindow(QMainWindow):
         body.addWidget(self._build_detail_panel(content))
         layout.addLayout(body, 1)
         return content
+
+    def _build_view_controls(self, parent: QWidget) -> QWidget:
+        controls = QWidget(parent)
+        row = QHBoxLayout(controls)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+
+        def add_button(text: str, handler, object_name: str = "secondaryButton") -> QPushButton:
+            button = QPushButton(text, controls)
+            button.setObjectName(object_name)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            button.clicked.connect(handler)
+            row.addWidget(button)
+            return button
+
+        self._tag_filter_button = add_button("", self._open_tag_filter_dialog)
+        self._bulk_tags_button = add_button("", self._open_bulk_tags_dialog)
+        self._tag_manager_button = add_button("", self._open_tag_manager)
+        self._new_bookmark_button = add_button("", self._open_new_bookmark_dialog)
+        self._delete_bookmark_button = add_button("", self._delete_selected_bookmarks)
+        row.addStretch(1)
+        self._favorites_only_button = QPushButton(controls)
+        self._favorites_only_button.setObjectName("secondaryButton")
+        self._favorites_only_button.setCheckable(True)
+        self._favorites_only_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._favorites_only_button.clicked.connect(self._on_favorites_only_toggled)
+        row.addWidget(self._favorites_only_button)
+        self._sort_label = QLabel(controls)
+        self._sort_label.setObjectName("sortLabel")
+        row.addWidget(self._sort_label)
+        self._sort_combo = LanguageComboBox(controls)
+        self._sort_combo.setObjectName("categoryCombo")
+        self._sort_combo.setMinimumWidth(148)
+        self._sort_combo.currentIndexChanged.connect(self._on_sort_changed)
+        row.addWidget(self._sort_combo)
+        controls.hide()
+        return controls
 
     def _build_tag_filter_bar(self, parent: QWidget) -> QFrame:
         bar = QFrame(parent)
@@ -523,6 +552,11 @@ class MainWindow(QMainWindow):
         self._detail_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         badge_row.addWidget(self._detail_status)
         badge_row.addStretch(1)
+        self._bookmark_edit_button = QPushButton(detail_page)
+        self._bookmark_edit_button.setObjectName("miniButton")
+        self._bookmark_edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bookmark_edit_button.clicked.connect(self._open_bookmark_edit_dialog)
+        badge_row.addWidget(self._bookmark_edit_button)
         self._item_tags_button = QPushButton(detail_page)
         self._item_tags_button.setObjectName("miniButton")
         self._item_tags_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -534,6 +568,16 @@ class MainWindow(QMainWindow):
         self._metadata_button.clicked.connect(self._open_metadata_dialog)
         badge_row.addWidget(self._metadata_button)
         detail_layout.addLayout(badge_row)
+        detail_layout.addSpacing(7)
+        favorite_row = QHBoxLayout()
+        self._favorite_button = QPushButton(detail_page)
+        self._favorite_button.setObjectName("favoriteButton")
+        self._favorite_button.setCheckable(True)
+        self._favorite_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._favorite_button.clicked.connect(self._toggle_favorite)
+        favorite_row.addWidget(self._favorite_button)
+        favorite_row.addStretch(1)
+        detail_layout.addLayout(favorite_row)
         detail_layout.addSpacing(10)
         self._play_button = QPushButton(detail_page)
         self._play_button.setObjectName("primaryButton")
@@ -551,6 +595,7 @@ class MainWindow(QMainWindow):
             ("category", "library.detail.category"),
             ("meta", "library.detail.meta"),
             ("location", "library.detail.location"),
+            ("description", "bookmark.description"),
             ("root", "library.detail.root"),
             ("indexed", "library.detail.indexed"),
             ("metadata", "metadata.summary.key"),
@@ -583,6 +628,7 @@ class MainWindow(QMainWindow):
         self._detail_field_widgets["activity"].hide()
         self._detail_field_widgets["metadata"].hide()
         self._detail_field_widgets["tags"].hide()
+        self._detail_field_widgets["description"].hide()
         self._detail_field_widgets["executable"].hide()
         self._detail_field_widgets["game_activity"].hide()
         self._choose_exe_button = QPushButton(self._detail_field_widgets["executable"])
@@ -680,6 +726,13 @@ class MainWindow(QMainWindow):
         self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
         self._tag_manager_button.setText(t("tag.manage.button"))
         self._bulk_tags_button.setToolTip(t("tag.bulk.tooltip"))
+        self._new_bookmark_button.setText(t("bookmark.button.new"))
+        self._delete_bookmark_button.setText(t("bookmark.button.delete"))
+        self._favorites_only_button.setText(t("favorite.filter.button"))
+        self._favorites_only_button.setToolTip(t("favorite.filter.tooltip"))
+        self._sort_label.setText(t("sort.label"))
+        self._sort_combo.setAccessibleName(t("sort.label"))
+        self._bookmark_edit_button.setText(t("bookmark.button.edit"))
         self._tag_filter_change_button.setText(t("tag.filter.change_button"))
         self._tag_filter_clear_button.setText(t("tag.filter.clear_button"))
         self._item_tags_button.setText(t("tag.assign.button"))
@@ -690,11 +743,13 @@ class MainWindow(QMainWindow):
             key_label.setText(t(str(key_label.property("translation_key"))))
         self._delegate.set_texts(
             category_labels={
-                category: t(f"nav.{category}") for category in (*FOLDER_CATEGORIES, INBOX_CATEGORY)
+                category: t(f"nav.{category}")
+                for category in (*FOLDER_CATEGORIES, INBOX_CATEGORY, BOOKMARKS)
             },
             cover_labels={
                 **{category: t(COVER_KEYS[category]) for category in FOLDER_CATEGORIES},
                 INBOX_CATEGORY: t("inbox.cover"),
+                BOOKMARKS: t("bookmark.cover"),
             },
             status_labels={
                 "offline": t("library.status.offline"),
@@ -792,8 +847,11 @@ class MainWindow(QMainWindow):
         self._reload_items(preserve_selection=False)
 
     # ------------------------------------------------------------------ tags & filters
-    def _is_tag_view(self) -> bool:
+    def _is_library_view(self) -> bool:
         return self._current_category not in (BOOKMARKS, INBOX_CATEGORY)
+
+    def _is_filter_view(self) -> bool:
+        return self._current_category != INBOX_CATEGORY
 
     def _selected_items(self) -> list[LibraryItem]:
         if not hasattr(self, "_list_view"):
@@ -810,27 +868,37 @@ class MainWindow(QMainWindow):
     def _update_bulk_tags_button(self) -> None:
         if not hasattr(self, "_bulk_tags_button"):
             return
-        count = len(self._selected_items()) if self._is_tag_view() else 0
+        count = len(self._selected_items()) if self._is_library_view() else 0
         self._bulk_tags_button.setText(
             self._t("tag.bulk.button_active", count=count) if count else self._t("tag.bulk.button")
         )
-        self._bulk_tags_button.setEnabled(self._is_tag_view() and count > 0)
+        self._bulk_tags_button.setEnabled(self._is_library_view() and count > 0)
+        if hasattr(self, "_delete_bookmark_button"):
+            self._delete_bookmark_button.setEnabled(
+                self._current_category == BOOKMARKS and bool(self._selected_items())
+            )
 
     def _update_tag_filter_ui(self) -> None:
         t = self._t
         tags = self._tags.list_tags()
         valid = {tag.id: tag for tag in tags}
         self._selected_tag_ids = [tag_id for tag_id in self._selected_tag_ids if tag_id in valid]
-        tag_view = self._is_tag_view()
-        for button in (
-            self._tag_filter_button,
-            self._bulk_tags_button,
-            self._tag_manager_button,
-        ):
-            button.setVisible(tag_view)
-        active = tag_view and bool(self._selected_tag_ids)
+        library_view = self._is_library_view()
+        bookmark_view = self._current_category == BOOKMARKS
+        filter_view = self._is_filter_view()
+        self._library_controls.setVisible(filter_view)
+        self._tag_filter_button.setVisible(filter_view)
+        self._bulk_tags_button.setVisible(library_view)
+        self._tag_manager_button.setVisible(library_view)
+        self._new_bookmark_button.setVisible(bookmark_view)
+        self._delete_bookmark_button.setVisible(bookmark_view)
+        self._favorites_only_button.setVisible(filter_view)
+        self._favorites_only_button.setChecked(self._favorites_only)
+        self._sort_label.setVisible(filter_view)
+        self._sort_combo.setVisible(filter_view)
+        active = filter_view and bool(self._selected_tag_ids)
         self._active_tag_filter_bar.setVisible(active)
-        count = len(self._selected_tag_ids) if tag_view else 0
+        count = len(self._selected_tag_ids) if filter_view else 0
         self._tag_filter_button.setText(
             t("tag.filter.button_active", count=count) if count else t("tag.filter.button")
         )
@@ -842,7 +910,45 @@ class MainWindow(QMainWindow):
             )
             self._tag_filter_summary_label.setText(summary)
             self._tag_filter_summary_label.setToolTip(summary)
+        options = (
+            ("default", "title", "recent", "modified", "favorite_first")
+            if bookmark_view
+            else ("default", "title", "recent", "modified", "size", "favorite_first")
+        )
+        if self._sort_key not in options:
+            self._sort_key = "default"
+        self._sort_combo.blockSignals(True)
+        self._sort_combo.clear()
+        for key in options:
+            self._sort_combo.addItem(t(f"sort.{key}"), key)
+        index = self._sort_combo.findData(self._sort_key)
+        self._sort_combo.setCurrentIndex(index if index >= 0 else 0)
+        self._sort_combo.blockSignals(False)
         self._update_bulk_tags_button()
+
+    def _on_favorites_only_toggled(self, checked: bool) -> None:
+        self._favorites_only = bool(checked)
+        self._reload_items(preserve_selection=True)
+
+    def _on_sort_changed(self, *_args) -> None:
+        key = self._sort_combo.currentData()
+        if isinstance(key, str) and key != self._sort_key:
+            self._sort_key = key
+            self._reload_items(preserve_selection=True)
+
+    def _bookmark_sort_key(self) -> str:
+        return (
+            self._sort_key
+            if self._sort_key
+            in (
+                "default",
+                "title",
+                "recent",
+                "modified",
+                "favorite_first",
+            )
+            else "default"
+        )
 
     def _clear_tag_filter(self) -> None:
         if not self._selected_tag_ids:
@@ -872,7 +978,7 @@ class MainWindow(QMainWindow):
             self._after_tag_change()
 
     def _open_bulk_tags_dialog(self) -> None:
-        if not self._is_tag_view():
+        if not self._is_library_view():
             return
         items = self._selected_items()
         if not items:
@@ -882,52 +988,153 @@ class MainWindow(QMainWindow):
             self._after_tag_change()
 
     def _open_item_tags_dialog(self) -> None:
-        if self._current_item is None or not self._is_tag_view():
+        if self._current_item is None or not self._is_library_view():
             return
         dialog = TagAssignmentDialog(self._context, [self._current_item], self)
         if dialog.exec():
             self._after_tag_change()
 
+    # ------------------------------------------------------------------ bookmarks & favorites
+    def _bookmark_to_item(self, bookmark: Bookmark) -> LibraryItem:
+        icon = self._bookmarks.icon_path(bookmark.icon_filename)
+        return LibraryItem(
+            id=-bookmark.id,
+            root_id=0,
+            category=BOOKMARKS,
+            relative_path=str(bookmark.id),
+            name=bookmark.title,
+            title=bookmark.title,
+            kind="bookmark",
+            size_bytes=None,
+            modified_ns=None,
+            indexed_at=bookmark.created_at,
+            is_missing=False,
+            availability="available",
+            root_path="",
+            full_path=bookmark.url,
+            is_favorite=bookmark.favorite,
+            icon_path=str(icon) if icon is not None and icon.is_file() else None,
+        )
+
+    def _open_bookmark_item(self, item: LibraryItem) -> None:
+        bookmark = self._bookmark_map.get(item.id)
+        if bookmark is not None:
+            QDesktopServices.openUrl(QUrl(bookmark.url))
+
+    def _open_new_bookmark_dialog(self) -> None:
+        dialog = BookmarkDialog(self._context, None, self)
+        if dialog.exec() and dialog.saved_bookmark is not None:
+            self._reload_items(preserve_selection=False)
+
+    def _open_bookmark_edit_dialog(self) -> None:
+        if self._current_item is None:
+            return
+        bookmark = self._bookmark_map.get(self._current_item.id)
+        if bookmark is None:
+            return
+        dialog = BookmarkDialog(self._context, bookmark, self)
+        if dialog.exec() and dialog.saved_bookmark is not None:
+            self._reload_items(preserve_selection=True)
+
+    def _delete_selected_bookmarks(self) -> None:
+        if self._current_category != BOOKMARKS:
+            return
+        bookmarks = [
+            self._bookmark_map[item.id]
+            for item in self._selected_items()
+            if item.id in self._bookmark_map
+        ]
+        if not bookmarks:
+            return
+        answer = QMessageBox.question(
+            self,
+            self._t("bookmark.delete_confirm_title"),
+            self._t("bookmark.delete_confirm", count=len(bookmarks)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            for bookmark in bookmarks:
+                self._bookmarks.delete_bookmark(bookmark.id)
+        except BookmarkError as exc:
+            QMessageBox.warning(
+                self,
+                self._t("bookmark.delete_confirm_title"),
+                bookmark_error_text(self._context, exc),
+            )
+        self._reload_items(preserve_selection=False)
+
+    def _toggle_favorite(self) -> None:
+        item = self._current_item
+        if item is None or self._current_category == INBOX_CATEGORY:
+            return
+        try:
+            if self._current_category == BOOKMARKS:
+                bookmark = self._bookmark_map.get(item.id)
+                if bookmark is None:
+                    return
+                self._bookmarks.set_favorite(bookmark.id, not bookmark.favorite)
+            else:
+                self._library.set_favorite(item.id, not item.is_favorite)
+        except BookmarkError as exc:
+            QMessageBox.warning(
+                self,
+                self._t("app.name"),
+                bookmark_error_text(self._context, exc),
+            )
+            return
+        except LibraryError as exc:
+            QMessageBox.warning(self, self._t("app.name"), str(exc))
+            return
+        self._reload_items(preserve_selection=True)
+
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
         t = self._t
         selected_id = self._current_item.id if preserve_selection and self._current_item else None
-        is_filtered_view = self._current_category not in (
-            BOOKMARKS,
-            INBOX_CATEGORY,
-        )
-        tag_ids = self._selected_tag_ids if is_filtered_view else []
-        if self._current_category == BOOKMARKS:
-            items: list[LibraryItem] = []
-        elif self._current_category == INBOX_CATEGORY:
-            items = self._inbox.library_items(self._search_input.text())
+        filter_view = self._is_filter_view()
+        tag_ids = self._selected_tag_ids if filter_view else []
+        query_text = self._search_input.text()
+        if self._current_category == INBOX_CATEGORY:
+            items = self._inbox.library_items(query_text)
+            self._bookmark_map = {}
+        elif self._current_category == BOOKMARKS:
+            bookmarks = self._bookmarks.list_bookmarks(
+                query_text,
+                tag_ids=tag_ids,
+                tag_match=self._tag_match_mode,
+                favorites_only=self._favorites_only,
+                sort=self._bookmark_sort_key(),
+            )
+            self._bookmark_map = {-bookmark.id: bookmark for bookmark in bookmarks}
+            items = [self._bookmark_to_item(bookmark) for bookmark in bookmarks]
         else:
             category = None if self._current_category == ALL_VIEW else self._current_category
             items = self._library.list_items(
                 category,
-                self._search_input.text(),
+                query_text,
                 tag_ids=tag_ids,
                 tag_match=self._tag_match_mode,
+                favorites_only=self._favorites_only,
+                sort=self._sort_key,
             )
+            self._bookmark_map = {}
         self._current_item = None
         self._model.set_items(items)
 
-        if self._current_category == BOOKMARKS:
-            self._results_label.setText("")
-        else:
-            query = self._search_input.text().strip()
-            has_tag_filter = is_filtered_view and bool(tag_ids)
-            self._results_label.setText(
-                t(
-                    "library.results.filtered"
-                    if query or has_tag_filter
-                    else "library.results.total",
-                    count=len(items),
-                )
+        query = query_text.strip()
+        has_tag_filter = filter_view and bool(tag_ids)
+        favorites_active = filter_view and self._favorites_only
+        self._results_label.setText(
+            t(
+                "library.results.filtered"
+                if query or has_tag_filter or favorites_active
+                else "library.results.total",
+                count=len(items),
             )
-        if self._current_category == BOOKMARKS:
-            self._search_input.setEnabled(False)
-        else:
-            self._search_input.setEnabled(True)
+        )
+        self._search_input.setEnabled(True)
 
         if not items:
             self._update_empty_state()
@@ -951,18 +1158,12 @@ class MainWindow(QMainWindow):
         t = self._t
         category = self._current_category
         query = self._search_input.text().strip()
-        tag_filter_active = category not in (BOOKMARKS, INBOX_CATEGORY) and bool(
-            self._selected_tag_ids
-        )
+        filter_view = self._is_filter_view()
+        tag_filter_active = filter_view and bool(self._selected_tag_ids)
+        favorites_active = filter_view and self._favorites_only
         show_roots = True
         description_kwargs: dict[str, object] = {}
-        if category == BOOKMARKS:
-            title_key, description_key = (
-                "library.empty.bookmarks_title",
-                "library.empty.bookmarks_description",
-            )
-            show_roots = False
-        elif tag_filter_active:
+        if tag_filter_active:
             title_key, description_key = (
                 "library.empty.tag_filter_title",
                 "library.empty.tag_filter_description",
@@ -972,6 +1173,12 @@ class MainWindow(QMainWindow):
             title_key, description_key = (
                 "library.empty.search_title",
                 "library.empty.search_description",
+            )
+            show_roots = False
+        elif favorites_active:
+            title_key, description_key = (
+                "library.empty.favorite_title",
+                "library.empty.favorite_description",
             )
             show_roots = False
         elif self._scanning and self._last_scan_report is None:
@@ -986,6 +1193,12 @@ class MainWindow(QMainWindow):
                 "library.empty.inbox_description",
             )
             description_kwargs = {"path": str(self._inbox.directory)}
+            show_roots = False
+        elif category == BOOKMARKS:
+            title_key, description_key = (
+                "library.empty.bookmarks_title",
+                "library.empty.bookmarks_description",
+            )
             show_roots = False
         elif category == ALL_VIEW:
             title_key, description_key = (
@@ -1072,7 +1285,14 @@ class MainWindow(QMainWindow):
     def _populate_detail(self, item: LibraryItem) -> None:
         t = self._t
         is_inbox = item.category == INBOX_CATEGORY
-        cover_key = "inbox.cover" if is_inbox else COVER_KEYS[item.category]
+        is_bookmark = item.category == BOOKMARKS
+        bookmark = self._bookmark_map.get(item.id) if is_bookmark else None
+        cover_key = (
+            "bookmark.cover"
+            if is_bookmark
+            else ("inbox.cover" if is_inbox else COVER_KEYS[item.category])
+        )
+        self._detail_cover.setPixmap(QPixmap())
         self._detail_cover.setText(t(cover_key))
         start, end = CATEGORY_GRADIENTS.get(item.category, FALLBACK_GRADIENT)
         self._detail_cover.setStyleSheet(
@@ -1083,9 +1303,30 @@ class MainWindow(QMainWindow):
             "font-size: 22px; font-weight: 700;"
             "}"
         )
+        if is_bookmark and bookmark is not None:
+            icon_path = self._bookmarks.icon_path(bookmark.icon_filename)
+            icon_pixmap = (
+                QPixmap(str(icon_path))
+                if icon_path is not None and icon_path.is_file()
+                else QPixmap()
+            )
+            if not icon_pixmap.isNull():
+                self._detail_cover.setText("")
+                self._detail_cover.setPixmap(
+                    icon_pixmap.scaled(
+                        96,
+                        96,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
         self._detail_title.setText(item.effective_title)
-        status_state = "staged" if is_inbox else item.availability
-        status_key = "library.status.staged" if is_inbox else f"library.status.{item.availability}"
+        status_state = "staged" if is_inbox else ("bookmark" if is_bookmark else item.availability)
+        status_key = (
+            "library.status.staged"
+            if is_inbox
+            else ("bookmark.status" if is_bookmark else f"library.status.{item.availability}")
+        )
         self._detail_status.setText(t(status_key))
         self._detail_status.setProperty("state", status_state)
         style = self._detail_status.style()
@@ -1100,6 +1341,19 @@ class MainWindow(QMainWindow):
             self._detail_field_widgets["tags"].setVisible(False)
             self._detail_values["tags"].setText("")
             self._item_tags_button.hide()
+            self._bookmark_edit_button.hide()
+        elif is_bookmark:
+            self._detail_field_widgets["metadata"].setVisible(False)
+            self._detail_values["metadata"].setText("")
+            self._metadata_button.hide()
+            self._item_tags_button.hide()
+            self._bookmark_edit_button.setText(t("bookmark.button.edit"))
+            self._bookmark_edit_button.show()
+            tag_lines = self._item_tag_summary_lines(
+                list(bookmark.tags) if bookmark is not None else []
+            )
+            self._detail_values["tags"].setText("\n".join(tag_lines))
+            self._detail_field_widgets["tags"].setVisible(True)
         else:
             metadata = self._metadata.effective(item.id)
             metadata_lines = self._metadata_summary_lines(metadata)
@@ -1112,11 +1366,31 @@ class MainWindow(QMainWindow):
             self._detail_field_widgets["tags"].setVisible(True)
             self._item_tags_button.setText(t("tag.assign.button"))
             self._item_tags_button.show()
+            self._bookmark_edit_button.hide()
+
+        if is_inbox:
+            self._favorite_button.hide()
+        else:
+            favorite = (
+                bookmark.favorite if is_bookmark and bookmark is not None else item.is_favorite
+            )
+            self._favorite_button.show()
+            self._favorite_button.setChecked(favorite)
+            self._favorite_button.setText(
+                t("favorite.button.saved" if favorite else "favorite.button.add")
+            )
+            self._favorite_button.setToolTip(
+                t("favorite.tooltip.remove" if favorite else "favorite.tooltip.add")
+            )
 
         is_game = item.category == "games"
         if is_inbox:
             self._play_button.show()
             self._play_button.setText(t("inbox.move.button"))
+            self._play_button.setEnabled(True)
+        elif is_bookmark:
+            self._play_button.show()
+            self._play_button.setText(t("bookmark.open"))
             self._play_button.setEnabled(True)
         elif is_game:
             if not is_game_launch_candidate(item):
@@ -1199,16 +1473,40 @@ class MainWindow(QMainWindow):
             self._detail_values["game_activity"].setText("")
 
         self._detail_values["category"].setText(t(f"nav.{item.category}"))
-        if item.kind == "folder":
-            kind_label = t("library.kind.folder")
+        if is_bookmark:
+            self._detail_key_labels["meta"].setText(t("bookmark.meta_label"))
+            self._detail_key_labels["location"].setText(t("bookmark.url_label"))
+            self._detail_values["meta"].setText(
+                t("bookmark.meta", value=format_local_time(bookmark.created_at))
+                if bookmark is not None
+                else ""
+            )
+            self._detail_values["location"].setText(bookmark.url if bookmark else "")
+            self._detail_values["description"].setText(
+                bookmark.description
+                if bookmark is not None and bookmark.description
+                else t("bookmark.no_description")
+            )
+            self._detail_field_widgets["description"].setVisible(True)
+            self._detail_field_widgets["root"].setVisible(False)
+            self._detail_field_widgets["indexed"].setVisible(False)
+            self._detail_values["root"].setText("")
+            self._detail_values["indexed"].setText("")
         else:
-            kind_label = t("library.kind.file", ext=item.kind.upper())
-        size = format_size(item.size_bytes)
-        self._detail_values["meta"].setText(f"{kind_label} · {size}" if size else kind_label)
-        self._detail_values["location"].setText(item.full_path)
-        self._detail_values["root"].setText(item.root_path)
-        self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
-        self._detail_field_widgets["indexed"].setVisible(not is_inbox)
+            self._detail_key_labels["meta"].setText(t("library.detail.meta"))
+            self._detail_key_labels["location"].setText(t("library.detail.location"))
+            self._detail_field_widgets["description"].setVisible(False)
+            self._detail_field_widgets["root"].setVisible(True)
+            if item.kind == "folder":
+                kind_label = t("library.kind.folder")
+            else:
+                kind_label = t("library.kind.file", ext=item.kind.upper())
+            size = format_size(item.size_bytes)
+            self._detail_values["meta"].setText(f"{kind_label} · {size}" if size else kind_label)
+            self._detail_values["location"].setText(item.full_path)
+            self._detail_values["root"].setText(item.root_path)
+            self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
+            self._detail_field_widgets["indexed"].setVisible(not is_inbox)
         self._detail_stack.setCurrentIndex(1)
 
     def _metadata_provider_name(self, provider_id: str) -> str:
@@ -1518,7 +1816,9 @@ class MainWindow(QMainWindow):
             self._open_item_action(item)
 
     def _open_item_action(self, item: LibraryItem) -> None:
-        if item.category == INBOX_CATEGORY:
+        if item.category == BOOKMARKS:
+            self._open_bookmark_item(item)
+        elif item.category == INBOX_CATEGORY:
             self._open_move_dialog(item)
         elif item.category == "games":
             self._launch_game_item(item)

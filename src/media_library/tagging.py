@@ -62,8 +62,13 @@ class Tag:
     manual_count: int
     metadata_count: int
     total_count: int
+    bookmark_count: int
     created_at: str
     updated_at: str
+
+    @property
+    def usage_count(self) -> int:
+        return self.total_count + self.bookmark_count
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +94,7 @@ class TagMergeResult:
     target_id: int
     moved_manual: int
     moved_metadata: int
+    moved_bookmark_links: int = 0
 
 
 def _utc_now() -> str:
@@ -148,6 +154,13 @@ class TagService:
         if row is None:
             raise TagError("这个条目已经不在馆藏中。", code="tag.error.item_missing")
 
+    def _require_bookmark(self, connection, bookmark_id: int) -> None:
+        row = connection.execute(
+            "SELECT 1 FROM bookmarks WHERE id = ?", (int(bookmark_id),)
+        ).fetchone()
+        if row is None:
+            raise TagError("这个书签已经不存在。", code="tag.error.bookmark_missing")
+
     def _require_tags(self, connection, tag_ids: Iterable[int]) -> list[int]:
         ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
         if not ids:
@@ -173,6 +186,7 @@ class TagService:
             manual_count=int(row["manual_count"]),
             metadata_count=int(row["metadata_count"]),
             total_count=int(row["total_count"]),
+            bookmark_count=int(row["bookmark_count"]),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
         )
@@ -186,6 +200,8 @@ class TagService:
                   WHERE tag_id = tags.id AND origin = 'metadata') AS metadata_count,
                (SELECT COUNT(DISTINCT item_id) FROM item_tags
                   WHERE tag_id = tags.id) AS total_count
+               , (SELECT COUNT(*) FROM bookmark_tags
+                  WHERE tag_id = tags.id) AS bookmark_count
         FROM tags
     """
 
@@ -280,6 +296,7 @@ class TagService:
         self.get_tag(target_id)
         moved_manual = 0
         moved_metadata = 0
+        moved_bookmark_links = 0
         with self._connection() as connection:
             try:
                 rows = connection.execute(
@@ -303,6 +320,21 @@ class TagService:
                             moved_manual += 1
                         else:
                             moved_metadata += 1
+                bookmark_rows = connection.execute(
+                    "SELECT bookmark_id, created_at FROM bookmark_tags WHERE tag_id = ?",
+                    (source_id,),
+                ).fetchall()
+                for row in bookmark_rows:
+                    cursor = connection.execute(
+                        """
+                        INSERT OR IGNORE INTO bookmark_tags
+                            (bookmark_id, tag_id, created_at)
+                        VALUES (?, ?, ?)
+                        """,
+                        (row["bookmark_id"], target_id, row["created_at"]),
+                    )
+                    if cursor.rowcount > 0:
+                        moved_bookmark_links += 1
                 connection.execute("DELETE FROM tags WHERE id = ?", (source_id,))
                 connection.commit()
             except sqlite3.Error:
@@ -313,6 +345,7 @@ class TagService:
             target_id=target_id,
             moved_manual=moved_manual,
             moved_metadata=moved_metadata,
+            moved_bookmark_links=moved_bookmark_links,
         )
 
     # ------------------------------------------------------------------ item links
@@ -393,6 +426,55 @@ class TagService:
                         VALUES (?, ?, 'metadata', ?)
                         """,
                         (int(item_id), tag_id, now),
+                    )
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
+
+    def tags_for_bookmark(self, bookmark_id: int) -> list[ItemTag]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT tags.id, tags.name, tags.kind, tags.color
+                FROM bookmark_tags
+                JOIN tags ON tags.id = bookmark_tags.tag_id
+                WHERE bookmark_tags.bookmark_id = ?
+                ORDER BY tags.name_key
+                """,
+                (int(bookmark_id),),
+            ).fetchall()
+        result = [
+            ItemTag(
+                id=int(row["id"]),
+                name=str(row["name"]),
+                kind=str(row["kind"]),
+                color=str(row["color"]),
+                origins=("manual",),
+            )
+            for row in rows
+        ]
+        result.sort(key=lambda tag: (_kind_rank(tag.kind), tag.name.casefold(), tag.id))
+        return result
+
+    def set_bookmark_tags(self, bookmark_id: int, tag_ids: Iterable[int]) -> None:
+        """Replace a bookmark's manual tags (bookmarks have no metadata origin)."""
+        with self._connection() as connection:
+            self._require_bookmark(connection, bookmark_id)
+            ids = self._require_tags(connection, tag_ids)
+            now = _utc_now()
+            try:
+                connection.execute(
+                    "DELETE FROM bookmark_tags WHERE bookmark_id = ?",
+                    (int(bookmark_id),),
+                )
+                for tag_id in ids:
+                    connection.execute(
+                        """
+                        INSERT INTO bookmark_tags (bookmark_id, tag_id, created_at)
+                        VALUES (?, ?, ?)
+                        """,
+                        (int(bookmark_id), tag_id, now),
                     )
                 connection.commit()
             except sqlite3.Error:

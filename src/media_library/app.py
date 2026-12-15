@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
+from .bookmarks import BookmarkService
 from .database import Database
 from .games import GameService
 from .i18n import Translator
@@ -46,6 +47,7 @@ class AppContext:
     inbox: InboxService
     mover: MoveService
     tags: TagService
+    bookmarks: BookmarkService
     schema_version: int
 
 
@@ -75,6 +77,7 @@ def bootstrap(
     inbox.ensure_inbox()
     mover = MoveService(database, paths.inbox_dir)
     tags = TagService(database)
+    bookmarks = BookmarkService(database, paths, tags)
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -96,6 +99,7 @@ def bootstrap(
         inbox=inbox,
         mover=mover,
         tags=tags,
+        bookmarks=bookmarks,
         schema_version=schema_version,
     )
 

@@ -469,6 +469,33 @@ QListWidget#rootsList::item:selected {
 QListWidget#rootsList::item:hover {
     background-color: #142838;
 }
+QPushButton#secondaryButton:checked {
+    color: #f0fcfa;
+    background-color: #193442;
+    border-color: #4dafb1;
+}
+QPushButton#favoriteButton {
+    color: #ffd58a;
+    background-color: transparent;
+    border: 1px solid #3e3524;
+    border-radius: 8px;
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#favoriteButton:hover {
+    background-color: #1e2430;
+    border-color: #8a6a2c;
+}
+QPushButton#favoriteButton:checked {
+    color: #ffe3a8;
+    background-color: #332b1c;
+    border-color: #9e7631;
+}
+QLabel#sortLabel {
+    color: #8fa8be;
+    font-size: 12px;
+}
 QToolTip {
     color: #eaf4fb;
     background-color: #132230;

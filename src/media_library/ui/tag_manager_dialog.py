@@ -326,7 +326,7 @@ class MergeTagDialog(QDialog):
                 "tag.merge.explain",
                 source=self._source.name,
                 target=target.name,
-                count=self._source.total_count,
+                count=self._source.usage_count,
             )
         )
         self._confirm_button.setEnabled(True)
@@ -477,9 +477,22 @@ class TagManagerDialog(QDialog):
                 header.setForeground(QColor("#8fb5ca"))
                 self._list.addItem(header)
                 for tag in tags:
+                    if tag.bookmark_count:
+                        label = t(
+                            "tag.manage.item_label_with_bookmarks",
+                            name=tag.name,
+                            count=tag.total_count,
+                            bookmarks=tag.bookmark_count,
+                        )
+                    else:
+                        label = t(
+                            "tag.manage.item_label",
+                            name=tag.name,
+                            count=tag.total_count,
+                        )
                     item = QListWidgetItem(
                         make_color_icon(tag.color, 12),
-                        t("tag.manage.item_label", name=tag.name, count=tag.total_count),
+                        label,
                     )
                     item.setData(Qt.ItemDataRole.UserRole, tag.id)
                     item.setToolTip(
@@ -488,6 +501,7 @@ class TagManagerDialog(QDialog):
                             kind=t(f"tag.kind.{tag.kind}"),
                             manual=tag.manual_count,
                             metadata=tag.metadata_count,
+                            bookmarks=tag.bookmark_count,
                         )
                     )
                     self._list.addItem(item)
@@ -503,7 +517,7 @@ class TagManagerDialog(QDialog):
             t(
                 "tag.manage.summary",
                 count=len(self._tags),
-                links=sum(tag.total_count for tag in self._tags),
+                links=sum(tag.usage_count for tag in self._tags),
             )
         )
 
@@ -568,6 +582,7 @@ class TagManagerDialog(QDialog):
                     target=target.name,
                     manual=dialog.merge_result.moved_manual,
                     metadata=dialog.merge_result.moved_metadata,
+                    bookmarks=dialog.merge_result.moved_bookmark_links,
                 )
             )
 
@@ -579,7 +594,7 @@ class TagManagerDialog(QDialog):
         answer = QMessageBox.question(
             self,
             self._t("tag.manage.delete_confirm_title"),
-            self._t("tag.manage.delete_confirm", name=tag.name, count=tag.total_count),
+            self._t("tag.manage.delete_confirm", name=tag.name, count=tag.usage_count),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

@@ -12,6 +12,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
@@ -28,6 +29,7 @@ CATEGORY_GRADIENTS: dict[str, tuple[str, str]] = {
     "images": ("#352d5a", "#6857a5"),
     "voice": ("#463422", "#a2703b"),
     "inbox": ("#3a3346", "#665778"),
+    "bookmarks": ("#202f48", "#3e5e85"),
 }
 FALLBACK_GRADIENT = ("#23394a", "#2f566a")
 _NO_PARENT = QModelIndex()
@@ -144,18 +146,35 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.setBrush(QColor(255, 255, 255, 14))
         painter.drawEllipse(QRectF(cover.left() - 32, cover.bottom() - 50, 124, 124))
 
-        cover_font = QFont(option.font)
-        cover_font.setPixelSize(22)
-        cover_font.setBold(True)
-        cover_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.4)
-        painter.setFont(cover_font)
-        painter.setPen(QColor(255, 255, 255, 232))
-        cover_text = self.cover_labels.get(item.category, item.category.upper())
-        painter.drawText(
-            cover.adjusted(15, 0, -12, 0),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            cover_text,
-        )
+        icon_drawn = False
+        if item.icon_path:
+            icon_pixmap = QPixmap(item.icon_path)
+            if not icon_pixmap.isNull():
+                scaled = icon_pixmap.scaled(
+                    int(cover.width() - 26),
+                    int(cover.height() - 18),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                painter.drawPixmap(
+                    int(cover.center().x() - scaled.width() / 2),
+                    int(cover.center().y() - scaled.height() / 2),
+                    scaled,
+                )
+                icon_drawn = True
+        if not icon_drawn:
+            cover_font = QFont(option.font)
+            cover_font.setPixelSize(22)
+            cover_font.setBold(True)
+            cover_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.4)
+            painter.setFont(cover_font)
+            painter.setPen(QColor(255, 255, 255, 232))
+            cover_text = self.cover_labels.get(item.category, item.category.upper())
+            painter.drawText(
+                cover.adjusted(15, 0, -12, 0),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                cover_text,
+            )
         painter.restore()
 
         if item.availability != "available":

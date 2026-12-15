@@ -234,6 +234,42 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=8,
+        name="bookmarks_and_favorites",
+        statements=(
+            """
+            ALTER TABLE library_items
+            ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0, 1))
+            """,
+            """
+            CREATE TABLE bookmarks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                icon_filename TEXT,
+                favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_bookmarks_created ON bookmarks(created_at)
+            """,
+            """
+            CREATE TABLE bookmark_tags (
+                bookmark_id INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (bookmark_id, tag_id)
+            )
+            """,
+            """
+            CREATE INDEX idx_bookmark_tags_tag ON bookmark_tags(tag_id)
+            """,
+        ),
+    ),
 )
 
 

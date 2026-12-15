@@ -114,10 +114,10 @@ def test_grid_selection_search_and_category_navigation(qapp, populated) -> None:
     qapp.processEvents()
     assert win._page_title.text() == "网站书签"
     assert win._model.rowCount() == 0
-    assert win._search_input.isEnabled() is False
-    assert win._empty_title.text() == "网站书签将在后续阶段加入"
+    assert win._search_input.isEnabled() is True
+    assert win._empty_title.text() == "还没有网站书签"
     assert win._empty_roots.isHidden()
-    assert win._results_label.text() == ""
+    assert win._results_label.text() == "共 0 个条目"
 
     win._nav_buttons[ALL_VIEW].click()
     qapp.processEvents()

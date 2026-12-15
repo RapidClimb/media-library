@@ -27,6 +27,7 @@ from .volumes import VolumeResolver, WindowsVolumeResolver
 
 logger = logging.getLogger(__name__)
 SEED_META_KEY = "default_library_seeded"
+LIBRARY_SORTS = ("default", "title", "recent", "modified", "size", "favorite_first")
 
 
 def _utc_now() -> str:
@@ -367,8 +368,10 @@ class LibraryService:
         *,
         tag_ids: Sequence[int] = (),
         tag_match: str = "any",
+        favorites_only: bool = False,
+        sort: str = "default",
     ) -> list[LibraryItem]:
-        """Return catalog items filtered by category, text, and optionally tags."""
+        """Return catalog items filtered by category, text, tags, and favorites."""
         if category == "bookmarks":
             return []
         if category in (None, "all"):
@@ -379,6 +382,8 @@ class LibraryService:
             raise LibraryError(f"Unknown category: {category}")
         if tag_match not in ("any", "all"):
             raise LibraryError(f"Unknown tag match mode: {tag_match}")
+        if sort not in LIBRARY_SORTS:
+            raise LibraryError(f"Unknown sort mode: {sort}")
         selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
         roots = {root.id: root for root in self.list_roots()}
         clauses: list[str] = []
@@ -415,6 +420,8 @@ class LibraryService:
                     ")"
                 )
                 parameters.extend(selected_tag_ids)
+        if favorites_only:
+            clauses.append("library_items.favorite = 1")
         sql = """
             SELECT library_items.*,
                    COALESCE(manual_title.value, provider_title.value) AS metadata_title
@@ -462,17 +469,46 @@ class LibraryService:
                     root_path=str(base_root),
                     full_path=str(full_path),
                     display_title=(str(row["metadata_title"]) if row["metadata_title"] else None),
+                    is_favorite=bool(row["favorite"]),
                 )
             )
-        items.sort(
-            key=lambda item: (
+
+        def default_key(item: LibraryItem):
+            return (
                 CATEGORY_ORDER.get(item.category, 99),
                 item.effective_title.casefold(),
                 item.name.casefold(),
                 item.id,
             )
-        )
+
+        items.sort(key=default_key)
+        if sort == "title":
+            items.sort(
+                key=lambda item: (item.effective_title.casefold(), item.name.casefold(), item.id)
+            )
+        elif sort == "recent":
+            items.sort(key=lambda item: item.indexed_at, reverse=True)
+        elif sort == "modified":
+            items.sort(key=lambda item: item.modified_ns or 0, reverse=True)
+        elif sort == "size":
+            items.sort(
+                key=lambda item: item.size_bytes if item.size_bytes is not None else -1,
+                reverse=True,
+            )
+        elif sort == "favorite_first":
+            items.sort(key=lambda item: 0 if item.is_favorite else 1)
         return items
+
+    def set_favorite(self, item_id: int, favorite: bool) -> bool:
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "UPDATE library_items SET favorite = ? WHERE id = ?",
+                (int(bool(favorite)), int(item_id)),
+            )
+            connection.commit()
+            if cursor.rowcount == 0:
+                raise LibraryError("Library item not found")
+        return bool(favorite)
 
     def counts_by_category(self) -> dict[str, int]:
         counts: dict[str, int] = {category: 0 for category in FOLDER_CATEGORIES}

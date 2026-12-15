@@ -80,6 +80,8 @@
 - 阶段 8 已实现：标签 `kind` 使用 DLsite 官方“ジャンル一覧”的 7 个分组（`highlights / situations / play / items / characters / appearance / mania`，界面附日文原名；来源和更新流程见 `docs/DLSITE_TAGS.md`）。不预装官方标签库、不联网同步；标签名和 8 色调色板颜色由用户创建 / 修改。
 - `tags` + `item_tags`（schema v7）：标签名称忽略大小写全局唯一，长度上限 40；`item_tags` 以 `(item_id, tag_id, origin)` 为主键，`origin` 为 `manual` 或 `metadata`。手动标签单独增删；元数据重新匹配只替换 `metadata` 行，不清除手动；界面的元数据标签勾选但只读。标签合并仅转移并去重关联、不改变目标名称 / 类型 / 颜色；删除只解除本机关联，不改媒体或馆藏条目。
 - 阶段 8 的筛选：`LibraryService.list_items(..., tag_ids, tag_match='any'|'all')` 与分类、搜索组合；活动筛选在主窗口显示摘要条，可更改 / 清除；待整理 / 书签隐藏标签控件并保留状态。批量标签对话框有“添加 / 移除手动标签”两模式；单条目可精确编辑手动标签。收藏状态、可选排序、书签标签尚未接入（阶段 9）。
+- 阶段 9 已实现网站书签：书签只保存网址、标题、本地图标、简介、收藏和标签到本机（`bookmarks`、`bookmark_tags`，schema v8）；不下载网页正文、不抓取 favicon / 在线标题，无浏览器导入导出。网址只允许 http/https，缺协议补 https；标题可空回退域名。仅在用户选本地图片时用 Pillow 缩放并复制到 `data\bookmark_icons\`；换 / 移除 / 删除时清理旧图标副本（取消对话框可能留下未引用副本，未做 GC）。书签使用自己的网格 / 详情分支，保留并扩展了原网格样式与 Steam 风格详情（新增图标、收藏、简介、编辑 / 删除与“打开网站”）。
+- 阶段 9 的收藏与排序：`library_items.favorite` 与 `bookmarks.favorite`；主窗口视图控制栏有星标“收藏 / 已收藏”“只看收藏”与排序下拉。素材支持 `default/title/recent/modified/size/favorite_first`，书签支持除 `size` 外的相同键；收藏筛选 / 标签筛选（any/all）/ 搜索 / 分类可组合，收藏在重扫后保留；待整理不参与收藏 / 标签 / 排序。书签标签通过 `TagService` 的 `bookmark_tags` 方法管理，标签计数 / 合并 / 删除包含书签使用；`Tag.usage_count = total_count + bookmark_count`。
 
 ## 6. 播放与计时
 
