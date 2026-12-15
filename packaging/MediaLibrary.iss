@@ -20,7 +20,9 @@ AppName={#MyAppName}
 AppVersion={#AppVersion}
 AppVerName={#MyAppName} {#AppVersion}
 AppPublisher=Media Library
-DefaultDirName={localappdata}\Programs\MediaLibrary
+; Fresh installs prefer the first non-system fixed drive (see GetDefaultInstallDir);
+; upgrades keep their previous directory because UsePreviousAppDir=yes.
+DefaultDirName={code:GetDefaultInstallDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
@@ -71,6 +73,33 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\app\MediaLibrary.exe"; Work
 Filename: "{app}\app\MediaLibrary.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  DRIVE_FIXED = 3;
+
+function GetDriveTypeW(RootPathName: String): UINT;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+
+function GetDefaultInstallDir(Param: String): String;
+var
+  Index: Integer;
+  DriveLetter, DriveRoot, SystemDrive: String;
+begin
+  { Inno calls this while expanding DefaultDirName, before the wizard exists. }
+  SystemDrive := Uppercase(Copy(ExpandConstant('{sd}'), 1, 1));
+  for Index := Ord('A') to Ord('Z') do
+  begin
+    DriveLetter := Chr(Index);
+    DriveRoot := DriveLetter + ':\';
+    if (DriveLetter <> SystemDrive) and (GetDriveTypeW(DriveRoot) = DRIVE_FIXED) then
+    begin
+      Result := DriveRoot + 'MediaLibrary';
+      Exit;
+    end;
+  end;
+  { Single-drive machines fall back to the previous per-user default. }
+  Result := ExpandConstant('{localappdata}\Programs\MediaLibrary');
+end;
+
 function ClosestExistingDir(const Path: string): string;
 var
   Candidate, Parent: string;
