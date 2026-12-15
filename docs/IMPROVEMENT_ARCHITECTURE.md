@@ -86,6 +86,7 @@
 - 验收：**161 passed**；`tests/test_tasks.py` 覆盖 pending 存储、失败落盘 + 新控制器重试、并发互斥 / 取消；UI 重试按钮测试；设置控制器网络应用失败回滚测试。Step 3 完成。
 
 ### Step 4（下一阶段，v1.6.0）：自动化与播放体验
+- [x] **设置页版本概要与软件使用指南（v1.8.0，用户追加）**：设置页增加“版本概要与使用指南”卡片（版本 / GPL-3.0-only / schema / 私有测试状态摘要 + 打开按钮）；新增可滚动 `ui/guide_dialog.py::GuideDialog`，9 个章节覆盖快速开始、馆藏、播放续播、DLsite 网络规则、标签书签、待整理、备份恢复、设置、常见问题，中英双语；设置页右侧改为 `QScrollArea`；测试 174 passed。
 - [ ] 可选文件监听（默认关）+ 去抖增量 scan + 新媒体队列；仍需用户点击“获取新媒体”或显式允许。
 - [x] **播放位置记忆（v1.5.0，Step 4 第一项）**：schema v11 `playback_positions`；`PlaybackPositions` 服务、`is_resumable`（≥3 秒且距结尾 ≥3 秒）；`PlayerDialog` 打开时定位上次文件并续播，播放中约每 2 秒及关闭 / 停止 / 切文件保存，EOF 清除；“重新播放”忽略续播并清除；测试 166 passed。**Step 4 尚未全部完成，版本暂用 v1.5.0。**
 - [ ] 音轨 / 字幕轨选择、倍速、A-B 循环（mpv engine 与 UI 同步）。

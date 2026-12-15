@@ -259,3 +259,11 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.7.0-portable.zip`（106.7 MB，SHA-256 `5ABA900CD2F860BE7756BC41F8D256BCE5664D66916A0228C64EE538AF941823`）、`dist\installer\MediaLibrary-Setup-1.7.0.exe`（78.6 MB，SHA-256 `8D0BCDF1154D233F5C8EECE286FE7FB47765D8A3FE00F80105E21691AFB08410`）；旧 1.6.0 dist 已删；构建日志 `.local\verification\stage23_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v170` 自检 exit 0（version 1.7.0、schema 11、ok、data/thumbs 存在）、GUI 正常启动关闭；`.local\install-verify-v170` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage23_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
 - **未验证 / 待后续**：真实网格图片缩放效果 / 大库性能未点验；后台预取、1k/10k benchmark、音轨 / 字幕 / 倍速 / A-B 循环、文件监听未做。
+
+## v1.8.0 实测摘要（2026-12-15，设置页版本概要与使用指南）
+
+- **版本 / 测试**：**1.8.0**（minor）；schema 仍 v11、settings schema 2 未变。完整 **174 passed**（新增设置页版本概要 / GuideDialog / 引导按钮测试），Ruff 通过（110 文件）。
+- **改动**：设置页右侧内容迁移到 `QScrollArea#settingsScroll`，新增“版本概要与使用指南”卡片（版本 / GPL-3.0-only / schema 概要 / 私有测试状态 / `打开软件功能与使用指南` 按钮）；新增 `ui/guide_dialog.py::GuideDialog`（880×760，9 章节可滚动文本，中英双语 key `guide.*` / `settings.about.*`）；主题 QSS 新增 guide / scroll / aboutVersionLabel；`docs/screenshots/settings.png`、`guide.png` 更新；`.local\verification\stage24_guide_preview.png` 已检查。
+- **产物**：`dist\MediaLibrary-1.8.0-portable.zip`（106.7 MB，SHA-256 `C1A90FFC7F6BFFBAFE2534D304E5C835707858902B670E9D7DE172E1B6BCD233`）、`dist\installer\MediaLibrary-Setup-1.8.0.exe`（78.6 MB，SHA-256 `F2A3D8BF024857A6D423018F619AFEAF38ABF1BAB37F3B2CFF6834A68958D367`）；旧 1.7.0 dist 已删；构建日志 `.local\verification\stage24_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v180` 自检 exit 0（version 1.8.0、schema 11、ok）、GUI 正常启动关闭；`.local\install-verify-v180` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage24_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.3.0 @ C:\MediaLibrary`（未触碰）。
+- **未验证 / 待后续**：指南文本覆盖此前已实现功能，不含尚未实现的后台预取、文件监听、音轨 / 倍速 / A-B 循环；设置页滚动条为系统默认样式。Step 4 仍未全部完成，自检优化尚未做。

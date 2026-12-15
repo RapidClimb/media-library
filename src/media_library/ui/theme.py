@@ -1123,6 +1123,31 @@ QLabel#settingsVersionLabel {
     color: #61798f;
     font-size: 11px;
 }
+QDialog#guideDialog, QWidget#guideRoot {
+    background-color: #0b131c;
+}
+QScrollArea#settingsScroll, QScrollArea#guideScroll {
+    background: transparent;
+    border: none;
+}
+QScrollArea#settingsScroll > QWidget > QWidget, QWidget#guideContent {
+    background: transparent;
+}
+QLabel#aboutVersionLabel {
+    color: #5ad5c6;
+    font-size: 16px;
+    font-weight: 700;
+}
+QLabel#guideSectionTitle {
+    color: #e4f0fa;
+    font-size: 16px;
+    font-weight: 700;
+    padding-top: 6px;
+}
+QLabel#guideBody {
+    color: #b7c9d9;
+    font-size: 13px;
+}
 """
 )
 

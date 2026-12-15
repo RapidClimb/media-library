@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox, QScrollArea
 
 from media_library import __version__
 from media_library.app import bootstrap
@@ -323,5 +323,54 @@ def test_settings_dialog_storage_backup_export_and_restore(
         assert info and "安全备份" in info[-1]
         assert list((tmp_path / "home" / "data" / "backups").glob("library-pre-restore-*.db"))
     finally:
+        dialog.close()
+        qapp.processEvents()
+
+
+def test_settings_about_version_summary_and_guide_dialog(
+    qapp, window: MainWindow, monkeypatch
+) -> None:
+    import media_library.ui.settings_dialog as settings_module
+    from media_library.ui.guide_dialog import GUIDE_SECTIONS, GuideDialog
+
+    dialog = SettingsDialog(window._context, window)
+    guide = None
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert f"版本 v{__version__}" in dialog._about_version_label.text()
+        assert "GPL-3.0-only" in dialog._about_version_label.text()
+        assert "数据库 schema v11" in dialog._about_summary_label.text()
+        assert dialog._guide_button.text() == "打开软件功能与使用指南"
+        assert dialog.findChild(QScrollArea, "settingsScroll") is not None
+
+        guide = GuideDialog(window._context, window)
+        guide.show()
+        qapp.processEvents()
+        assert guide._title_label.text() == "软件功能与使用指南"
+        assert len(guide._section_titles) == len(GUIDE_SECTIONS) == 9
+        assert guide._section_titles["quick_start"].text() == "快速开始"
+        assert "获取新媒体" in guide._section_bodies["metadata"].text()
+        assert "元数据获取失败" in guide._section_bodies["faq"].text()
+        guide.close()
+        guide = None
+
+        calls: list[str] = []
+
+        class FakeGuide:
+            def __init__(self, context, parent=None) -> None:
+                del context, parent
+                calls.append("created")
+
+            def exec(self) -> int:
+                calls.append("exec")
+                return 0
+
+        monkeypatch.setattr(settings_module, "GuideDialog", FakeGuide)
+        dialog._open_guide()
+        assert calls == ["created", "exec"]
+    finally:
+        if guide is not None:
+            guide.close()
         dialog.close()
         qapp.processEvents()

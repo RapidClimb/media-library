@@ -28,6 +28,7 @@
 | 10.8 | v1.5.0 Step 4 第一项：播放位置记忆与续播 | schema v11 playback_positions；PlaybackPositions 服务与 is_resumable 边界；PlayerDialog 定位上次文件并续播、播放中 / 关闭 / 切换保存、EOF 清除、“重新播放”忽略续播；测试 166 通过 | **已完成（Step 4 部分完成，待用户验收）** |
 | 10.9 | v1.6.0 Step 4 第二项：数据库备份 / 元数据导出 / 恢复 | BackupService：VACUUM INTO 备份 + 校验 + 原子替换；metadata JSON 导出；恢复前校验 / 自动安全备份 / SQLite backup API + 迁移；设置页“存储与备份”卡片与按钮；测试 170 通过 | **已完成（Step 4 部分完成，待用户验收）** |
 | 10.10 | v1.7.0 Step 4 第三项：封面缩略图缓存 | ThumbnailCache 惰性生成 480×270 JPEG 到 data/thumbs，key 含路径 / mtime / 大小 / 尺寸；库卡片 delegate 优先读缩略图、失败回退原图；测试 173 通过 | **已完成（Step 4 部分完成，待用户验收）** |
+| 10.11 | v1.8.0 设置页版本概要与软件使用指南 | 设置页内容改可滚动；新增“版本概要与使用指南”卡片（版本 / 许可证 / schema 概要 / 打开指南）；GuideDialog 9 章节中英双语；测试 174 通过 | **已完成（待用户验收）** |
 
 ## 每阶段工作流
 

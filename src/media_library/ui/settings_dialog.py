@@ -20,12 +20,14 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from .. import __version__
-from ..settings import PROXY_MODES, THEMES, normalize_proxy_url
+from ..settings import PROXY_MODES, SETTINGS_SCHEMA_VERSION, THEMES, normalize_proxy_url
+from .guide_dialog import GuideDialog
 from .theme import style_for
 from .widgets import LanguageComboBox
 
@@ -271,12 +273,45 @@ class SettingsDialog(QDialog):
         storage_layout.addWidget(self._storage_status_label)
         content_layout.addWidget(storage_card)
 
+        about_card, about_layout = self._make_card(content)
+        self._about_title = QLabel(about_card)
+        self._about_title.setObjectName("settingsSectionTitle")
+        about_layout.addWidget(self._about_title)
+        self._about_version_label = QLabel(about_card)
+        self._about_version_label.setObjectName("aboutVersionLabel")
+        about_layout.addWidget(self._about_version_label)
+        self._about_summary_label = QLabel(about_card)
+        self._about_summary_label.setObjectName("settingsHint")
+        self._about_summary_label.setWordWrap(True)
+        about_layout.addWidget(self._about_summary_label)
+        about_actions = QHBoxLayout()
+        about_actions.setSpacing(10)
+        self._guide_button = QPushButton(about_card)
+        self._guide_button.setObjectName("primaryButton")
+        self._guide_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._guide_button.clicked.connect(self._open_guide)
+        about_actions.addWidget(self._guide_button)
+        about_actions.addStretch(1)
+        about_layout.addSpacing(4)
+        about_layout.addLayout(about_actions)
+        self._about_guide_hint = QLabel(about_card)
+        self._about_guide_hint.setObjectName("settingsHint")
+        self._about_guide_hint.setWordWrap(True)
+        about_layout.addWidget(self._about_guide_hint)
+        content_layout.addWidget(about_card)
+
         self._footer_hint = QLabel(content)
         self._footer_hint.setObjectName("settingsHint")
         self._footer_hint.setWordWrap(True)
         content_layout.addWidget(self._footer_hint)
         content_layout.addStretch(1)
-        layout.addWidget(content, 1)
+        scroll = QScrollArea(root)
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
 
     def _make_card(self, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame(parent)
@@ -461,6 +496,10 @@ class SettingsDialog(QDialog):
         )
         return True
 
+    def _open_guide(self) -> None:
+        dialog = GuideDialog(self._context, self)
+        dialog.exec()
+
     def _on_external_language(self, _language: str | None = None) -> None:
         if self._closed:
             return
@@ -506,6 +545,18 @@ class SettingsDialog(QDialog):
         self._backup_button.setText(t("settings.storage.backup"))
         self._export_button.setText(t("settings.storage.export"))
         self._restore_button.setText(t("settings.storage.restore"))
+        self._about_title.setText(t("settings.about.title"))
+        self._about_version_label.setText(t("settings.about.version", version=__version__))
+        self._about_summary_label.setText(
+            t(
+                "settings.about.summary",
+                version=__version__,
+                schema=self._context.schema_version,
+                settings_schema=SETTINGS_SCHEMA_VERSION,
+            )
+        )
+        self._guide_button.setText(t("settings.about.guide_button"))
+        self._about_guide_hint.setText(t("settings.about.guide_hint"))
         self._footer_hint.setText(t("settings.footer_hint"))
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
