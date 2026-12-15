@@ -11,6 +11,7 @@ ENV_HOME = "MEDIA_LIBRARY_HOME"
 APP_DIR_NAME = "app"
 DATA_DIR_NAME = "data"
 DEV_HOME_DIR_NAME = ".dev-home"
+INBOX_DIR_NAME = "待整理"
 
 
 def default_dev_home() -> Path:
@@ -54,6 +55,10 @@ class AppPaths:
     @property
     def covers_dir(self) -> Path:
         return self.data_dir / "covers"
+
+    @property
+    def inbox_dir(self) -> Path:
+        return self.home / INBOX_DIR_NAME
 
     @property
     def database_path(self) -> Path:

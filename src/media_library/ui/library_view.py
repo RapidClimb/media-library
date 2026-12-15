@@ -27,6 +27,7 @@ CATEGORY_GRADIENTS: dict[str, tuple[str, str]] = {
     "videos": ("#1a3457", "#3167a8"),
     "images": ("#352d5a", "#6857a5"),
     "voice": ("#463422", "#a2703b"),
+    "inbox": ("#3a3346", "#665778"),
 }
 FALLBACK_GRADIENT = ("#23394a", "#2f566a")
 _NO_PARENT = QModelIndex()

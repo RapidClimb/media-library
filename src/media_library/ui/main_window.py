@@ -37,6 +37,7 @@ from ..games import (
     is_game_launch_candidate,
     launch_game_process,
 )
+from ..inbox import INBOX_CATEGORY
 from ..library import FOLDER_CATEGORIES, LibraryItem, LibraryService, ScanReport
 from ..media_files import (
     TRACKED_CATEGORIES,
@@ -58,6 +59,8 @@ from .library_view import (
     LibraryListModel,
 )
 from .metadata_dialog import MetadataDialog
+from .move_dialog import MoveDialog
+from .move_history_dialog import MoveHistoryDialog
 from .player_dialog import PlayerDialog
 from .roots_dialog import RootsDialog
 from .theme import APP_STYLE
@@ -70,7 +73,7 @@ logger = logging.getLogger(__name__)
 
 ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
-NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
+NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, INBOX_CATEGORY, BOOKMARKS)
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
 
 
@@ -131,6 +134,8 @@ class MainWindow(QMainWindow):
         self._t = context.translator.tr
         self._games = context.games
         self._metadata = context.metadata
+        self._inbox = context.inbox
+        self._mover = context.mover
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None
@@ -299,6 +304,12 @@ class MainWindow(QMainWindow):
         self._manage_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._manage_button.clicked.connect(self._open_roots_dialog)
         toolbar.addWidget(self._manage_button)
+        self._move_history_button = QPushButton(content)
+        self._move_history_button.setObjectName("secondaryButton")
+        self._move_history_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._move_history_button.clicked.connect(self._open_move_history)
+        self._move_history_button.hide()
+        toolbar.addWidget(self._move_history_button)
         self._scan_button = QPushButton(content)
         self._scan_button.setObjectName("primaryButton")
         self._scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -607,14 +618,21 @@ class MainWindow(QMainWindow):
         self._search_input.setPlaceholderText(t("library.search.placeholder"))
         self._search_input.setAccessibleName(t("library.search.accessible"))
         self._manage_button.setText(t("library.roots.button"))
+        self._move_history_button.setText(t("inbox.history.button"))
+        self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
         self._detail_empty_title.setText(t("library.detail.prompt_title"))
         self._detail_empty_text.setText(t("library.detail.prompt_text"))
         self._metadata_button.setText(t("metadata.button"))
         for _field, key_label in self._detail_key_labels.items():
             key_label.setText(t(str(key_label.property("translation_key"))))
         self._delegate.set_texts(
-            category_labels={category: t(f"nav.{category}") for category in FOLDER_CATEGORIES},
-            cover_labels={category: t(COVER_KEYS[category]) for category in FOLDER_CATEGORIES},
+            category_labels={
+                category: t(f"nav.{category}") for category in (*FOLDER_CATEGORIES, INBOX_CATEGORY)
+            },
+            cover_labels={
+                **{category: t(COVER_KEYS[category]) for category in FOLDER_CATEGORIES},
+                INBOX_CATEGORY: t("inbox.cover"),
+            },
             status_labels={
                 "offline": t("library.status.offline"),
                 "missing": t("library.status.missing"),
@@ -714,6 +732,8 @@ class MainWindow(QMainWindow):
         selected_id = self._current_item.id if preserve_selection and self._current_item else None
         if self._current_category == BOOKMARKS:
             items: list[LibraryItem] = []
+        elif self._current_category == INBOX_CATEGORY:
+            items = self._inbox.library_items(self._search_input.text())
         else:
             category = None if self._current_category == ALL_VIEW else self._current_category
             items = self._library.list_items(category, self._search_input.text())
@@ -757,6 +777,7 @@ class MainWindow(QMainWindow):
         category = self._current_category
         query = self._search_input.text().strip()
         show_roots = True
+        description_kwargs: dict[str, object] = {}
         if category == BOOKMARKS:
             title_key, description_key = (
                 "library.empty.bookmarks_title",
@@ -775,6 +796,13 @@ class MainWindow(QMainWindow):
                 "library.empty.scanning_description",
             )
             show_roots = False
+        elif category == INBOX_CATEGORY:
+            title_key, description_key = (
+                "library.empty.inbox_title",
+                "library.empty.inbox_description",
+            )
+            description_kwargs = {"path": str(self._inbox.directory)}
+            show_roots = False
         elif category == ALL_VIEW:
             title_key, description_key = (
                 "library.empty.all_title",
@@ -783,7 +811,7 @@ class MainWindow(QMainWindow):
         else:
             title_key, description_key = "library.empty.title", "library.empty.description"
         self._empty_title.setText(t(title_key))
-        self._empty_description.setText(t(description_key))
+        self._empty_description.setText(t(description_key, **description_kwargs))
 
         roots_text = ""
         heading_visible = False
@@ -855,7 +883,9 @@ class MainWindow(QMainWindow):
 
     def _populate_detail(self, item: LibraryItem) -> None:
         t = self._t
-        self._detail_cover.setText(t(COVER_KEYS[item.category]))
+        is_inbox = item.category == INBOX_CATEGORY
+        cover_key = "inbox.cover" if is_inbox else COVER_KEYS[item.category]
+        self._detail_cover.setText(t(cover_key))
         start, end = CATEGORY_GRADIENTS.get(item.category, FALLBACK_GRADIENT)
         self._detail_cover.setStyleSheet(
             "QLabel#detailCover {"
@@ -866,21 +896,33 @@ class MainWindow(QMainWindow):
             "}"
         )
         self._detail_title.setText(item.effective_title)
-        self._detail_status.setText(t(f"library.status.{item.availability}"))
-        self._detail_status.setProperty("state", item.availability)
+        status_state = "staged" if is_inbox else item.availability
+        status_key = "library.status.staged" if is_inbox else f"library.status.{item.availability}"
+        self._detail_status.setText(t(status_key))
+        self._detail_status.setProperty("state", status_state)
         style = self._detail_status.style()
         style.unpolish(self._detail_status)
         style.polish(self._detail_status)
         self._detail_status.update()
 
-        metadata = self._metadata.effective(item.id)
-        metadata_lines = self._metadata_summary_lines(metadata)
-        self._detail_values["metadata"].setText("\n".join(metadata_lines))
-        self._detail_field_widgets["metadata"].setVisible(bool(metadata_lines))
-        self._metadata_button.setText(t("metadata.button"))
+        if is_inbox:
+            self._detail_field_widgets["metadata"].setVisible(False)
+            self._detail_values["metadata"].setText("")
+            self._metadata_button.hide()
+        else:
+            metadata = self._metadata.effective(item.id)
+            metadata_lines = self._metadata_summary_lines(metadata)
+            self._detail_values["metadata"].setText("\n".join(metadata_lines))
+            self._detail_field_widgets["metadata"].setVisible(bool(metadata_lines))
+            self._metadata_button.setText(t("metadata.button"))
+            self._metadata_button.show()
 
         is_game = item.category == "games"
-        if is_game:
+        if is_inbox:
+            self._play_button.show()
+            self._play_button.setText(t("inbox.move.button"))
+            self._play_button.setEnabled(True)
+        elif is_game:
             if not is_game_launch_candidate(item):
                 self._play_button.hide()
             else:
@@ -970,6 +1012,7 @@ class MainWindow(QMainWindow):
         self._detail_values["location"].setText(item.full_path)
         self._detail_values["root"].setText(item.root_path)
         self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
+        self._detail_field_widgets["indexed"].setVisible(not is_inbox)
         self._detail_stack.setCurrentIndex(1)
 
     def _metadata_provider_name(self, provider_id: str) -> str:
@@ -1011,6 +1054,28 @@ class MainWindow(QMainWindow):
         dialog = MetadataDialog(self._context, self._current_item, self)
         dialog.exec()
         self._reload_items(preserve_selection=True)
+
+    def _open_move_dialog(self, item: LibraryItem) -> None:
+        if item.category != INBOX_CATEGORY:
+            return
+        try:
+            dialog = MoveDialog(self._context, Path(item.full_path), self)
+        except Exception as exc:
+            logger.exception("Could not open move dialog for %s", item.full_path)
+            QMessageBox.warning(
+                self,
+                self._t("inbox.move.badge"),
+                self._t("inbox.move.plan_failed", detail=str(exc)),
+            )
+            return
+        dialog.exec()
+        if dialog.moved:
+            self._reload_items(preserve_selection=False)
+            self._start_scan()
+
+    def _open_move_history(self) -> None:
+        dialog = MoveHistoryDialog(self._context, self)
+        dialog.exec()
 
     # ------------------------------------------------------------------ game launching
     def _game_activity_text(self, item: LibraryItem) -> str:
@@ -1239,7 +1304,9 @@ class MainWindow(QMainWindow):
             self._open_item_action(item)
 
     def _open_item_action(self, item: LibraryItem) -> None:
-        if item.category == "games":
+        if item.category == INBOX_CATEGORY:
+            self._open_move_dialog(item)
+        elif item.category == "games":
             self._launch_game_item(item)
         else:
             self._open_media_for_item(item)
