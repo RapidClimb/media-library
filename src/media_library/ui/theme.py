@@ -681,6 +681,103 @@ QLabel#imageCounter {
 """
 )
 
+METADATA_STYLE = (
+    PLAYER_STYLE
+    + """
+QDialog#metadataDialog {
+    background-color: #0b131c;
+}
+QFrame#metadataPanel {
+    background-color: #0f1b27;
+    border: 1px solid #203446;
+    border-radius: 14px;
+}
+QLabel#metadataHint {
+    color: #8fa8be;
+    font-size: 12px;
+}
+QLabel#metadataStatus {
+    color: #8fdccf;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#metadataBinding {
+    color: #c4d7e6;
+    background-color: #0b1621;
+    border: 1px solid #1e3346;
+    border-radius: 8px;
+    padding: 10px;
+    font-size: 12px;
+}
+QLineEdit#metadataInput, QLineEdit#metadataLookupInput {
+    color: #e3eef7;
+    background-color: #101d2a;
+    border: 1px solid #233a4d;
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 13px;
+    selection-background-color: #1e4b54;
+    selection-color: #f3fffd;
+}
+QLineEdit#metadataInput:focus, QLineEdit#metadataLookupInput:focus {
+    border-color: #4dafb1;
+    background-color: #122230;
+}
+QPlainTextEdit#metadataDescription {
+    color: #e3eef7;
+    background-color: #101d2a;
+    border: 1px solid #233a4d;
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 13px;
+    selection-background-color: #1e4b54;
+    selection-color: #f3fffd;
+}
+QPlainTextEdit#metadataDescription:focus {
+    border-color: #4dafb1;
+}
+QListWidget#candidateList {
+    color: #cfe0ee;
+    background-color: #0b1621;
+    border: 1px solid #1e3346;
+    border-radius: 10px;
+    padding: 5px;
+    outline: 0;
+    font-size: 12px;
+}
+QListWidget#candidateList::item {
+    padding: 8px 6px;
+    border-radius: 6px;
+}
+QListWidget#candidateList::item:selected {
+    background-color: #193a46;
+    color: #f0fcfa;
+}
+QListWidget#candidateList::item:hover {
+    background-color: #122434;
+}
+QListWidget#candidateList QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 2px;
+}
+QListWidget#candidateList QScrollBar::handle:vertical {
+    background-color: #2a4257;
+    border-radius: 4px;
+    min-height: 28px;
+}
+QListWidget#candidateList QScrollBar::add-line:vertical,
+QListWidget#candidateList QScrollBar::sub-line:vertical {
+    height: 0;
+    width: 0;
+}
+QListWidget#candidateList QScrollBar::add-page:vertical,
+QListWidget#candidateList QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+"""
+)
+
 
 def apply_app_style(app: QApplication) -> None:
     """Use a consistent cross-style base and a readable default font."""

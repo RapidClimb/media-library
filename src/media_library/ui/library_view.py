@@ -49,7 +49,7 @@ class LibraryListModel(QAbstractListModel):
         if role == ITEM_ROLE:
             return item
         if role == Qt.ItemDataRole.DisplayRole:
-            return item.title
+            return item.effective_title
         if role == Qt.ItemDataRole.ToolTipRole:
             return f"{item.name}\n{item.full_path}"
         return None
@@ -197,7 +197,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.setPen(title_color)
         title_rect = QRectF(card.left() + 10, cover.bottom() + 8, card.width() - 20, 20)
         title = QFontMetrics(title_font).elidedText(
-            item.title, Qt.TextElideMode.ElideRight, int(title_rect.width())
+            item.effective_title, Qt.TextElideMode.ElideRight, int(title_rect.width())
         )
         painter.drawText(
             title_rect,

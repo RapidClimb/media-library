@@ -1,0 +1,264 @@
+"""Persist manual metadata, bound candidates, and effective (merged) metadata."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from ..database import Database
+from .models import (
+    METADATA_FIELD_MAX_LENGTHS,
+    METADATA_FIELDS,
+    EffectiveMetadata,
+    MetadataCandidate,
+    MetadataLink,
+    MetadataValidationError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def _validate_length(field_name: str, value: str) -> None:
+    maximum = METADATA_FIELD_MAX_LENGTHS[field_name]
+    if len(value) > maximum:
+        raise MetadataValidationError(
+            f"Metadata field {field_name!r} must be at most {maximum} characters."
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyResult:
+    applied_fields: tuple[str, ...]
+    preserved_manual_fields: tuple[str, ...]
+
+
+class MetadataService:
+    """Fields are stored per origin so provider data never overwrites manual values."""
+
+    def __init__(self, database: Database) -> None:
+        self.database = database
+
+    @contextmanager
+    def _connection(self):
+        connection = self.database.connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    def effective(self, item_id: int) -> EffectiveMetadata:
+        return self.effective_many([item_id]).get(int(item_id), EffectiveMetadata())
+
+    def effective_many(self, item_ids: Iterable[int]) -> dict[int, EffectiveMetadata]:
+        ids = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        with self._connection() as connection:
+            field_rows = connection.execute(
+                f"""
+                SELECT item_id, field, origin, value
+                FROM item_metadata_fields
+                WHERE item_id IN ({placeholders})
+                """,
+                ids,
+            ).fetchall()
+            link_rows = connection.execute(
+                f"""
+                SELECT item_id, provider_id, provider_item_id, source_url,
+                       confidence, reason, bound_at, updated_at
+                FROM item_metadata_links
+                WHERE item_id IN ({placeholders})
+                """,
+                ids,
+            ).fetchall()
+        provider_values: dict[int, dict[str, str]] = {item_id: {} for item_id in ids}
+        manual_values: dict[int, dict[str, str]] = {item_id: {} for item_id in ids}
+        for row in field_rows:
+            item_id = int(row["item_id"])
+            bucket = manual_values if row["origin"] == "manual" else provider_values
+            bucket.setdefault(item_id, {})[str(row["field"])] = str(row["value"])
+        links: dict[int, MetadataLink] = {}
+        for row in link_rows:
+            links[int(row["item_id"])] = MetadataLink(
+                provider_id=str(row["provider_id"]),
+                provider_item_id=str(row["provider_item_id"]),
+                source_url=row["source_url"],
+                confidence=int(row["confidence"]),
+                reason=row["reason"],
+                bound_at=str(row["bound_at"]),
+                updated_at=str(row["updated_at"]),
+            )
+        result: dict[int, EffectiveMetadata] = {}
+        for item_id in ids:
+            provider = provider_values.get(item_id, {})
+            manual = manual_values.get(item_id, {})
+            merged: dict[str, str] = {}
+            origins: dict[str, str] = {}
+            for field_name in METADATA_FIELDS:
+                if field_name in manual:
+                    merged[field_name] = manual[field_name]
+                    origins[field_name] = "manual"
+                elif field_name in provider:
+                    merged[field_name] = provider[field_name]
+                    origins[field_name] = "provider"
+            result[item_id] = EffectiveMetadata(
+                fields=merged, origins=origins, link=links.get(item_id)
+            )
+        return result
+
+    def manual_fields(self, item_id: int) -> dict[str, str]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT field, value FROM item_metadata_fields
+                WHERE item_id = ? AND origin = 'manual'
+                """,
+                (item_id,),
+            ).fetchall()
+        values = {str(row["field"]): str(row["value"]) for row in rows}
+        return {
+            field_name: values[field_name] for field_name in METADATA_FIELDS if field_name in values
+        }
+
+    def set_manual_fields(self, item_id: int, values: Mapping[str, str | None]) -> dict[str, str]:
+        """Upsert non-empty manual fields; empty/None values remove that override.
+
+        Fields absent from ``values`` are left untouched. Provider fields and the
+        bound candidate/link are never changed by this method.
+        """
+        unknown = set(values) - set(METADATA_FIELDS)
+        if unknown:
+            raise MetadataValidationError(f"Unknown metadata fields: {sorted(unknown)!r}")
+        now = _utc_now()
+        saved: dict[str, str] = {}
+        with self._connection() as connection:
+            for field_name in METADATA_FIELDS:
+                if field_name not in values:
+                    continue
+                raw = values[field_name]
+                text = "" if raw is None else str(raw).strip()
+                if text:
+                    _validate_length(field_name, text)
+                    connection.execute(
+                        """
+                        INSERT INTO item_metadata_fields (
+                            item_id, field, origin, value, provider_id, updated_at
+                        ) VALUES (?, ?, 'manual', ?, NULL, ?)
+                        ON CONFLICT(item_id, field, origin) DO UPDATE SET
+                            value = excluded.value,
+                            provider_id = NULL,
+                            updated_at = excluded.updated_at
+                        """,
+                        (item_id, field_name, text, now),
+                    )
+                    saved[field_name] = text
+                else:
+                    connection.execute(
+                        """
+                        DELETE FROM item_metadata_fields
+                        WHERE item_id = ? AND field = ? AND origin = 'manual'
+                        """,
+                        (item_id, field_name),
+                    )
+            connection.commit()
+        return saved
+
+    def apply_candidate(self, item_id: int, candidate: MetadataCandidate) -> ApplyResult:
+        """Bind the candidate and replace provider fields, preserving all manual fields."""
+        values = candidate.field_values()
+        for field_name, value in values.items():
+            _validate_length(field_name, value)
+        now = _utc_now()
+        with self._connection() as connection:
+            manual_rows = connection.execute(
+                """
+                SELECT field FROM item_metadata_fields
+                WHERE item_id = ? AND origin = 'manual'
+                """,
+                (item_id,),
+            ).fetchall()
+            manual_fields = {str(row["field"]) for row in manual_rows}
+            connection.execute(
+                """
+                DELETE FROM item_metadata_fields
+                WHERE item_id = ? AND origin = 'provider'
+                """,
+                (item_id,),
+            )
+            for field_name, value in values.items():
+                connection.execute(
+                    """
+                    INSERT INTO item_metadata_fields (
+                        item_id, field, origin, value, provider_id, updated_at
+                    ) VALUES (?, ?, 'provider', ?, ?, ?)
+                    """,
+                    (item_id, field_name, value, candidate.provider_id, now),
+                )
+            connection.execute(
+                """
+                INSERT INTO item_metadata_links (
+                    item_id, provider_id, provider_item_id, source_url,
+                    confidence, reason, bound_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    provider_id = excluded.provider_id,
+                    provider_item_id = excluded.provider_item_id,
+                    source_url = excluded.source_url,
+                    confidence = excluded.confidence,
+                    reason = excluded.reason,
+                    bound_at = excluded.bound_at,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    item_id,
+                    candidate.provider_id,
+                    candidate.provider_item_id,
+                    candidate.source_url,
+                    candidate.confidence,
+                    candidate.reason,
+                    now,
+                    now,
+                ),
+            )
+            connection.commit()
+        logger.info(
+            "Metadata candidate applied: item=%s provider=%s id=%s fields=%s",
+            item_id,
+            candidate.provider_id,
+            candidate.provider_item_id,
+            sorted(values),
+        )
+        return ApplyResult(
+            applied_fields=tuple(values.keys()),
+            preserved_manual_fields=tuple(
+                field_name
+                for field_name in METADATA_FIELDS
+                if field_name in values and field_name in manual_fields
+            ),
+        )
+
+    def clear_binding(self, item_id: int) -> None:
+        """Remove the provider link and its fields; manual fields are kept."""
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM item_metadata_fields WHERE item_id = ? AND origin = 'provider'",
+                (item_id,),
+            )
+            connection.execute("DELETE FROM item_metadata_links WHERE item_id = ?", (item_id,))
+            connection.commit()
+
+    def clear_manual_fields(self, item_id: int) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM item_metadata_fields WHERE item_id = ? AND origin = 'manual'",
+                (item_id,),
+            )
+            connection.commit()

@@ -361,7 +361,7 @@ class LibraryService:
 
     # ------------------------------------------------------------------ catalog queries
     def list_items(self, category: str | None = None, query: str = "") -> list[LibraryItem]:
-        """Return catalog items filtered by category and title/name substring."""
+        """Return catalog items filtered by category and effective title/name substring."""
         if category == "bookmarks":
             return []
         if category in (None, "all"):
@@ -374,14 +374,28 @@ class LibraryService:
         clauses: list[str] = []
         parameters: list[object] = []
         if category_filter is not None:
-            clauses.append("category = ?")
+            clauses.append("library_items.category = ?")
             parameters.append(category_filter)
         text = query.strip()
         if text:
             pattern = f"%{_escape_like(text)}%"
-            clauses.append("(title LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')")
-            parameters.extend((pattern, pattern))
-        sql = "SELECT * FROM library_items"
+            clauses.append(
+                "(library_items.title LIKE ? ESCAPE '\\' "
+                "OR library_items.name LIKE ? ESCAPE '\\' "
+                "OR COALESCE(manual_title.value, provider_title.value) LIKE ? ESCAPE '\\')"
+            )
+            parameters.extend((pattern, pattern, pattern))
+        sql = """
+            SELECT library_items.*,
+                   COALESCE(manual_title.value, provider_title.value) AS metadata_title
+            FROM library_items
+            LEFT JOIN item_metadata_fields AS manual_title
+                ON manual_title.item_id = library_items.id
+                AND manual_title.field = 'title' AND manual_title.origin = 'manual'
+            LEFT JOIN item_metadata_fields AS provider_title
+                ON provider_title.item_id = library_items.id
+                AND provider_title.field = 'title' AND provider_title.origin = 'provider'
+        """
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         with self._connection() as connection:
@@ -417,12 +431,13 @@ class LibraryService:
                     availability=availability,
                     root_path=str(base_root),
                     full_path=str(full_path),
+                    display_title=(str(row["metadata_title"]) if row["metadata_title"] else None),
                 )
             )
         items.sort(
             key=lambda item: (
                 CATEGORY_ORDER.get(item.category, 99),
-                item.title.casefold(),
+                item.effective_title.casefold(),
                 item.name.casefold(),
                 item.id,
             )

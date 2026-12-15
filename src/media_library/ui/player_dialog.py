@@ -72,7 +72,7 @@ class PlayerDialog(QDialog):
         self._files_heading: QLabel | None = None
 
         self.setObjectName("playerDialog")
-        self.setWindowTitle(self._t("player.window_title", title=item.title))
+        self.setWindowTitle(self._t("player.window_title", title=item.effective_title))
         self.setModal(True)
         self.setStyleSheet(PLAYER_STYLE)
         self.setMinimumSize(1180, 780)
@@ -118,7 +118,7 @@ class PlayerDialog(QDialog):
         heading.setSpacing(3)
         badge = QLabel(t("player.badge"), root)
         badge.setObjectName("eyebrow")
-        title = QLabel(self._item.title, root)
+        title = QLabel(self._item.effective_title, root)
         title.setObjectName("playerHeaderTitle")
         title.setWordWrap(True)
         count = len(self._files)

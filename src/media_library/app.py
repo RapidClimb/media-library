@@ -16,6 +16,7 @@ from .games import GameService
 from .i18n import Translator
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
+from .metadata import MetadataMatcher, MetadataService, default_registry
 from .paths import AppPaths
 from .playback.history import PlaybackHistory
 from .settings import AppSettings, SettingsStore
@@ -37,6 +38,8 @@ class AppContext:
     library: LibraryService
     history: PlaybackHistory
     games: GameService
+    metadata: MetadataService
+    metadata_matcher: MetadataMatcher
     schema_version: int
 
 
@@ -60,6 +63,8 @@ def bootstrap(
     library.ensure_default_library()
     history = PlaybackHistory(database)
     games = GameService(database)
+    metadata = MetadataService(database)
+    metadata_matcher = MetadataMatcher(default_registry())
     logger.info(
         "Media Library %s initialized | home=%s | schema=v%s | language=%s",
         __version__,
@@ -76,6 +81,8 @@ def bootstrap(
         library=library,
         history=history,
         games=games,
+        metadata=metadata,
+        metadata_matcher=metadata_matcher,
         schema_version=schema_version,
     )
 

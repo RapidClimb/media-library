@@ -71,6 +71,11 @@ class LibraryItem:
     availability: str
     root_path: str
     full_path: str
+    display_title: str | None = None
+
+    @property
+    def effective_title(self) -> str:
+        return self.display_title or self.title
 
 
 @dataclass(frozen=True, slots=True)
