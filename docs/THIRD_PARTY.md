@@ -31,3 +31,9 @@
 ## 合成验证素材
 
 `.local/validation-media/` 下的 MP4、MP3、FLAC、SRT、ASS 全部由 `media_library.playback.sample_media` 通过 FFmpeg 合成（测试图案、正弦提示音、脚本写的字幕文本），不包含用户媒体或第三方作品。
+
+
+## Logo 素材（v1.14.0）
+
+- 猫娘图标 `catgirl_icon_rounded_dark.ico` 与 `catgirl_icon_transparent.png` 来自用户提供的 `catgirl_icons_pack.zip`，由项目所有者 **迅猛攀登**（GitHub: RapidClimb）提供，使用 Google Gemini 生成，用作本应用 Logo、窗口/任务栏图标、exe 与安装器图标以及左上角 BrandMark。
+- 素材放在 `src/media_library/assets/branding/`；GPL-3.0-only 是源代码许可证，不自动覆盖这些图片素材。来源与署名同时记录在 `src/media_library/assets/branding/README.md`。

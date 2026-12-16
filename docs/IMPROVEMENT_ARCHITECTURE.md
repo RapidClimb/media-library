@@ -141,3 +141,16 @@
 - 彻底删除全部 QSS 与 `style_for`：新增 `ui/endfield_style.py`（`EndfieldStyle(QProxyStyle)`：按钮 / 复选 / 输入 / 列表 / 滚动条 / 滑块 / 下拉 / ToolButton / 进度条自绘，`endfield_palette`）；`ui/endfield_polish.py`（程序化字体 / 语义色 / palette）；`endfield_widgets.py` 增 `AccentTitle` / `BadgeLabel` / `CoverLabel` / `RailNote` / `ThemedFrame` / `VideoSurface`。所有弹窗按钮使用 `ChamferButton`；主窗口 / 设置 / 指南 / 播放器 / 标签 / 书签 / 元数据 / 根目录均不再调用 `setStyleSheet`；`playback/lab.py` 同步迁移。`LanguageComboBox` 去掉重复箭头绘制；命令栏标签和滚动区底色由 polish 正确处理。
 - 多来源元数据：新增 `metadata/online_sources.py`：`SteamProvider`（storesearch + appdetails，按名称）、`BangumiProvider`（搜索 + v0 subject 详情 / infobox 创作者）、`VndbProvider`（Kana v2 POST）、`TmdbProvider`（可选环境变量 key / bearer token）；在线源显式查询、后台线程、限速 0.8–0.9 秒、12 秒超时、内存缓存 900 秒、动态读取代理；无登录 / 无 cookie / 不扫描本地 Steam 库 / 不自动批量。`online_registry()` 接入 app；`default_registry()` 保持旧测试接口。`MetadataQuery.language`、`MetadataMatcher.search(provider_ids, strict)`；元数据对话框来源下拉 + 异步信号 + 错误 / 成功状态，所有候选仍须手动确认绑定，手动字段优先。
 - 调研记录见 [METADATA_SOURCES.md](METADATA_SOURCES.md)。测试新增 `test_online_metadata.py` 9 项：provider 字段映射、缓存、错误、strict 匹配、source 限定、TMDB 可选、异步 UI 绑定；全套 **193 passed**，Ruff 通过。
+
+
+## 8. 用户追加：v1.14.0 猫娘 Logo、元数据工作流、搜索筛选、标签层级与评分（2026-12-16）
+
+- 新模块：`ui/paint_kit.py`、`ui/main_window_chrome.py`、`ui/dialog_utils.py`、`ui/metadata_batch_dialog.py`、`ui/metadata_health_dialog.py`、`filters.py`、`search_index.py`、`online_cache.py`、`metadata_health.py`。
+- schema v12：`library_items.rating`（0–5，仅媒体）、`tags.parent_id`、`tag_aliases`、`saved_filters`、`online_metadata_cache`、FTS5 trigram `library_search`、重建 `item_metadata_fields` 以接受 artists / voice_actors。settings schema v4 增加 `view_state`。
+- 元数据：批量多源匹配（≤30，后台线程，手动绑定）、`MetadataMatcher.search_partial` 错误汇总、持久缓存 7 天、绑定后封面下载、画师/声优字段、资料体检。仍不登录、不读 cookie、不自动绑定、不自动批量联网。
+- 搜索：FTS5 ≥3 字符；短查询 / FTS 故障回退 LIKE（扩展到生效元数据、标签名、别名）；索引缺失/损坏时按需重建。
+- 标签：单父树（同 kind、防环、父筛选含后代、合并转移/防环、删除解除父子）；别名全局唯一并可搜索；树形 UI。
+- 评分：`StarRating` 自绘；`set_rating`；筛选与排序；书签不参与。
+- 稳定性附加修复：CJK 字形回退度量导致的复选框 / 单选 / 下拉 / 自绘按钮文字截断；`text_width` / CJK-aware `elide`。
+- 验证：219 passed；schema/settings 自检；便携自检 exit 0；隔离身份安装→自检→升级→卸载 PASS；真实安装（当时 1.13.0 @ C:\MediaLibrary）未触碰。
+- 下一迭代（用户已确认延后）：媒体维护（去重、缺失 relink、批量重命名/移动）；可继续考虑单条元数据对话框的失败明细分来源展示、不可读扫描条目保留、插件/主题与外部集成。

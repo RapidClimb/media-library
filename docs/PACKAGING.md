@@ -315,3 +315,14 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.13.0-portable.zip`（106.7 MB，SHA-256 `1BDF9A87CF542B143FD26C5BDEC5B0C4C1D3E59C2A4FCD37E2B02E8702EFE6B0`）、`dist\installer\MediaLibrary-Setup-1.13.0.exe`（78.6 MB，SHA-256 `257EBF4165DA58A422D48A21134E6D26A9C13453869551083C395F06EDBF7DEC`）；旧 1.12.0 dist 已删；构建日志 `.local\verification\stage31_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v1130` 自检 exit 0（version 1.13.0、schema 11、ok）、GUI 正常启动关闭；`.local\install-verify-v1130` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage31_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.10.0 @ C:\MediaLibrary`（未触碰）。
 - **限制 / 未验证**：UI 未在真实显示器上做 DPI 缩放 / hover / 键盘焦点全流程点验，只有离屏截图与单元测试；TMDB 未用真实 key 实测；Steam / Bangumi 在本机网络超时；多来源搜索缓存为进程内（重启清空），未写入 DLsite 的持久化缓存；未实现本地 Steam 库导入 / 评论 / SteamGridDB；IGDB 保持未配置占位。发布仍待用户授权。
+
+
+## v1.14.0 实测摘要（2026-12-16，猫娘 Logo + 元数据工作流 + 搜索筛选 + 标签层级/评分）
+
+- **版本 / 测试**：**1.14.0**（minor）；数据库 schema **v12**、settings schema **v4**。**219 passed**；Ruff check / format 通过（139 文件）。
+- **图标**：`src/media_library/assets/branding/catgirl_icon_rounded_dark.ico` 通过 PyInstaller `icon=` 嵌入 `MediaLibrary.exe`，并以 `SetupIconFile` 嵌入安装器；`catgirl_icon_transparent.png`（48×48 左上角）与 ICO 均作为 datas 打入应用。提取构建后的 exe 与安装器图标核对为猫娘图。素材署名见 `assets/branding/README.md` 与 `docs/THIRD_PARTY.md`（提供者：迅猛攀登 / RapidClimb；Google Gemini 生成）。
+- **安装器**：`[Tasks]` 的 `desktopicon` 移除 `unchecked`，默认勾选；`.iss` 保留 UTF-8 BOM。为不污染真实桌面，隔离验证用的临时身份变体在 `.local/verify-variant/variant.iss` 中单独禁用 desktopicon，仓库内 `.iss` 仍为默认勾选。
+- **构建产物**：`dist\MediaLibrary-1.14.0-portable.zip`（113,718,159 B，SHA-256 `1D3BF74BD172537F935E576CC038F9BBB026F5FF5E2F6FCDA230D7F122A0E3E4`）、`dist\installer\MediaLibrary-Setup-1.14.0.exe`（84,398,304 B，SHA-256 `8A949D1FB3213426DD009475B521BE9A0FB80BEFD23B7026FB389686D3C9E44A`）；旧 1.13.0 dist 已删；构建日志 `.local\verification\v114_build.log`。
+- **便携验收**：解压到 `.local\packaging-verify\portable-v1140`；`app\MediaLibrary.exe --self-check` exit 0（version 1.14.0、schema 12、settings schema 4、ok=true、libmpv_loaded=true、home 指向便携根）；offscreen GUI smoke 启动后进程存活并 responding=True，日志正常初始化并扫描 5 个默认目录。日志 `.local\verification\v114_portable_selfcheck.log`、`v114_portable_gui_smoke.log`。
+- **隔离安装验收**：`.local\verify-variant\MediaLibrary-Setup-1.14.0.exe`（临时 AppId 与显示名 MediaLibraryVerify）对 `.local\install-verify-v1140` 完成静默 安装→自检→升级（保留 data/视频 sentinel、移除旧 app 残留）→卸载（删除 exe、保留数据与分类目录）**PASS**；日志 `.local\verification\v114_install_verify_variant.log`。仓库内 `verify_install.ps1` 的真实安装保护未改动，仅使用 `.local\verify-variant\verify_variant.ps1` 副本进行变体验证。验证时只读检查到用户真实安装为 `Media Library 1.13.0 @ C:\MediaLibrary`，未触碰。
+- **未验证 / 限制**：真实用户升级安装与桌面快捷方式实际观感由用户完成；无代码签名；未在真实显示器做全量键盘/DPI 点验（离屏 125% 截图与单测已做）。GitHub 推送 / tag 见交接文档。
