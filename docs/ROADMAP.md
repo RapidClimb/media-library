@@ -295,7 +295,7 @@
   - 最终便携 zip（`.local\packaging-verify\portable-final`）：`--self-check` 退出码 0、frozen=true、ok=true、schema 8、libmpv loaded、mpv 1.0.8；正常启动后 OS 窗口标题“媒体库”、Responding=True，日志 1.0.0 / schema v8 / 5 roots / 0 errors；CloseMainWindow 后退出码 0；打包内嵌 `stage.badge` 为“阶段 10 · 打包与自检”。
   - 安装器静默验收 `packaging\verify_install.ps1` **PASS**（`.local\install-verify`）：全新安装 → 目录 / exe / libmpv / data / 分类完整；写入 data 与视频哨兵、app 旧残留 → 再次安装：旧残留被清掉，哨兵 SHA-256 不变；静默卸载后 exe 删除，`data\library.db`、`self-check.json`、哨兵与全部分类 / 待整理目录保留。脚本检测到已有正式安装（注册表卸载项或开始菜单分组）会拒绝执行，避免改写正式安装。
   - 最终审阅修复已验证：安装标记防误删、验证隔离保护、书签 / 标签同事务、`https:example.com` / 查询串 `://` / host:port URL 边界、书签标签批量查询、data/logs/covers 写探针、Inno 动态版本。
-- **文档**：[PACKAGING.md](PACKAGING.md) 记录构建 / 安装 / 自检与修改接口；[HANDOFF.md](HANDOFF.md) 面向新对话交接；README / DECISIONS 同步。
+- **文档**：[PACKAGING.md](PACKAGING.md) 记录构建 / 安装 / 自检与修改接口；README / DECISIONS 同步。
 - **限制**：CUA 对打包后的 `MediaLibrary.exe` 窗口句柄调用 30–90 秒超时，未用 CUA 做打包后 GUI 交互；改用 OS 窗口标题 / Responding / 日志 / 自检验证启动与 libmpv。未在第二台干净电脑 / 无 Python 环境验证；未签名、无自动更新 / GitHub Release；libmpv 许可与替换库方式在公开分发前需复核。
 
 ## v1.1.0 已交付（2026-12-15，基于 v1.0.0 用户验收反馈）
@@ -362,7 +362,7 @@
 ## 进入下一阶段前
 
 - 用户验收 v1.0.0 与阶段 10 的打包 / 安装流程；阶段 10 功能上已完成。
-- 用户已指示连续完成阶段 8 → 9 → 10；本会话已完成最终自检、安装验证与交接文档。各阶段均有独立提交、测试与标签（v0.8.0 / v0.9.0 / v1.0.0）。下一对话从 [HANDOFF.md](HANDOFF.md) 开始。
+- 用户已指示连续完成阶段 8 → 9 → 10；本会话已完成最终自检、安装验证与交接文档。各阶段均有独立提交、测试与标签（v0.8.0 / v0.9.0 / v1.0.0）。后续工作以 README、ROADMAP 与最新提交为准。
 - libmpv 运行库不提交到 Git；打包脚本会带入 DLL、LGPL 许可文本及第三方声明并校验哈希。正式公开分发前需复核 LGPL 合规与在干净环境验证安装包。
 - GitHub 私有远程已配置：`origin` 指向 `https://github.com/RapidClimb/media-library.git`，`main` 已推送并跟踪 `origin/main`。
 

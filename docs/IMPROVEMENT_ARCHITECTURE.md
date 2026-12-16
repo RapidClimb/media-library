@@ -116,7 +116,7 @@
 - 单元测试（pytest）+ Qt offscreen UI 测试 + 新功能至少一条主窗口集成测试。
 - `ruff check .` / `ruff format --check .` 必须通过。
 - 大功能后重建 `dist`（`packaging\build.ps1`）、跑新版本 `--self-check`、便携启动与隔离身份安装器验证；旧 dist 删除。
-- 更新 `README.md` / `docs/ROADMAP.md` / `docs/PACKAGING.md` / `docs/HANDOFF.md`，记录实测截图与未验证项。
+- 更新 `README.md` / `docs/ROADMAP.md` / `docs/PACKAGING.md`，记录实测截图与未验证项。
 - 不把真实 `C:\MediaLibrary` 用户数据用于测试；只用 `.local` 合成 home。
 
 ## 4. 下一步
