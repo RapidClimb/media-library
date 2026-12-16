@@ -6,6 +6,8 @@ from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QComboBox, QWidget
 
+from .endfield import token_color
+
 
 class LanguageComboBox(QComboBox):
     """Combo box whose chevron stays visible on the custom dark theme."""
@@ -18,7 +20,7 @@ class LanguageComboBox(QComboBox):
         super().paintEvent(event)  # type: ignore[arg-type]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor("#9cb8cb"), 1.6)
+        pen = QPen(QColor(token_color("ink")), 1.6)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)

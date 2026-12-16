@@ -6,13 +6,10 @@ import logging
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QRectF, QSize, Qt
 from PySide6.QtGui import (
-    QBrush,
     QColor,
     QFont,
     QFontMetrics,
-    QLinearGradient,
     QPainter,
-    QPainterPath,
     QPen,
     QPixmap,
 )
@@ -123,7 +120,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         if selected:
             background, border = palette["selected_bg"], palette["selected_border"]
-            border_width = 1.4
+            border_width = 2.0
         elif hovered:
             background, border = palette["hover_bg"], palette["hover_border"]
             border_width = 1.0
@@ -131,27 +128,14 @@ class LibraryCardDelegate(QStyledItemDelegate):
             background, border = palette["card_bg"], palette["card_border"]
             border_width = 1.0
 
-        card_path = QPainterPath()
-        card_path.addRoundedRect(card, 14, 14)
-        painter.fillPath(card_path, QColor(background))
+        painter.fillRect(card, QColor(background))
         painter.setPen(QPen(QColor(border), border_width))
-        painter.drawPath(card_path)
+        painter.drawRect(card)
 
         cover = QRectF(card.left() + 9, card.top() + 9, card.width() - 18, 108)
-        cover_path = QPainterPath()
-        cover_path.addRoundedRect(cover, 10, 10)
         painter.save()
-        painter.setClipPath(cover_path)
-        start, end = CATEGORY_GRADIENTS.get(item.category, FALLBACK_GRADIENT)
-        gradient = QLinearGradient(cover.topLeft(), cover.bottomRight())
-        gradient.setColorAt(0.0, QColor(start))
-        gradient.setColorAt(1.0, QColor(end))
-        painter.fillRect(cover, QBrush(gradient))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 22))
-        painter.drawEllipse(QRectF(cover.right() - 68, cover.top() - 12, 96, 96))
-        painter.setBrush(QColor(255, 255, 255, 14))
-        painter.drawEllipse(QRectF(cover.left() - 32, cover.bottom() - 50, 124, 124))
+        painter.setClipRect(cover)
+        painter.fillRect(cover, QColor(palette["cover_bg"]))
 
         icon_drawn = False
         if item.cover_path:
@@ -200,23 +184,22 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 icon_drawn = True
         if not icon_drawn:
             cover_font = QFont(option.font)
-            cover_font.setPixelSize(22)
+            cover_font.setPixelSize(18)
             cover_font.setBold(True)
-            cover_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.4)
             painter.setFont(cover_font)
-            painter.setPen(QColor(255, 255, 255, 232))
+            painter.setPen(QColor(palette["cover_ink"]))
             cover_text = self.cover_labels.get(item.category, item.category.upper())
             painter.drawText(
                 cover.adjusted(15, 0, -12, 0),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                cover_text,
+                f"// {cover_text}",
             )
         painter.restore()
 
         if item.availability != "available":
             painter.save()
-            painter.setClipPath(cover_path)
-            painter.fillRect(cover, QColor(5, 10, 16, 176))
+            painter.setClipRect(cover)
+            painter.fillRect(cover, QColor(22, 22, 22, 150))
             status_text = self.status_labels.get(item.availability, item.availability)
             status_font = QFont(option.font)
             status_font.setPixelSize(12)
@@ -241,7 +224,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 )
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(pill_color)
-            painter.drawRoundedRect(pill, 13, 13)
+            painter.drawRect(pill)
             painter.setPen(text_color)
             painter.drawText(pill, int(Qt.AlignmentFlag.AlignCenter), status_text)
             painter.restore()
@@ -274,9 +257,10 @@ class LibraryCardDelegate(QStyledItemDelegate):
         category_label = self.category_labels.get(item.category, item.category)
         kind_label = self.folder_label if item.kind == "folder" else item.kind.upper()
         meta_rect = QRectF(card.left() + 10, title_rect.bottom() + 1, card.width() - 20, 16)
+        del kind_label
         painter.drawText(
             meta_rect,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            f"{category_label} · {kind_label}",
+            f"No.{index.row() + 1:03d} / {category_label}",
         )
         painter.restore()

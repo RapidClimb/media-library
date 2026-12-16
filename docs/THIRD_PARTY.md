@@ -15,6 +15,13 @@
 - 许可注意：如果以后公开分发带 libmpv 的安装包，需重新核对 LGPLv3 的随附要求（许可文本、替换库方式等）；本文件只是来源记录，不构成法律意见。
 - 运行注意：这个 Windows 构建使用 LuaJIT，系统会以 SEH 首次机会异常 `0xe24c4a02` 进行内部流转；Python 的 `faulthandler`（pytest 默认启用）会把它打印成 “Windows fatal exception”，但 libmpv 继续正常运行。`pyproject.toml` 的 pytest 配置因此带 `-p no:faulthandler`。应用本身未启用 faulthandler。
 
+## UI 字体
+
+- `Saira.ttf`：Saira（The Saira Project Authors），SIL Open Font License 1.1；用于界面拉丁字母、数字与宽体标签。
+- 来源：`hhikr/endfield-ui-skill` 仓库的 `templates/flutter/fonts/Saira.ttf` 与 `Saira-OFL.txt`（https://github.com/hhikr/endfield-ui-skill ，仅作为 UI 设计参考与开源字体来源，不使用游戏素材）。
+- 随应用放在 `src/media_library/assets/fonts/`，并打包到 `media_library/assets/fonts/`；许可证随文件保存为 `Saira-OFL.txt`。
+- 中文回退到系统黑体（Windows 的 Microsoft YaHei UI / Segoe UI）；设计参考中的游戏官方字体、标志、截图、立绘与文案均未使用。
+
 ## Python 依赖（通过 pip 安装）
 
 - `mpv` / python-mpv `1.0.8`：Python 的 libmpv 绑定；许可证为 GPLv2+ 或 LGPLv2.1+ 双许可（见其源码头部）。

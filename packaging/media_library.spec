@@ -11,10 +11,13 @@ from pathlib import Path
 project_root = Path(os.environ.get("MEDIA_LIBRARY_PROJECT_ROOT", os.getcwd())).resolve()
 src_dir = project_root / "src"
 locales_dir = src_dir / "media_library" / "locales"
+fonts_dir = src_dir / "media_library" / "assets" / "fonts"
 
 datas = [
     (str(locales_dir / "zh_CN.json"), "media_library/locales"),
     (str(locales_dir / "en.json"), "media_library/locales"),
+    (str(fonts_dir / "Saira.ttf"), "media_library/assets/fonts"),
+    (str(fonts_dir / "Saira-OFL.txt"), "media_library/assets/fonts"),
 ]
 
 a = Analysis(

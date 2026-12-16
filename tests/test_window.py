@@ -32,7 +32,7 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window.windowTitle() == "媒体库"
     assert window.current_category == ALL_VIEW
     assert window.findChild(QLabel, "pageTitle").text() == "全部馆藏"
-    assert window.findChild(QLabel, "eyebrow").text() == f"v{__version__} · 本地优先的媒体馆藏"
+    assert window.findChild(QLabel, "eyebrow").text() == f"// 媒体馆藏 | v{__version__}"
     assert window._sidebar_stage.text() == f"版本 v{__version__}"
     assert len(window._nav_buttons) == len(NAV_ENTRIES) == 8
     assert window._nav_buttons[ALL_VIEW].isChecked()
@@ -67,9 +67,7 @@ def test_language_switch_retranslates_and_persists(
     assert window.findChild(QLabel, "pageTitle").text() == "All titles"
     assert window.findChild(QLabel, "sectionLabel").text() == "LIBRARY"
     assert window._sidebar_stage.text() == f"Version v{__version__}"
-    assert window.findChild(QLabel, "eyebrow").text() == (
-        f"v{__version__} · A local-first home for your media"
-    )
+    assert window.findChild(QLabel, "eyebrow").text() == (f"// MEDIA LIBRARY | v{__version__}")
     assert window._settings_button.text() == "Settings"
     assert window._scan_button.text() == "Scan library"
     assert window._manage_button.text() == "Manage folders"

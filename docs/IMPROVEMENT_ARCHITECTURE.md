@@ -122,3 +122,10 @@
 ## 4. 下一步
 1. 许可证已定：**GPL-3.0-only**。
 2. 下一步：**Step 2（v1.4.0）元数据缓存 + 设置页网络 / 代理设置 + 错误重试**；公开发布仍等用户明确授权。
+
+## 5. 用户追加：Endfield 工业风 UI 重构（v1.11.0，2026-12-16）
+
+- 参考 `hhikr/endfield-ui-skill`（规则、token、Saira 字体）与 `Yhmx6/YHMX`（深色终端 / 黄黑工业语言）；仅参考风格，不使用游戏官方素材或 YHMX 的图片 / 模型 / 标志。
+- `ui/endfield.py`：浅色（`#F4F4F2` paper / `#161616` ink / `#FFFA00` signal）与黑暗（`#191919` / `#222222` / `#EDEDED`）完整 token；`endfield_override` 注入 app/lab/player/metadata 样式；`card_palette` 改为直角纸墨黄配色；`branding.py` 黄底墨色标记；`theme.py` 打包并注册 Saira（`assets/fonts/Saira.ttf` + OFL）；主窗口三色条、`//` 眉标、深色命令栏侧栏 + 黄底当前项；卡片 delegate `No.xxx / 分类` 编号 + 选中黄底；详情占位直角灰块；设置 / 指南 / 主要对话框 override；播放器深色终端覆盖；文案去 Steam 字样。
+- 测试：新增 `tests/test_endfield_theme.py`（3 项）；全套 **182 passed**；构建 / 便携 / 隔离安装验收见 PACKAGING v1.11.0。
+- 未使用游戏素材；Saira 及 OFL 已随包附带（`docs/THIRD_PARTY.md`）。Qt QSS 无多边形切角，按钮为直角块 + 黄填充，功能布局不变。

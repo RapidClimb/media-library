@@ -58,14 +58,13 @@ from ..tagging import TAG_KINDS, ItemTag
 from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
+from .endfield import token_color
 from .formatting import format_clock, format_local_time, format_size
 from .game_history_dialog import GameHistoryDialog
 from .image_viewer import ImageViewerDialog
 from .library_view import (
-    CATEGORY_GRADIENTS,
     CELL_HEIGHT,
     CELL_WIDTH,
-    FALLBACK_GRADIENT,
     LibraryCardDelegate,
     LibraryListModel,
 )
@@ -79,7 +78,7 @@ from .settings_controller import SettingsController
 from .settings_dialog import SettingsDialog
 from .tag_manager_dialog import TagManagerDialog
 from .tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
-from .theme import set_active_theme, style_for, theme_color
+from .theme import set_active_theme, style_for
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -289,6 +288,11 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(36, 28, 36, 26)
         layout.setSpacing(0)
+        strip = QFrame(content)
+        strip.setObjectName("signalStrip")
+        strip.setFixedHeight(4)
+        layout.addWidget(strip)
+        layout.addSpacing(14)
 
         header = QHBoxLayout()
         header.setSpacing(16)
@@ -1569,14 +1573,12 @@ class MainWindow(QMainWindow):
         )
         self._detail_cover.setPixmap(QPixmap())
         self._detail_cover.setText(t(cover_key))
-        start, end = CATEGORY_GRADIENTS.get(item.category, FALLBACK_GRADIENT)
         self._detail_cover.setStyleSheet(
-            "QLabel#detailCover {"
-            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {start}, "
-            f"stop:1 {end});"
-            "border-radius: 12px; color: rgba(255, 255, 255, 232);"
-            "font-size: 22px; font-weight: 700;"
-            "}"
+            "QLabel#detailCover { "
+            f"background-color: {token_color('chip')}; "
+            f"border: 1px solid {token_color('rule')}; "
+            f"border-radius: 0px; color: {token_color('ink')}; "
+            "font-size: 18px; font-weight: 800; }"
         )
         if is_bookmark and bookmark is not None:
             icon_path = self._bookmarks.icon_path(bookmark.icon_filename)
@@ -1601,7 +1603,8 @@ class MainWindow(QMainWindow):
                 self._detail_cover.setText("")
                 self._detail_cover.setStyleSheet(
                     "QLabel#detailCover { background-color: "
-                    f"{theme_color('#0b1621')}; border-radius: 12px; }}"
+                    f"{token_color('panel')}; border: 1px solid {token_color('rule')}; "
+                    "border-radius: 0px; }"
                 )
                 self._detail_cover.setPixmap(
                     cover_pixmap.scaled(

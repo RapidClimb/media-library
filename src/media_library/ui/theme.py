@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import colorsys
 import re
+from pathlib import Path
 
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
 from .branding import make_app_icon
+from .endfield import endfield_card_palette, endfield_override
 
 APP_STYLE = """
 QWidget#root {
@@ -1248,7 +1250,10 @@ def active_theme() -> str:
 def style_for(kind: str, theme: str | None = None) -> str:
     name = theme or _active_theme
     styles = _LIGHT_STYLES if name == "default" else _DARK_STYLES
-    return styles[kind]
+    base = styles[kind]
+    if kind in {"app", "lab", "player", "metadata"}:
+        base += "\n" + endfield_override(name, player=kind in {"player", "metadata"})
+    return base
 
 
 def theme_color(dark_hex: str, theme: str | None = None) -> str:
@@ -1258,9 +1263,7 @@ def theme_color(dark_hex: str, theme: str | None = None) -> str:
 
 def card_palette(theme: str | None = None) -> dict[str, str]:
     name = theme or _active_theme
-    if name == "dark":
-        return dict(_CARD_PALETTE_DARK)
-    return {key: _invert_hex_lightness(value) for key, value in _CARD_PALETTE_DARK.items()}
+    return endfield_card_palette(name)
 
 
 def apply_app_style(app: QApplication, theme: str | None = None) -> None:
@@ -1268,10 +1271,12 @@ def apply_app_style(app: QApplication, theme: str | None = None) -> None:
     if theme is not None:
         set_active_theme(theme)
     app.setStyle("Fusion")
-    # Keep Latin UI text in Segoe UI and route CJK glyphs to YaHei explicitly.
-    # Without the fallback, Windows may pick a serif CJK face for bold headings.
+    font_path = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "Saira.ttf"
+    if font_path.is_file():
+        QFontDatabase.addApplicationFont(str(font_path))
+    # Saira (SIL OFL) gives the wide geometric Latin labels; CJK falls to YaHei.
     font = QFont()
-    font.setFamilies(["Segoe UI", "Microsoft YaHei UI"])
+    font.setFamilies(["Saira", "Segoe UI", "Microsoft YaHei UI"])
     font.setPointSize(10)
     app.setFont(font)
     app.setWindowIcon(make_app_icon())

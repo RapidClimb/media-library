@@ -15,9 +15,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-MARK_START = "#6de8d4"
-MARK_END = "#3d9be9"
-MARK_INK = "#09232d"
+MARK_START = "#FFFA00"
+MARK_END = "#FFFA00"
+MARK_INK = "#161616"
 
 
 def paint_brand_mark(painter: QPainter, size: float) -> None:
@@ -30,7 +30,7 @@ def paint_brand_mark(painter: QPainter, size: float) -> None:
     gradient.setColorAt(0.0, QColor(MARK_START))
     gradient.setColorAt(1.0, QColor(MARK_END))
     painter.setBrush(QBrush(gradient))
-    painter.drawRoundedRect(QRectF(0, 0, size, size), size * 0.26, size * 0.26)
+    painter.drawRect(QRectF(0, 0, size, size))
 
     triangle = QPainterPath()
     triangle.moveTo(size * 0.385, size * 0.285)
