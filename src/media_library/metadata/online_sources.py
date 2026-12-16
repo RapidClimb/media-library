@@ -136,6 +136,22 @@ class OnlineMetadataProvider:
         self._cache: dict[str, tuple[float, tuple[MetadataCandidate, ...]]] = {}
         self._lock = threading.Lock()
 
+    @property
+    def source_enabled(self) -> bool:
+        """Whether the user left this source switched on in settings."""
+        supplier = self._settings_supplier
+        if supplier is None:
+            return True
+        try:
+            settings = supplier()
+            enabled = getattr(settings, "online_metadata_sources", None)
+            if enabled is None:
+                return True
+            return self.provider_id in enabled
+        except Exception:
+            logger.debug("Could not read metadata source switch for %s", self.provider_id)
+            return True
+
     # ------------------------------------------------------------------ HTTP
     def _proxy_map(self) -> dict[str, str]:
         mode, url = "system", ""
@@ -227,7 +243,12 @@ class OnlineMetadataProvider:
             except SourceFetchError:
                 raise
             except Exception as exc:
-                raise SourceFetchError(f"{self.display_name}: network error: {exc}") from exc
+                # Do not echo the request URL or the raw exception: a TMDB v3
+                # api_key travels in the query string and must never reach logs
+                # or error banners through transport error messages.
+                raise SourceFetchError(
+                    f"{self.display_name}: network error ({type(exc).__name__})"
+                ) from None
         if status == 429:
             raise SourceFetchError(f"{self.display_name}: HTTP 429 rate limited")
         if status < 200 or status >= 300:
@@ -630,17 +651,35 @@ class TmdbProvider(OnlineMetadataProvider):
     display_name = "TMDB"
     min_interval_seconds = 0.8
 
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._api_key = os.environ.get("MEDIA_LIBRARY_TMDB_API_KEY", "").strip()
-        self._access_token = os.environ.get("MEDIA_LIBRARY_TMDB_ACCESS_TOKEN", "").strip()
+    def _credentials(self) -> tuple[str, str]:
+        """Return ``(api_key, access_token)``; environment variables override settings."""
+        api_key = os.environ.get("MEDIA_LIBRARY_TMDB_API_KEY", "").strip()
+        access_token = os.environ.get("MEDIA_LIBRARY_TMDB_ACCESS_TOKEN", "").strip()
+        if not api_key and not access_token and self._settings_supplier is not None:
+            try:
+                settings = self._settings_supplier()
+                saved = getattr(settings, "tmdb_api_key", "")
+            except Exception:
+                logger.debug("Could not read TMDB credential from settings")
+                saved = ""
+            saved = saved.strip() if isinstance(saved, str) else ""
+            # v4 Read Access Tokens are JWTs (three dot-separated parts);
+            # v3 API keys are plain 32-character tokens.
+            if saved:
+                if saved.count(".") >= 2:
+                    access_token = saved
+                else:
+                    api_key = saved
+        return api_key, access_token
 
     @property
     def configured(self) -> bool:  # type: ignore[override]
-        return bool(self._api_key or self._access_token)
+        api_key, access_token = self._credentials()
+        return bool(api_key or access_token)
 
     def _search_source(self, term: str, query: MetadataQuery) -> list[MetadataCandidate]:
-        if not self.configured:
+        api_key, access_token = self._credentials()
+        if not api_key and not access_token:
             return []
         language = "en-US" if query.language.casefold().startswith("en") else "zh-CN"
         params: dict[str, object] = {
@@ -650,10 +689,10 @@ class TmdbProvider(OnlineMetadataProvider):
             "page": 1,
         }
         headers: dict[str, str] = {}
-        if self._access_token:
-            headers["Authorization"] = f"Bearer {self._access_token}"
+        if access_token:
+            headers["Authorization"] = f"Bearer {access_token}"
         else:
-            params["api_key"] = self._api_key
+            params["api_key"] = api_key
         payload = self._request_json(
             "GET", "https://api.themoviedb.org/3/search/multi", params=params, headers=headers
         )

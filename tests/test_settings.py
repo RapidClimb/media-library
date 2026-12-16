@@ -28,13 +28,15 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw == {
-        "schema_version": 4,
+        "schema_version": 5,
         "language": "en",
         "theme": "default",
         "proxy_mode": "system",
         "proxy_url": "",
         "metadata_cache_ttl_days": 30,
         "watch_folders": False,
+        "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb"],
+        "tmdb_api_key": "",
         "view_state": {
             "category": "all",
             "tags": [],
@@ -177,6 +179,59 @@ def test_view_state_round_trips_and_v3_config_loads_defaults(tmp_path: Path) -> 
     )
     store.save(AppSettings(language="en", view_state=state))
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 4
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 5
     assert raw["view_state"]["tags"] == [3, 1]
     assert store.load().view_state == state
+
+
+def test_online_metadata_sources_and_tmdb_key_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    store = SettingsStore(path)
+    store.save(
+        AppSettings(
+            online_metadata_sources=("tmdb", "steam"),
+            tmdb_api_key="  test-key.value-value  ",
+        )
+    )
+    loaded = store.load()
+    assert loaded.online_metadata_sources == ("steam", "tmdb")
+    assert loaded.tmdb_api_key == "test-key.value-value"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["online_metadata_sources"] == ["steam", "tmdb"]
+    assert raw["tmdb_api_key"] == "test-key.value-value"
+
+    # All sources may be disabled; checking none is a valid choice.
+    store.save(AppSettings(online_metadata_sources=()))
+    assert store.load().online_metadata_sources == ()
+    with pytest.raises(ValueError):
+        store.save(AppSettings(online_metadata_sources=("steam", "unknown")))
+    with pytest.raises(ValueError):
+        store.save(AppSettings(tmdb_api_key="bad key"))
+    with pytest.raises(ValueError):
+        store.save(AppSettings(tmdb_api_key="x" * 513))
+
+    path.write_text(
+        json.dumps(
+            {
+                "online_metadata_sources": ["steam", "unknown", 4],
+                "tmdb_api_key": "bad key",
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = store.load()
+    assert loaded.online_metadata_sources == ("steam",)
+    assert loaded.tmdb_api_key == ""
+    path.write_text('{"online_metadata_sources": "steam"}', encoding="utf-8")
+    loaded = store.load()
+    assert loaded.online_metadata_sources == ("steam", "bangumi", "vndb", "tmdb")
+    assert loaded.tmdb_api_key == ""
+
+
+def test_legacy_settings_default_to_all_online_sources(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"schema_version": 4, "language": "en"}', encoding="utf-8")
+    loaded = SettingsStore(path).load()
+    assert loaded.language == "en"
+    assert loaded.online_metadata_sources == ("steam", "bangumi", "vndb", "tmdb")
+    assert loaded.tmdb_api_key == ""

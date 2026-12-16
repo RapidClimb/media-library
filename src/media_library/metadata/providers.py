@@ -55,9 +55,12 @@ class ProviderStatus:
     configured: bool
     online_lookup_enabled: bool
     identify_only: bool
+    enabled: bool = True
 
     @property
     def state(self) -> str:
+        if not self.enabled:
+            return "disabled"
         if not self.configured:
             return "unconfigured"
         if self.identify_only and not self.online_lookup_enabled:
@@ -65,6 +68,11 @@ class ProviderStatus:
         if self.online_lookup_enabled:
             return "online"
         return "configured"
+
+
+def provider_available(provider: MetadataProvider) -> bool:
+    """True when a provider is both configured and switched on in settings."""
+    return bool(provider.configured and getattr(provider, "source_enabled", True))
 
 
 class DlsiteProvider:
@@ -135,7 +143,9 @@ class MetadataProviderRegistry:
         return tuple(self._providers.values())
 
     def active_providers(self) -> tuple[MetadataProvider, ...]:
-        return tuple(provider for provider in self._providers.values() if provider.configured)
+        return tuple(
+            provider for provider in self._providers.values() if provider_available(provider)
+        )
 
     def statuses(self) -> tuple[ProviderStatus, ...]:
         return tuple(
@@ -145,6 +155,7 @@ class MetadataProviderRegistry:
                 configured=provider.configured,
                 online_lookup_enabled=provider.online_lookup_enabled,
                 identify_only=provider.identify_only,
+                enabled=bool(getattr(provider, "source_enabled", True)),
             )
             for provider in self._providers.values()
         )
@@ -183,7 +194,7 @@ class MetadataMatcher:
             providers = [
                 provider
                 for provider in self.registry.providers()
-                if provider.provider_id in requested and provider.configured
+                if provider.provider_id in requested and provider_available(provider)
             ]
         best: dict[tuple[str, str], MetadataCandidate] = {}
         for provider in providers:
@@ -230,7 +241,7 @@ class MetadataMatcher:
             providers = [
                 provider
                 for provider in self.registry.providers()
-                if provider.provider_id in requested and provider.configured
+                if provider.provider_id in requested and provider_available(provider)
             ]
         best: dict[tuple[str, str], MetadataCandidate] = {}
         errors: dict[str, str] = {}

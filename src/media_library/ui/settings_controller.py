@@ -13,6 +13,8 @@ from ..settings import (
     PROXY_MODES,
     THEMES,
     AppSettings,
+    normalize_api_key,
+    normalize_online_metadata_sources,
     normalize_proxy_url,
 )
 
@@ -131,3 +133,26 @@ class SettingsController(QObject):
             return True
         candidate = replace(self._settings, view_state=view_state)
         return self._save(candidate, "error.save_view_state")
+
+    def set_online_metadata_sources(
+        self, enabled_sources: list[str] | tuple[str, ...], tmdb_api_key: str
+    ) -> bool:
+        """Persist which online sources are offered and the optional TMDB key/token."""
+        try:
+            sources = normalize_online_metadata_sources(enabled_sources)
+            api_key = normalize_api_key(tmdb_api_key)
+        except ValueError:
+            self.last_error_key = "error.save_metadata_sources"
+            return False
+        candidate = replace(
+            self._settings,
+            online_metadata_sources=sources,
+            tmdb_api_key=api_key,
+        )
+        if candidate == self._settings:
+            self.last_error_key = None
+            return True
+        if not self._save(candidate, "error.save_metadata_sources"):
+            return False
+        logger.info("Online metadata sources changed: %s", ",".join(sources) or "none")
+        return True

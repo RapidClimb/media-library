@@ -118,13 +118,15 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
-            "schema_version": 4,
+            "schema_version": 5,
             "language": "en",
             "theme": "dark",
             "proxy_mode": "system",
             "proxy_url": "",
             "metadata_cache_ttl_days": 30,
             "watch_folders": False,
+            "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb"],
+            "tmdb_api_key": "",
             "view_state": {
                 "category": "all",
                 "tags": [],
@@ -417,3 +419,60 @@ def test_settings_watch_folders_checkbox_updates_watcher(
         dialog.close()
         qapp.processEvents()
         window.set_watch_folders(False)
+
+
+def test_settings_online_sources_switch_and_tmdb_key(
+    qapp, window: MainWindow, tmp_path: Path
+) -> None:
+    dialog = SettingsDialog(window._context, window)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert all(cb.isChecked() for cb in dialog._source_checkboxes.values())
+        assert dialog._tmdb_api_key_edit.echoMode() == dialog._tmdb_api_key_edit.EchoMode.Password
+
+        dialog._source_checkboxes["steam"].setChecked(False)
+        dialog._tmdb_api_key_edit.setText("saved-key")
+        dialog._show_api_key_checkbox.setChecked(True)
+        assert dialog._tmdb_api_key_edit.echoMode() == dialog._tmdb_api_key_edit.EchoMode.Normal
+        dialog._show_api_key_checkbox.setChecked(False)
+        assert dialog._tmdb_api_key_edit.echoMode() == dialog._tmdb_api_key_edit.EchoMode.Password
+        dialog._on_save_sources_clicked()
+        qapp.processEvents()
+
+        assert window._settings.online_metadata_sources == ("bangumi", "vndb", "tmdb")
+        assert window._context.settings.tmdb_api_key == "saved-key"
+        assert dialog._sources_status_label.text() == "来源设置已保存并立即生效。"
+        saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
+        assert saved["online_metadata_sources"] == ["bangumi", "vndb", "tmdb"]
+        assert saved["tmdb_api_key"] == "saved-key"
+
+        registry = window._context.metadata_matcher.registry
+        assert registry.get("steam").source_enabled is False
+        assert registry.get("tmdb").configured is True
+        assert "steam" not in [provider.provider_id for provider in registry.active_providers()]
+        assert "tmdb" in [provider.provider_id for provider in registry.active_providers()]
+        states = {status.provider_id: status.state for status in registry.statuses()}
+        assert states["steam"] == "disabled"
+        assert states["tmdb"] == "online"
+
+        index = dialog._language_combo.findData("en")
+        dialog._language_combo.setCurrentIndex(index)
+        qapp.processEvents()
+        assert dialog._sources_title.text() == "Online metadata sources"
+        assert dialog._source_checkboxes["tmdb"].text() == "TMDB"
+        assert dialog._show_api_key_checkbox.text() == "Show key"
+        assert dialog._save_sources_button.text() == "Save source settings"
+        assert dialog._sources_status_label.text() == "Source settings saved and applied."
+        assert "TMDB" in dialog._source_checkboxes["tmdb"].toolTip()
+        # The sync after a language change restores the persisted key value.
+        assert dialog._tmdb_api_key_edit.text() == "saved-key"
+
+        # Invalid keys are rejected locally and the previous saved settings survive.
+        dialog._tmdb_api_key_edit.setText("bad key")
+        dialog._on_save_sources_clicked()
+        assert dialog._sources_status_label.text().startswith("The API key must")
+        assert window._settings.tmdb_api_key == "saved-key"
+    finally:
+        dialog.close()
+        qapp.processEvents()

@@ -29,6 +29,7 @@ from ..metadata import (
     MetadataQuery,
     MetadataValidationError,
 )
+from ..metadata.providers import provider_available
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time
@@ -201,7 +202,7 @@ class MetadataDialog(QDialog):
             self._source_combo.addItem(t("metadata.source.identify"), _IDENTIFY_SOURCE)
         remote_ids: list[str] = []
         for provider in providers:
-            if provider.online_lookup_enabled and provider.configured:
+            if provider.online_lookup_enabled and provider_available(provider):
                 self._source_combo.addItem(provider.display_name, provider.provider_id)
                 remote_ids.append(provider.provider_id)
         if len(remote_ids) > 1:
@@ -281,7 +282,7 @@ class MetadataDialog(QDialog):
         self._providers_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         status_lines = [t("metadata.providers.heading")]
         for status in self._matcher.registry.statuses():
-            if status.provider_id == "tmdb" and not status.configured:
+            if status.provider_id == "tmdb" and status.enabled and not status.configured:
                 status_lines.append(
                     f"{status.display_name} — {t('metadata.provider.tmdb_unconfigured')}"
                 )
@@ -439,7 +440,7 @@ class MetadataDialog(QDialog):
             ids = [
                 provider.provider_id
                 for provider in registry.providers()
-                if provider.online_lookup_enabled and provider.configured
+                if provider.online_lookup_enabled and provider_available(provider)
             ]
         else:
             ids = [source]

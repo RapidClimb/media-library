@@ -1,3 +1,3 @@
 """Media Library — a local-first desktop library for Windows."""
 
-__version__ = "1.14.1"
+__version__ = "1.15.0"

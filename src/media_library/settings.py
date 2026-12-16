@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,11 +14,13 @@ from .filters import LibraryFilterState
 from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 logger = logging.getLogger(__name__)
-SETTINGS_SCHEMA_VERSION = 4
+SETTINGS_SCHEMA_VERSION = 5
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
 PROXY_MODES: tuple[str, ...] = ("system", "none", "custom")
 DEFAULT_CACHE_TTL_DAYS = 30
+ONLINE_METADATA_SOURCE_IDS: tuple[str, ...] = ("steam", "bangumi", "vndb", "tmdb")
+MAX_API_KEY_LENGTH = 512
 
 
 def normalize_proxy_url(value: str) -> str:
@@ -37,6 +40,36 @@ def normalize_proxy_url(value: str) -> str:
     return raw
 
 
+def normalize_online_metadata_sources(values: Iterable[str]) -> tuple[str, ...]:
+    """Validate selected online sources and return them in canonical order."""
+    if isinstance(values, (str, bytes)):
+        raise ValueError("Online metadata sources must be a collection of source IDs")
+    selected: set[str] = set()
+    try:
+        items = iter(values)
+    except TypeError as exc:
+        raise ValueError("Online metadata sources must be a collection of source IDs") from exc
+    for value in items:
+        if not isinstance(value, str) or value not in ONLINE_METADATA_SOURCE_IDS:
+            raise ValueError(f"Unsupported online metadata source: {value!r}")
+        selected.add(value)
+    return tuple(source for source in ONLINE_METADATA_SOURCE_IDS if source in selected)
+
+
+def normalize_api_key(value: str) -> str:
+    """Trim an API key/token and reject embedded whitespace or control characters."""
+    if not isinstance(value, str):
+        raise ValueError("API key must be a string")
+    raw = value.strip()
+    if len(raw) > MAX_API_KEY_LENGTH:
+        raise ValueError(f"API key must be at most {MAX_API_KEY_LENGTH} characters")
+    if any(
+        character.isspace() or ord(character) < 32 or ord(character) == 127 for character in raw
+    ):
+        raise ValueError("API key must not contain whitespace or control characters")
+    return raw
+
+
 @dataclass(frozen=True, slots=True)
 class AppSettings:
     language: str = DEFAULT_LANGUAGE
@@ -46,6 +79,8 @@ class AppSettings:
     metadata_cache_ttl_days: int = DEFAULT_CACHE_TTL_DAYS
     watch_folders: bool = False
     view_state: LibraryFilterState = field(default_factory=LibraryFilterState)
+    online_metadata_sources: tuple[str, ...] = ONLINE_METADATA_SOURCE_IDS
+    tmdb_api_key: str = ""
 
 
 class SettingsStore:
@@ -101,6 +136,22 @@ class SettingsStore:
         if not isinstance(watch_folders, bool):
             logger.warning("Invalid watch_folders setting; using False")
             watch_folders = False
+        raw_sources = raw.get("online_metadata_sources", ONLINE_METADATA_SOURCE_IDS)
+        if isinstance(raw_sources, (list, tuple)):
+            online_sources = tuple(
+                source
+                for source in ONLINE_METADATA_SOURCE_IDS
+                if source in set(item for item in raw_sources if isinstance(item, str))
+            )
+        else:
+            logger.warning("Invalid online_metadata_sources setting; enabling all sources")
+            online_sources = ONLINE_METADATA_SOURCE_IDS
+        raw_api_key = raw.get("tmdb_api_key", "")
+        try:
+            tmdb_api_key = normalize_api_key(raw_api_key) if isinstance(raw_api_key, str) else ""
+        except ValueError:
+            logger.warning("Invalid tmdb_api_key in settings; ignoring it")
+            tmdb_api_key = ""
         return AppSettings(
             language=language,
             theme=theme,
@@ -109,6 +160,8 @@ class SettingsStore:
             metadata_cache_ttl_days=cache_ttl,
             watch_folders=watch_folders,
             view_state=LibraryFilterState.from_dict(raw.get("view_state", {})),
+            online_metadata_sources=online_sources,
+            tmdb_api_key=tmdb_api_key,
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -133,6 +186,8 @@ class SettingsStore:
             raise ValueError("watch_folders must be a boolean")
         if not isinstance(settings.view_state, LibraryFilterState):
             raise ValueError("view_state must be a LibraryFilterState")
+        online_sources = normalize_online_metadata_sources(settings.online_metadata_sources)
+        tmdb_api_key = normalize_api_key(settings.tmdb_api_key)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema_version": SETTINGS_SCHEMA_VERSION,
@@ -143,6 +198,8 @@ class SettingsStore:
             "metadata_cache_ttl_days": settings.metadata_cache_ttl_days,
             "watch_folders": settings.watch_folders,
             "view_state": settings.view_state.to_dict(),
+            "online_metadata_sources": list(online_sources),
+            "tmdb_api_key": tmdb_api_key,
         }
         temporary = self.path.with_name(f"{self.path.name}.tmp")
         try:

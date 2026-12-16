@@ -256,6 +256,15 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._sync_library_watcher(force=True)
         return True
 
+    def set_online_metadata_sources(
+        self, enabled_sources: list[str] | tuple[str, ...], tmdb_api_key: str
+    ) -> bool:
+        """Persist online source switches and the TMDB credential."""
+        if not self._settings_ctl.set_online_metadata_sources(enabled_sources, tmdb_api_key):
+            self._show_settings_error()
+            return False
+        return True
+
     # ------------------------------------------------------------------ view state / filters
     def _restore_view_state(self) -> None:
         state = self._settings.view_state

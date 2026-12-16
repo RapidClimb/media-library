@@ -19,6 +19,7 @@ from media_library.metadata import (
     VndbProvider,
     online_registry,
 )
+from media_library.settings import AppSettings, SettingsStore
 from media_library.ui.metadata_dialog import MetadataDialog
 
 
@@ -334,3 +335,118 @@ def test_metadata_dialog_local_search_replaces_pending_remote_request(
         dialog.close()
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def test_saved_online_source_switches_and_tmdb_credentials_drive_registry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("MEDIA_LIBRARY_TMDB_API_KEY", raising=False)
+    monkeypatch.delenv("MEDIA_LIBRARY_TMDB_ACCESS_TOKEN", raising=False)
+    store = SettingsStore(tmp_path / "config.json")
+    store.save(AppSettings(online_metadata_sources=("steam", "tmdb"), tmdb_api_key="saved-key"))
+    fake = FakeHttp(
+        {
+            "storesearch": {"items": []},
+            "search/multi": {
+                "results": [
+                    {
+                        "media_type": "movie",
+                        "id": 603,
+                        "title": "The Matrix",
+                        "release_date": "1999-03-30",
+                    }
+                ]
+            },
+        }
+    )
+    registry = online_registry(settings_supplier=store.load, http_request=fake)
+    statuses = {status.provider_id: status for status in registry.statuses()}
+    assert statuses["steam"].state == "online"
+    assert statuses["bangumi"].state == "disabled"
+    assert statuses["vndb"].state == "disabled"
+    assert statuses["tmdb"].state == "online"
+    assert statuses["igdb"].state == "unconfigured"
+    active = [provider.provider_id for provider in registry.active_providers()]
+    assert "steam" in active and "tmdb" in active
+    assert "bangumi" not in active and "vndb" not in active and "igdb" not in active
+
+    matcher = MetadataMatcher(registry)
+    query = MetadataQuery(item_title="The Matrix", category="videos", language="zh_CN")
+    results = matcher.search(query)
+    assert any(candidate.provider_id == "tmdb" for candidate in results)
+    tmdb_calls = [call for call in fake.calls if "search/multi" in call[1]]
+    assert len(tmdb_calls) == 1
+    assert parse_qs(urlparse(tmdb_calls[0][1]).query)["api_key"] == ["saved-key"]
+
+    # Explicitly requesting a disabled source returns nothing and makes no request.
+    calls_before = len(fake.calls)
+    assert matcher.search(query, provider_ids=["bangumi", "vndb"]) == []
+    assert len(fake.calls) == calls_before
+
+    # Disabling every source leaves only local DLsite identifier recognition active.
+    store.save(AppSettings(online_metadata_sources=()))
+    assert registry.active_providers() == (registry.get("dlsite"),)
+    assert matcher.search(query) == []
+    assert len(fake.calls) == calls_before
+
+    # A saved v4 Read Access Token uses a bearer header instead of a query key.
+    store.save(
+        AppSettings(online_metadata_sources=("tmdb",), tmdb_api_key="header.payload.signature")
+    )
+    fake.calls.clear()
+    matcher.search(MetadataQuery(item_title="Another Movie", category="videos", language="zh_CN"))
+    assert len(fake.calls) == 1
+    call = fake.calls[0]
+    assert "api_key=" not in call[1]
+    assert call[2]["Authorization"] == "Bearer header.payload.signature"
+
+    # Environment variables retain precedence over a saved key.
+    store.save(AppSettings(online_metadata_sources=("tmdb",), tmdb_api_key="saved-key"))
+    monkeypatch.setenv("MEDIA_LIBRARY_TMDB_API_KEY", "env-key")
+    assert registry.get("tmdb").configured is True
+    fake.calls.clear()
+    matcher.search(MetadataQuery(item_title="Env Movie", category="videos", language="zh_CN"))
+    assert parse_qs(urlparse(fake.calls[0][1]).query)["api_key"] == ["env-key"]
+
+
+def test_metadata_dialog_source_list_and_status_respect_enabled_switches(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    context = bootstrap(home, console_log=False)
+    (home / "游戏" / "Game").mkdir(parents=True)
+    (home / "游戏" / "Game" / "readme.txt").write_text("x", encoding="utf-8")
+    context.library.scan(categories=["games"])
+    item = context.library.list_items("games")[0]
+    context.settings_store.save(AppSettings(online_metadata_sources=("bangumi",), tmdb_api_key=""))
+    dialog = MetadataDialog(context, item)
+    try:
+        values = [
+            dialog._source_combo.itemData(index) for index in range(dialog._source_combo.count())
+        ]
+        assert values == ["__identify__", "bangumi"]
+        assert "Steam — 已在设置中停用" in dialog._providers_label.text()
+        assert "Bangumi — 在线查询可用" in dialog._providers_label.text()
+        assert "TMDB — 已在设置中停用" in dialog._providers_label.text()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_tmdb_transport_error_does_not_echo_api_key(monkeypatch) -> None:
+    secret = "placeholder-key"
+    monkeypatch.setenv("MEDIA_LIBRARY_TMDB_API_KEY", secret)
+
+    def failing_http(method, url, headers, body):
+        del method, headers, body
+        raise RuntimeError(f"could not open {url}?api_key={secret}")
+
+    provider = TmdbProvider(http_request=failing_http, min_interval=0)
+    with pytest.raises(SourceFetchError) as excinfo:
+        provider.find_candidates(MetadataQuery(item_title="The Matrix"))
+    message = str(excinfo.value)
+    assert "network error" in message
+    assert secret not in message
+    assert "api_key" not in message
+    assert excinfo.value.__cause__ is None

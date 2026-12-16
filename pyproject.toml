@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-library"
-version = "1.14.1"
+version = "1.15.0"
 description = "A local-first, bilingual Windows desktop library for games, anime, videos, images, voice works, and website bookmarks."
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -29,11 +29,15 @@ build = [
 [project.scripts]
 media-library = "media_library.app:main"
 
+[project.urls]
+Homepage = "https://github.com/RapidClimb/media-library"
+Repository = "https://github.com/RapidClimb/media-library"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-media_library = ["locales/*.json", "assets/fonts/*"]
+media_library = ["locales/*.json", "assets/fonts/*", "assets/branding/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

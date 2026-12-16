@@ -26,7 +26,15 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..settings import PROXY_MODES, SETTINGS_SCHEMA_VERSION, THEMES, normalize_proxy_url
+from ..settings import (
+    MAX_API_KEY_LENGTH,
+    ONLINE_METADATA_SOURCE_IDS,
+    PROXY_MODES,
+    SETTINGS_SCHEMA_VERSION,
+    THEMES,
+    normalize_api_key,
+    normalize_proxy_url,
+)
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_widgets import AccentTitle, CommandRail, CornerPanel
@@ -53,6 +61,7 @@ class SettingsDialog(QDialog):
         self._t = context.translator.tr
         self._closed = False
         self._theme_buttons: dict[str, QPushButton] = {}
+        self._sources_status_key = ""
         self.setObjectName("settingsDialog")
         self.setModal(True)
         self.setMinimumSize(860, 720)
@@ -149,6 +158,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._build_language_card(content))
         layout.addWidget(self._build_theme_card(content))
         layout.addWidget(self._build_network_card(content))
+        layout.addWidget(self._build_online_sources_card(content))
         layout.addWidget(self._build_storage_card(content))
         layout.addWidget(self._build_about_card(content))
 
@@ -274,6 +284,58 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._watch_checkbox)
         return card
 
+    def _build_online_sources_card(self, content: QWidget) -> QFrame:
+        card, layout = self._new_section(content, "_sources_title", "_sources_hint")
+        layout.addSpacing(2)
+        source_row = QHBoxLayout()
+        source_row.setSpacing(18)
+        self._source_checkboxes: dict[str, QCheckBox] = {}
+        for source in ONLINE_METADATA_SOURCE_IDS:
+            checkbox = QCheckBox(card)
+            checkbox.setObjectName("settingsCheck")
+            checkbox.setAccessibleName(source)
+            self._source_checkboxes[source] = checkbox
+            source_row.addWidget(checkbox)
+        source_row.addStretch(1)
+        layout.addLayout(source_row)
+        layout.addSpacing(6)
+
+        key_row = QHBoxLayout()
+        key_row.setSpacing(10)
+        self._tmdb_api_key_label = self._new_label(card, "settingsHint")
+        self._tmdb_api_key_label.setMinimumWidth(156)
+        self._tmdb_api_key_edit = QLineEdit(card)
+        self._tmdb_api_key_edit.setObjectName("metadataInput")
+        self._tmdb_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._tmdb_api_key_edit.setMaxLength(MAX_API_KEY_LENGTH)
+        self._tmdb_api_key_edit.setMinimumWidth(300)
+        self._tmdb_api_key_edit.setMaximumWidth(430)
+        self._show_api_key_checkbox = QCheckBox(card)
+        self._show_api_key_checkbox.setObjectName("settingsCheck")
+        self._show_api_key_checkbox.toggled.connect(self._on_show_api_key_toggled)
+        key_row.addWidget(self._tmdb_api_key_label)
+        key_row.addWidget(self._tmdb_api_key_edit)
+        key_row.addWidget(self._show_api_key_checkbox)
+        key_row.addStretch(1)
+        layout.addLayout(key_row)
+        layout.addSpacing(4)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        self._save_sources_button = self._new_button(
+            card, "primaryButton", self._on_save_sources_clicked
+        )
+        actions.addWidget(self._save_sources_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        self._sources_status_label = self._new_label(card, "settingsHint")
+        self._sources_status_label.setWordWrap(True)
+        layout.addWidget(self._sources_status_label)
+        self._sources_note_label = self._new_label(card, "settingsHint")
+        self._sources_note_label.setWordWrap(True)
+        layout.addWidget(self._sources_note_label)
+        return card
+
     def _build_storage_card(self, content: QWidget) -> QFrame:
         card, layout = self._new_section(content, "_storage_title", "_storage_hint")
         actions = QHBoxLayout()
@@ -342,6 +404,16 @@ class SettingsDialog(QDialog):
         self._watch_checkbox.blockSignals(True)
         self._watch_checkbox.setChecked(self._context.settings.watch_folders)
         self._watch_checkbox.blockSignals(False)
+        enabled_sources = set(self._context.settings.online_metadata_sources)
+        for source, checkbox in self._source_checkboxes.items():
+            checkbox.blockSignals(True)
+            checkbox.setChecked(source in enabled_sources)
+            checkbox.blockSignals(False)
+        self._tmdb_api_key_edit.setText(self._context.settings.tmdb_api_key)
+        self._show_api_key_checkbox.blockSignals(True)
+        self._show_api_key_checkbox.setChecked(False)
+        self._show_api_key_checkbox.blockSignals(False)
+        self._tmdb_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self._refresh_cache_label()
 
     def _on_language_combo_changed(self, index: int) -> None:
@@ -377,6 +449,31 @@ class SettingsDialog(QDialog):
                 return
         if self._host.set_network_settings(mode, url):
             self._network_status_label.setText(self._t("settings.network.saved"))
+            self._sync_controls()
+
+    def _on_show_api_key_toggled(self, checked: bool) -> None:
+        self._tmdb_api_key_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
+        )
+
+    def _set_sources_status(self, key: str = "") -> None:
+        self._sources_status_key = key
+        self._sources_status_label.setText(self._t(key) if key else "")
+
+    def _on_save_sources_clicked(self) -> None:
+        enabled = [
+            source
+            for source in ONLINE_METADATA_SOURCE_IDS
+            if self._source_checkboxes[source].isChecked()
+        ]
+        key = self._tmdb_api_key_edit.text().strip()
+        try:
+            key = normalize_api_key(key)
+        except ValueError:
+            self._set_sources_status("settings.sources.invalid_key")
+            return
+        if self._host.set_online_metadata_sources(enabled, key):
+            self._set_sources_status("settings.sources.saved")
             self._sync_controls()
 
     def _run_connection_test(self, mode: str, url: str) -> tuple[bool, str]:
@@ -578,6 +675,21 @@ class SettingsDialog(QDialog):
         if not self._network_status_label.text():
             self._network_status_label.setText(t("settings.network.env_note"))
         self._refresh_cache_label()
+        self._sources_title.setText(t("settings.sources.title"))
+        self._sources_hint.setText(t("settings.sources.hint"))
+        for source, checkbox in self._source_checkboxes.items():
+            label = t(f"settings.sources.source.{source}")
+            checkbox.setText(label)
+            checkbox.setAccessibleName(label)
+            checkbox.setToolTip(t(f"settings.sources.hint.{source}"))
+        self._tmdb_api_key_label.setText(t("settings.sources.api_key_label"))
+        self._tmdb_api_key_edit.setPlaceholderText(t("settings.sources.api_key_placeholder"))
+        self._tmdb_api_key_edit.setAccessibleName(t("settings.sources.api_key_label"))
+        self._show_api_key_checkbox.setText(t("settings.sources.show_key"))
+        self._save_sources_button.setText(t("settings.sources.save"))
+        self._sources_note_label.setText(t("settings.sources.storage_note"))
+        if self._sources_status_key:
+            self._sources_status_label.setText(t(self._sources_status_key))
         self._storage_title.setText(t("settings.storage.title"))
         self._storage_hint.setText(t("settings.storage.hint"))
         self._backup_button.setText(t("settings.storage.backup"))

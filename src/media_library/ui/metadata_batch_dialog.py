@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..metadata import MetadataCandidate, MetadataQuery, MetadataValidationError
+from ..metadata.providers import provider_available
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 
@@ -71,7 +72,7 @@ class MetadataBatchDialog(QDialog):
         self._online = [
             provider
             for provider in self._matcher.registry.providers()
-            if provider.online_lookup_enabled and provider.configured
+            if provider.online_lookup_enabled and provider_available(provider)
         ]
         self.setObjectName("metadataBatchDialog")
         self.setWindowTitle(self._t("metadata.batch.title"))
@@ -114,10 +115,10 @@ class MetadataBatchDialog(QDialog):
         controls.addWidget(source_label)
         self._source_combo = QComboBox(self)
         self._source_combo.setObjectName("categoryCombo")
-        if len(self._online) > 1:
+        if self._online:
             self._source_combo.addItem(t("metadata.source.all_online"), ALL_ONLINE_SOURCE)
-        elif len(self._online) == 1:
-            self._source_combo.addItem(t("metadata.source.all_online"), ALL_ONLINE_SOURCE)
+        else:
+            self._source_combo.addItem(t("metadata.batch.no_source"), ALL_ONLINE_SOURCE)
         for provider in self._online:
             self._source_combo.addItem(
                 self._provider_names.get(provider.provider_id, provider.provider_id),
