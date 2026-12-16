@@ -1,6 +1,6 @@
 # 公开仓库准备审计（v1.15.0，2026-12-16）
 
-这是工程层面的发布审计，不构成法律意见或完整渗透测试。审计对象：`main` 的 v1.15.0 工作树、全部 66 个历史提交、远端 refs（`git ls-remote`）、设置 / 元数据 / 打包 / 文档与本地构建产物。`docs/HANDOFF*.md` 等内部笔记不是产品功能说明，保留在仓库内时请按开发记录看待。
+这是工程层面的发布审计，不构成法律意见或完整渗透测试。审计对象：`main` 的 v1.15.0 工作树、全部历史提交（本轮完成时 68 个）、远端 refs（`git ls-remote`）、设置 / 元数据 / 打包 / 文档与本地构建产物。`docs/HANDOFF*.md` 等内部笔记不是产品功能说明，保留在仓库内时请按开发记录看待。
 
 ## 结论先行
 
@@ -29,7 +29,7 @@
 - **便携自检**：`.local/packaging-verify/portable-v1150` → exit 0，`app_version=1.15.0`、`schema=12`、`settings_schema=5`、`ok=true`、`libmpv_loaded=true`；offscreen GUI 启动 4 秒存活且 `responding=True`；日志 `.local/verification/v1150_portable_selfcheck.log`、`v1150_portable_gui_smoke.log`。构建包 `app/THIRD_PARTY.md` 已含新段，`_internal/media_library/assets/branding` 有 ico/png/README。
 - **隔离身份安装**：临时 AppId/名称变体 `.local/verify-variant/MediaLibrary-Setup-1.15.0.exe` 对 `.local/install-verify-v1150` 完成安装 → 自检 → 升级（保留 data / 分类目录 sentinel）→ 卸载 **PASS**；仓库 `packaging/verify_install.ps1` 与真实安装未改动/未触碰；日志 `.local/verification/v1150_install_verify_variant.log`。
 - **自动化密钥 / 隐私扫描**（read-only 脚本在忽略的 `.local/`，结果 `.local/verification/public_audit_data.json`）：
-  - 扫描当前全部已跟踪文件与全部历史 blob 文本，查找 GitHub PAT / GitHub fine-grained PAT / OpenAI `sk-` / AWS `AKIA` / Google `AIza` / JWT / 私钥头 / 字面量 `api_key|secret|password|token = '...'`：**当前树与历史均无命中**。
+- 扫描当前全部已跟踪文件与全部历史提交 diff（`git log --all -p`），查找 GitHub PAT / GitHub fine-grained PAT / OpenAI `sk-` / AWS `AKIA` / Google `AIza` / JWT / 私钥头 / 字面量 `api_key|secret|password|token = '...'`：**当前树与历史均无命中**（历史前缀匹配另用 `git log --all -G` 复核；全部 806 个历史 blob 对象已查大小，最大即当前透明 PNG 1,231,905 B）。
   - 检查可疑路径（`.env`、`config.json`、`*.db`、`*.sqlite*`、`*.log`、`*.pem`、`*.key`、`.local/`、`dist/`、`build/`、`__pycache__/` 等）：**当前树与历史均无跟踪**。
   - 历史作者仅 `RapidClimb <362709808+RapidClimb@users.noreply.github.com>`；当前最大跟踪文件 1.23 MB（透明 Logo PNG）；历史无 >1.5 MB 的 blob。远端的旧 tag 也属于公开历史的一部分。
   - 清理后当前树的隐私命中只剩：`RapidClimb` / 中文署名（GitHub URL、User-Agent、素材署名、许可 / 审计有意引用）、`127.0.0.1` / `localhost` 测试与代理示例、测试 / 文档里的 TODO 字样、Inno 脚本的 `GetDriveTypeW@kernel32.dll` 误报。**历史命中仍有旧本地路径、Windows 用户名、旧交接文档**（见“未解决 / 待你决定”）。
@@ -39,7 +39,7 @@
 
 ### A. 是否重写提交历史（建议在公开前决定）
 
-如果公开现有仓库，GitHub 会显示全部 66 个历史提交及旧 tag 内容，其中旧版文档包含：
+如果公开现有仓库，GitHub 会显示全部历史提交（68 个）及旧 tag 内容，其中旧版文档包含：
 
 - 开发者本机路径、Windows 用户名（当前树已替换，历史仍可检索）；
 - 内部开发交接笔记、真实安装盘路径 / 当时的用户库状态笔记、旧“GitHub 仓库 / 发布说明”描述；
