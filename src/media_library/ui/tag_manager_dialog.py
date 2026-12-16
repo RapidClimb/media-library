@@ -28,6 +28,7 @@ from ..tagging import (
     TagError,
     TagMergeResult,
 )
+from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .tag_common import (
@@ -546,7 +547,7 @@ class TagManagerDialog(QDialog):
     def _on_new(self) -> None:
         self._set_status("")
         editor = TagEditorDialog(self._context, None, self)
-        if editor.exec() and editor.saved_tag is not None:
+        if exec_and_release(editor) and editor.saved_tag is not None:
             self._selected_tag_id = editor.saved_tag.id
             self._reload_tags()
             self._set_status(self._t("tag.manage.updated"))
@@ -557,7 +558,7 @@ class TagManagerDialog(QDialog):
             return
         self._set_status("")
         editor = TagEditorDialog(self._context, tag, self)
-        if editor.exec() and editor.saved_tag is not None:
+        if exec_and_release(editor) and editor.saved_tag is not None:
             self._selected_tag_id = editor.saved_tag.id
             self._reload_tags()
             self._set_status(self._t("tag.manage.updated"))
@@ -571,7 +572,7 @@ class TagManagerDialog(QDialog):
             self._set_status(self._t("tag.merge.no_target"), error=True)
             return
         dialog = MergeTagDialog(self._context, source, self)
-        if dialog.exec() and dialog.merged and dialog.merge_result is not None:
+        if exec_and_release(dialog) and dialog.merged and dialog.merge_result is not None:
             target = self._service.get_tag(dialog.merge_result.target_id)
             self._selected_tag_id = target.id
             self._reload_tags()

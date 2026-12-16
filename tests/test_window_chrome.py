@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QRect
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionComboBox, QWidget
+
+from media_library.app import bootstrap
+from media_library.ui.endfield import token_color
+from media_library.ui.endfield_style import EndfieldStyle
+from media_library.ui.endfield_widgets import ChamferButton, TelemetryBar
+from media_library.ui.library_view import (
+    CELL_HEIGHT,
+    GRID_SCROLL_RESERVE,
+    LibraryCardDelegate,
+    fit_grid_size,
+)
+from media_library.ui.main_window import MainWindow
+from media_library.ui.theme import active_theme
+
+
+def _write(path: Path, size: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+
+
+def _make_window(qapp, tmp_path: Path, wait_for_scan):
+    home = tmp_path / "home"
+    _write(home / "游戏" / "Alpha.exe", 10)
+    _write(home / "音声" / "Track.mp3", 20)
+    _write(home / "音声" / "Second.mp3", 30)
+    context = bootstrap(home, console_log=False)
+    window = MainWindow(context)
+    window.show()
+    qapp.processEvents()
+    assert wait_for_scan(window) is True
+    return window, context
+
+
+def test_telemetry_strip_and_sidebar_counts_are_whole_library_totals(qapp, tmp_path, wait_for_scan):
+    window, context = _make_window(qapp, tmp_path, wait_for_scan)
+    try:
+        assert window._telemetry_bar.cells() == (
+            ("媒体条目", "003"),
+            ("可用", "003"),
+            ("离线", "000"),
+            ("缺失", "000"),
+            ("总容量", "60 B"),
+        )
+        assert {key: button.nav_count() for key, button in window._nav_buttons.items()} == {
+            "all": "3",
+            "games": "1",
+            "anime": "0",
+            "videos": "0",
+            "images": "0",
+            "voice": "2",
+            "inbox": "0",
+            "bookmarks": "0",
+        }
+        assert window._catalog_stats.size_bytes == 60
+
+        stats_calls: list[int] = []
+        original_catalog_stats = context.library.catalog_stats
+
+        def counting_stats():
+            stats_calls.append(1)
+            return original_catalog_stats()
+
+        context.library.catalog_stats = counting_stats  # type: ignore[method-assign]
+
+        # The strip describes the whole library, not the filtered result set.
+        window._search_input.setText("no such title")
+        qapp.processEvents()
+        assert window._results_label.text() == "找到 0 个条目"
+        assert window._telemetry_bar.cells()[0] == ("媒体条目", "003")
+        assert window._nav_buttons["voice"].nav_count() == "2"
+        # Typing a search query reuses cached totals instead of probing drives.
+        assert stats_calls == []
+        # Zero quantities are rendered muted by the painted strip.
+        assert TelemetryBar._is_zero("000") is True
+        assert TelemetryBar._is_zero("60 B") is False
+
+        window._search_input.clear()
+        window._nav_buttons["games"].click()
+        qapp.processEvents()
+        assert window._telemetry_bar.cells()[0] == ("媒体条目", "003")
+        assert window._nav_buttons["games"].isChecked() is True
+
+        # Bookmarks are counted for the sidebar but are not part of media stats.
+        context.bookmarks.create_bookmark("https://example.org/notes", "Notes")
+        window._refresh_catalog_stats()
+        qapp.processEvents()
+        assert window._nav_buttons["bookmarks"].nav_count() == "1"
+        assert window._telemetry_bar.cells()[0] == ("媒体条目", "003")
+        assert len(stats_calls) == 1
+
+        assert window.set_language("en") is True
+        qapp.processEvents()
+        cells = window._telemetry_bar.cells()
+        assert cells[0] == ("Media items", "003")
+        assert cells[1] == ("Available", "003")
+        assert cells[4] == ("Total size", "60 B")
+        assert len(stats_calls) == 1
+        window.set_language("zh_CN")
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_fit_grid_size_and_fluid_columns(qapp, tmp_path, wait_for_scan):
+    assert fit_grid_size(440) == fit_grid_size(440, cell_height=CELL_HEIGHT)
+    assert fit_grid_size(440).width() == 220
+    assert fit_grid_size(760).width() == 253
+    assert fit_grid_size(1240).width() == 248
+    assert fit_grid_size(400).width() == 400
+    assert fit_grid_size(1).width() == 1
+    for available in (220, 400, 440, 600, 760, 1000, 1240, 1600):
+        size = fit_grid_size(available)
+        assert size.height() == CELL_HEIGHT
+        assert size.width() >= min(available, 214)
+        columns = max(1, int(available / 244 + 0.5))
+        while columns > 1 and available // columns < 214:
+            columns -= 1
+        assert size.width() == available // columns
+        assert size.width() * columns <= available
+
+    window, _context = _make_window(qapp, tmp_path / "window", wait_for_scan)
+    try:
+        view = window._list_view
+        delegate = window._delegate
+        assert isinstance(delegate, LibraryCardDelegate)
+        window.resize(1440, 900)
+        for _ in range(3):
+            qapp.processEvents()
+        wide = view.gridSize().width()
+        assert delegate._cell_width == wide
+        assert wide * 3 <= view.width() - GRID_SCROLL_RESERVE
+
+        window.resize(1120, 800)
+        for _ in range(3):
+            qapp.processEvents()
+        narrow = view.gridSize().width()
+        assert delegate._cell_width == narrow
+        assert narrow * 2 <= view.width() - GRID_SCROLL_RESERVE
+        assert narrow * 3 > view.width() - GRID_SCROLL_RESERVE
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_chamfer_button_focus_draws_inset_keyline(qapp):
+    class FocusedButton(ChamferButton):
+        # Offscreen windows cannot always be activated; paint the focus state
+        # directly so the keyline geometry is still covered by a unit test.
+        def hasFocus(self) -> bool:  # noqa: N802 - Qt override
+            return True
+
+    def render(button: ChamferButton) -> QImage:
+        button.setObjectName("secondaryButton")
+        button.resize(button.sizeHint())
+        image = QImage(button.size(), QImage.Format.Format_ARGB32)
+        image.fill(0)
+        button.render(image)
+        return image
+
+    plain = render(ChamferButton("Focus"))
+    focused = render(FocusedButton("Focus"))
+    changed = 0
+    for x in range(focused.width()):
+        for y in range(focused.height()):
+            if focused.pixelColor(x, y) != plain.pixelColor(x, y):
+                changed += 1
+    ring_pixels = sum(
+        focused.pixelColor(x, 4) != plain.pixelColor(x, 4) for x in range(6, focused.width() - 6)
+    )
+    assert changed > 20
+    assert ring_pixels > 20
+
+
+def test_combo_label_is_painted_once_by_the_label_control(qapp):
+    combo = QComboBox()
+    combo.addItem("Sample combo text")
+    style = EndfieldStyle()
+    option = QStyleOptionComboBox()
+    option.rect = QRect(0, 0, 180, 34)
+    option.currentText = "A very long sample combo label that must stop before the arrow"
+    option.state = QStyle.StateFlag.State_Enabled
+    option.palette = combo.palette()
+    ink = QColor(token_color("ink", active_theme()))
+
+    frame = QImage(180, 34, QImage.Format.Format_ARGB32)
+    frame.fill(0)
+    painter = QPainter(frame)
+    style.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option, painter, combo)
+    painter.end()
+    text_zone = [(x, y) for x in range(8, 120) for y in range(6, 28)]
+    # CC_ComboBox paints only the frame/arrow; it must not paint the label.
+    assert sum(frame.pixelColor(x, y) == ink for x, y in text_zone) == 0
+
+    label = QImage(180, 34, QImage.Format.Format_ARGB32)
+    label.fill(0)
+    option.rect = QRect(0, 0, 150, 34)
+    painter = QPainter(label)
+    style.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option, painter, combo)
+    painter.end()
+    edit_rect = style.subControlRect(
+        QStyle.ComplexControl.CC_ComboBox,
+        option,
+        QStyle.SubControl.SC_ComboBoxEditField,
+        combo,
+    )
+    assert edit_rect.width() < option.rect.width()
+    assert sum(label.pixelColor(x, y) == ink for x, y in text_zone) > 10
+    # Nothing may leak past the edit field into the arrow column.
+    for x in range(label.width()):
+        for y in range(label.height()):
+            if not edit_rect.contains(x, y):
+                assert label.pixelColor(x, y).alpha() == 0
+
+
+def test_forced_dark_theme_and_button_mnemonics_resolve_for_children(qapp):
+    from media_library.ui.paint_kit import button_text, widget_theme
+
+    holder = QWidget()
+    holder.setProperty("endfieldTheme", "dark")
+    child = QWidget(holder)
+    assert widget_theme(child) == "dark"
+    holder.setProperty("endfieldTheme", "default")
+    assert widget_theme(child) == "default"
+
+    # QMessageBox delivers "&Yes" / "是(&Y)" style mnemonics to the style.
+    assert button_text("&Yes") == "Yes"
+    assert button_text("是(&Y)") == "是(Y)"
+    assert button_text("R&&D") == "R&D"
+    assert button_text("Save && Exit") == "Save & Exit"

@@ -622,6 +622,29 @@ class PlayerDialog(QDialog):
         else:
             self.close()
 
+    _FOCUS_OWNED_KEYS = {
+        Qt.Key.Key_Space,
+        Qt.Key.Key_Left,
+        Qt.Key.Key_Right,
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+        Qt.Key.Key_M,
+        Qt.Key.Key_S,
+        Qt.Key.Key_F,
+    }
+
+    def event(self, event) -> bool:  # noqa: ANN001, N802 - Qt override
+        # Window shortcuts fire before the focused widget sees the key. Accept
+        # ShortcutOverride for the interactive controls so arrows/space/letter
+        # search navigate the track/audio/subtitle lists instead of seeking,
+        # muting or closing over them.
+        if event.type() == QEvent.Type.ShortcutOverride and event.key() in self._FOCUS_OWNED_KEYS:
+            focus = self.focusWidget()
+            if focus in (self._audio_combo, self._subtitle_combo, self._track_list):
+                event.accept()
+                return True
+        return super().event(event)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
         if event.modifiers() & (
             Qt.KeyboardModifier.ControlModifier

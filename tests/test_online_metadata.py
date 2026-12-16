@@ -290,3 +290,47 @@ def test_metadata_dialog_online_search_runs_off_thread_and_binds_confirmed(
         dialog.close()
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def test_metadata_dialog_local_search_replaces_pending_remote_request(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    context = bootstrap(home, console_log=False)
+    folder = home / "游戏" / "Portal 2"
+    folder.mkdir(parents=True)
+    (folder / "readme.txt").write_text("x", encoding="utf-8")
+    context.library.scan(categories=["games"])
+    item = context.library.list_items("games")[0]
+    fake = FakeHttp({"storesearch": {"items": [{"id": 10, "name": "Portal 2"}]}})
+    fake.routes["appids=10"] = [
+        {"10": {"success": True, "data": {"name": "Portal 2", "developers": ["Valve"]}}}
+    ]
+    context.metadata_matcher = MetadataMatcher(online_registry(http_request=fake))
+    dialog = MetadataDialog(context, item)
+    try:
+        values = [
+            dialog._source_combo.itemData(index) for index in range(dialog._source_combo.count())
+        ]
+        dialog._source_combo.setCurrentIndex(values.index("steam"))
+        dialog._lookup_input.setText("Portal 2")
+        dialog._search_candidates("Portal 2")
+        assert dialog._lookup_button.isEnabled() is False
+
+        # A synchronous local search supersedes the pending remote request.
+        dialog._source_combo.setCurrentIndex(values.index("__identify__"))
+        dialog._search_candidates("Portal 2")
+        assert dialog._lookup_button.isEnabled() is True
+
+        deadline = time.monotonic() + 5.0
+        while len(fake.calls) < 2 and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+        # The stale remote reply is ignored and cannot leave the button stuck.
+        assert dialog._lookup_button.isEnabled() is True
+        assert dialog._candidate_list.count() == 0
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()

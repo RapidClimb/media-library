@@ -113,3 +113,20 @@ class ScanReport:
     @property
     def error_count(self) -> int:
         return sum(result.status == "error" for result in self.roots)
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryStats:
+    """Whole-library totals for the sidebar and telemetry strip.
+
+    ``offline`` counts items whose root volume is currently unavailable;
+    ``missing`` counts indexed files that disappeared while the volume was
+    online. ``size_bytes`` is the last indexed size (``None`` entries add 0).
+    """
+
+    total: int
+    available: int
+    offline: int
+    missing: int
+    favorites: int
+    size_bytes: int

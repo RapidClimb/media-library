@@ -443,6 +443,7 @@ class MetadataDialog(QDialog):
         if source in _REMOTE_PROVIDER_IDS or source == _ALL_ONLINE_SOURCE:
             if not ids:
                 self._apply_candidates([])
+                self._lookup_button.setEnabled(True)
                 return
             self._lookup_button.setEnabled(False)
             self._set_status(self._t("metadata.search.pending", source=self._source_name(source)))
@@ -466,6 +467,9 @@ class MetadataDialog(QDialog):
             found = []
         if generation == self._search_generation:
             self._apply_candidates(found)
+            # A newer local search may have replaced the pending remote one;
+            # its stale result is ignored, so re-enable here as well.
+            self._lookup_button.setEnabled(True)
 
     def _source_name(self, source: str) -> str:
         if source == _IDENTIFY_SOURCE:

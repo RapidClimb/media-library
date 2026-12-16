@@ -9,25 +9,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
-    QButtonGroup,
     QFileDialog,
-    QFrame,
-    QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListView,
     QMainWindow,
     QMessageBox,
-    QProgressBar,
-    QScrollArea,
-    QSizePolicy,
-    QStackedWidget,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -57,28 +46,21 @@ from ..metadata import (
 from ..tagging import TAG_KINDS, ItemTag
 from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
-from .branding import BrandMark, make_app_icon
+from .branding import make_app_icon
+from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
-from .endfield_widgets import (
-    AccentTitle,
-    BadgeLabel,
-    ChamferButton,
-    CommandRail,
-    CornerPanel,
-    CoverLabel,
-    RailNote,
-    TechBackdrop,
-)
-from .endfield_widgets import ChamferButton as QPushButton
+from .endfield_widgets import ChamferButton
 from .formatting import format_clock, format_local_time, format_size
 from .game_history_dialog import GameHistoryDialog
 from .image_viewer import ImageViewerDialog
-from .library_view import (
-    CELL_HEIGHT,
-    CELL_WIDTH,
-    LibraryCardDelegate,
-    LibraryListModel,
+from .library_view import LibraryCardDelegate, LibraryListModel
+from .main_window_chrome import (
+    ALL_VIEW,
+    BOOKMARKS,
+    COVER_KEYS,
+    NAV_ENTRIES,
+    MainWindowChromeMixin,
 )
 from .metadata_controller import MetadataController
 from .metadata_dialog import MetadataDialog
@@ -91,17 +73,11 @@ from .settings_dialog import SettingsDialog
 from .tag_manager_dialog import TagManagerDialog
 from .tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
 from .theme import set_active_theme
-from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
     from ..app import AppContext
 
 logger = logging.getLogger(__name__)
-
-ALL_VIEW = "all"
-BOOKMARKS = "bookmarks"
-NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, INBOX_CATEGORY, BOOKMARKS)
-COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
 
 
 @dataclass(slots=True)
@@ -117,7 +93,7 @@ class _ActiveGame:
         return max(0.0, time.monotonic() - self.started_monotonic)
 
 
-class MainWindow(QMainWindow):
+class MainWindow(MainWindowChromeMixin, QMainWindow):
     """Top-level library window with live language switching and search."""
 
     def __init__(self, context: AppContext) -> None:
@@ -149,17 +125,19 @@ class MainWindow(QMainWindow):
         self._metadata_ctl = MetadataController(
             self._dlsite_sync, self._task_center, self._pending_task_store, self
         )
-        self._nav_buttons: dict[str, QPushButton] = {}
+        self._nav_buttons: dict[str, ChamferButton] = {}
         self._detail_key_labels: dict[str, QLabel] = {}
         self._detail_values: dict[str, QLabel] = {}
         self._detail_field_widgets: dict[str, QWidget] = {}
-        self._detail_field_layouts: dict[str, QVBoxLayout] = {}
         self._selection_sync_pending = False
         self._selected_tag_ids: list[int] = []
         self._tag_match_mode = "any"
         self._bookmark_map: dict[int, Bookmark] = {}
         self._favorites_only = False
         self._sort_key = "default"
+        self._catalog_stats = None
+        self._category_counts: dict[str, int] | None = None
+        self._stats_dirty = True
         self._active_games: dict[int, _ActiveGame] = {}
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
@@ -211,525 +189,10 @@ class MainWindow(QMainWindow):
     def _metadata_sync_worker(self) -> object | None:
         return self._task_center.metadata_worker
 
-    # ------------------------------------------------------------------ UI construction
-    def _build_ui(self) -> None:
-        root = QWidget(self)
-        root.setObjectName("root")
-        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setCentralWidget(root)
-
-        root_layout = QHBoxLayout(root)
-        root_layout.setContentsMargins(0, 0, 0, 0)
-        root_layout.setSpacing(0)
-        root_layout.addWidget(self._build_sidebar(root))
-        root_layout.addWidget(self._build_content(root), 1)
-
-    def _build_sidebar(self, parent: QWidget) -> QFrame:
-        sidebar = CommandRail(parent)
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(248)
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(22, 26, 22, 20)
-        layout.setSpacing(0)
-
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(12)
-        brand_row.addWidget(BrandMark(sidebar), 0, Qt.AlignmentFlag.AlignTop)
-        brand_text = QVBoxLayout()
-        brand_text.setSpacing(3)
-        self._brand_title = QLabel(sidebar)
-        self._brand_title.setObjectName("brandTitle")
-        self._brand_tagline = QLabel(sidebar)
-        self._brand_tagline.setObjectName("brandTagline")
-        self._brand_tagline.setWordWrap(True)
-        brand_text.addWidget(self._brand_title)
-        brand_text.addWidget(self._brand_tagline)
-        brand_row.addLayout(brand_text, 1)
-        layout.addLayout(brand_row)
-        layout.addSpacing(30)
-
-        self._section_label = QLabel(sidebar)
-        self._section_label.setObjectName("sectionLabel")
-        layout.addWidget(self._section_label)
-        layout.addSpacing(10)
-
-        self._button_group = QButtonGroup(self)
-        self._button_group.setExclusive(True)
-        for _index, category in enumerate(NAV_ENTRIES):
-            button = QPushButton(sidebar)
-            button.setObjectName("navButton")
-            button.setCheckable(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(
-                lambda checked=False, value=category: self._on_category_clicked(value)
-            )
-            self._button_group.addButton(button)
-            self._nav_buttons[category] = button
-            layout.addWidget(button)
-            layout.addSpacing(3)
-        self._nav_buttons[self._current_category].setChecked(True)
-
-        layout.addStretch(1)
-
-        note = RailNote(sidebar)
-        note.setObjectName("sidebarNote")
-        note_layout = QVBoxLayout(note)
-        note_layout.setContentsMargins(16, 14, 16, 14)
-        note_layout.setSpacing(4)
-        self._note_title = QLabel(note)
-        self._note_title.setObjectName("sidebarNoteTitle")
-        self._note_body = QLabel(note)
-        self._note_body.setObjectName("sidebarNoteBody")
-        self._note_body.setWordWrap(True)
-        note_layout.addWidget(self._note_title)
-        note_layout.addWidget(self._note_body)
-        layout.addWidget(note)
-        layout.addSpacing(10)
-
-        self._settings_button = QPushButton(sidebar)
-        self._settings_button.setObjectName("settingsSidebarButton")
-        self._settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._settings_button.clicked.connect(self._open_settings)
-        layout.addWidget(self._settings_button)
-        layout.addSpacing(6)
-
-        self._sidebar_stage = QLabel(sidebar)
-        self._sidebar_stage.setObjectName("sidebarStage")
-        layout.addWidget(self._sidebar_stage)
-        return sidebar
-
-    def _build_content(self, parent: QWidget) -> QWidget:
-        content = TechBackdrop(parent)
-        self._backdrop = content
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(36, 28, 36, 26)
-        layout.setSpacing(0)
-        strip = QFrame(content)
-        strip.setObjectName("signalStrip")
-        strip.setFixedHeight(4)
-        layout.addWidget(strip)
-        layout.addSpacing(14)
-
-        header = QHBoxLayout()
-        header.setSpacing(16)
-        heading = QVBoxLayout()
-        heading.setSpacing(4)
-        self._eyebrow = QLabel(content)
-        self._eyebrow.setObjectName("eyebrow")
-        self._page_title = AccentTitle(content)
-        self._page_title.setObjectName("pageTitle")
-        heading.addWidget(self._eyebrow)
-        heading.addWidget(self._page_title)
-        header.addLayout(heading, 1)
-        layout.addLayout(header)
-        layout.addSpacing(16)
-
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(9)
-        self._search_input = QLineEdit(content)
-        self._search_input.setObjectName("searchInput")
-        self._search_input.setClearButtonEnabled(True)
-        self._search_input.setMaxLength(160)
-        self._search_input.textChanged.connect(self._on_search_changed)
-        toolbar.addWidget(self._search_input, 1)
-        self._manage_button = QPushButton(content)
-        self._manage_button.setObjectName("secondaryButton")
-        self._manage_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._manage_button.clicked.connect(self._open_roots_dialog)
-        toolbar.addWidget(self._manage_button)
-        self._move_history_button = QPushButton(content)
-        self._move_history_button.setObjectName("secondaryButton")
-        self._move_history_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._move_history_button.clicked.connect(self._open_move_history)
-        self._move_history_button.hide()
-        toolbar.addWidget(self._move_history_button)
-        self._fetch_new_metadata_button = QPushButton(content)
-        self._fetch_new_metadata_button.setObjectName("secondaryButton")
-        self._fetch_new_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._fetch_new_metadata_button.clicked.connect(self._fetch_new_metadata)
-        self._fetch_new_metadata_button.hide()
-        toolbar.addWidget(self._fetch_new_metadata_button)
-        self._fetch_all_metadata_button = QPushButton(content)
-        self._fetch_all_metadata_button.setObjectName("secondaryButton")
-        self._fetch_all_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._fetch_all_metadata_button.clicked.connect(self._fetch_all_metadata)
-        self._fetch_all_metadata_button.hide()
-        toolbar.addWidget(self._fetch_all_metadata_button)
-        self._retry_failed_metadata_button = QPushButton(content)
-        self._retry_failed_metadata_button.setObjectName("secondaryButton")
-        self._retry_failed_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._retry_failed_metadata_button.clicked.connect(self._retry_failed_metadata)
-        self._retry_failed_metadata_button.hide()
-        toolbar.addWidget(self._retry_failed_metadata_button)
-        self._scan_button = QPushButton(content)
-        self._scan_button.setObjectName("primaryButton")
-        self._scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._scan_button.clicked.connect(self._start_scan)
-        toolbar.addWidget(self._scan_button)
-        layout.addLayout(toolbar)
-        layout.addSpacing(9)
-        self._library_controls = self._build_view_controls(content)
-        layout.addWidget(self._library_controls)
-        layout.addSpacing(11)
-
-        info_row = QHBoxLayout()
-        info_row.setSpacing(12)
-        self._results_label = QLabel(content)
-        self._results_label.setObjectName("resultsLabel")
-        self._game_status_label = QLabel(content)
-        self._game_status_label.setObjectName("gameStatus")
-        self._game_status_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-        self._game_status_label.hide()
-        self._scan_status_label = QLabel(content)
-        self._scan_status_label.setObjectName("scanStatus")
-        self._scan_status_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-        info_row.addWidget(self._results_label)
-        info_row.addStretch(1)
-        info_row.addWidget(self._game_status_label)
-        info_row.addWidget(self._scan_status_label)
-        layout.addLayout(info_row)
-        layout.addSpacing(10)
-        self._metadata_progress_panel = QFrame(content)
-        self._metadata_progress_panel.setObjectName("metadataProgressPanel")
-        self._metadata_progress_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        progress_layout = QHBoxLayout(self._metadata_progress_panel)
-        progress_layout.setContentsMargins(12, 8, 12, 8)
-        progress_layout.setSpacing(12)
-        self._metadata_progress_label = QLabel(self._metadata_progress_panel)
-        self._metadata_progress_label.setObjectName("metadataProgressLabel")
-        progress_layout.addWidget(self._metadata_progress_label, 1)
-        self._metadata_progress = QProgressBar(self._metadata_progress_panel)
-        self._metadata_progress.setObjectName("metadataProgress")
-        self._metadata_progress.setTextVisible(False)
-        self._metadata_progress.setFixedHeight(8)
-        self._metadata_progress.setMinimumWidth(180)
-        self._metadata_progress.setRange(0, 1)
-        self._metadata_progress.setValue(0)
-        progress_layout.addWidget(self._metadata_progress)
-        self._metadata_progress_panel.hide()
-        layout.addWidget(self._metadata_progress_panel)
-        layout.addSpacing(10)
-        self._active_tag_filter_bar = self._build_tag_filter_bar(content)
-        layout.addWidget(self._active_tag_filter_bar)
-        layout.addSpacing(10)
-
-        body = QHBoxLayout()
-        body.setSpacing(18)
-        body.addLayout(self._build_library_stack(content), 1)
-        body.addWidget(self._build_detail_panel(content))
-        layout.addLayout(body, 1)
-        return content
-
-    def _build_view_controls(self, parent: QWidget) -> QWidget:
-        controls = QWidget(parent)
-        row = QHBoxLayout(controls)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
-
-        def add_button(text: str, handler, object_name: str = "secondaryButton") -> QPushButton:
-            button = QPushButton(text, controls)
-            button.setObjectName(object_name)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            button.clicked.connect(handler)
-            row.addWidget(button)
-            return button
-
-        self._tag_filter_button = add_button("", self._open_tag_filter_dialog)
-        self._bulk_tags_button = add_button("", self._open_bulk_tags_dialog)
-        self._tag_manager_button = add_button("", self._open_tag_manager)
-        self._new_bookmark_button = add_button("", self._open_new_bookmark_dialog)
-        self._delete_bookmark_button = add_button("", self._delete_selected_bookmarks)
-        row.addStretch(1)
-        self._favorites_only_button = QPushButton(controls)
-        self._favorites_only_button.setObjectName("secondaryButton")
-        self._favorites_only_button.setCheckable(True)
-        self._favorites_only_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._favorites_only_button.clicked.connect(self._on_favorites_only_toggled)
-        row.addWidget(self._favorites_only_button)
-        self._sort_label = QLabel(controls)
-        self._sort_label.setObjectName("sortLabel")
-        row.addWidget(self._sort_label)
-        self._sort_combo = LanguageComboBox(controls)
-        self._sort_combo.setObjectName("categoryCombo")
-        self._sort_combo.setMinimumWidth(148)
-        self._sort_combo.currentIndexChanged.connect(self._on_sort_changed)
-        row.addWidget(self._sort_combo)
-        controls.hide()
-        return controls
-
-    def _build_tag_filter_bar(self, parent: QWidget) -> QFrame:
-        bar = QFrame(parent)
-        bar.setObjectName("tagFilterBar")
-        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        bar_layout = QHBoxLayout(bar)
-        bar_layout.setContentsMargins(12, 7, 8, 7)
-        bar_layout.setSpacing(8)
-        self._tag_filter_summary_label = QLabel(bar)
-        self._tag_filter_summary_label.setObjectName("tagFilterSummary")
-        self._tag_filter_summary_label.setWordWrap(False)
-        bar_layout.addWidget(self._tag_filter_summary_label, 1)
-        self._tag_filter_change_button = QPushButton(bar)
-        self._tag_filter_change_button.setObjectName("miniButton")
-        self._tag_filter_change_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._tag_filter_change_button.clicked.connect(self._open_tag_filter_dialog)
-        bar_layout.addWidget(self._tag_filter_change_button)
-        self._tag_filter_clear_button = QPushButton(bar)
-        self._tag_filter_clear_button.setObjectName("miniButton")
-        self._tag_filter_clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._tag_filter_clear_button.clicked.connect(self._clear_tag_filter)
-        bar_layout.addWidget(self._tag_filter_clear_button)
-        bar.hide()
-        return bar
-
-    def _build_library_stack(self, parent: QWidget) -> QVBoxLayout:
-        column = QVBoxLayout()
-        column.setSpacing(0)
-        self._stack = QStackedWidget(parent)
-        self._stack.setObjectName("libraryStack")
-
-        self._list_view = QListView(self._stack)
-        self._list_view.setObjectName("libraryView")
-        self._list_view.setModel(self._model)
-        self._list_view.setItemDelegate(self._delegate)
-        self._list_view.setViewMode(QListView.ViewMode.IconMode)
-        self._list_view.setFlow(QListView.Flow.LeftToRight)
-        self._list_view.setWrapping(True)
-        self._list_view.setResizeMode(QListView.ResizeMode.Adjust)
-        self._list_view.setMovement(QListView.Movement.Static)
-        self._list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self._list_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._list_view.setUniformItemSizes(True)
-        self._list_view.setSpacing(0)
-        self._list_view.setGridSize(QSize(CELL_WIDTH, CELL_HEIGHT))
-        self._list_view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self._list_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._list_view.setMouseTracking(True)
-        self._list_view.setFrameShape(QFrame.Shape.NoFrame)
-        self._list_view.selectionModel().currentChanged.connect(self._on_current_changed)
-        self._list_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
-        self._list_view.doubleClicked.connect(self._on_item_double_clicked)
-        self._stack.addWidget(self._list_view)
-
-        self._empty_state = QFrame(self._stack)
-        self._empty_state.setObjectName("emptyState")
-        empty_layout = QVBoxLayout(self._empty_state)
-        empty_layout.setContentsMargins(34, 28, 34, 28)
-        empty_layout.setSpacing(0)
-        empty_layout.addStretch(1)
-        self._empty_title = QLabel(self._empty_state)
-        self._empty_title.setObjectName("emptyTitle")
-        self._empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._empty_title.setWordWrap(True)
-        self._empty_description = QLabel(self._empty_state)
-        self._empty_description.setObjectName("emptyDescription")
-        self._empty_description.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._empty_description.setWordWrap(True)
-        self._empty_description.setMaximumWidth(580)
-        self._empty_roots_heading = QLabel(self._empty_state)
-        self._empty_roots_heading.setObjectName("emptyRootsHeading")
-        self._empty_roots_heading.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._empty_roots = QLabel(self._empty_state)
-        self._empty_roots.setObjectName("emptyRoots")
-        self._empty_roots.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._empty_roots.setWordWrap(True)
-        self._empty_roots.setMaximumWidth(600)
-        self._empty_roots.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        empty_layout.addWidget(self._empty_title)
-        empty_layout.addSpacing(9)
-        empty_layout.addWidget(self._empty_description, 0, Qt.AlignmentFlag.AlignHCenter)
-        empty_layout.addSpacing(20)
-        empty_layout.addWidget(self._empty_roots_heading)
-        empty_layout.addSpacing(7)
-        empty_layout.addWidget(self._empty_roots, 0, Qt.AlignmentFlag.AlignHCenter)
-        empty_layout.addStretch(1)
-        self._stack.addWidget(self._empty_state)
-        column.addWidget(self._stack, 1)
-        self._stack.setCurrentWidget(self._empty_state)
-        return column
-
-    def _build_detail_panel(self, parent: QWidget) -> QFrame:
-        panel = CornerPanel(parent, cut=18.0)
-        panel.setObjectName("itemDetailPanel")
-        panel.setFixedWidth(304)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(0)
-        self._detail_stack = QStackedWidget(panel)
-        self._detail_stack.setObjectName("detailStack")
-        layout.addWidget(self._detail_stack)
-
-        empty_page = QWidget(self._detail_stack)
-        empty_layout = QVBoxLayout(empty_page)
-        empty_layout.setContentsMargins(10, 10, 10, 10)
-        empty_layout.setSpacing(0)
-        empty_layout.addStretch(1)
-        self._detail_empty_title = QLabel(empty_page)
-        self._detail_empty_title.setObjectName("detailEmptyTitle")
-        self._detail_empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._detail_empty_title.setWordWrap(True)
-        self._detail_empty_text = QLabel(empty_page)
-        self._detail_empty_text.setObjectName("detailEmptyText")
-        self._detail_empty_text.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._detail_empty_text.setWordWrap(True)
-        empty_layout.addWidget(self._detail_empty_title)
-        empty_layout.addSpacing(9)
-        empty_layout.addWidget(self._detail_empty_text)
-        empty_layout.addStretch(1)
-        self._detail_stack.addWidget(empty_page)
-
-        detail_scroll = QScrollArea(self._detail_stack)
-        detail_scroll.setObjectName("detailScroll")
-        detail_scroll.setWidgetResizable(True)
-        detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        detail_page = QWidget()
-        detail_layout = QVBoxLayout(detail_page)
-        detail_layout.setContentsMargins(0, 0, 0, 0)
-        detail_layout.setSpacing(0)
-        self._detail_cover = CoverLabel(detail_page)
-        self._detail_cover.setObjectName("detailCover")
-        self._detail_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._detail_cover.setFixedHeight(116)
-        detail_layout.addWidget(self._detail_cover)
-        detail_layout.addSpacing(12)
-        self._detail_title = QLabel(detail_page)
-        self._detail_title.setObjectName("detailTitle")
-        self._detail_title.setWordWrap(True)
-        self._detail_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        detail_layout.addWidget(self._detail_title)
-        detail_layout.addSpacing(8)
-        badge_row = QHBoxLayout()
-        badge_row.setSpacing(0)
-        self._detail_status = BadgeLabel(detail_page)
-        self._detail_status.setObjectName("availabilityBadge")
-        self._detail_status.setProperty("state", "available")
-        self._detail_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        badge_row.addWidget(self._detail_status)
-        badge_row.addStretch(1)
-        self._bookmark_edit_button = QPushButton(detail_page)
-        self._bookmark_edit_button.setObjectName("miniButton")
-        self._bookmark_edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._bookmark_edit_button.clicked.connect(self._open_bookmark_edit_dialog)
-        badge_row.addWidget(self._bookmark_edit_button)
-        self._item_tags_button = QPushButton(detail_page)
-        self._item_tags_button.setObjectName("miniButton")
-        self._item_tags_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._item_tags_button.clicked.connect(self._open_item_tags_dialog)
-        badge_row.addWidget(self._item_tags_button)
-        self._metadata_button = QPushButton(detail_page)
-        self._metadata_button.setObjectName("miniButton")
-        self._metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._metadata_button.clicked.connect(self._open_metadata_dialog)
-        badge_row.addWidget(self._metadata_button)
-        self._refetch_metadata_button = QPushButton(detail_page)
-        self._refetch_metadata_button.setObjectName("miniButton")
-        self._refetch_metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._refetch_metadata_button.clicked.connect(self._refetch_current_metadata)
-        self._refetch_metadata_button.hide()
-        badge_row.addWidget(self._refetch_metadata_button)
-        detail_layout.addLayout(badge_row)
-        detail_layout.addSpacing(7)
-        favorite_row = QHBoxLayout()
-        self._favorite_button = QPushButton(detail_page)
-        self._favorite_button.setObjectName("favoriteButton")
-        self._favorite_button.setCheckable(True)
-        self._favorite_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._favorite_button.clicked.connect(self._toggle_favorite)
-        favorite_row.addWidget(self._favorite_button)
-        favorite_row.addStretch(1)
-        detail_layout.addLayout(favorite_row)
-        detail_layout.addSpacing(10)
-        self._play_button = QPushButton(detail_page)
-        self._play_button.setObjectName("primaryButton")
-        self._play_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._play_button.clicked.connect(self._open_current_media)
-        self._play_button.hide()
-        detail_layout.addWidget(self._play_button)
-        detail_layout.addSpacing(12)
-        divider = QFrame(detail_page)
-        divider.setObjectName("detailDivider")
-        divider.setFixedHeight(1)
-        detail_layout.addWidget(divider)
-        detail_layout.addSpacing(11)
-        specs = (
-            ("category", "library.detail.category"),
-            ("meta", "library.detail.meta"),
-            ("location", "library.detail.location"),
-            ("description", "bookmark.description"),
-            ("root", "library.detail.root"),
-            ("indexed", "library.detail.indexed"),
-            ("metadata", "metadata.summary.key"),
-            ("tags", "library.detail.tags"),
-            ("activity", "library.detail.activity"),
-            ("executable", "game.executable.key"),
-            ("game_activity", "game.activity.key"),
-        )
-        for index, (field, key) in enumerate(specs):
-            field_widget = QWidget(detail_page)
-            field_layout = QVBoxLayout(field_widget)
-            field_layout.setContentsMargins(0, 0, 0, 0)
-            field_layout.setSpacing(2)
-            key_label = QLabel(field_widget)
-            key_label.setObjectName("detailKey")
-            key_label.setProperty("translation_key", key)
-            value_label = QLabel(field_widget)
-            value_label.setObjectName("detailValue")
-            value_label.setWordWrap(True)
-            value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            field_layout.addWidget(key_label)
-            field_layout.addWidget(value_label)
-            detail_layout.addWidget(field_widget)
-            self._detail_field_widgets[field] = field_widget
-            self._detail_field_layouts[field] = field_layout
-            self._detail_key_labels[field] = key_label
-            self._detail_values[field] = value_label
-            if index < len(specs) - 1:
-                detail_layout.addSpacing(7)
-        self._detail_field_widgets["activity"].hide()
-        self._detail_field_widgets["metadata"].hide()
-        self._detail_field_widgets["tags"].hide()
-        self._detail_field_widgets["description"].hide()
-        self._detail_field_widgets["executable"].hide()
-        self._detail_field_widgets["game_activity"].hide()
-        self._choose_exe_button = QPushButton(self._detail_field_widgets["executable"])
-        self._choose_exe_button.setObjectName("miniButton")
-        self._choose_exe_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._choose_exe_button.clicked.connect(self._choose_game_executable_clicked)
-        self._game_history_button = QPushButton(self._detail_field_widgets["game_activity"])
-        self._game_history_button.setObjectName("miniButton")
-        self._game_history_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._game_history_button.clicked.connect(self._open_game_history)
-        for field, button in (
-            ("executable", self._choose_exe_button),
-            ("game_activity", self._game_history_button),
-        ):
-            field_layout = self._detail_field_layouts[field]
-            key_label = self._detail_key_labels[field]
-            value_label = self._detail_values[field]
-            field_layout.removeWidget(key_label)
-            field_layout.removeWidget(value_label)
-            field_layout.addWidget(key_label)
-            row = QHBoxLayout()
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(8)
-            row.addWidget(value_label, 1)
-            row.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
-            field_layout.addLayout(row)
-        detail_layout.addStretch(1)
-        detail_scroll.setWidget(detail_page)
-        self._detail_stack.addWidget(detail_scroll)
-        self._detail_stack.setCurrentIndex(0)
-        return panel
-
     # ------------------------------------------------------------------ settings
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self._context, self)
-        dialog.exec()
+        exec_and_release(dialog)
 
     def _show_settings_error(self) -> None:
         key = self._settings_ctl.last_error_key or "error.title"
@@ -755,9 +218,9 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.setPalette(endfield_palette(theme))
         polish_endfield(self)
+        # Painted chrome resolves its tokens at paint time; repaint everything.
         for widget in self.findChildren(QWidget):
-            if isinstance(widget, (ChamferButton, CommandRail, CornerPanel, TechBackdrop)):
-                widget.update()
+            widget.update()
         if hasattr(self, "_list_view"):
             self._list_view.viewport().update()
         if self._current_item is not None:
@@ -816,6 +279,7 @@ class MainWindow(QMainWindow):
         self._detail_empty_title.setText(t("library.detail.prompt_title"))
         self._detail_empty_text.setText(t("library.detail.prompt_text"))
         self._metadata_button.setText(t("metadata.button"))
+        self._metadata_group_label.setText(t("metadata.group"))
         for _field, key_label in self._detail_key_labels.items():
             key_label.setText(t(str(key_label.property("translation_key"))))
         self._delegate.set_texts(
@@ -836,6 +300,8 @@ class MainWindow(QMainWindow):
         )
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
+        if self._metadata_ctl.active:
+            self._update_metadata_progress_label()
         self._update_game_status_label()
         self._update_tag_filter_ui()
         self._reload_items(preserve_selection=True)
@@ -926,6 +392,7 @@ class MainWindow(QMainWindow):
         self._scanning = False
         self._last_scan_report = report
         self._scan_error = None
+        self._stats_dirty = True
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         self._reload_items(preserve_selection=True)
@@ -938,6 +405,7 @@ class MainWindow(QMainWindow):
     def _on_scan_failed(self, message: str) -> None:
         self._scanning = False
         self._scan_error = message
+        self._stats_dirty = True
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         if self._current_item is None:
@@ -952,7 +420,9 @@ class MainWindow(QMainWindow):
             return
         sync = self._dlsite_sync
         ctl = self._metadata_ctl
-        if sync is None or not self._is_library_view():
+        show_actions = sync is not None and self._is_library_view()
+        self._metadata_actions_bar.setVisible(show_actions)
+        if not show_actions:
             self._fetch_new_metadata_button.hide()
             self._fetch_all_metadata_button.hide()
             self._retry_failed_metadata_button.hide()
@@ -1120,9 +590,6 @@ class MainWindow(QMainWindow):
         self._update_metadata_action_buttons()
         self._scan_status_label.setText(self._scan_status_text())
 
-    def _cancel_metadata_sync(self) -> None:
-        self._metadata_ctl.cancel()
-
     # ------------------------------------------------------------------ catalog display
     def _on_category_clicked(self, category: str) -> None:
         if category not in NAV_ENTRIES:
@@ -1251,7 +718,7 @@ class MainWindow(QMainWindow):
 
     def _open_tag_manager(self) -> None:
         dialog = TagManagerDialog(self._context, self)
-        dialog.exec()
+        exec_and_release(dialog)
         self._after_tag_change()
 
     def _open_tag_filter_dialog(self) -> None:
@@ -1261,7 +728,7 @@ class MainWindow(QMainWindow):
             match_mode=self._tag_match_mode,
             parent=self,
         )
-        if dialog.exec():
+        if exec_and_release(dialog):
             self._selected_tag_ids = list(dialog.selected_tag_ids)
             self._tag_match_mode = dialog.match_mode
             self._after_tag_change()
@@ -1273,14 +740,14 @@ class MainWindow(QMainWindow):
         if not items:
             return
         dialog = TagAssignmentDialog(self._context, items, self)
-        if dialog.exec():
+        if exec_and_release(dialog):
             self._after_tag_change()
 
     def _open_item_tags_dialog(self) -> None:
         if self._current_item is None or not self._is_library_view():
             return
         dialog = TagAssignmentDialog(self._context, [self._current_item], self)
-        if dialog.exec():
+        if exec_and_release(dialog):
             self._after_tag_change()
 
     # ------------------------------------------------------------------ bookmarks & favorites
@@ -1312,7 +779,8 @@ class MainWindow(QMainWindow):
 
     def _open_new_bookmark_dialog(self) -> None:
         dialog = BookmarkDialog(self._context, None, self)
-        if dialog.exec() and dialog.saved_bookmark is not None:
+        if exec_and_release(dialog) and dialog.saved_bookmark is not None:
+            self._stats_dirty = True
             self._reload_items(preserve_selection=False)
 
     def _open_bookmark_edit_dialog(self) -> None:
@@ -1322,7 +790,8 @@ class MainWindow(QMainWindow):
         if bookmark is None:
             return
         dialog = BookmarkDialog(self._context, bookmark, self)
-        if dialog.exec() and dialog.saved_bookmark is not None:
+        if exec_and_release(dialog) and dialog.saved_bookmark is not None:
+            self._stats_dirty = True
             self._reload_items(preserve_selection=True)
 
     def _delete_selected_bookmarks(self) -> None:
@@ -1353,6 +822,7 @@ class MainWindow(QMainWindow):
                 self._t("bookmark.delete_confirm_title"),
                 bookmark_error_text(self._context, exc),
             )
+        self._stats_dirty = True
         self._reload_items(preserve_selection=False)
 
     def _toggle_favorite(self) -> None:
@@ -1377,7 +847,51 @@ class MainWindow(QMainWindow):
         except LibraryError as exc:
             QMessageBox.warning(self, self._t("app.name"), str(exc))
             return
+        self._stats_dirty = True
         self._reload_items(preserve_selection=True)
+
+    def _refresh_catalog_stats(self) -> None:
+        """Re-read sidebar counts and telemetry totals from the database.
+
+        These are whole-library totals, independent of the current search,
+        tag filter or category. A statistics failure must never break the
+        grid, so it is logged and the previous read-out is kept. Scanning
+        roots and the inbox is relatively expensive (drive probes + directory
+        listing), so ``_reload_items`` uses the cached values via
+        ``_apply_catalog_stats`` and only mutations mark the cache dirty.
+        """
+        try:
+            stats = self._library.catalog_stats()
+            counts = self._library.counts_by_category()
+            counts[INBOX_CATEGORY] = len(self._inbox.entries())
+            counts[BOOKMARKS] = self._bookmarks.count_bookmarks()
+        except Exception:
+            logger.exception("Could not read library statistics")
+            return
+        self._catalog_stats = stats
+        self._category_counts = counts
+        self._stats_dirty = False
+        self._apply_catalog_stats()
+
+    def _apply_catalog_stats(self) -> None:
+        """Push cached totals to the sidebar badges and telemetry strip."""
+        if self._stats_dirty or self._catalog_stats is None or self._category_counts is None:
+            self._refresh_catalog_stats()
+            return
+        t = self._t
+        stats = self._catalog_stats
+        counts = self._category_counts
+        for category, button in self._nav_buttons.items():
+            button.set_nav_count(counts.get(category, 0))
+        self._telemetry_bar.set_cells(
+            (
+                (t("library.stats.items"), f"{stats.total:03d}"),
+                (t("library.stats.available"), f"{stats.available:03d}"),
+                (t("library.stats.offline"), f"{stats.offline:03d}"),
+                (t("library.stats.missing"), f"{stats.missing:03d}"),
+                (t("library.stats.size"), format_size(stats.size_bytes) or "0 B"),
+            )
+        )
 
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
         t = self._t
@@ -1411,6 +925,7 @@ class MainWindow(QMainWindow):
             self._bookmark_map = {}
         self._current_item = None
         self._model.set_items(items)
+        self._apply_catalog_stats()
         self._schedule_thumbnail_prefetch(items)
 
         query = query_text.strip()
@@ -1441,7 +956,6 @@ class MainWindow(QMainWindow):
                     break
         target = self._model.index(row, 0)
         self._list_view.setCurrentIndex(target)
-        self._on_current_changed(target, None)
         self._update_bulk_tags_button()
 
     def _schedule_thumbnail_prefetch(self, items: list[LibraryItem]) -> None:
@@ -1583,47 +1097,15 @@ class MainWindow(QMainWindow):
         if index.isValid() and index != self._list_view.currentIndex():
             self._list_view.setCurrentIndex(index)
 
+    # ------------------------------------------------------------------ detail dossier
     def _populate_detail(self, item: LibraryItem) -> None:
+        """Fill the dossier for one item; split into focused helper sections."""
         t = self._t
         is_inbox = item.category == INBOX_CATEGORY
         is_bookmark = item.category == BOOKMARKS
         bookmark = self._bookmark_map.get(item.id) if is_bookmark else None
-        cover_key = (
-            "bookmark.cover"
-            if is_bookmark
-            else ("inbox.cover" if is_inbox else COVER_KEYS[item.category])
-        )
-        self._detail_cover.setPixmap(QPixmap())
-        self._detail_cover.setText(t(cover_key))
-        if is_bookmark and bookmark is not None:
-            icon_path = self._bookmarks.icon_path(bookmark.icon_filename)
-            icon_pixmap = (
-                QPixmap(str(icon_path))
-                if icon_path is not None and icon_path.is_file()
-                else QPixmap()
-            )
-            if not icon_pixmap.isNull():
-                self._detail_cover.setText("")
-                self._detail_cover.setPixmap(
-                    icon_pixmap.scaled(
-                        96,
-                        96,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-        elif not is_inbox and item.cover_path:
-            cover_pixmap = QPixmap(item.cover_path)
-            if not cover_pixmap.isNull():
-                self._detail_cover.setText("")
-                self._detail_cover.setPixmap(
-                    cover_pixmap.scaled(
-                        max(280, self._detail_cover.width()),
-                        116,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
+
+        self._populate_detail_cover(item, is_inbox, is_bookmark, bookmark)
         self._detail_title.setText(item.effective_title)
         status_state = "staged" if is_inbox else ("bookmark" if is_bookmark else item.availability)
         status_key = (
@@ -1635,17 +1117,79 @@ class MainWindow(QMainWindow):
         self._detail_status.setProperty("state", status_state)
         self._detail_status.update()
 
+        self._populate_detail_surfaces(item, is_inbox, is_bookmark, bookmark)
+        self._populate_detail_actions(item, is_inbox, is_bookmark, bookmark)
+        self._populate_detail_activity(item)
+        self._populate_detail_game_fields(item)
+        self._populate_detail_identity(item, is_bookmark, bookmark)
+        self._update_refetch_button()
+        self._detail_stack.setCurrentIndex(1)
+
+    def _set_detail_value(self, field: str, text: str, visible: bool | None = None) -> None:
+        self._detail_values[field].setText(text)
+        if visible is not None:
+            self._detail_field_widgets[field].setVisible(visible)
+
+    def _populate_detail_cover(
+        self,
+        item: LibraryItem,
+        is_inbox: bool,
+        is_bookmark: bool,
+        bookmark: Bookmark | None,
+    ) -> None:
+        t = self._t
+        cover_key = (
+            "bookmark.cover"
+            if is_bookmark
+            else ("inbox.cover" if is_inbox else COVER_KEYS[item.category])
+        )
+        self._detail_cover.setPixmap(QPixmap())
+        self._detail_cover.setText(t(cover_key))
+        if is_bookmark and bookmark is not None:
+            icon_path = self._bookmarks.icon_path(bookmark.icon_filename)
+            if icon_path is not None and icon_path.is_file():
+                icon_pixmap = QPixmap(str(icon_path))
+                if not icon_pixmap.isNull():
+                    self._detail_cover.setText("")
+                    self._detail_cover.setPixmap(
+                        icon_pixmap.scaled(
+                            96,
+                            96,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                    )
+        elif not is_inbox and item.cover_path:
+            cover_pixmap = QPixmap(item.cover_path)
+            if not cover_pixmap.isNull():
+                self._detail_cover.setText("")
+                self._detail_cover.setPixmap(
+                    cover_pixmap.scaled(
+                        max(280, self._detail_cover.width()),
+                        self._detail_cover.height(),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+
+    def _populate_detail_surfaces(
+        self,
+        item: LibraryItem,
+        is_inbox: bool,
+        is_bookmark: bool,
+        bookmark: Bookmark | None,
+    ) -> None:
+        """Metadata and tag surfaces differ for inbox, bookmarks and library items."""
+        t = self._t
         if is_inbox:
-            self._detail_field_widgets["metadata"].setVisible(False)
-            self._detail_values["metadata"].setText("")
+            self._set_detail_value("metadata", "", False)
             self._metadata_button.hide()
-            self._detail_field_widgets["tags"].setVisible(False)
-            self._detail_values["tags"].setText("")
+            self._set_detail_value("tags", "", False)
             self._item_tags_button.hide()
             self._bookmark_edit_button.hide()
-        elif is_bookmark:
-            self._detail_field_widgets["metadata"].setVisible(False)
-            self._detail_values["metadata"].setText("")
+            return
+        if is_bookmark:
+            self._set_detail_value("metadata", "", False)
             self._metadata_button.hide()
             self._item_tags_button.hide()
             self._bookmark_edit_button.setText(t("bookmark.button.edit"))
@@ -1653,22 +1197,27 @@ class MainWindow(QMainWindow):
             tag_lines = self._item_tag_summary_lines(
                 list(bookmark.tags) if bookmark is not None else []
             )
-            self._detail_values["tags"].setText("\n".join(tag_lines))
-            self._detail_field_widgets["tags"].setVisible(True)
-        else:
-            metadata = self._metadata.effective(item.id)
-            metadata_lines = self._metadata_summary_lines(metadata)
-            self._detail_values["metadata"].setText("\n".join(metadata_lines))
-            self._detail_field_widgets["metadata"].setVisible(bool(metadata_lines))
-            self._metadata_button.setText(t("metadata.button"))
-            self._metadata_button.show()
-            tag_lines = self._item_tag_summary_lines(self._tags.tags_for_item(item.id))
-            self._detail_values["tags"].setText("\n".join(tag_lines))
-            self._detail_field_widgets["tags"].setVisible(True)
-            self._item_tags_button.setText(t("tag.assign.button"))
-            self._item_tags_button.show()
-            self._bookmark_edit_button.hide()
+            self._set_detail_value("tags", "\n".join(tag_lines), True)
+            return
+        metadata = self._metadata.effective(item.id)
+        metadata_lines = self._metadata_summary_lines(metadata)
+        self._set_detail_value("metadata", "\n".join(metadata_lines), bool(metadata_lines))
+        self._metadata_button.setText(t("metadata.button"))
+        self._metadata_button.show()
+        tag_lines = self._item_tag_summary_lines(self._tags.tags_for_item(item.id))
+        self._set_detail_value("tags", "\n".join(tag_lines), True)
+        self._item_tags_button.setText(t("tag.assign.button"))
+        self._item_tags_button.show()
+        self._bookmark_edit_button.hide()
 
+    def _populate_detail_actions(
+        self,
+        item: LibraryItem,
+        is_inbox: bool,
+        is_bookmark: bool,
+        bookmark: Bookmark | None,
+    ) -> None:
+        t = self._t
         if is_inbox:
             self._favorite_button.hide()
         else:
@@ -1684,7 +1233,6 @@ class MainWindow(QMainWindow):
                 t("favorite.tooltip.remove" if favorite else "favorite.tooltip.add")
             )
 
-        is_game = item.category == "games"
         if is_inbox:
             self._play_button.show()
             self._play_button.setText(t("inbox.move.button"))
@@ -1693,86 +1241,94 @@ class MainWindow(QMainWindow):
             self._play_button.show()
             self._play_button.setText(t("bookmark.open"))
             self._play_button.setEnabled(True)
-        elif is_game:
+        elif item.category == "games":
             if not is_game_launch_candidate(item):
                 self._play_button.hide()
+                return
+            self._play_button.show()
+            active = self._active_games.get(item.id)
+            if active is not None:
+                self._play_button.setText(t("game.launch.running"))
+                self._play_button.setEnabled(False)
             else:
-                self._play_button.show()
-                active = self._active_games.get(item.id)
-                if active is not None:
-                    self._play_button.setText(t("game.launch.running"))
-                    self._play_button.setEnabled(False)
-                else:
-                    self._play_button.setText(t("game.launch.button"))
-                    self._play_button.setEnabled(item.availability == "available")
+                self._play_button.setText(t("game.launch.button"))
+                self._play_button.setEnabled(item.availability == "available")
         else:
             action = media_action(item.category)
             if action is None:
                 self._play_button.hide()
-            else:
-                self._play_button.show()
-                self._play_button.setText(t("action.view" if action == "view" else "action.play"))
-                self._play_button.setEnabled(is_item_action_available(item))
+                return
+            self._play_button.show()
+            self._play_button.setText(t("action.view" if action == "view" else "action.play"))
+            self._play_button.setEnabled(is_item_action_available(item))
 
-        show_activity = item.category in TRACKED_CATEGORIES
-        self._detail_field_widgets["activity"].setVisible(show_activity)
-        if show_activity:
-            stats = self._context.history.stats(item.id)
-            last_played = (
-                format_local_time(stats.last_played_at)
-                if stats.last_played_at
-                else t("library.detail.never_played")
-            )
-            self._detail_values["activity"].setText(
-                "\n".join(
-                    (
-                        t("library.detail.last_played", value=last_played),
-                        t(
-                            "library.detail.total_played",
-                            value=format_clock(stats.total_seconds),
-                        ),
-                    )
+    def _populate_detail_activity(self, item: LibraryItem) -> None:
+        t = self._t
+        if item.category not in TRACKED_CATEGORIES:
+            self._set_detail_value("activity", "", False)
+            return
+        stats = self._context.history.stats(item.id)
+        last_played = (
+            format_local_time(stats.last_played_at)
+            if stats.last_played_at
+            else t("library.detail.never_played")
+        )
+        self._set_detail_value(
+            "activity",
+            "\n".join(
+                (
+                    t("library.detail.last_played", value=last_played),
+                    t("library.detail.total_played", value=format_clock(stats.total_seconds)),
                 )
-            )
-        else:
-            self._detail_values["activity"].setText("")
+            ),
+            True,
+        )
 
+    def _populate_detail_game_fields(self, item: LibraryItem) -> None:
+        t = self._t
+        is_game = item.category == "games"
         show_executable = is_game and (
             item.kind == "folder" or Path(item.name).suffix.casefold() == ".exe"
         )
         self._detail_field_widgets["executable"].setVisible(show_executable)
         self._detail_field_widgets["game_activity"].setVisible(is_game)
-        if is_game:
-            if show_executable:
-                target = (
-                    self._games.target_for_item(item) if item.availability == "available" else None
-                )
-                if item.kind == "folder":
-                    self._detail_values["executable"].setText(
-                        target.relative_path if target is not None else t("game.executable.none")
-                    )
-                    self._choose_exe_button.setVisible(True)
-                    self._choose_exe_button.setEnabled(item.availability == "available")
-                    self._choose_exe_button.setText(
-                        t("game.choose.change" if target is not None else "game.choose.button")
-                    )
-                else:
-                    self._detail_values["executable"].setText(item.name)
-                    self._choose_exe_button.setVisible(False)
-            else:
-                self._detail_values["executable"].setText("")
-                self._choose_exe_button.setVisible(False)
-            self._detail_values["game_activity"].setText(self._game_activity_text(item))
-            stats = self._games.stats(item.id)
-            self._game_history_button.setVisible(True)
-            self._game_history_button.setEnabled(stats.session_count > 0)
-            self._game_history_button.setText(t("game.history.button"))
-        else:
+        if not is_game:
             self._choose_exe_button.hide()
             self._game_history_button.hide()
-            self._detail_values["executable"].setText("")
-            self._detail_values["game_activity"].setText("")
+            self._set_detail_value("executable", "")
+            self._set_detail_value("game_activity", "")
+            return
+        if show_executable:
+            target = self._games.target_for_item(item) if item.availability == "available" else None
+            if item.kind == "folder":
+                self._set_detail_value(
+                    "executable",
+                    target.relative_path if target is not None else t("game.executable.none"),
+                )
+                self._choose_exe_button.setVisible(True)
+                self._choose_exe_button.setEnabled(item.availability == "available")
+                self._choose_exe_button.setText(
+                    t("game.choose.change" if target is not None else "game.choose.button")
+                )
+            else:
+                self._set_detail_value("executable", item.name)
+                self._choose_exe_button.setVisible(False)
+        else:
+            self._set_detail_value("executable", "")
+            self._choose_exe_button.setVisible(False)
+        self._set_detail_value("game_activity", self._game_activity_text(item))
+        stats = self._games.stats(item.id)
+        self._game_history_button.setVisible(True)
+        self._game_history_button.setEnabled(stats.session_count > 0)
+        self._game_history_button.setText(t("game.history.button"))
 
+    def _populate_detail_identity(
+        self,
+        item: LibraryItem,
+        is_bookmark: bool,
+        bookmark: Bookmark | None,
+    ) -> None:
+        t = self._t
         self._detail_values["category"].setText(t(f"nav.{item.category}"))
         if is_bookmark:
             self._detail_key_labels["meta"].setText(t("bookmark.meta_label"))
@@ -1789,27 +1345,23 @@ class MainWindow(QMainWindow):
                 else t("bookmark.no_description")
             )
             self._detail_field_widgets["description"].setVisible(True)
-            self._detail_field_widgets["root"].setVisible(False)
-            self._detail_field_widgets["indexed"].setVisible(False)
-            self._detail_values["root"].setText("")
-            self._detail_values["indexed"].setText("")
+            self._set_detail_value("root", "", False)
+            self._set_detail_value("indexed", "", False)
+            return
+        self._detail_key_labels["meta"].setText(t("library.detail.meta"))
+        self._detail_key_labels["location"].setText(t("library.detail.location"))
+        self._detail_field_widgets["description"].setVisible(False)
+        self._detail_field_widgets["root"].setVisible(True)
+        if item.kind == "folder":
+            kind_label = t("library.kind.folder")
         else:
-            self._detail_key_labels["meta"].setText(t("library.detail.meta"))
-            self._detail_key_labels["location"].setText(t("library.detail.location"))
-            self._detail_field_widgets["description"].setVisible(False)
-            self._detail_field_widgets["root"].setVisible(True)
-            if item.kind == "folder":
-                kind_label = t("library.kind.folder")
-            else:
-                kind_label = t("library.kind.file", ext=item.kind.upper())
-            size = format_size(item.size_bytes)
-            self._detail_values["meta"].setText(f"{kind_label} · {size}" if size else kind_label)
-            self._detail_values["location"].setText(item.full_path)
-            self._detail_values["root"].setText(item.root_path)
-            self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
-            self._detail_field_widgets["indexed"].setVisible(not is_inbox)
-        self._update_refetch_button()
-        self._detail_stack.setCurrentIndex(1)
+            kind_label = t("library.kind.file", ext=item.kind.upper())
+        size = format_size(item.size_bytes)
+        self._detail_values["meta"].setText(f"{kind_label} · {size}" if size else kind_label)
+        self._detail_values["location"].setText(item.full_path)
+        self._detail_values["root"].setText(item.root_path)
+        self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
+        self._detail_field_widgets["indexed"].setVisible(item.category != INBOX_CATEGORY)
 
     def _metadata_provider_name(self, provider_id: str) -> str:
         provider = self._context.metadata_matcher.registry.get(provider_id)
@@ -1866,7 +1418,7 @@ class MainWindow(QMainWindow):
         if self._current_item is None:
             return
         dialog = MetadataDialog(self._context, self._current_item, self)
-        dialog.exec()
+        exec_and_release(dialog)
         self._reload_items(preserve_selection=True)
 
     def _open_move_dialog(self, item: LibraryItem) -> None:
@@ -1882,14 +1434,15 @@ class MainWindow(QMainWindow):
                 self._t("inbox.move.plan_failed", detail=str(exc)),
             )
             return
-        dialog.exec()
+        exec_and_release(dialog)
         if dialog.moved:
+            self._stats_dirty = True
             self._reload_items(preserve_selection=False)
             self._start_scan()
 
     def _open_move_history(self) -> None:
         dialog = MoveHistoryDialog(self._context, self)
-        dialog.exec()
+        exec_and_release(dialog)
 
     # ------------------------------------------------------------------ game launching
     def _game_activity_text(self, item: LibraryItem) -> str:
@@ -2085,7 +1638,7 @@ class MainWindow(QMainWindow):
         if item is None or item.category != "games":
             return
         dialog = GameHistoryDialog(self._games, item, self._translator, self)
-        dialog.exec()
+        exec_and_release(dialog)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         if self._active_games:
@@ -2105,7 +1658,7 @@ class MainWindow(QMainWindow):
                 self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
             self._game_timer.stop()
             self._update_game_status_label()
-        self._cancel_metadata_sync()
+        self._task_center.shutdown()
         self._watcher.stop()
         super().closeEvent(event)
 
@@ -2151,7 +1704,7 @@ class MainWindow(QMainWindow):
                 t("player.load_error", detail=str(exc)),
             )
             return
-        dialog.exec()
+        exec_and_release(dialog)
         self._reload_items(preserve_selection=True)
 
     # ------------------------------------------------------------------ folders dialog
@@ -2160,7 +1713,7 @@ class MainWindow(QMainWindow):
             return
         initial = self._current_category if self._current_category in FOLDER_CATEGORIES else "games"
         dialog = RootsDialog(self._library, self._translator, self, initial_category=initial)
-        dialog.exec()
+        exec_and_release(dialog)
         if dialog.roots_changed:
             self._start_scan()
 

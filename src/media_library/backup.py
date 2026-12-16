@@ -118,10 +118,17 @@ class BackupService:
             destination.parent.mkdir(parents=True, exist_ok=True)
         connection = self.database.connect()
         try:
+            # One explicit read transaction gives every table the same
+            # snapshot, even while the watcher or a metadata sync writes.
+            connection.execute("BEGIN")
             tables: dict[str, list[dict[str, object]]] = {}
             for table in _EXPORT_TABLES:
                 rows = connection.execute(f'SELECT * FROM "{table}"').fetchall()
                 tables[table] = [dict(row) for row in rows]
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
         finally:
             connection.close()
         payload = {

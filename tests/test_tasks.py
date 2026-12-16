@@ -123,6 +123,66 @@ def test_pending_task_store_round_trips_merges_and_ignores_corruption(tmp_path: 
     assert store.load() == ()
 
 
+def test_pending_store_keeps_unreadable_payload_and_skips_bad_entries(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "pending_tasks.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{broken", encoding="utf-8")
+    store = PendingTaskStore(path)
+    assert store.load() == ()
+    assert store.last_error is not None
+    assert store.is_readable() is False
+
+    store.apply_metadata_result(
+        {1}, [PendingMetadataTask(2, "RJ02345678", "voice", "x", "m", "now")]
+    )
+    # Unreadable input is never replaced with a partial list.
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+    payload = {
+        "version": 1,
+        "metadata_failures": [
+            {
+                "item_id": 1,
+                "rj_code": "RJ01234567",
+                "category": "voice",
+                "code": "fetch_error",
+                "message": "kept",
+                "failed_at": "now",
+            },
+            {"item_id": "bad", "rj_code": "RJ99999999", "category": "voice"},
+        ],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    loaded = store.load()
+    # Good entries remain usable, but the malformed sibling marks the file
+    # unreadable so it is not silently rewritten.
+    assert [task.item_id for task in loaded] == [1]
+    assert store.is_readable() is False
+    store.apply_metadata_result(
+        set(), [PendingMetadataTask(3, "RJ03456789", "voice", "x", "m", "now")]
+    )
+    assert json.loads(path.read_text(encoding="utf-8")) == payload
+
+
+def test_task_center_releases_finished_signal_objects(qapp, tmp_path: Path) -> None:
+    from media_library.tasks.center import _ScanSignals
+
+    context = bootstrap(tmp_path / "signal-home", console_log=False)
+    center = TaskCenter()
+    try:
+        for _ in range(2):
+            assert center.start_scan(context.library) is True
+            deadline = time.monotonic() + 5.0
+            while center.scan_active and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            assert center.scan_active is False
+            qapp.processEvents()
+            assert center.findChildren(_ScanSignals) == []
+    finally:
+        center.shutdown()
+
+
 def test_controller_persists_failure_and_retries_it_for_a_new_instance(
     qapp, tmp_path: Path
 ) -> None:

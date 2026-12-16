@@ -21,16 +21,20 @@ from PySide6.QtWidgets import (
 )
 
 from .endfield import token_color
-from .endfield_widgets import CommandRail, _font
+from .endfield_widgets import CommandRail
+from .paint_kit import ui_font as _font
+from .paint_kit import widget_theme
 
 # objectName -> (pixel size, weight)
 _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "brandTitle": (20, 800),
     "brandTagline": (11, 400),
     "sectionLabel": (10, 700),
+    "sidebarNoteTitle": (12, 700),
+    "sidebarNoteBody": (11, 400),
     "sidebarStage": (11, 400),
     "eyebrow": (11, 700),
-    "pageTitle": (34, 800),
+    "pageTitle": (38, 800),
     "settingsPageTitle": (30, 800),
     "settingsSidebarTitle": (22, 800),
     "settingsVersionLabel": (11, 400),
@@ -38,8 +42,8 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "dialogDescription": (12, 400),
     "dialogHint": (12, 400),
     "fieldLabel": (12, 600),
-    "detailTitle": (22, 800),
-    "detailCover": (18, 800),
+    "detailTitle": (23, 800),
+    "detailCover": (20, 800),
     "detailEmptyTitle": (20, 800),
     "detailEmptyText": (12, 400),
     "detailKey": (10, 700),
@@ -49,7 +53,7 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "emptyDescription": (13, 400),
     "emptyRoots": (13, 400),
     "emptyRootsHeading": (13, 400),
-    "resultsLabel": (12, 600),
+    "resultsLabel": (13, 700),
     "scanStatus": (12, 400),
     "gameStatus": (12, 400),
     "sortLabel": (12, 500),
@@ -58,9 +62,11 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "metadataHint": (12, 400),
     "metadataStatus": (12, 400),
     "metadataBinding": (12, 400),
+    "metadataGroupLabel": (10, 700),
     "moveWarning": (12, 400),
     "hintLabel": (12, 400),
     "sectionHeading": (12, 700),
+    "tagFilterSummary": (12, 600),
     "settingsIntro": (13, 400),
     "settingsSectionTitle": (15, 800),
     "settingsHint": (12, 400),
@@ -86,6 +92,7 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
 _MUTED = {
     "brandTagline",
     "sectionLabel",
+    "sidebarNoteBody",
     "sidebarStage",
     "eyebrow",
     "resultsLabel",
@@ -102,6 +109,7 @@ _MUTED = {
     "metadataHint",
     "metadataStatus",
     "metadataBinding",
+    "metadataGroupLabel",
     "moveWarning",
     "hintLabel",
     "detailEmptyText",
@@ -128,11 +136,7 @@ _TONE_COLOR = {
 
 
 def _theme_for_root(root: QWidget) -> str | None:
-    window = root.window()
-    forced = window.property("endfieldTheme") if window is not None else None
-    if forced in {"default", "dark"}:
-        return str(forced)
-    return None
+    return widget_theme(root)
 
 
 def _color(theme: str | None, key: str) -> QColor:
@@ -212,11 +216,10 @@ def polish_endfield(root: QWidget) -> None:
             "rootsList",
         }:
             view.setFont(_font(12, 400))
-            if view.objectName() != "libraryView":
-                palette = view.palette()
-                palette.setColor(QPalette.ColorRole.Base, _color(theme, "panel"))
-                palette.setColor(QPalette.ColorRole.Text, _color(theme, "ink"))
-                view.setPalette(palette)
+            palette = view.palette()
+            palette.setColor(QPalette.ColorRole.Base, _color(theme, "panel"))
+            palette.setColor(QPalette.ColorRole.Text, _color(theme, "ink"))
+            view.setPalette(palette)
     for progress in root.findChildren(QProgressBar):
         progress.setFont(_font(11, 500))
         palette = progress.palette()

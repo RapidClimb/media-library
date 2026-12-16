@@ -9,7 +9,7 @@ and tool buttons. It reads the active Endfield tokens and honours a
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QProxyStyle,
@@ -24,20 +24,18 @@ from PySide6.QtWidgets import (
 )
 
 from .endfield import endfield_tokens, token_color
-from .endfield_widgets import _cut_path, _font
-
-_ITEM_VIEWS = {"tagList", "candidateList", "rootsList", "trackList", "libraryView"}
+from .paint_kit import (
+    button_text,
+    draw_corner_brackets,
+    elide,
+    widget_theme,
+)
+from .paint_kit import cut_path as _cut_path
+from .paint_kit import ui_font as _font
 
 
 def _theme_for_widget(widget: QWidget | None) -> str:
-    if widget is not None:
-        window = widget.window()
-        forced = window.property("endfieldTheme") if window is not None else None
-        if forced in {"default", "dark"}:
-            return str(forced)
-    from .theme import active_theme
-
-    return active_theme()
+    return widget_theme(widget)
 
 
 def _tok(widget: QWidget | None, key: str) -> str:
@@ -150,12 +148,13 @@ class EndfieldStyle(QProxyStyle):
             self._draw_item_panel(option, painter, widget)
             return
         if element == pe.PE_FrameFocusRect:
-            pen = QPen(QColor(_tok(widget, "ink")), 1.0, Qt.PenStyle.DotLine)
-            painter.save()
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(option.rect.adjusted(2, 2, -2, -2))
-            painter.restore()
+            # Endfield focus is a set of four registration brackets rather
+            # than the legacy dotted rectangle.
+            draw_corner_brackets(
+                painter,
+                QRectF(option.rect).adjusted(1.5, 1.5, -1.5, -1.5),
+                color=QColor(_tok(widget, "ink")),
+            )
             return
         if element == pe.PE_PanelButtonTool:
             self._draw_tool_panel(option, painter, widget)
@@ -174,13 +173,21 @@ class EndfieldStyle(QProxyStyle):
         state = QStyle.StateFlag
         rect = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -0.5)
         focused = self._state(option, state.State_HasFocus)
+        hovered = self._state(option, state.State_MouseOver)
         enabled = self._state(option, state.State_Enabled)
         background = _tok(widget, "panel") if enabled else _tok(widget, "chip")
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(rect, QColor(background))
-        painter.setPen(QPen(QColor(_tok(widget, "ink") if focused else _tok(widget, "rule")), 1.0))
+        active = enabled and (focused or hovered)
+        painter.setPen(QPen(QColor(_tok(widget, "ink") if active else _tok(widget, "rule")), 1.0))
         painter.drawRect(rect)
+        if enabled and focused:
+            # a signal underline marks the active field without a stylesheet
+            painter.fillRect(
+                QRectF(rect.left() + 1, rect.bottom() - 3, rect.width() - 2, 3),
+                QColor(_tok(widget, "signal")),
+            )
         painter.restore()
 
     def _draw_check_indicator(
@@ -301,6 +308,12 @@ class EndfieldStyle(QProxyStyle):
         if element == ce.CE_PushButton:
             self._draw_push_button(option, painter, widget)
             return
+        if element == ce.CE_ComboBoxLabel:
+            # QComboBox paints CC_ComboBox first and then asks for the label
+            # separately. Drawing the text only here avoids painting every
+            # combo text twice (which made glyphs look bold and overlapped).
+            self._draw_combo_label(option, painter, widget)
+            return
         if element == ce.CE_ProgressBarGroove:
             painter.save()
             painter.fillRect(option.rect, QColor(_tok(widget, "chip")))
@@ -348,11 +361,12 @@ class EndfieldStyle(QProxyStyle):
         font = _font(13, 800 if primary else 600)
         painter.setFont(font)
         painter.setPen(QColor(fg))
+        label = button_text(opt.text)
         painter.drawText(
             rect,
             int(Qt.AlignmentFlag.AlignCenter),
             QFontMetrics(font).elidedText(
-                opt.text, Qt.TextElideMode.ElideRight, int(rect.width() - 12)
+                label, Qt.TextElideMode.ElideRight, int(rect.width() - 12)
             ),
         )
         painter.restore()
@@ -492,19 +506,48 @@ class EndfieldStyle(QProxyStyle):
             )
         )
         painter.drawRect(rect)
+        if rect.width() > 90:
+            painter.setPen(QPen(QColor(_tok(widget, "rule")), 1.0))
+            painter.drawLine(
+                QPointF(rect.right() - 30, rect.top() + 7),
+                QPointF(rect.right() - 30, rect.bottom() - 7),
+            )
+        self._draw_chevron(
+            painter, QRectF(rect.right() - 24, rect.top(), 24, rect.height()), widget
+        )
+        painter.restore()
+
+    def _draw_combo_label(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None = None
+    ) -> None:
+        opt = QStyleOptionComboBox(option)
+        enabled = self._state(option, QStyle.StateFlag.State_Enabled)
         font = _font(13, 500)
+        painter.save()
         painter.setFont(font)
         painter.setPen(QColor(_tok(widget, "ink") if enabled else _tok(widget, "ink2")))
-        text_rect = QRectF(rect.left() + 10, rect.top(), rect.width() - 34, rect.height())
+        # QComboBox hands the full control rect to CE_ComboBoxLabel, so derive
+        # the edit-field rect (which excludes the arrow column) ourselves and
+        # clip the label to it. Otherwise long values run under the chevron.
+        edit_rect = self.subControlRect(
+            QStyle.ComplexControl.CC_ComboBox,
+            opt,
+            QStyle.SubControl.SC_ComboBoxEditField,
+            widget,
+        )
+        if not edit_rect.isValid() or edit_rect.width() <= 4:
+            edit_rect = QRect(
+                opt.rect.left() + 8,
+                opt.rect.top(),
+                max(0, opt.rect.width() - 36),
+                opt.rect.height(),
+            )
+        painter.setClipRect(edit_rect)
+        text_rect = QRectF(edit_rect).adjusted(3, 0, -3, 0)
         painter.drawText(
             text_rect,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            QFontMetrics(font).elidedText(
-                opt.currentText, Qt.TextElideMode.ElideRight, int(text_rect.width())
-            ),
-        )
-        self._draw_chevron(
-            painter, QRectF(rect.right() - 24, rect.top(), 24, rect.height()), widget
+            elide(opt.currentText, font, text_rect.width()),
         )
         painter.restore()
 

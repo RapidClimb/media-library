@@ -75,14 +75,9 @@ def run_self_check() -> int:
             )
         finally:
             connection.close()
-        try:
-            checks["pending_metadata_failures"] = len(
-                PendingTaskStore(paths.data_dir / "pending_tasks.json").load()
-            )
-            checks["pending_tasks_readable"] = True
-        except Exception:
-            checks["pending_metadata_failures"] = None
-            checks["pending_tasks_readable"] = False
+        pending_store = PendingTaskStore(paths.data_dir / "pending_tasks.json")
+        checks["pending_metadata_failures"] = len(pending_store.load())
+        checks["pending_tasks_readable"] = pending_store.last_error is None
         libmpv_dir = runtime.find_libmpv_dir()
         checks["libmpv_found"] = libmpv_dir is not None
         checks["libmpv_dir"] = str(libmpv_dir) if libmpv_dir is not None else None
@@ -93,7 +88,7 @@ def run_self_check() -> int:
         else:
             checks["libmpv_loaded"] = False
         checks["tags"] = len(context.tags.list_tags())
-        checks["bookmarks"] = len(context.bookmarks.list_bookmarks())
+        checks["bookmarks"] = context.bookmarks.count_bookmarks()
         report["checks"] = checks
         report["home"] = str(paths.home)
         required = (
@@ -104,6 +99,7 @@ def run_self_check() -> int:
             "libmpv_loaded",
             "data_writable",
             "thumbs_dir_ready",
+            "pending_tasks_readable",
         )
         report["ok"] = all(checks.get(key) is True for key in required) and all(
             checks["translation_keys"].values()  # type: ignore[union-attr]

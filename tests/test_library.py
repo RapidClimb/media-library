@@ -257,6 +257,65 @@ def test_add_remove_root_never_touches_media(tmp_path: Path, resolver_class) -> 
     assert (games_dir / "Game A" / "Game.exe").is_file()
 
 
+def test_catalog_stats_cover_availability_and_favorites(tmp_path: Path, resolver_class) -> None:
+    service, resolver, volume, _paths, _database = _make_service(tmp_path, resolver_class)
+    _write(volume / "games" / "Game A" / "Game.exe", 10)
+    _write(volume / "games" / "Loose.exe", 24)
+    _write(volume / "voice" / "Track.mp3", 16)
+    service.add_root("games", volume / "games")
+    service.add_root("voice", volume / "voice")
+    service.scan()
+    items = {item.name: item for item in service.list_items("all")}
+    assert service.catalog_stats().total == 3
+    assert service.set_favorite(items["Loose.exe"].id, True) is True
+
+    stats = service.catalog_stats()
+    # Folder entries carry no size; only the two files contribute bytes.
+    assert (stats.total, stats.available, stats.offline, stats.missing) == (3, 3, 0, 0)
+    assert stats.favorites == 1
+    assert stats.size_bytes == 24 + 16
+
+    (volume / "games" / "Loose.exe").unlink()
+    service.scan()
+    stats = service.catalog_stats()
+    assert (stats.total, stats.available, stats.offline, stats.missing) == (3, 2, 0, 1)
+    assert stats.favorites == 1
+
+    resolver.remove("VOL1")
+    stats = service.catalog_stats()
+    # While the volume is offline, every indexed item counts as offline rather
+    # than missing; last known sizes and favorite flags remain readable.
+    assert (stats.total, stats.available, stats.offline, stats.missing) == (3, 0, 3, 0)
+    assert stats.favorites == 1
+    assert stats.size_bytes == 40
+
+
+def test_case_only_rename_keeps_item_identity_and_accounting(
+    tmp_path: Path, resolver_class
+) -> None:
+    service, _resolver, volume, _paths, _database = _make_service(tmp_path, resolver_class)
+    _write(volume / "games" / "Loose.exe", 10)
+    service.add_root("games", volume / "games")
+    service.scan()
+    original = service.list_items("games")[0]
+    assert service.set_favorite(original.id, True) is True
+
+    (volume / "games" / "Loose.exe").rename(volume / "games" / "loose.exe")
+    report = service.scan()
+
+    items = service.list_items("games")
+    assert len(items) == 1
+    renamed = items[0]
+    assert renamed.id == original.id
+    assert renamed.relative_path == "loose.exe"
+    assert renamed.is_favorite is True
+    assert renamed.availability == "available"
+    assert report.roots[0].new_item_ids == ()
+    stats = service.catalog_stats()
+    assert (stats.total, stats.available, stats.missing, stats.favorites) == (1, 1, 0, 1)
+    assert stats.size_bytes == 10
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 volume API test")
 def test_windows_volume_identity_and_mount_lookup(tmp_path: Path) -> None:
     folder = tmp_path / "library volume test"

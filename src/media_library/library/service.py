@@ -19,6 +19,7 @@ from .models import (
     FOLDER_CATEGORIES,
     LibraryError,
     LibraryItem,
+    LibraryStats,
     RootRecord,
     RootScanResult,
     ScanReport,
@@ -276,10 +277,18 @@ class LibraryService:
             entries = list(os.scandir(root_dir))
             connection.execute("BEGIN IMMEDIATE")
             old_rows = connection.execute(
-                "SELECT id, relative_path FROM library_items WHERE root_id = ?",
+                "SELECT id, relative_path, is_missing FROM library_items WHERE root_id = ?",
                 (root_id,),
             ).fetchall()
-            old_paths = {str(old_row["relative_path"]) for old_row in old_rows}
+            # Windows file names are case-insensitive. Keying existing rows by
+            # their casefolded relative path means a case-only rename updates
+            # that row in place (keeping its id, favorite, tags and history)
+            # instead of leaving a phantom "missing" duplicate behind.
+            existing: dict[str, sqlite3.Row] = {}
+            for old_row in old_rows:
+                relative = str(old_row["relative_path"])
+                if not is_ignored_name(relative):
+                    existing[relative.casefold()] = old_row
             new_item_ids: list[int] = []
             for old_row in old_rows:
                 if is_ignored_name(str(old_row["relative_path"])):
@@ -307,41 +316,48 @@ class LibraryService:
                 )
                 title = name if is_directory else (Path(name).stem or name)
                 size_bytes = None if is_directory else int(stat.st_size)
-                connection.execute(
-                    """
-                    INSERT INTO library_items (
-                        root_id, relative_path, name, title, category, kind,
-                        size_bytes, modified_ns, is_missing, indexed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-                    ON CONFLICT(root_id, relative_path) DO UPDATE SET
-                        name = excluded.name,
-                        title = excluded.title,
-                        category = excluded.category,
-                        kind = excluded.kind,
-                        size_bytes = excluded.size_bytes,
-                        modified_ns = excluded.modified_ns,
-                        is_missing = 0,
-                        indexed_at = excluded.indexed_at
-                    """,
-                    (
-                        root_id,
-                        name,
-                        name,
-                        title,
-                        category,
-                        kind,
-                        size_bytes,
-                        int(stat.st_mtime_ns),
-                        now,
-                    ),
-                )
-                if name not in old_paths:
-                    inserted = connection.execute(
-                        "SELECT id FROM library_items WHERE root_id = ? AND relative_path = ?",
-                        (root_id, name),
-                    ).fetchone()
-                    if inserted is not None:
-                        new_item_ids.append(int(inserted["id"]))
+                match = existing.get(name.casefold())
+                if match is not None:
+                    connection.execute(
+                        """
+                        UPDATE library_items SET
+                            relative_path = ?, name = ?, title = ?, category = ?, kind = ?,
+                            size_bytes = ?, modified_ns = ?, is_missing = 0, indexed_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            name,
+                            name,
+                            title,
+                            category,
+                            kind,
+                            size_bytes,
+                            int(stat.st_mtime_ns),
+                            now,
+                            int(match["id"]),
+                        ),
+                    )
+                else:
+                    cursor = connection.execute(
+                        """
+                        INSERT INTO library_items (
+                            root_id, relative_path, name, title, category, kind,
+                            size_bytes, modified_ns, is_missing, indexed_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                        """,
+                        (
+                            root_id,
+                            name,
+                            name,
+                            title,
+                            category,
+                            kind,
+                            size_bytes,
+                            int(stat.st_mtime_ns),
+                            now,
+                        ),
+                    )
+                    new_item_ids.append(int(cursor.lastrowid))
                 indexed += 1
             missing_row = connection.execute(
                 "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND is_missing = 1",
@@ -551,3 +567,45 @@ class LibraryService:
                 counts[category] = int(row["count"])
         counts["all"] = sum(counts[category] for category in FOLDER_CATEGORIES)
         return counts
+
+    def catalog_stats(self) -> LibraryStats:
+        """Aggregate whole-library totals without materialising every item.
+
+        Availability mirrors :meth:`list_items`: an item is offline while its
+        root volume is unavailable, otherwise it is missing when its last scan
+        flagged it as removed. Bookmark and inbox entries are not included.
+        """
+        roots = {root.id: root for root in self.list_roots()}
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT root_id, is_missing, favorite,
+                       COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS size
+                FROM library_items
+                GROUP BY root_id, is_missing, favorite
+                """
+            ).fetchall()
+        total = available = offline = missing = favorites = size_bytes = 0
+        for row in rows:
+            root = roots.get(int(row["root_id"]))
+            if root is None:
+                continue
+            count = int(row["count"])
+            total += count
+            size_bytes += int(row["size"])
+            if int(row["favorite"]):
+                favorites += count
+            if not root.online:
+                offline += count
+            elif row["is_missing"]:
+                missing += count
+            else:
+                available += count
+        return LibraryStats(
+            total=total,
+            available=available,
+            offline=offline,
+            missing=missing,
+            favorites=favorites,
+            size_bytes=size_bytes,
+        )

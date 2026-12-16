@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..settings import PROXY_MODES, SETTINGS_SCHEMA_VERSION, THEMES, normalize_proxy_url
+from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_widgets import AccentTitle, CommandRail, CornerPanel
 from .endfield_widgets import ChamferButton as QPushButton
@@ -61,29 +62,58 @@ class SettingsDialog(QDialog):
         self._retranslate()
         self._sync_controls()
         context.translator.language_changed.connect(self._on_external_language)
+        self.finished.connect(self._detach_translator)
 
     # ------------------------------------------------------------------ UI construction
+    def _new_label(self, parent: QWidget, object_name: str, *, text: str = "") -> QLabel:
+        label = QLabel(parent)
+        label.setObjectName(object_name)
+        if text:
+            label.setText(text)
+        return label
+
+    def _new_button(self, parent: QWidget, object_name: str, handler) -> QPushButton:
+        button = QPushButton(parent)
+        button.setObjectName(object_name)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(handler)
+        return button
+
+    def _new_section(
+        self, parent: QWidget, title_attr: str, hint_attr: str | None
+    ) -> tuple[QFrame, QVBoxLayout]:
+        card, layout = self._make_card(parent)
+        title = self._new_label(card, "settingsSectionTitle")
+        layout.addWidget(title)
+        setattr(self, title_attr, title)
+        if hint_attr is not None:
+            hint = self._new_label(card, "settingsHint")
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
+            setattr(self, hint_attr, hint)
+        return card, layout
+
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-
         root = QWidget(self)
         root.setObjectName("settingsRoot")
-        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QHBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        layout.addWidget(self._build_sidebar(root))
+        layout.addWidget(self._build_scroll(root), 1)
 
+    def _build_sidebar(self, root: QWidget) -> QFrame:
         sidebar = CommandRail(root)
         sidebar.setObjectName("settingsSidebar")
         sidebar.setFixedWidth(188)
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(18, 22, 16, 20)
         sidebar_layout.setSpacing(8)
-        self._sidebar_title = QLabel(sidebar)
-        self._sidebar_title.setObjectName("settingsSidebarTitle")
+        self._sidebar_title = self._new_label(sidebar, "settingsSidebarTitle")
         sidebar_layout.addWidget(self._sidebar_title)
         sidebar_layout.addSpacing(14)
         self._nav_interface_button = QPushButton(sidebar)
@@ -93,96 +123,91 @@ class SettingsDialog(QDialog):
         self._nav_interface_button.setCursor(Qt.CursorShape.PointingHandCursor)
         sidebar_layout.addWidget(self._nav_interface_button)
         sidebar_layout.addStretch(1)
-        self._version_label = QLabel(sidebar)
-        self._version_label.setObjectName("settingsVersionLabel")
+        self._version_label = self._new_label(sidebar, "settingsVersionLabel")
         sidebar_layout.addWidget(self._version_label)
-        layout.addWidget(sidebar)
+        return sidebar
 
+    def _build_scroll(self, root: QWidget) -> QScrollArea:
         content = QWidget(root)
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(32, 26, 32, 26)
-        content_layout.setSpacing(12)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(32, 26, 32, 26)
+        layout.setSpacing(12)
 
         header = QHBoxLayout()
         header.setSpacing(12)
         self._page_title = AccentTitle(content)
         self._page_title.setObjectName("settingsPageTitle")
         header.addWidget(self._page_title, 1)
-        self._close_button = QPushButton(content)
-        self._close_button.setObjectName("secondaryButton")
-        self._close_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._close_button.clicked.connect(self.close)
+        self._close_button = self._new_button(content, "secondaryButton", self.close)
         header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
-        content_layout.addLayout(header)
-        self._intro_label = QLabel(content)
-        self._intro_label.setObjectName("settingsIntro")
+        layout.addLayout(header)
+        self._intro_label = self._new_label(content, "settingsIntro")
         self._intro_label.setWordWrap(True)
-        content_layout.addWidget(self._intro_label)
-        content_layout.addSpacing(6)
+        layout.addWidget(self._intro_label)
+        layout.addSpacing(6)
 
-        language_card, language_layout = self._make_card(content)
-        self._language_title = QLabel(language_card)
-        self._language_title.setObjectName("settingsSectionTitle")
-        language_layout.addWidget(self._language_title)
-        self._language_hint = QLabel(language_card)
-        self._language_hint.setObjectName("settingsHint")
-        self._language_hint.setWordWrap(True)
-        language_layout.addWidget(self._language_hint)
-        self._language_combo = LanguageComboBox(language_card)
+        layout.addWidget(self._build_language_card(content))
+        layout.addWidget(self._build_theme_card(content))
+        layout.addWidget(self._build_network_card(content))
+        layout.addWidget(self._build_storage_card(content))
+        layout.addWidget(self._build_about_card(content))
+
+        self._footer_hint = self._new_label(content, "settingsHint")
+        self._footer_hint.setWordWrap(True)
+        layout.addWidget(self._footer_hint)
+        layout.addStretch(1)
+
+        scroll = QScrollArea(root)
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(content)
+        return scroll
+
+    def _build_language_card(self, content: QWidget) -> QFrame:
+        card, layout = self._new_section(content, "_language_title", "_language_hint")
+        self._language_combo = LanguageComboBox(card)
         self._language_combo.setObjectName("languageCombo")
         self._language_combo.setMinimumWidth(220)
         self._language_combo.setMaximumWidth(260)
         for language in self._context.translator.available_languages:
             self._language_combo.addItem(self._context.translator.native_name(language), language)
         self._language_combo.currentIndexChanged.connect(self._on_language_combo_changed)
-        language_layout.addSpacing(4)
-        language_layout.addWidget(self._language_combo, 0, Qt.AlignmentFlag.AlignLeft)
-        content_layout.addWidget(language_card)
+        layout.addSpacing(4)
+        layout.addWidget(self._language_combo, 0, Qt.AlignmentFlag.AlignLeft)
+        return card
 
-        theme_card, theme_layout = self._make_card(content)
-        self._theme_title = QLabel(theme_card)
-        self._theme_title.setObjectName("settingsSectionTitle")
-        theme_layout.addWidget(self._theme_title)
-        self._theme_hint = QLabel(theme_card)
-        self._theme_hint.setObjectName("settingsHint")
-        self._theme_hint.setWordWrap(True)
-        theme_layout.addWidget(self._theme_hint)
-        theme_layout.addSpacing(4)
+    def _build_theme_card(self, content: QWidget) -> QFrame:
+        card, layout = self._new_section(content, "_theme_title", "_theme_hint")
+        layout.addSpacing(4)
         theme_row = QHBoxLayout()
         theme_row.setSpacing(12)
         self._theme_group = QButtonGroup(self)
         self._theme_group.setExclusive(True)
         for theme in THEMES:
-            button = QPushButton(theme_card)
-            button.setObjectName("themeChoiceButton")
-            button.setCheckable(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setMinimumHeight(56)
-            button.clicked.connect(
-                lambda checked=False, value=theme: self._on_theme_button_clicked(value)
+            button = self._new_button(
+                card,
+                "themeChoiceButton",
+                lambda checked=False, value=theme: self._on_theme_button_clicked(value),
             )
+            button.setCheckable(True)
+            button.setMinimumHeight(56)
             self._theme_group.addButton(button)
             self._theme_buttons[theme] = button
             theme_row.addWidget(button, 1)
-        theme_layout.addLayout(theme_row)
-        content_layout.addWidget(theme_card)
+        layout.addLayout(theme_row)
+        return card
 
-        network_card, network_layout = self._make_card(content)
-        self._network_title = QLabel(network_card)
-        self._network_title.setObjectName("settingsSectionTitle")
-        network_layout.addWidget(self._network_title)
-        self._network_hint = QLabel(network_card)
-        self._network_hint.setObjectName("settingsHint")
-        self._network_hint.setWordWrap(True)
-        network_layout.addWidget(self._network_hint)
-        network_layout.addSpacing(4)
+    def _build_network_card(self, content: QWidget) -> QFrame:
+        card, layout = self._new_section(content, "_network_title", "_network_hint")
+        layout.addSpacing(4)
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(10)
-        self._proxy_mode_label = QLabel(network_card)
-        self._proxy_mode_label.setObjectName("settingsHint")
+        self._proxy_mode_label = self._new_label(card, "settingsHint")
         self._proxy_mode_label.setMinimumWidth(88)
-        self._proxy_mode_combo = QComboBox(network_card)
+        self._proxy_mode_combo = QComboBox(card)
         self._proxy_mode_combo.setObjectName("languageCombo")
         self._proxy_mode_combo.setMinimumWidth(230)
         for mode in PROXY_MODES:
@@ -191,134 +216,91 @@ class SettingsDialog(QDialog):
         mode_row.addWidget(self._proxy_mode_label)
         mode_row.addWidget(self._proxy_mode_combo)
         mode_row.addStretch(1)
-        network_layout.addLayout(mode_row)
+        layout.addLayout(mode_row)
 
         url_row = QHBoxLayout()
         url_row.setSpacing(10)
-        self._proxy_url_label = QLabel(network_card)
-        self._proxy_url_label.setObjectName("settingsHint")
+        self._proxy_url_label = self._new_label(card, "settingsHint")
         self._proxy_url_label.setMinimumWidth(88)
-        self._proxy_url_edit = QLineEdit(network_card)
+        self._proxy_url_edit = QLineEdit(card)
         self._proxy_url_edit.setObjectName("metadataInput")
         self._proxy_url_edit.setMinimumWidth(300)
         self._proxy_url_edit.setMaximumWidth(430)
         url_row.addWidget(self._proxy_url_label)
         url_row.addWidget(self._proxy_url_edit)
         url_row.addStretch(1)
-        network_layout.addLayout(url_row)
+        layout.addLayout(url_row)
 
-        network_actions = QHBoxLayout()
-        network_actions.setSpacing(10)
-        self._test_connection_button = QPushButton(network_card)
-        self._test_connection_button.setObjectName("secondaryButton")
-        self._test_connection_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._test_connection_button.clicked.connect(self._on_test_connection_clicked)
-        self._save_network_button = QPushButton(network_card)
-        self._save_network_button.setObjectName("primaryButton")
-        self._save_network_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._save_network_button.clicked.connect(self._on_save_network_clicked)
-        network_actions.addWidget(self._test_connection_button)
-        network_actions.addWidget(self._save_network_button)
-        network_actions.addStretch(1)
-        network_layout.addLayout(network_actions)
-        self._network_status_label = QLabel(network_card)
-        self._network_status_label.setObjectName("settingsHint")
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        self._test_connection_button = self._new_button(
+            card, "secondaryButton", self._on_test_connection_clicked
+        )
+        self._save_network_button = self._new_button(
+            card, "primaryButton", self._on_save_network_clicked
+        )
+        actions.addWidget(self._test_connection_button)
+        actions.addWidget(self._save_network_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        self._network_status_label = self._new_label(card, "settingsHint")
         self._network_status_label.setWordWrap(True)
-        network_layout.addWidget(self._network_status_label)
+        layout.addWidget(self._network_status_label)
 
         cache_row = QHBoxLayout()
         cache_row.setSpacing(10)
-        self._cache_label = QLabel(network_card)
-        self._cache_label.setObjectName("settingsHint")
+        self._cache_label = self._new_label(card, "settingsHint")
         self._cache_label.setWordWrap(True)
-        self._clear_cache_button = QPushButton(network_card)
-        self._clear_cache_button.setObjectName("secondaryButton")
-        self._clear_cache_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_cache_button.clicked.connect(self._on_clear_cache_clicked)
+        self._clear_cache_button = self._new_button(
+            card, "secondaryButton", self._on_clear_cache_clicked
+        )
         cache_row.addWidget(self._cache_label, 1)
         cache_row.addWidget(self._clear_cache_button, 0)
-        network_layout.addLayout(cache_row)
-        self._watch_checkbox = QCheckBox(network_card)
+        layout.addLayout(cache_row)
+        self._watch_checkbox = QCheckBox(card)
         self._watch_checkbox.setObjectName("settingsCheck")
         self._watch_checkbox.toggled.connect(self._on_watch_toggled)
-        network_layout.addSpacing(4)
-        network_layout.addWidget(self._watch_checkbox)
-        content_layout.addWidget(network_card)
+        layout.addSpacing(4)
+        layout.addWidget(self._watch_checkbox)
+        return card
 
-        storage_card, storage_layout = self._make_card(content)
-        self._storage_title = QLabel(storage_card)
-        self._storage_title.setObjectName("settingsSectionTitle")
-        storage_layout.addWidget(self._storage_title)
-        self._storage_hint = QLabel(storage_card)
-        self._storage_hint.setObjectName("settingsHint")
-        self._storage_hint.setWordWrap(True)
-        storage_layout.addWidget(self._storage_hint)
-        storage_actions = QHBoxLayout()
-        storage_actions.setSpacing(10)
-        self._backup_button = QPushButton(storage_card)
-        self._backup_button.setObjectName("secondaryButton")
-        self._backup_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._backup_button.clicked.connect(self._on_backup_clicked)
-        self._export_button = QPushButton(storage_card)
-        self._export_button.setObjectName("secondaryButton")
-        self._export_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._export_button.clicked.connect(self._on_export_clicked)
-        self._restore_button = QPushButton(storage_card)
-        self._restore_button.setObjectName("secondaryButton")
-        self._restore_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._restore_button.clicked.connect(self._on_restore_clicked)
-        storage_actions.addWidget(self._backup_button)
-        storage_actions.addWidget(self._export_button)
-        storage_actions.addWidget(self._restore_button)
-        storage_actions.addStretch(1)
-        storage_layout.addSpacing(4)
-        storage_layout.addLayout(storage_actions)
-        self._storage_status_label = QLabel(storage_card)
-        self._storage_status_label.setObjectName("settingsHint")
+    def _build_storage_card(self, content: QWidget) -> QFrame:
+        card, layout = self._new_section(content, "_storage_title", "_storage_hint")
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        self._backup_button = self._new_button(card, "secondaryButton", self._on_backup_clicked)
+        self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
+        self._restore_button = self._new_button(card, "secondaryButton", self._on_restore_clicked)
+        actions.addWidget(self._backup_button)
+        actions.addWidget(self._export_button)
+        actions.addWidget(self._restore_button)
+        actions.addStretch(1)
+        layout.addSpacing(4)
+        layout.addLayout(actions)
+        self._storage_status_label = self._new_label(card, "settingsHint")
         self._storage_status_label.setWordWrap(True)
         self._storage_status_label.hide()
-        storage_layout.addWidget(self._storage_status_label)
-        content_layout.addWidget(storage_card)
+        layout.addWidget(self._storage_status_label)
+        return card
 
-        about_card, about_layout = self._make_card(content)
-        self._about_title = QLabel(about_card)
-        self._about_title.setObjectName("settingsSectionTitle")
-        about_layout.addWidget(self._about_title)
-        self._about_version_label = QLabel(about_card)
-        self._about_version_label.setObjectName("aboutVersionLabel")
-        about_layout.addWidget(self._about_version_label)
-        self._about_summary_label = QLabel(about_card)
-        self._about_summary_label.setObjectName("settingsHint")
+    def _build_about_card(self, content: QWidget) -> QFrame:
+        card, layout = self._new_section(content, "_about_title", None)
+        self._about_version_label = self._new_label(card, "aboutVersionLabel")
+        layout.addWidget(self._about_version_label)
+        self._about_summary_label = self._new_label(card, "settingsHint")
         self._about_summary_label.setWordWrap(True)
-        about_layout.addWidget(self._about_summary_label)
-        about_actions = QHBoxLayout()
-        about_actions.setSpacing(10)
-        self._guide_button = QPushButton(about_card)
-        self._guide_button.setObjectName("primaryButton")
-        self._guide_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._guide_button.clicked.connect(self._open_guide)
-        about_actions.addWidget(self._guide_button)
-        about_actions.addStretch(1)
-        about_layout.addSpacing(4)
-        about_layout.addLayout(about_actions)
-        self._about_guide_hint = QLabel(about_card)
-        self._about_guide_hint.setObjectName("settingsHint")
+        layout.addWidget(self._about_summary_label)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        self._guide_button = self._new_button(card, "primaryButton", self._open_guide)
+        actions.addWidget(self._guide_button)
+        actions.addStretch(1)
+        layout.addSpacing(4)
+        layout.addLayout(actions)
+        self._about_guide_hint = self._new_label(card, "settingsHint")
         self._about_guide_hint.setWordWrap(True)
-        about_layout.addWidget(self._about_guide_hint)
-        content_layout.addWidget(about_card)
-
-        self._footer_hint = QLabel(content)
-        self._footer_hint.setObjectName("settingsHint")
-        self._footer_hint.setWordWrap(True)
-        content_layout.addWidget(self._footer_hint)
-        content_layout.addStretch(1)
-        scroll = QScrollArea(root)
-        scroll.setObjectName("settingsScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(content)
-        layout.addWidget(scroll, 1)
+        layout.addWidget(self._about_guide_hint)
+        return card
 
     def _make_card(self, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
         card = CornerPanel(parent, cut=12.0)
@@ -516,7 +498,7 @@ class SettingsDialog(QDialog):
 
     def _open_guide(self) -> None:
         dialog = GuideDialog(self._context, self)
-        dialog.exec()
+        exec_and_release(dialog)
 
     def _on_external_language(self, _language: str | None = None) -> None:
         if self._closed:
@@ -580,9 +562,15 @@ class SettingsDialog(QDialog):
         self._footer_hint.setText(t("settings.footer_hint"))
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+        self._detach_translator()
+        super().closeEvent(event)
+
+    def _detach_translator(self, _result: int = 0) -> None:
+        """Disconnect the translator on close, accept, reject and destruction."""
+        if self._closed:
+            return
         self._closed = True
         try:
             self._context.translator.language_changed.disconnect(self._on_external_language)
         except (RuntimeError, TypeError):
             pass
-        super().closeEvent(event)

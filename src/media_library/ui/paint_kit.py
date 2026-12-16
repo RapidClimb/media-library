@@ -1,0 +1,138 @@
+"""Shared QPainter building blocks for the programmatic Endfield UI.
+
+Everything in the UI is painted from the token palette (no Qt style sheets).
+Keeping the font, token lookup and cut-corner geometry here gives the custom
+widgets, the proxy style and the library delegate one source of truth.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QWidget
+
+from .endfield import token_color
+
+UI_FAMILIES = ["Saira", "Segoe UI", "Microsoft YaHei UI"]
+
+
+def ui_font(pixel_size: int, weight: int = 600) -> QFont:
+    """Return the bundled UI font stack at an exact pixel size."""
+    font = QFont()
+    font.setFamilies(UI_FAMILIES)
+    font.setPixelSize(pixel_size)
+    font.setWeight(QFont.Weight(weight))
+    return font
+
+
+def widget_theme(widget: QWidget | None) -> str:
+    """Resolve the theme for a widget, honouring a forced window theme.
+
+    Walking the QObject parent chain (not only ``window()``) matters for
+    combo-box popups: their view lives in a separate popup window whose
+    ancestors include the owning combo and the forced-dark player dialog.
+    """
+    current = widget
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        forced = current.property("endfieldTheme")
+        if forced in {"default", "dark"}:
+            return str(forced)
+        current = current.parent()
+    if widget is not None:
+        window = widget.window()
+        if window is not None and id(window) not in visited:
+            forced = window.property("endfieldTheme")
+            if forced in {"default", "dark"}:
+                return str(forced)
+    from .theme import active_theme
+
+    return active_theme()
+
+
+def widget_token(widget: QWidget | None, key: str) -> QColor:
+    return QColor(token_color(key, widget_theme(widget)))
+
+
+def cut_path(rect: QRectF, cut: float, *, corner: str = "bottom-right") -> QPainterPath:
+    """A rectangle with one 45-degree clipped corner."""
+    path = QPainterPath()
+    cut = max(0.0, min(cut, rect.width() / 3.0, rect.height() / 3.0))
+    if corner == "top-right":
+        path.moveTo(rect.left(), rect.top())
+        path.lineTo(rect.right() - cut, rect.top())
+        path.lineTo(rect.right(), rect.top() + cut)
+        path.lineTo(rect.right(), rect.bottom())
+        path.lineTo(rect.left(), rect.bottom())
+    else:
+        path.moveTo(rect.left(), rect.top())
+        path.lineTo(rect.right(), rect.top())
+        path.lineTo(rect.right(), rect.bottom() - cut)
+        path.lineTo(rect.right() - cut, rect.bottom())
+        path.lineTo(rect.left(), rect.bottom())
+    path.closeSubpath()
+    return path
+
+
+def elide(text: str, font: QFont, width: float) -> str:
+    return QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, max(0, int(width)))
+
+
+def button_text(text: str) -> str:
+    """Strip Qt mnemonic markers while keeping an escaped ``&&`` literal."""
+    return text.replace("&&", "\0").replace("&", "").replace("\0", "&")
+
+
+def draw_focus_keyline(
+    painter: QPainter,
+    rect: QRectF,
+    *,
+    cut: float,
+    color: QColor,
+    inset: float = 3.0,
+) -> None:
+    """Draw the Endfield keyboard-focus ring: an inset cut-corner keyline.
+
+    It follows the silhouette of the control instead of a dotted rectangle,
+    so it stays legible on paper, yellow and dark command surfaces alike.
+    """
+    ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+    if ring.width() <= 4 or ring.height() <= 4:
+        return
+    path = cut_path(ring, max(2.0, cut - inset))
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(color, 1.4))
+    painter.drawPath(path)
+    painter.restore()
+
+
+def draw_corner_brackets(
+    painter: QPainter,
+    rect: QRectF,
+    *,
+    color: QColor,
+    length: float = 7.0,
+    width: float = 1.6,
+) -> None:
+    """Four L-shaped registration marks used for list/field focus."""
+    if rect.width() < length * 2 or rect.height() < length * 2:
+        return
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(color, width)
+    pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+    painter.setPen(pen)
+    left, right = rect.left() + 0.8, rect.right() - 0.8
+    top, bottom = rect.top() + 0.8, rect.bottom() - 0.8
+    painter.drawLine(left, top, left + length, top)
+    painter.drawLine(left, top, left, top + length)
+    painter.drawLine(right, top, right - length, top)
+    painter.drawLine(right, top, right, top + length)
+    painter.drawLine(left, bottom, left + length, bottom)
+    painter.drawLine(left, bottom, left, bottom - length)
+    painter.drawLine(right, bottom, right - length, bottom)
+    painter.drawLine(right, bottom, right, bottom - length)
+    painter.restore()

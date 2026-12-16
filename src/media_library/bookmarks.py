@@ -384,6 +384,12 @@ class BookmarkService:
             connection.commit()
 
     # ------------------------------------------------------------------ queries
+    def count_bookmarks(self) -> int:
+        """Return the total number of saved bookmarks (no tag hydration)."""
+        with self._connection() as connection:
+            row = connection.execute("SELECT COUNT(*) AS count FROM bookmarks").fetchone()
+        return int(row["count"]) if row is not None else 0
+
     def list_bookmarks(
         self,
         query: str = "",

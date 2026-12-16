@@ -132,6 +132,9 @@ class TaskCenter(QObject):
         self._metadata_worker: _MetadataWorker | None = None
         self._metadata_signals: _MetadataSignals | None = None
         self._metadata_cancel: threading.Event | None = None
+        self._prefetch_pool = QThreadPool(self)
+        self._prefetch_pool.setMaxThreadCount(2)
+        self._shutting_down = False
 
     @property
     def scan_active(self) -> bool:
@@ -150,7 +153,7 @@ class TaskCenter(QObject):
         return self._metadata_worker
 
     def start_scan(self, service: LibraryService) -> bool:
-        if self._scan_worker is not None:
+        if self._scan_worker is not None or self._shutting_down:
             return False
         signals = _ScanSignals(self)
         worker = _ScanWorker(service, signals)
@@ -164,16 +167,25 @@ class TaskCenter(QObject):
         return True
 
     def _on_scan_finished(self, report: object) -> None:
+        self._release_scan_signals()
         self._scan_worker = None
-        self._scan_signals = None
         self.scan_finished.emit(report)
         self.busy_changed.emit()
 
     def _on_scan_failed(self, message: str) -> None:
+        self._release_scan_signals()
         self._scan_worker = None
-        self._scan_signals = None
         self.scan_failed.emit(message)
         self.busy_changed.emit()
+
+    def _release_scan_signals(self) -> None:
+        signals = self._scan_signals
+        self._scan_signals = None
+        if signals is not None:
+            # Parented QObjects would otherwise stay alive until TaskCenter
+            # dies, accumulating one per scan. deleteLater keeps the emitting
+            # signal alive until the current slot returns.
+            signals.deleteLater()
 
     def start_metadata(
         self,
@@ -183,7 +195,7 @@ class TaskCenter(QObject):
         prefer_cache: bool = False,
     ) -> bool:
         items = list(targets)
-        if self._metadata_worker is not None or not items:
+        if self._metadata_worker is not None or not items or self._shutting_down:
             return False
         signals = _MetadataSignals(self)
         cancel_event = threading.Event()
@@ -207,9 +219,12 @@ class TaskCenter(QObject):
         return True
 
     def _on_metadata_finished(self, report: object) -> None:
-        self._metadata_worker = None
+        signals = self._metadata_signals
         self._metadata_signals = None
+        self._metadata_worker = None
         self._metadata_cancel = None
+        if signals is not None:
+            signals.deleteLater()
         self.metadata_finished.emit(report)
         self.busy_changed.emit()
 
@@ -217,14 +232,24 @@ class TaskCenter(QObject):
         if self._metadata_cancel is not None:
             self._metadata_cancel.set()
 
-    def shutdown(self) -> None:
-        """Ask cancellable work to stop; used by the window close handler."""
+    def shutdown(self, timeout_ms: int = 1500) -> None:
+        """Cancel metadata work, drop queued thumbnails and wait briefly.
+
+        Running SQLite work is allowed a bounded amount of time to finish so
+        window teardown does not cut a transaction short. Queued thumbnail
+        jobs are discarded; currently running ones are awaited.
+        """
+        self._shutting_down = True
         self.cancel_metadata()
+        self._prefetch_pool.clear()
+        if self._scan_worker is not None or self._metadata_worker is not None:
+            QThreadPool.globalInstance().waitForDone(timeout_ms)
+        self._prefetch_pool.waitForDone(timeout_ms)
 
     def prefetch_thumbnails(self, cache: ThumbnailCache, paths: Sequence[str]) -> bool:
         """Queue a bounded best-effort thumbnail batch; failures are non-fatal."""
         unique = list(dict.fromkeys(str(path) for path in paths if path))[:200]
-        if not unique:
+        if not unique or self._shutting_down:
             return False
-        QThreadPool.globalInstance().start(_ThumbnailPrefetchWorker(cache, unique))
+        self._prefetch_pool.start(_ThumbnailPrefetchWorker(cache, unique))
         return True

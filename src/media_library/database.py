@@ -404,8 +404,11 @@ class Database:
 
     def initialize(self) -> int:
         """Create/migrate the database and return the current schema version."""
-        with self.connect() as connection:
+        connection = self.connect()
+        try:
             version = self.schema_version(connection)
+        finally:
+            connection.close()
         logger.info("SQLite ready at %s (schema v%s)", self.path, version)
         return version
 

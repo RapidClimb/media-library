@@ -1,82 +1,69 @@
-"""Custom-painted Endfield controls: cut-corner buttons, command rail and panels.
+"""Custom-painted Endfield controls and chrome.
 
-QSS cannot express polygon cuts, brushed states keyed on real text metrics, or
-subtle contour/hatch layers. These widgets paint the primary shell chrome
-directly with QPainter while leaving the existing widget hierarchy and click
-behaviour untouched.
+The application deliberately uses no Qt style sheets. These widgets paint the
+shell: cut-corner buttons, the dark command rail, the telemetry strip, search
+field, banners and painted surfaces. The widget hierarchy and click behaviour
+stay ordinary Qt so accessibility, keyboard navigation and tests keep working.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor,
-    QFont,
     QFontMetrics,
     QPainter,
     QPainterPath,
     QPen,
 )
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QSizePolicy, QWidget
 
-from .endfield import token_color as _global_token_color
+from .paint_kit import (
+    button_text,
+    draw_focus_keyline,
+    elide,
+)
+from .paint_kit import (
+    cut_path as _cut_path,
+)
+from .paint_kit import ui_font as _font
+from .paint_kit import widget_token as _widget_token
 
-_UI_FAMILIES = ["Saira", "Segoe UI", "Microsoft YaHei UI"]
-
-
-def _widget_token(widget: QWidget, key: str) -> str:
-    """Resolve a token using an optional per-window forced theme."""
-    window = widget.window()
-    forced = window.property("endfieldTheme") if window is not None else None
-    if forced in {"default", "dark"}:
-        return _global_token_color(key, str(forced))
-    return _global_token_color(key)
-
-
-def _font(pixel_size: int, weight: int = 600) -> QFont:
-    font = QFont()
-    font.setFamilies(_UI_FAMILIES)
-    font.setPixelSize(pixel_size)
-    font.setWeight(QFont.Weight(weight))
-    return font
-
-
-def _cut_path(rect: QRectF, cut: float, *, corner: str = "bottom-right") -> QPainterPath:
-    path = QPainterPath()
-    cut = max(0.0, min(cut, rect.width() / 3.0, rect.height() / 3.0))
-    if corner == "top-right":
-        path.moveTo(rect.left(), rect.top())
-        path.lineTo(rect.right() - cut, rect.top())
-        path.lineTo(rect.right(), rect.top() + cut)
-        path.lineTo(rect.right(), rect.bottom())
-        path.lineTo(rect.left(), rect.bottom())
-    else:
-        path.moveTo(rect.left(), rect.top())
-        path.lineTo(rect.right(), rect.top())
-        path.lineTo(rect.right(), rect.bottom() - cut)
-        path.lineTo(rect.right() - cut, rect.bottom())
-        path.lineTo(rect.left(), rect.bottom())
-    path.closeSubpath()
-    return path
+__all__ = [
+    "AccentTitle",
+    "BadgeLabel",
+    "ChamferButton",
+    "CommandRail",
+    "CornerPanel",
+    "CoverLabel",
+    "EmptyCanvas",
+    "Hairline",
+    "RailNote",
+    "SearchLineEdit",
+    "SignalBar",
+    "TechBackdrop",
+    "TelemetryBar",
+    "ThemedFrame",
+    "ToneFrame",
+    "VideoSurface",
+]
 
 
 class ChamferButton(QPushButton):
-    """Button painted as a cut-corner block; style is chosen by objectName.
-
-    It intentionally ignores QSS backgrounds: the base stylesheets keep their
-    typography and fallback widgets, while every button in the main shell and
-    settings is drawn from the Endfield token palette.
-    """
+    """A button painted as a cut-corner block; the role comes from objectName."""
 
     _NAV = {"navButton", "settingsSidebarButton", "settingsNavButton"}
     _CHOICE = {"themeChoiceButton"}
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self._nav_count = ""
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    # ------------------------------------------------------------------ metrics
+    # ------------------------------------------------------------------ metrics / roles
     def _kind(self) -> str:
         name = self.objectName()
         if name in self._NAV:
@@ -89,11 +76,9 @@ class ChamferButton(QPushButton):
             return "mini"
         return "secondary"
 
-    def _measure_font(self) -> QFont:
+    def _measure_font(self):
         kind = self._kind()
-        if kind == "nav":
-            return _font(13, 700)
-        if kind == "choice":
+        if kind in {"nav", "choice"}:
             return _font(13, 700)
         if kind == "mini":
             return _font(11, 600)
@@ -105,7 +90,7 @@ class ChamferButton(QPushButton):
             return QSize(196, 42 if self.objectName() != "navButton" else 44)
         if kind == "choice":
             return QSize(200, 52)
-        text = self.text().replace("&&", "&")
+        text = button_text(self.text())
         width = QFontMetrics(self._measure_font()).horizontalAdvance(text) + 34
         width = max(width, 58)
         if kind == "primary":
@@ -117,6 +102,14 @@ class ChamferButton(QPushButton):
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
 
+    def set_nav_count(self, count: int | None) -> None:
+        """Show a right-aligned count inside a navigation button."""
+        self._nav_count = "" if count is None else str(count)
+        self.update()
+
+    def nav_count(self) -> str:
+        return self._nav_count
+
     def enterEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         self.update()
         super().enterEvent(event)
@@ -126,145 +119,107 @@ class ChamferButton(QPushButton):
         super().leaveEvent(event)
 
     # ------------------------------------------------------------------ painting
+    def _colors(
+        self, *, kind: str, hovered: bool, pressed: bool, checked: bool, enabled: bool
+    ) -> tuple[QColor, QColor, QColor, float]:
+        def tok(key: str) -> QColor:
+            return _widget_token(self, key)
+
+        if kind == "primary":
+            if not enabled:
+                return tok("chip"), tok("ink2"), tok("chip"), 8.0
+            if pressed:
+                return tok("ink"), tok("paper"), tok("ink"), 8.0
+            if hovered:
+                return tok("signal"), tok("on_signal"), tok("signal"), 8.0
+            return tok("ink"), tok("paper"), tok("ink"), 8.0
+        if kind == "choice":
+            if not enabled:
+                return tok("chip"), tok("ink2"), tok("rule"), 8.0
+            if checked:
+                return tok("signal"), tok("on_signal"), tok("signal"), 8.0
+            if hovered:
+                return tok("chip"), tok("ink"), tok("ink"), 8.0
+            return tok("paper"), tok("ink"), tok("rule"), 8.0
+        if not enabled:
+            return tok("paper"), tok("ink2"), tok("rule"), 5.0
+        if checked:
+            return tok("signal"), tok("on_signal"), tok("signal"), 5.0
+        if pressed:
+            return tok("ink"), tok("paper"), tok("ink"), 5.0
+        if hovered:
+            return tok("signal"), tok("on_signal"), tok("signal"), 5.0
+        return tok("chip"), tok("ink"), tok("rule"), 7.0 if kind == "secondary" else 5.0
+
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         kind = self._kind()
-        hovered = self.underMouse()
-        pressed = self.isDown()
-        checked = self.isChecked()
-        enabled = self.isEnabled()
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-
+        checked = self.isChecked()
         if kind == "nav":
-            self._paint_nav(painter, rect, hovered=hovered, pressed=pressed, checked=checked)
+            self._paint_nav(
+                painter,
+                rect,
+                hovered=self.underMouse(),
+                checked=checked,
+                focused=self.hasFocus(),
+            )
             painter.end()
             return
-        if kind == "primary":
-            if not enabled:
-                background, foreground, border = (
-                    _widget_token(self, "chip"),
-                    _widget_token(self, "ink2"),
-                    _widget_token(self, "chip"),
-                )
-            elif pressed:
-                background, foreground, border = (
-                    _widget_token(self, "ink"),
-                    _widget_token(self, "paper"),
-                    _widget_token(self, "ink"),
-                )
-            elif hovered:
-                background, foreground, border = (
-                    _widget_token(self, "signal"),
-                    _widget_token(self, "on_signal"),
-                    _widget_token(self, "signal"),
-                )
-            else:
-                background, foreground, border = (
-                    _widget_token(self, "ink"),
-                    _widget_token(self, "paper"),
-                    _widget_token(self, "ink"),
-                )
-            cut = 8.0
-        elif kind == "choice":
-            if not enabled:
-                background, foreground, border = (
-                    _widget_token(self, "chip"),
-                    _widget_token(self, "ink2"),
-                    _widget_token(self, "rule"),
-                )
-            elif checked:
-                background, foreground, border = (
-                    _widget_token(self, "signal"),
-                    _widget_token(self, "on_signal"),
-                    _widget_token(self, "signal"),
-                )
-            elif hovered:
-                background, foreground, border = (
-                    _widget_token(self, "chip"),
-                    _widget_token(self, "ink"),
-                    _widget_token(self, "ink"),
-                )
-            else:
-                background, foreground, border = (
-                    _widget_token(self, "paper"),
-                    _widget_token(self, "ink"),
-                    _widget_token(self, "rule"),
-                )
-            cut = 8.0
-        else:
-            if not enabled:
-                background, foreground, border = (
-                    _widget_token(self, "paper"),
-                    _widget_token(self, "ink2"),
-                    _widget_token(self, "rule"),
-                )
-            elif checked:
-                background, foreground, border = (
-                    _widget_token(self, "signal"),
-                    _widget_token(self, "on_signal"),
-                    _widget_token(self, "signal"),
-                )
-            elif pressed:
-                background, foreground, border = (
-                    _widget_token(self, "ink"),
-                    _widget_token(self, "paper"),
-                    _widget_token(self, "ink"),
-                )
-            elif hovered:
-                background, foreground, border = (
-                    _widget_token(self, "signal"),
-                    _widget_token(self, "on_signal"),
-                    _widget_token(self, "signal"),
-                )
-            else:
-                background, foreground, border = (
-                    _widget_token(self, "chip"),
-                    _widget_token(self, "ink"),
-                    _widget_token(self, "rule"),
-                )
-            cut = 7.0 if kind == "secondary" else 5.0
 
-        if self.objectName() == "secondaryButton" and self.isCheckable() and checked:
-            background, foreground, border = (
-                _widget_token(self, "signal"),
-                _widget_token(self, "on_signal"),
-                _widget_token(self, "signal"),
-            )
-        path = _cut_path(rect, cut, corner="bottom-right")
-        painter.fillPath(path, QColor(background))
-        painter.setPen(QPen(QColor(border), 1.0))
+        background, foreground, border, cut = self._colors(
+            kind=kind,
+            hovered=self.underMouse(),
+            pressed=self.isDown(),
+            checked=checked,
+            enabled=self.isEnabled(),
+        )
+        path = _cut_path(rect, cut)
+        painter.fillPath(path, background)
+        painter.setPen(QPen(border, 1.0))
         painter.drawPath(path)
 
-        text = self.text().replace("&&", "&")
-        font = self._measure_font()
+        text = button_text(self.text())
         if kind == "choice":
-            font = _font(14, 700)
-        elif kind == "primary":
-            font = _font(13, 800)
-        painter.setFont(font)
-        painter.setPen(QColor(foreground))
-        if kind == "choice":
-            painter.drawText(
-                QRectF(rect.left() + 16, rect.top(), rect.width() - 24, rect.height()),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                QFontMetrics(font).elidedText(
-                    text, Qt.TextElideMode.ElideRight, int(rect.width() - 30)
-                ),
-            )
+            self._paint_choice(painter, rect, text, foreground, checked)
         else:
-            painter.drawText(
-                QRectF(rect.left(), rect.top(), rect.width(), rect.height()),
-                int(Qt.AlignmentFlag.AlignCenter),
-                text,
-            )
+            font = _font(13, 800 if kind == "primary" else 700)
+            painter.setFont(font)
+            painter.setPen(foreground)
+            painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
         if self.hasFocus():
-            pen = QPen(QColor(foreground), 1.0, Qt.PenStyle.DotLine)
-            painter.setPen(pen)
-            painter.drawRect(rect.adjusted(2.5, 2.5, -2.5, -2.5))
+            draw_focus_keyline(painter, rect, cut=cut, color=foreground)
         painter.end()
+
+    @staticmethod
+    def _paint_choice(
+        painter: QPainter,
+        rect: QRectF,
+        text: str,
+        foreground: QColor,
+        checked: bool,
+    ) -> None:
+        font = _font(14, 700)
+        painter.setFont(font)
+        painter.setPen(foreground)
+        text_rect = QRectF(rect.left() + 18, rect.top(), rect.width() - 46, rect.height())
+        painter.drawText(
+            text_rect,
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            elide(text, font, text_rect.width()),
+        )
+        marker = QRectF(rect.right() - 30, rect.center().y() - 6, 12, 12)
+        painter.save()
+        painter.setPen(QPen(foreground, 1.4))
+        if checked:
+            painter.fillRect(marker, foreground)
+        else:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(marker)
+        painter.restore()
 
     def _paint_nav(
         self,
@@ -272,34 +227,33 @@ class ChamferButton(QPushButton):
         rect: QRectF,
         *,
         hovered: bool,
-        pressed: bool,
         checked: bool,
+        focused: bool,
     ) -> None:
-        del pressed
-        command = _widget_token(self, "command")
         if checked:
-            background, foreground, border = (
-                _widget_token(self, "signal"),
-                _widget_token(self, "on_signal"),
-                _widget_token(self, "signal"),
-            )
+            background, foreground = _widget_token(self, "signal"), _widget_token(self, "on_signal")
+            border = _widget_token(self, "signal")
         elif hovered:
-            background, foreground, border = (
-                _widget_token(self, "command_hover"),
-                _widget_token(self, "command_text"),
-                _widget_token(self, "command_line"),
-            )
+            background = _widget_token(self, "command_hover")
+            foreground = _widget_token(self, "command_text")
+            border = _widget_token(self, "command_line")
         else:
-            background, foreground, border = (
-                command,
-                _widget_token(self, "command_text"),
-                command,
-            )
+            background = _widget_token(self, "command")
+            foreground = _widget_token(self, "command_text")
+            border = background
         path = _cut_path(rect, 8.0, corner="bottom-right")
         # Explicit fill keeps the cut transparent to the parent rail.
-        painter.fillPath(path, QColor(background))
-        painter.setPen(QPen(QColor(border), 1.0))
+        painter.fillPath(path, background)
+        painter.setPen(QPen(border, 1.0))
         painter.drawPath(path)
+        if not checked and not hovered:
+            hairline = QColor(_widget_token(self, "command_line"))
+            hairline.setAlpha(150)
+            painter.setPen(QPen(hairline, 1.0))
+            painter.drawLine(
+                QPointF(rect.left() + 14, rect.bottom() - 0.5),
+                QPointF(rect.right() - 14, rect.bottom() - 0.5),
+            )
 
         raw = self.text().strip()
         code = ""
@@ -313,47 +267,239 @@ class ChamferButton(QPushButton):
         elif self.objectName() == "settingsNavButton":
             code = "UI"
         label = label.replace("&&", "&")
+
+        left = rect.left() + 14
+        code_width = 26
         code_font = _font(11, 600)
-        label_font = _font(13, 800 if checked else 600)
-        painter.setFont(code_font)
         code_color = QColor(foreground)
         code_color.setAlpha(170 if not checked else 210)
+        painter.setFont(code_font)
         painter.setPen(code_color)
-        left = rect.left() + 14
-        code_width = 34
         painter.drawText(
             QRectF(left, rect.top(), code_width, rect.height()),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             code,
         )
+
+        count = self._nav_count
+        count_font = _font(11, 700)
+        badge_width = (
+            max(34, QFontMetrics(count_font).horizontalAdvance(count) + 14) if count else 0
+        )
+        label_left = left + code_width + 4
+        label_right = rect.right() - 12 - (badge_width + 8 if count else 0)
+        label_font = _font(13, 800 if checked else 600)
         painter.setFont(label_font)
-        painter.setPen(QColor(foreground))
+        painter.setPen(foreground)
         label_rect = QRectF(
-            left + code_width + 6,
-            rect.top(),
-            rect.width() - (left + code_width + 6) - 12,
-            rect.height(),
+            label_left, rect.top(), max(0.0, label_right - label_left), rect.height()
         )
         painter.drawText(
             label_rect,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            QFontMetrics(label_font).elidedText(
-                label, Qt.TextElideMode.ElideRight, int(label_rect.width())
-            ),
+            elide(label, label_font, label_rect.width()),
         )
-        # a small chevron for the current record
-        if checked:
-            pen = QPen(QColor(foreground), 1.8)
-            pen.setCapStyle(Qt.PenCapStyle.SquareCap)
-            painter.setPen(pen)
-            y = rect.center().y()
-            x = rect.right() - 16
-            painter.drawLine(QPointF(x - 4, y - 4), QPointF(x, y))
-            painter.drawLine(QPointF(x, y), QPointF(x - 4, y + 4))
+
+        if count:
+            badge = QRectF(rect.right() - 12 - badge_width, rect.center().y() - 10, badge_width, 20)
+            painter.setFont(count_font)
+            if checked:
+                painter.fillPath(_cut_path(badge, 4.0), foreground)
+                painter.setPen(QColor(_widget_token(self, "signal")))
+            else:
+                painter.setPen(QColor(_widget_token(self, "command_muted")))
+            painter.drawText(badge, int(Qt.AlignmentFlag.AlignCenter), count)
+
+        if focused:
+            draw_focus_keyline(painter, rect, cut=8.0, color=QColor(foreground))
+
+
+class SignalBar(QWidget):
+    """The top signal rule: a sliced yellow block over a thin paper rule."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("signalBar")
+        self.setFixedHeight(8)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        signal = QColor(_widget_token(self, "signal"))
+        block = QPainterPath()
+        block.moveTo(0, 0)
+        block.lineTo(118, 0)
+        block.lineTo(124, 5)
+        block.lineTo(0, 5)
+        block.closeSubpath()
+        painter.fillPath(block, signal)
+        rule = QColor(_widget_token(self, "rule"))
+        painter.setPen(QPen(rule, 1.0))
+        painter.drawLine(QPointF(0, h - 1), QPointF(w, h - 1))
+        ink = QColor(_widget_token(self, "ink"))
+        ink.setAlpha(150)
+        painter.fillRect(QRectF(132, 1, 10, 2), ink)
+        painter.fillRect(QRectF(146, 1, 4, 2), ink)
+        painter.end()
+
+
+class TelemetryBar(QWidget):
+    """A dark instrument strip that reads out whole-library totals."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("telemetryBar")
+        self._cells: list[tuple[str, str]] = []
+        self.setMinimumHeight(70)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_cells(self, cells: Sequence[tuple[str, str]]) -> None:
+        self._cells = [(str(label), str(value)) for label, value in cells]
+        self.update()
+
+    def cells(self) -> tuple[tuple[str, str], ...]:
+        return tuple(self._cells)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(520, 70)
+
+    @staticmethod
+    def _is_zero(value: str) -> bool:
+        """Whether a read-out (``000`` / ``0 B``) is an empty quantity."""
+        return not value.strip("0. BKMGT")
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        painter.fillRect(self.rect(), QColor(_widget_token(self, "command")))
+        # signal tab on the left edge
+        painter.fillRect(QRectF(0, 0, 5, h), _widget_token(self, "signal"))
+        # restrained diagonal hatch on the right edge
+        hatch = QColor(_widget_token(self, "command_line"))
+        hatch.setAlpha(180)
+        painter.save()
+        painter.setClipRect(QRectF(w - 30, 0, 30, h))
+        painter.setPen(QPen(hatch, 1.0))
+        for x in range(0, 70, 8):
+            painter.drawLine(QPointF(w - 30 + x, h), QPointF(w + x, 0))
+        painter.restore()
+
+        cells = self._cells
+        if not cells:
+            painter.end()
+            return
+        left, right = 24.0, w - 40.0
+        cell_width = max(1.0, (right - left) / len(cells))
+        label_font = _font(10, 600)
+        for index, (label, value) in enumerate(cells):
+            x = left + index * cell_width
+            if index > 0:
+                painter.setPen(QPen(QColor(_widget_token(self, "command_line")), 1.0))
+                painter.drawLine(QPointF(x, 15), QPointF(x, h - 15))
+            text_left = x + (16 if index > 0 else 0)
+            available = cell_width - (16 if index > 0 else 0) - 8
+            painter.setFont(label_font)
+            painter.setPen(QColor(_widget_token(self, "command_muted")))
+            painter.drawText(
+                QRectF(text_left, 14, available, 14),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                elide(label, label_font, available),
+            )
+            # Long localized page titles can squeeze the strip at the minimum
+            # window width. Step the numeric read-out down until the value
+            # fits, so totals such as "17.3 MB" are never elided.
+            value_size = 22
+            value_font = _font(value_size, 800)
+            while value_size > 13 and QFontMetrics(value_font).horizontalAdvance(value) > available:
+                value_size -= 1
+                value_font = _font(value_size, 800)
+            painter.setFont(value_font)
+            if index == 0:
+                value_color = _widget_token(self, "signal")
+            elif self._is_zero(value):
+                value_color = _widget_token(self, "command_muted")
+            else:
+                value_color = _widget_token(self, "command_text")
+            painter.setPen(value_color)
+            painter.drawText(
+                QRectF(text_left, 29, available, 30),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                elide(value, value_font, available),
+            )
+        painter.end()
+
+
+class Hairline(QWidget):
+    """A one-pixel rule painted from the theme tokens (no style sheet needed)."""
+
+    def __init__(self, parent: QWidget | None = None, *, vertical: bool = False) -> None:
+        super().__init__(parent)
+        self._vertical = vertical
+        if vertical:
+            self.setFixedWidth(1)
+            self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        else:
+            self.setFixedHeight(1)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(_widget_token(self, "rule")))
+        painter.end()
+
+
+class ToneFrame(QFrame):
+    """A cut-corner notice/banner surface with a signal tab on the left."""
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = _cut_path(rect, 8.0)
+        painter.fillPath(path, QColor(_widget_token(self, "chip")))
+        painter.save()
+        painter.setClipPath(path)
+        painter.fillRect(
+            QRectF(rect.left(), rect.top(), 4, rect.height()),
+            QColor(_widget_token(self, "signal")),
+        )
+        painter.restore()
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
+        painter.drawPath(path)
+        painter.end()
+
+
+class SearchLineEdit(QLineEdit):
+    """Line edit with a vector magnifier and text padding."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setTextMargins(28, 0, 4, 0)
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        color = _widget_token(self, "ink2")
+        pen = QPen(color, 1.7)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        cy = self.height() / 2.0
+        painter.drawEllipse(QPointF(15.0, cy - 1.0), 4.6, 4.6)
+        painter.drawLine(QPointF(18.5, cy + 2.5), QPointF(22.0, cy + 6.0))
+        painter.end()
 
 
 class CommandRail(QFrame):
-    """Dark sidebar chrome with a restrained hatch texture."""
+    """Dark sidebar chrome with ruler ticks and a restrained hatch texture."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -366,6 +512,15 @@ class CommandRail(QFrame):
         painter.fillRect(rect, QColor(_widget_token(self, "command")))
         painter.setPen(QPen(QColor(_widget_token(self, "command_line")), 1.0))
         painter.drawLine(rect.right(), rect.top(), rect.right(), rect.bottom())
+        # a narrow measurement ruler on the left edge
+        ruler = QColor(_widget_token(self, "command_line"))
+        ruler.setAlpha(190)
+        painter.setPen(QPen(ruler, 1.0))
+        y = 108
+        while y < rect.height() - 150:
+            tick = 6 if (y // 12) % 2 == 0 else 3
+            painter.drawLine(7, y, 7 + tick, y)
+            y += 12
         # subtle 45-degree hatch in the lower part of the rail, clipped to a band
         painter.save()
         band = QRectF(0, rect.height() - 132, rect.width(), 132)
@@ -396,7 +551,7 @@ class TechBackdrop(QWidget):
         painter.fillRect(self.rect(), QColor(_widget_token(self, "paper")))
         # open contour lines, top-right corner only
         ink = QColor(_widget_token(self, "ink"))
-        ink.setAlpha(22)
+        ink.setAlpha(24)
         painter.setPen(QPen(ink, 1.0))
         for index in range(6):
             path = QPainterPath()
@@ -413,7 +568,7 @@ class TechBackdrop(QWidget):
             painter.drawPath(path)
         # hatch block, lower-left near the empty edge
         hatch_ink = QColor(_widget_token(self, "ink"))
-        hatch_ink.setAlpha(20)
+        hatch_ink.setAlpha(22)
         painter.setPen(QPen(hatch_ink, 1.0))
         hatch = QRectF(26, h - 72, 170, 46)
         if hatch.top() > h * 0.45:
@@ -449,11 +604,57 @@ class CornerPanel(QFrame):
             # heavy tab rule along the top edge (does not cross the cut corner)
             painter.setPen(QPen(QColor(_widget_token(self, "ink")), 5.0))
             painter.drawLine(
-                rect.left() + 1,
-                rect.top() + 1,
-                rect.right() - self._cut - 1,
-                rect.top() + 1,
+                QPointF(rect.left() + 1, rect.top() + 1),
+                QPointF(rect.right() - self._cut - 1, rect.top() + 1),
             )
+            painter.fillRect(
+                QRectF(rect.right() - self._cut - 22, rect.top() + 1, 22, 5),
+                QColor(_widget_token(self, "signal")),
+            )
+        painter.end()
+
+
+class EmptyCanvas(QFrame):
+    """Cut-corner panel behind an empty-state message, with drafting marks."""
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5)
+        if rect.width() <= 8 or rect.height() <= 8:
+            painter.end()
+            return
+        path = _cut_path(rect, 22.0)
+        painter.fillPath(path, QColor(_widget_token(self, "panel")))
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
+        painter.drawPath(path)
+
+        painter.save()
+        painter.setClipPath(path)
+        # signal corner tab
+        painter.fillRect(
+            QRectF(rect.left(), rect.top(), 46, 5), QColor(_widget_token(self, "signal"))
+        )
+        ink = QColor(_widget_token(self, "ink"))
+        ink.setAlpha(36)
+        painter.setPen(QPen(ink, 1.0))
+        # drafting registration mark, top-right
+        cx, cy = rect.right() - 46, rect.top() + 42
+        painter.drawLine(QPointF(cx - 10, cy), QPointF(cx + 10, cy))
+        painter.drawLine(QPointF(cx, cy - 10), QPointF(cx, cy + 10))
+        painter.drawEllipse(QPointF(cx, cy), 16.0, 16.0)
+        # diagonal hatch block, bottom-left
+        hatch = QRectF(rect.left() + 30, rect.bottom() - 66, 120, 40)
+        painter.save()
+        painter.setClipRect(hatch)
+        for offset in range(-40, 170, 8):
+            painter.drawLine(
+                QPointF(hatch.left() + offset, hatch.bottom()),
+                QPointF(hatch.left() + offset + 40, hatch.top()),
+            )
+        painter.restore()
+        painter.restore()
         painter.end()
 
 
@@ -467,6 +668,13 @@ class RailNote(QFrame):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = _cut_path(rect, 9.0, corner="bottom-right")
         painter.fillPath(path, QColor(_widget_token(self, "command_hover")))
+        painter.save()
+        painter.setClipPath(path)
+        painter.fillRect(
+            QRectF(rect.left(), rect.top() + 12, 3, rect.height() - 24),
+            QColor(_widget_token(self, "signal")),
+        )
+        painter.restore()
         painter.setPen(QPen(QColor(_widget_token(self, "command_line")), 1.0))
         painter.drawPath(path)
         painter.end()
@@ -484,7 +692,7 @@ class AccentTitle(QLabel):
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
-        painter.fillRect(2, 3, 7, max(0, self.height() - 6), QColor(_widget_token(self, "signal")))
+        painter.fillRect(2, 3, 8, max(0, self.height() - 6), QColor(_widget_token(self, "signal")))
         painter.end()
         super().paintEvent(event)
 
@@ -504,7 +712,7 @@ class BadgeLabel(QLabel):
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         metrics = QFontMetrics(self.font())
-        return QSize(max(36, metrics.horizontalAdvance(self.text()) + 20), 24)
+        return QSize(max(40, metrics.horizontalAdvance(self.text()) + 22), 24)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
@@ -520,22 +728,34 @@ class BadgeLabel(QLabel):
         else:
             background, foreground = _widget_token(self, "chip"), _widget_token(self, "ink2")
         path = _cut_path(rect, 5.0, corner="bottom-right")
-        painter.fillPath(path, QColor(background))
+        painter.fillPath(path, background)
         painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
         painter.drawPath(path)
         painter.setFont(self.font())
-        painter.setPen(QColor(foreground))
+        painter.setPen(foreground)
         painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.text())
         painter.end()
 
 
 class CoverLabel(QLabel):
-    """Label that draws a flat chip surface before its pixmap/placeholder text."""
+    """Hatched chip surface drawn before its pixmap or placeholder text."""
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.fillRect(rect, QColor(_widget_token(self, "chip")))
+        hatch = QColor(_widget_token(self, "rule"))
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setPen(QPen(hatch, 1.0))
+        step = 12
+        for offset in range(-int(rect.height()), int(rect.width() + rect.height()), step):
+            painter.drawLine(
+                QPointF(rect.left() + offset, rect.bottom()),
+                QPointF(rect.left() + offset + rect.height(), rect.top()),
+            )
+        painter.restore()
         painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
         painter.drawRect(rect)
         painter.end()
