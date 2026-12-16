@@ -12,12 +12,17 @@ project_root = Path(os.environ.get("MEDIA_LIBRARY_PROJECT_ROOT", os.getcwd())).r
 src_dir = project_root / "src"
 locales_dir = src_dir / "media_library" / "locales"
 fonts_dir = src_dir / "media_library" / "assets" / "fonts"
+branding_dir = src_dir / "media_library" / "assets" / "branding"
+branding_icon = branding_dir / "catgirl_icon_rounded_dark.ico"
 
 datas = [
     (str(locales_dir / "zh_CN.json"), "media_library/locales"),
     (str(locales_dir / "en.json"), "media_library/locales"),
     (str(fonts_dir / "Saira.ttf"), "media_library/assets/fonts"),
     (str(fonts_dir / "Saira-OFL.txt"), "media_library/assets/fonts"),
+    (str(branding_dir / "catgirl_icon_rounded_dark.ico"), "media_library/assets/branding"),
+    (str(branding_dir / "catgirl_icon_transparent.png"), "media_library/assets/branding"),
+    (str(branding_dir / "README.md"), "media_library/assets/branding"),
 ]
 
 a = Analysis(
@@ -54,6 +59,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    icon=str(branding_icon),
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

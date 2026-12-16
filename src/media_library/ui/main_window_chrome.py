@@ -48,7 +48,7 @@ from .widgets import LanguageComboBox
 
 ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
-NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, INBOX_CATEGORY, BOOKMARKS)
+NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS, INBOX_CATEGORY)
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
 
 
