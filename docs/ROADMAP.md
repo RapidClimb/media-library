@@ -396,3 +396,10 @@
 - 修复 `EndfieldStyle.sizeFromContents` 未对 `CT_MenuItem` 等未处理内容类型委托 Fusion 基线导致 QComboBox / QMenu 弹窗项为 640×480、排序 / 设置语言等下拉无法选择的问题；新增回归测试。
 - 安装器显式安装 `{app}\MediaLibrary.ico` 并为开始菜单 / 桌面快捷方式设置 `IconFilename` / `IconIndex: 0`，避免默认 `,0` 目标图标缓存导致的快捷方式图标错误；隔离变体验证新链接 IconLocation 为猫娘 ICO。
 - **227 passed**；v1.15.1 便携自检与隔离安装验证通过；产物 SHA-256 见 PACKAGING v1.15.1 摘要（旧 1.15.0 dist 已删）；历史重写后重新 clone 的 `main` 继续向前提交并推送。
+
+## v1.15.2（2026-12-16，全仓精简、健壮性修复与发布准备）
+
+- 修复单条在线元数据「全部来源」部分失败时丢候选（现在保留候选并显示失败来源）、图片查看器中文长路径省略（`paint_kit.elide_middle`）、畸形 `view_state.tag_match` 导致 `TypeError`、备份显式目标父目录未创建、缩略图 / 书签图标 `DecompressionBombError`、DLsite 数字时间戳不可达分支与封面限流不停队列、批量元数据对话框运行中仍可绑定 / 重查、标签别名非事务写入、书签对话框取消后遗留临时图标。
+- 全仓精简：清理无引用符号 / 只写属性；合并原子 JSON 写入为 `json_store.write_json_atomic()`、合并元数据匹配器 / 标签子树 / 设置网络校验的重复实现；测试 sqlite 连接显式关闭，`pytest -W error` 无 `ResourceWarning`。
+- **233 passed**（标准与 `-W error`）；便携自检、GUI smoke、隔离身份安装→自检→升级→卸载与快捷方式验证 PASS；v1.15.2 产物 SHA-256 见 [PACKAGING.md](PACKAGING.md) 的 v1.15.2 摘要（旧 1.15.1 dist 已删）。
+- GitHub 旧对象残留已由维护者授权删除并重建同名私有仓库清除（详见交接文档 / 发布审计最新状态）；仓库仍为 private，发布前设置见发布审计。

@@ -75,7 +75,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
   - 旧版本已安装的路径由 `UsePreviousAppDir=yes` 优先，安装器不会因为新默认在 D 盘而迁移已有安装或用户数据。向导目录页仍可手动改路径并继续走 UNC 拒绝 / 可写探针检查。
 - `[Files]` 只把 `dist\MediaLibrary\*` 安装到 `{app}\app`；`[InstallDelete]` 升级时只清空 / 替换 `{app}\app`（程序目录）。
 - `[Dirs]` 创建 `data`、`待整理`、`游戏`、`番剧`、`视频`、`图片`、`音声`，均带 `uninsneveruninstall`；卸载不删除这些目录及其内容。`[UninstallDelete]` / `[UninstallRun]` 未使用。
-- 快捷方式：开始菜单（卸载移除），可选桌面图标（默认不勾选）。
+- 快捷方式：开始菜单（卸载移除），可选桌面图标（默认勾选）。
 - `NextButtonClick(wpSelectDir)` 在离开目录选择页时：
   - 拒绝 UNC / 网络路径（`\\...`）；
   - 对所选目录（或其最近的已存在父目录）尝试写入并删除 `.media-library-write-probe.tmp`；失败则显示中英双语错误并留在该页，避免装到 Program Files、只读位置或受保护目录。
@@ -359,3 +359,12 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.15.1-portable.zip`（113,728,572 B，SHA-256 `D08EFDDDD219F901070675B54C8BB4B7CB3EF7517B69A092C14E119A9EAF772E`）、`dist\installer\MediaLibrary-Setup-1.15.1.exe`（84,525,926 B，SHA-256 `6DFE6F79B47AB5BE4037E450980A7850B43BD6EDD620733F81086C09EA4E3724`）；旧 1.15.0 dist 已删；构建日志 `.local\verification\v1151_build.log`。
 - **便携验收**：`.local\packaging-verify\portable-v1151` `--self-check` exit 0（1.15.1 / schema 12 / settings 5 / ok=true / libmpv_loaded=true）；offscreen GUI smoke alive=True responding=True；日志 `.local\verification\v1151_portable_selfcheck.log`、`v1151_portable_gui_smoke.log`。
 - **隔离安装验收**：临时身份变体 `.local\verify-variant\MediaLibrary-Setup-1.15.1.exe` 在 `.local\install-verify-v1151` 安装→自检→升级→卸载 **PASS**；日志 `.local\verification\v1151_install_verify_variant.log`。快捷方式验证另用 `.local\verify-shortcut` 变体把快捷方式重定向到测试安装根（不写真实桌面），确认 IconLocation 指向 `MediaLibrary.ico`；仓库 `verify_install.ps1`、真实安装与真实桌面未触碰。
+
+## v1.15.2 实测摘要（2026-12-16，全仓精简、健壮性修复与发布准备）
+
+- **版本 / 测试**：**1.15.2**（patch）；数据库 schema **v12**、settings schema **v5** 不变。**233 passed**；`python -m pytest -q -W error` 同样 **233 passed**（无 `ResourceWarning`）；Ruff check / format、`compileall`、`git diff --check` 通过。新增回归覆盖元数据 partial 警告、图片查看器中文路径省略、畸形过滤值、备份父目录、缩略图 / 书签图标 `DecompressionBombError`、DLsite 数字时间戳、封面限流停队列、批量对话框运行中锁、标签别名事务回滚、书签临时图标清理。
+- **精简与修复**：清理无引用符号 / 只写属性；新增 `json_store.write_json_atomic()` 合并 3 处原子 JSON 写入；合并元数据匹配器、标签子树、设置页网络校验的重复实现；修复 `LibraryFilterState.from_dict` 遇 unhashable `tag_match` 的 TypeError、`BackupService.backup_database(destination=...)` 未建父目录、缩略图 / 书签图标未捕获 `DecompressionBombError`、DLsite 数字时间戳分支不可达、封面 403/429 被 `_apply_work` 吞掉、批量元数据对话框运行中仍可绑定 / 重查、标签别名非事务写入、书签取消后遗留临时图标；测试 sqlite 连接改用 `contextlib.closing`。
+- **产物**：`dist\MediaLibrary-1.15.2-portable.zip`（113,728,980 B，SHA-256 `6A8C928216C70DE3F00D9671A3F2140744747E78E0E057512EB88A230AC5CECF`）、`dist\installer\MediaLibrary-Setup-1.15.2.exe`（84,523,758 B，SHA-256 `B6119090D9E43F121656D579D62CDCDD00B3C4C9A882F5B82AD080FA086EDFC7`）；旧 1.15.1 dist 已删；构建日志 `.local\verification\v1152_build.log`。
+- **便携验收**：`.local\packaging-verify\portable-v1152` 解压后 `app\MediaLibrary.exe --self-check` exit 0（version 1.15.2 / schema 12 / settings 5 / ok=true / frozen=true / libmpv_loaded=true / translations_complete=true）；offscreen GUI smoke `alive=True responding=True`，日志 `Application initialized` 版本 1.15.2、5 roots / 0 errors；临时图标、locales、branding 与 `THIRD_PARTY.md` 均在包内。日志 `.local\verification\v1152_portable_selfcheck.log`、`v1152_portable_gui_smoke.log`。
+- **隔离安装验收**：临时身份变体 `.local\verify-variant\MediaLibrary-Setup-1.15.2.exe` 在 `.local\install-verify-v1152` 完成安装→自检→升级（app 替换、data / 视频 sentinel 保留）→卸载（exe 删除、数据与分类目录保留）**PASS**；日志 `.local\verification\v1152_install_verify_variant.log`。仓库 `packaging\verify_install.ps1` 与真实安装未改动 / 未触碰。
+- **快捷方式验收**：临时身份变体 `.local\verify-shortcut\MediaLibrary-Setup-1.15.2.exe`（桌面快捷方式重定向到测试根，不写真实桌面）安装后 `MediaLibrary.ico` 为 115,762 B，快捷方式 `IconLocation` = `<test root>\MediaLibrary.ico,0`，Target 指向测试安装的 exe；卸载后 exe / ICO / 快捷方式均移除。日志 `.local\verification\v1152_shortcut_verify.log`。
