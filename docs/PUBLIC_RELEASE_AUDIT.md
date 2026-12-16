@@ -8,7 +8,7 @@
 - **GitHub 旧交接文档残留已清除（2026-12-16 晚，用户授权）**：历史重写 + 强推后旧 SHA 仍可读取，因此已删除并重建同名私有仓库。旧 repository id `1496470498` → 新 id `1499296392`；新仓库仍为 **private**，重建时全部 33 refs（main + 32 tags）和 185 个文件树路径与清理前一致。随后 v1.15.2 的代码 / 文档提交、tag 与发布材料构建于这份干净历史上。
 - **旧对象验证**：18 个旧 SHA（含 28 份 `docs/HANDOFF*.md` 副本）的 commit API 返回 422 `No commit found for SHA`，`contents/docs/HANDOFF*.md?ref=<old>` 全部 404；抽样旧 Actions run ID 404；现存 Actions run 只引用当前可达提交；GitHub code search `HANDOFF user:RapidClimb` 等 3 个查询均 0 命中。完整证据保存在本地 `.local/verification/github-cleanup/20261216-213354/final-verification.json`（不提交）。
 - **v1.15.2 验证**：**233 passed**（标准与 `pytest -W error` 均通过）；Ruff check / format、`compileall`、`git diff --check` 通过；便携自检、offscreen GUI smoke、隔离身份安装→自检→升级→卸载、快捷方式验证均 PASS。产物与 SHA-256 见 [PACKAGING.md](PACKAGING.md) 的 v1.15.2 摘要。
-- 仓库仍为 private；**没有**把仓库改为公开，**没有**向公众发布 Release 或对外宣传。
+- 仓库描述与 14 个 topics 已补全；Dependabot vulnerability alerts 与 automated security fixes 已通过 API 启用（HTTP 204）。两个发布资产已上传至 **草稿** GitHub Release（id `484979425`，尚未发布）；仓库仍为 private，**没有**把仓库改为公开，**没有**公开发布 Release 或对外宣传。
 
 ## 历史重写与旧对象清理（已完成，留档）
 
@@ -20,7 +20,7 @@
 
 ## v1.15.2 发布准备检查
 
-- **版本**：`pyproject.toml` 与 `src/media_library/__init__.py` 均为 `1.15.2`；tag `v1.15.2` 指向本次发布提交。数据库 schema **12**、settings schema **5** 不变。
+- **版本**：`pyproject.toml` 与 `src/media_library/__init__.py` 均为 `1.15.2`；tag `v1.15.2` 指向发布提交 `49e43fb`（main 之后仅有 docs-only 审计更新）。数据库 schema **12**、settings schema **5** 不变。
 - **变更**：单条在线元数据部分失败保留候选并提示（`metadata.search.partial` 中英）、图片查看器 CJK-aware 中文长路径省略；全仓清理死代码 / 只写属性并合并重复实现（`json_store.write_json_atomic`、`MetadataMatcher._collect_candidates`、`descendant_tag_sets`、`_network_fields`）；修复过滤器畸形值 TypeError、备份父目录、缩略图 / 书签图标 `DecompressionBombError`、DLsite 数字时间戳与封面限流停队列、批量元数据对话框运行中锁、标签别名事务回滚、书签取消后的临时图标；测试 sqlite 连接显式关闭。
 - **测试 / lint**：`python -m pytest -q` → **233 passed**；`python -m pytest -q -W error` → **233 passed**；`python -m ruff check .`、`python -m ruff format --check .`、`python -m compileall -q src/media_library tests`、`git diff --check` 通过。
 - **打包**：`dist/MediaLibrary-1.15.2-portable.zip`（113,728,980 B，SHA-256 `6A8C928216C70DE3F00D9671A3F2140744747E78E0E057512EB88A230AC5CECF`）、`dist/installer/MediaLibrary-Setup-1.15.2.exe`（84,523,758 B，SHA-256 `B6119090D9E43F121656D579D62CDCDD00B3C4C9A882F5B82AD080FA086EDFC7`）；旧 1.15.1 dist 已删。构建日志 `.local/verification/v1152_build.log`。
@@ -31,9 +31,9 @@
 ## 仍需维护者处理 / 决定（非代码阻塞）
 
 - **公开时机**：仓库目前仍为 private。决定公开前请复核本页、README、SECURITY、第三方许可与二进制分发义务；不要直接改可见性而不做最终人工检查。
-- **GitHub Release**：发布说明、安装器与便携包哈希已在本地准备；真正点击 Publish Release、上传资产到公开 Release 或对外宣传由维护者最终确认。
-- **Security 设置**：Secret scanning / Push protection、Dependabot alerts / security updates、Private vulnerability reporting 需在仓库 Settings 中确认启用；此前私有仓库的分支保护 API 返回 403（当前账户方案限制），公开后建议对 `main` 要求 PR / 测试通过 / 禁止 force push。
-- **Actions**：Windows + Python 3.12 CI 已在远端成功运行（重建仓库后 run `49810989434` 成功，且本次发布准备的提交会再触发 CI）；可在 Actions 页确认最新 run 为绿色；`actions/checkout` / `setup-python` 仍为 v4 / v5 标签，可考虑固定到 commit SHA。
+- **GitHub Release**：`v1.15.2` 草稿 Release（id `484979425`）已包含说明和两个已上传、摘要校验匹配的资产（`MediaLibrary-Setup-1.15.2.exe`、`MediaLibrary-1.15.2-portable.zip`）；草稿未发布。请由维护者最后点击 **Publish release**，并确认是否将仓库改为公开或对外宣传。
+- **Security 设置**：Dependabot vulnerability alerts 与 automated security fixes 已启用；Secret scanning / Push protection 对当前 private 仓库 API 返回 422（当前方案不可用），Private vulnerability reporting API 返回 404，需在公开后或相应方案下到 Settings 确认启用。此前私有仓库的分支保护 API 返回 403（当前账户方案限制），公开后建议对 `main` 要求 PR / 测试通过 / 禁止 force push。
+- **Actions**：Windows + Python 3.12 CI 已在远端成功运行：重建后 v1.15.1 的 run `49810989434` 成功；v1.15.2 提交 `49e43fb` 的两次 CI push run（`49826270793`、`49826270583`）均成功，Dependabot 触发的检查也成功。`actions/checkout` / `setup-python` 仍为 v4 / v5 标签，可考虑固定到 commit SHA。
 - **第三方许可 / 分发**：[THIRD_PARTY.md](THIRD_PARTY.md) 记录了 libmpv LGPL、PySide6 / Qt、Pillow、Saira OFL、Logo 与凭据核对清单，但不构成法律意见；上传含二进制的公开 Release 前请确认许可证文本、源码 / 更换库说明的提供方式。没有代码签名，SmartScreen 可能提示未知发布者。
 - **凭据**：TMDB API Key / Read Access Token 为本机 `data/config.json` 明文（或环境变量），不要提交 / 分享；若怀疑泄露请吊销并重生成。
 
