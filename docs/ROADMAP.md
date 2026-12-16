@@ -403,3 +403,9 @@
 - 全仓精简：清理无引用符号 / 只写属性；合并原子 JSON 写入为 `json_store.write_json_atomic()`、合并元数据匹配器 / 标签子树 / 设置网络校验的重复实现；测试 sqlite 连接显式关闭，`pytest -W error` 无 `ResourceWarning`。
 - **233 passed**（标准与 `-W error`）；便携自检、GUI smoke、隔离身份安装→自检→升级→卸载与快捷方式验证 PASS；v1.15.2 产物 SHA-256 见 [PACKAGING.md](PACKAGING.md) 的 v1.15.2 摘要（旧 1.15.1 dist 已删）。
 - GitHub 旧对象残留已由维护者授权删除并重建同名仓库清除；仓库随后正式改为 public，v1.15.2 Release 已发布（详见 [PUBLIC_RELEASE_AUDIT.md](PUBLIC_RELEASE_AUDIT.md)）。
+
+## v1.15.3（2026-12-16，Pillow 13.0.0 依赖安全更新）
+
+- GitHub Dependabot 对默认分支报告 43 条 Pillow 12.3.0 安全告警（5 critical / 24 high / 14 medium），全部标记在 Pillow 13.0.0 修复；`pyproject.toml` 的 Pillow 固定版本升到 `13.0.0`，版本号升到 1.15.3（schema 12 / settings 5 不变）。
+- Pillow 13.0.0 下完整 **233 passed**（含 `-W error`）；便携自检、GUI smoke、隔离安装→自检→升级→卸载、快捷方式验证 PASS。
+- 新产物 SHA-256 见 [PACKAGING.md](PACKAGING.md) 的 v1.15.3 摘要；v1.15.2 公开 Release 保留为历史并标注不再建议使用。
