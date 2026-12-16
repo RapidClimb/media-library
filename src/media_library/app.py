@@ -22,6 +22,7 @@ from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
 from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, online_registry
 from .moving import MoveService
+from .online_cache import OnlineSearchCache
 from .paths import AppPaths
 from .playback.history import PlaybackHistory
 from .playback.positions import PlaybackPositions
@@ -57,6 +58,7 @@ class AppContext:
     bookmarks: BookmarkService
     schema_version: int
     dlsite_sync: DlsiteMetadataSync | None = None
+    online_cache: OnlineSearchCache | None = None
 
 
 def bootstrap(
@@ -84,7 +86,10 @@ def bootstrap(
     thumbnails = ThumbnailCache(paths.thumbs_dir)
     games = GameService(database)
     metadata = MetadataService(database)
-    metadata_matcher = MetadataMatcher(online_registry(settings_supplier=settings_store.load))
+    online_cache = OnlineSearchCache(database)
+    metadata_matcher = MetadataMatcher(
+        online_registry(settings_supplier=settings_store.load, cache_store=online_cache)
+    )
     inbox = InboxService(paths)
     inbox.ensure_inbox()
     mover = MoveService(database, paths.inbox_dir)
@@ -136,6 +141,7 @@ def bootstrap(
         bookmarks=bookmarks,
         schema_version=schema_version,
         dlsite_sync=dlsite_sync,
+        online_cache=online_cache,
     )
 
 

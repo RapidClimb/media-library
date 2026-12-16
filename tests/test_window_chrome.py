@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, QSize
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionComboBox, QWidget
 
@@ -236,3 +236,28 @@ def test_forced_dark_theme_and_button_mnemonics_resolve_for_children(qapp):
     assert button_text("是(&Y)") == "是(Y)"
     assert button_text("R&&D") == "R&D"
     assert button_text("Save && Exit") == "Save & Exit"
+
+
+def test_cjk_text_metrics_prevent_radio_and_checkbox_clipping(qapp):
+    from PySide6.QtWidgets import QRadioButton, QStyleOptionButton
+
+    from media_library.ui.paint_kit import elide, text_width, ui_font
+
+    font = ui_font(12, 400)
+    # Saira-first fallback metrics under-report CJK glyph widths; the shared
+    # helper must still reserve enough room for four Chinese characters.
+    assert text_width("任一满足", font) >= 48
+    elided = elide("这是一个很长的中文标签名称", font, 72)
+    assert elided.endswith("…")
+    assert text_width(elided, font) <= 72
+    assert elide("短标签", font, 100) == "短标签"
+
+    radio = QRadioButton("任一满足")
+    radio.setFont(font)
+    option = QStyleOptionButton()
+    option.text = "任一满足"
+    size = EndfieldStyle().sizeFromContents(
+        QStyle.ContentsType.CT_RadioButton, option, QSize(20, 20), radio
+    )
+    assert size.width() >= 16 + 6 + 48
+    assert size.height() >= 24

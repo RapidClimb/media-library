@@ -13,6 +13,7 @@ from pathlib import Path
 from ..database import Database
 from ..metadata.covers import cover_filename
 from ..paths import AppPaths
+from ..search_index import rebuild_database_index, search_entity_ids
 from .models import (
     CATEGORY_FOLDER_NAMES,
     CATEGORY_ORDER,
@@ -29,7 +30,16 @@ from .volumes import VolumeResolver, WindowsVolumeResolver
 
 logger = logging.getLogger(__name__)
 SEED_META_KEY = "default_library_seeded"
-LIBRARY_SORTS = ("default", "title", "recent", "modified", "size", "favorite_first")
+LIBRARY_SORTS = (
+    "default",
+    "title",
+    "recent",
+    "modified",
+    "size",
+    "favorite_first",
+    "rating_desc",
+    "rating_asc",
+)
 
 
 def _utc_now() -> str:
@@ -250,6 +260,7 @@ class LibraryService:
             targets.sort(key=lambda row: (CATEGORY_ORDER.get(str(row["category"]), 99), row["id"]))
             for row in targets:
                 results.append(self._scan_root(connection, row))
+        rebuild_database_index(self.database)
         report = ScanReport(tuple(results))
         logger.info(
             "Library scan finished: %s roots, %s entries indexed, %s offline, %s errors",
@@ -393,6 +404,39 @@ class LibraryService:
             return RootScanResult(root_id, category, "error", str(root_dir), 0, 0, message)
 
     # ------------------------------------------------------------------ catalog queries
+    @staticmethod
+    def _effective_field_sql(field_name: str) -> str:
+        """SQL expression for the effective metadata value (manual wins)."""
+        return (
+            "COALESCE("
+            "(SELECT value FROM item_metadata_fields "
+            f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'manual'), "
+            "(SELECT value FROM item_metadata_fields "
+            f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'provider'))"
+        )
+
+    @staticmethod
+    def _descendant_sets(
+        connection: sqlite3.Connection, tag_ids: Sequence[int]
+    ) -> dict[int, set[int]]:
+        children: dict[int, list[int]] = {}
+        for row in connection.execute("SELECT id, parent_id FROM tags").fetchall():
+            parent = row["parent_id"]
+            if parent is not None:
+                children.setdefault(int(parent), []).append(int(row["id"]))
+        result: dict[int, set[int]] = {}
+        for root in tag_ids:
+            seen: set[int] = set()
+            stack = [int(root)]
+            while stack:
+                current = stack.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                stack.extend(children.get(current, ()))
+            result[int(root)] = seen
+        return result
+
     def list_items(
         self,
         category: str | None = None,
@@ -402,8 +446,15 @@ class LibraryService:
         tag_match: str = "any",
         favorites_only: bool = False,
         sort: str = "default",
+        rating_min: int = 0,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        creator: str = "",
+        artists: str = "",
+        voice_actors: str = "",
+        availability: str = "all",
     ) -> list[LibraryItem]:
-        """Return catalog items filtered by category, text, tags, and favorites."""
+        """Return catalog items filtered by category, text, tags and metadata."""
         if category == "bookmarks":
             return []
         if category in (None, "all"):
@@ -416,6 +467,14 @@ class LibraryService:
             raise LibraryError(f"Unknown tag match mode: {tag_match}")
         if sort not in LIBRARY_SORTS:
             raise LibraryError(f"Unknown sort mode: {sort}")
+        if (
+            isinstance(rating_min, bool)
+            or not isinstance(rating_min, int)
+            or not 0 <= rating_min <= 5
+        ):
+            raise LibraryError("Rating filter must be an integer from 0 to 5")
+        if availability not in ("all", "available", "offline", "missing"):
+            raise LibraryError(f"Unknown availability filter: {availability}")
         selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
         roots = {root.id: root for root in self.list_roots()}
         clauses: list[str] = []
@@ -426,34 +485,98 @@ class LibraryService:
         text = query.strip()
         if text:
             pattern = f"%{_escape_like(text)}%"
-            clauses.append(
-                "(library_items.title LIKE ? ESCAPE '\\' "
-                "OR library_items.name LIKE ? ESCAPE '\\' "
-                "OR COALESCE(manual_title.value, provider_title.value) LIKE ? ESCAPE '\\')"
-            )
-            parameters.extend((pattern, pattern, pattern))
-        if selected_tag_ids:
-            tag_placeholders = ", ".join("?" for _ in selected_tag_ids)
-            if tag_match == "all":
-                clauses.append(
-                    "("
-                    "SELECT COUNT(DISTINCT item_tags.tag_id) FROM item_tags "
-                    "WHERE item_tags.item_id = library_items.id "
-                    f"AND item_tags.tag_id IN ({tag_placeholders})"
-                    f") = {len(selected_tag_ids)}"
-                )
-                parameters.extend(selected_tag_ids)
+            with self._connection() as connection:
+                fts_ids = search_entity_ids(connection, text, "item")
+            if fts_ids is not None:
+                if fts_ids:
+                    placeholders = ", ".join("?" for _ in fts_ids)
+                    clauses.append(f"library_items.id IN ({placeholders})")
+                    parameters.extend(sorted(fts_ids))
+                else:
+                    clauses.append("0")
             else:
-                clauses.append(
-                    "EXISTS ("
-                    "SELECT 1 FROM item_tags "
-                    "WHERE item_tags.item_id = library_items.id "
-                    f"AND item_tags.tag_id IN ({tag_placeholders})"
-                    ")"
+                # Short queries (trigram needs 3+ characters) and FTS failures
+                # keep the original LIKE behavior, extended to metadata/tags.
+                metadata_terms = " OR ".join(
+                    self._effective_field_sql(field_name) + " LIKE ? ESCAPE '\\'"
+                    for field_name in (
+                        "title",
+                        "original_title",
+                        "creator",
+                        "release_date",
+                        "description",
+                        "artists",
+                        "voice_actors",
+                    )
                 )
-                parameters.extend(selected_tag_ids)
+                clauses.append(
+                    "(library_items.title LIKE ? ESCAPE '\\' "
+                    "OR library_items.name LIKE ? ESCAPE '\\' "
+                    f"OR {metadata_terms} "
+                    "OR EXISTS (SELECT 1 FROM item_tags JOIN tags "
+                    "ON tags.id = item_tags.tag_id WHERE item_tags.item_id = library_items.id "
+                    "AND tags.name LIKE ? ESCAPE '\\') "
+                    "OR EXISTS (SELECT 1 FROM item_tags JOIN tag_aliases "
+                    "ON tag_aliases.tag_id = item_tags.tag_id "
+                    "WHERE item_tags.item_id = library_items.id "
+                    "AND tag_aliases.alias LIKE ? ESCAPE '\\'))"
+                )
+                parameters.extend(
+                    (pattern, pattern, *(pattern for _ in range(7)), pattern, pattern)
+                )
+        if selected_tag_ids:
+            with self._connection() as connection:
+                descendant_sets = self._descendant_sets(connection, selected_tag_ids)
+            if tag_match == "all":
+                # Every selected tag must be matched by at least one tag in
+                # its own subtree (the selected tag itself or a descendant).
+                for root in selected_tag_ids:
+                    subtree = sorted(descendant_sets.get(root, {root}))
+                    placeholders = ", ".join("?" for _ in subtree)
+                    clauses.append(
+                        "EXISTS (SELECT 1 FROM item_tags "
+                        "WHERE item_tags.item_id = library_items.id "
+                        f"AND item_tags.tag_id IN ({placeholders}))"
+                    )
+                    parameters.extend(subtree)
+            else:
+                all_ids = (
+                    sorted(set().union(*(values for values in descendant_sets.values())))
+                    if descendant_sets
+                    else []
+                )
+                if all_ids:
+                    placeholders = ", ".join("?" for _ in all_ids)
+                    clauses.append(
+                        "EXISTS (SELECT 1 FROM item_tags "
+                        "WHERE item_tags.item_id = library_items.id "
+                        f"AND item_tags.tag_id IN ({placeholders}))"
+                    )
+                    parameters.extend(all_ids)
+                else:
+                    clauses.append("0")
         if favorites_only:
             clauses.append("library_items.favorite = 1")
+        if rating_min > 0:
+            clauses.append("library_items.rating >= ?")
+            parameters.append(rating_min)
+        for term_text, field_name in (
+            (creator, "creator"),
+            (artists, "artists"),
+            (voice_actors, "voice_actors"),
+        ):
+            term = term_text.strip()
+            if term:
+                pattern = f"%{_escape_like(term)}%"
+                clauses.append(self._effective_field_sql(field_name) + " LIKE ? ESCAPE '\\'")
+                parameters.append(pattern)
+        release_expr = self._effective_field_sql("release_date")
+        if year_from is not None:
+            clauses.append(f"CAST(substr({release_expr}, 1, 4) AS INTEGER) >= ?")
+            parameters.append(int(year_from))
+        if year_to is not None:
+            clauses.append(f"CAST(substr({release_expr}, 1, 4) AS INTEGER) <= ?")
+            parameters.append(int(year_to))
         sql = """
             SELECT library_items.*,
                    COALESCE(manual_title.value, provider_title.value) AS metadata_title,
@@ -479,9 +602,11 @@ class LibraryService:
             if root is None:
                 continue
             online = root.online
-            availability = (
+            item_availability = (
                 "offline" if not online else ("missing" if row["is_missing"] else "available")
             )
+            if availability != "all" and item_availability != availability:
+                continue
             base_root = (
                 root.resolved_root
                 if online and root.resolved_root is not None
@@ -509,12 +634,13 @@ class LibraryService:
                     modified_ns=row["modified_ns"],
                     indexed_at=str(row["indexed_at"]),
                     is_missing=bool(row["is_missing"]),
-                    availability=availability,
+                    availability=item_availability,
                     root_path=str(base_root),
                     full_path=str(full_path),
                     display_title=(str(row["metadata_title"]) if row["metadata_title"] else None),
                     is_favorite=bool(row["favorite"]),
                     cover_path=cover_path,
+                    rating=int(row["rating"]),
                 )
             )
 
@@ -542,7 +668,25 @@ class LibraryService:
             )
         elif sort == "favorite_first":
             items.sort(key=lambda item: 0 if item.is_favorite else 1)
+        elif sort == "rating_desc":
+            items.sort(key=lambda item: (-item.rating, *default_key(item)))
+        elif sort == "rating_asc":
+            items.sort(key=lambda item: (0 if item.rating else 1, item.rating, *default_key(item)))
         return items
+
+    def set_rating(self, item_id: int, rating: int) -> int:
+        """Set the 0-5 star personal rating for one media item."""
+        if isinstance(rating, bool) or not isinstance(rating, int) or not 0 <= rating <= 5:
+            raise LibraryError("Rating must be an integer from 0 to 5")
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "UPDATE library_items SET rating = ? WHERE id = ?",
+                (rating, int(item_id)),
+            )
+            connection.commit()
+            if cursor.rowcount == 0:
+                raise LibraryError("Library item not found")
+        return rating
 
     def set_favorite(self, item_id: int, favorite: bool) -> bool:
         with self._connection() as connection:

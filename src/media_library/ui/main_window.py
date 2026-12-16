@@ -14,14 +14,17 @@ from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QPixma
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QWidget,
 )
 
 from .. import __version__
 from ..bookmarks import Bookmark, BookmarkError
+from ..filters import FilterError, LibraryFilterState, SavedFilterService
 from ..games import (
     GameError,
     GameProcessSession,
@@ -62,8 +65,10 @@ from .main_window_chrome import (
     NAV_ENTRIES,
     MainWindowChromeMixin,
 )
+from .metadata_batch_dialog import MetadataBatchDialog
 from .metadata_controller import MetadataController
 from .metadata_dialog import MetadataDialog
+from .metadata_health_dialog import MetadataHealthDialog
 from .move_dialog import MoveDialog
 from .move_history_dialog import MoveHistoryDialog
 from .player_dialog import PlayerDialog
@@ -103,6 +108,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._library = context.library
         self._translator = context.translator
         self._settings_ctl = SettingsController(context, self)
+        self._filter_service = SavedFilterService(context.database)
         self._t = context.translator.tr
         self._games = context.games
         self._metadata = context.metadata
@@ -135,6 +141,14 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._bookmark_map: dict[int, Bookmark] = {}
         self._favorites_only = False
         self._sort_key = "default"
+        self._rating_min = 0
+        self._year_from: int | None = None
+        self._year_to: int | None = None
+        self._creator_query = ""
+        self._artists_query = ""
+        self._voice_actors_query = ""
+        self._availability_filter = "all"
+        self._saved_filters: list = []
         self._catalog_stats = None
         self._category_counts: dict[str, int] | None = None
         self._stats_dirty = True
@@ -151,6 +165,8 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self.setMinimumSize(1120, 800)
         self.resize(1380, 860)
         self._build_ui()
+        self._restore_view_state()
+        self._rating_widget.valueChanged.connect(self._on_rating_changed)
         polish_endfield(self)
         self._settings_ctl.theme_changed.connect(self._apply_theme)
         self._task_center.scan_finished.connect(self._on_scan_finished)
@@ -240,6 +256,156 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._sync_library_watcher(force=True)
         return True
 
+    # ------------------------------------------------------------------ view state / filters
+    def _restore_view_state(self) -> None:
+        state = self._settings.view_state
+        if state.category in NAV_ENTRIES:
+            self._current_category = state.category
+        self._selected_tag_ids = list(state.tags)
+        self._tag_match_mode = state.tag_match
+        self._favorites_only = state.favorites_only
+        self._rating_min = state.rating_min
+        self._year_from = state.year_from
+        self._year_to = state.year_to
+        self._creator_query = state.creator
+        self._artists_query = state.artists
+        self._voice_actors_query = state.voice_actors
+        self._availability_filter = state.availability
+        self._sort_key = state.sort
+        self._saved_filters = self._filter_service.list_filters()
+        self._nav_buttons[self._current_category].setChecked(True)
+
+    def _advanced_filter_active(self) -> bool:
+        return bool(
+            self._rating_min > 0
+            or self._year_from is not None
+            or self._year_to is not None
+            or self._creator_query
+            or self._artists_query
+            or self._voice_actors_query
+            or self._availability_filter != "all"
+        )
+
+    def _advanced_filter_count(self) -> int:
+        return sum(
+            (
+                self._rating_min > 0,
+                self._year_from is not None or self._year_to is not None,
+                bool(self._creator_query),
+                bool(self._artists_query),
+                bool(self._voice_actors_query),
+                self._availability_filter != "all",
+            )
+        )
+
+    def _current_filter_state(self) -> LibraryFilterState:
+        return LibraryFilterState(
+            category=self._current_category,
+            tags=tuple(self._selected_tag_ids),
+            tag_match=self._tag_match_mode,
+            favorites_only=self._favorites_only,
+            rating_min=self._rating_min,
+            year_from=self._year_from,
+            year_to=self._year_to,
+            creator=self._creator_query,
+            artists=self._artists_query,
+            voice_actors=self._voice_actors_query,
+            availability=self._availability_filter,
+            sort=self._sort_key,
+        )
+
+    def _persist_view_state(self) -> None:
+        if not self._settings_ctl.set_view_state(self._current_filter_state()):
+            logger.warning("Could not persist view state (%s)", self._settings_ctl.last_error_key)
+
+    def _apply_filter_state(self, state: LibraryFilterState) -> None:
+        state = LibraryFilterState.from_dict(state.to_dict())
+        if state.category in NAV_ENTRIES:
+            self._current_category = state.category
+        valid_ids = {tag.id for tag in self._tags.list_tags()}
+        self._selected_tag_ids = [tag_id for tag_id in state.tags if tag_id in valid_ids]
+        self._tag_match_mode = state.tag_match
+        self._favorites_only = state.favorites_only
+        self._rating_min = state.rating_min
+        self._year_from = state.year_from
+        self._year_to = state.year_to
+        self._creator_query = state.creator
+        self._artists_query = state.artists
+        self._voice_actors_query = state.voice_actors
+        self._availability_filter = state.availability
+        self._sort_key = state.sort
+        self._nav_buttons[self._current_category].setChecked(True)
+        self._retranslate_ui()
+        self._persist_view_state()
+
+    def _reload_saved_filters(self) -> None:
+        try:
+            self._saved_filters = self._filter_service.list_filters()
+        except Exception:
+            logger.exception("Could not list saved filters")
+            self._saved_filters = []
+
+    def _save_current_filter(self, name: str | None = None) -> object | None:
+        if not self._is_filter_view():
+            return None
+        if name is None:
+            name, accepted = QInputDialog.getText(
+                self,
+                self._t("filter.saved.save_title"),
+                self._t("filter.saved.name_prompt"),
+            )
+            if not accepted:
+                return None
+        try:
+            saved = self._filter_service.save_filter(name, self._current_filter_state())
+        except FilterError as exc:
+            QMessageBox.warning(self, self._t("filter.saved.save_title"), str(exc))
+            return None
+        self._reload_saved_filters()
+        self._retranslate_ui()
+        return saved
+
+    def _load_saved_filter(self, filter_id: int) -> None:
+        try:
+            saved = self._filter_service.get_filter(filter_id)
+        except FilterError:
+            self._reload_saved_filters()
+            self._retranslate_ui()
+            return
+        self._apply_filter_state(saved.state)
+
+    def _delete_saved_filter(self, filter_id: int) -> None:
+        self._filter_service.delete_filter(filter_id)
+        self._reload_saved_filters()
+        self._retranslate_ui()
+
+    def _show_saved_filters_menu(self) -> None:
+        self._reload_saved_filters()
+        menu = QMenu(self)
+        if not self._saved_filters:
+            action = menu.addAction(self._t("filter.saved.empty"))
+            action.setEnabled(False)
+        else:
+            for saved in self._saved_filters:
+                action = menu.addAction(saved.name)
+                action.triggered.connect(
+                    lambda checked=False, filter_id=saved.id: self._load_saved_filter(filter_id)
+                )
+        menu.addSeparator()
+        save_action = menu.addAction(self._t("filter.saved.save_current"))
+        save_action.setEnabled(self._is_filter_view())
+        save_action.triggered.connect(lambda: self._save_current_filter())
+        if self._saved_filters:
+            delete_menu = menu.addMenu(self._t("filter.saved.delete"))
+            for saved in self._saved_filters:
+                action = delete_menu.addAction(saved.name)
+                action.triggered.connect(
+                    lambda checked=False, filter_id=saved.id: self._delete_saved_filter(filter_id)
+                )
+        menu.exec(
+            self._saved_filters_button.mapToGlobal(self._saved_filters_button.rect().bottomLeft())
+        )
+
     def _retranslate_ui(self, _language: str | None = None) -> None:
         t = self._t
         self.setWindowTitle(t("app.name"))
@@ -270,8 +436,15 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._delete_bookmark_button.setText(t("bookmark.button.delete"))
         self._favorites_only_button.setText(t("favorite.filter.button"))
         self._favorites_only_button.setToolTip(t("favorite.filter.tooltip"))
+        self._saved_filters_button.setText(t("filter.saved.button"))
+        self._saved_filters_button.setAccessibleName(t("filter.saved.accessible"))
+        self._saved_filters_button.setToolTip(
+            t("filter.saved.tooltip", count=len(self._saved_filters))
+        )
         self._sort_label.setText(t("sort.label"))
         self._sort_combo.setAccessibleName(t("sort.label"))
+        self._rating_label.setText(t("library.detail.rating"))
+        self._rating_widget.setAccessibleName(t("library.detail.rating"))
         self._bookmark_edit_button.setText(t("bookmark.button.edit"))
         self._tag_filter_change_button.setText(t("tag.filter.change_button"))
         self._tag_filter_clear_button.setText(t("tag.filter.clear_button"))
@@ -420,9 +593,21 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             return
         sync = self._dlsite_sync
         ctl = self._metadata_ctl
-        show_actions = sync is not None and self._is_library_view()
+        show_actions = self._is_library_view()
         self._metadata_actions_bar.setVisible(show_actions)
+        self._batch_metadata_button.setVisible(show_actions)
+        self._metadata_health_button.setVisible(show_actions)
+        self._batch_metadata_button.setText(self._t("metadata.batch.button"))
+        self._batch_metadata_button.setToolTip(self._t("metadata.batch.button_tooltip"))
+        self._metadata_health_button.setText(self._t("health.button"))
+        self._metadata_health_button.setToolTip(self._t("health.button_tooltip"))
         if not show_actions:
+            self._fetch_new_metadata_button.hide()
+            self._fetch_all_metadata_button.hide()
+            self._retry_failed_metadata_button.hide()
+            self._update_refetch_button()
+            return
+        if sync is None:
             self._fetch_new_metadata_button.hide()
             self._fetch_all_metadata_button.hide()
             self._retry_failed_metadata_button.hide()
@@ -596,6 +781,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             return
         self._current_category = category
         self._retranslate_ui()
+        self._persist_view_state()
 
     def _on_search_changed(self, text: str) -> None:
         del text
@@ -633,6 +819,43 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 self._current_category == BOOKMARKS and bool(self._selected_items())
             )
 
+    def _advanced_filter_values(self) -> dict[str, object]:
+        return {
+            "rating_min": self._rating_min,
+            "year_from": self._year_from,
+            "year_to": self._year_to,
+            "creator": self._creator_query,
+            "artists": self._artists_query,
+            "voice_actors": self._voice_actors_query,
+            "availability": self._availability_filter,
+        }
+
+    def _advanced_summary(self) -> str:
+        t = self._t
+        parts: list[str] = []
+        if self._rating_min > 0:
+            parts.append(t("filter.summary.rating", value=self._rating_min))
+        if self._year_from is not None and self._year_to is not None:
+            parts.append(t("filter.summary.year_range", start=self._year_from, end=self._year_to))
+        elif self._year_from is not None:
+            parts.append(t("filter.summary.year_from", year=self._year_from))
+        elif self._year_to is not None:
+            parts.append(t("filter.summary.year_to", year=self._year_to))
+        if self._creator_query:
+            parts.append(t("filter.summary.creator", value=self._creator_query))
+        if self._artists_query:
+            parts.append(t("filter.summary.artists", value=self._artists_query))
+        if self._voice_actors_query:
+            parts.append(t("filter.summary.voice_actors", value=self._voice_actors_query))
+        if self._availability_filter != "all":
+            parts.append(
+                t(
+                    "filter.summary.availability",
+                    value=t(f"filter.availability.{self._availability_filter}"),
+                )
+            )
+        return " · ".join(parts)
+
     def _update_tag_filter_ui(self) -> None:
         t = self._t
         tags = self._tags.list_tags()
@@ -643,6 +866,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         filter_view = self._is_filter_view()
         self._library_controls.setVisible(filter_view)
         self._tag_filter_button.setVisible(filter_view)
+        self._saved_filters_button.setVisible(filter_view)
         self._bulk_tags_button.setVisible(library_view)
         self._tag_manager_button.setVisible(library_view)
         self._new_bookmark_button.setVisible(bookmark_view)
@@ -651,24 +875,49 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._favorites_only_button.setChecked(self._favorites_only)
         self._sort_label.setVisible(filter_view)
         self._sort_combo.setVisible(filter_view)
-        active = filter_view and bool(self._selected_tag_ids)
+        tag_filter_active = filter_view and bool(self._selected_tag_ids)
+        advanced_active = library_view and self._advanced_filter_active()
+        active = tag_filter_active or advanced_active
         self._active_tag_filter_bar.setVisible(active)
-        count = len(self._selected_tag_ids) if filter_view else 0
-        self._tag_filter_button.setText(
-            t("tag.filter.button_active", count=count) if count else t("tag.filter.button")
-        )
-        if active:
-            summary = t(
-                "tag.filter.active_summary",
-                mode=t(f"tag.filter.match_{self._tag_match_mode}"),
-                tags=", ".join(valid[tag_id].name for tag_id in self._selected_tag_ids),
+        tag_count = len(self._selected_tag_ids) if filter_view else 0
+        if advanced_active:
+            self._tag_filter_button.setText(
+                t("filter.button_active", count=tag_count + self._advanced_filter_count())
             )
+        else:
+            self._tag_filter_button.setText(
+                t("tag.filter.button_active", count=tag_count)
+                if tag_count
+                else t("tag.filter.button")
+            )
+        if active:
+            parts: list[str] = []
+            if tag_filter_active:
+                parts.append(
+                    t(
+                        "tag.filter.active_summary",
+                        mode=t(f"tag.filter.match_{self._tag_match_mode}"),
+                        tags=", ".join(valid[tag_id].name for tag_id in self._selected_tag_ids),
+                    )
+                )
+            if advanced_active:
+                parts.append(t("filter.active_summary_advanced", summary=self._advanced_summary()))
+            summary = " · ".join(parts)
             self._tag_filter_summary_label.setText(summary)
             self._tag_filter_summary_label.setToolTip(summary)
         options = (
             ("default", "title", "recent", "modified", "favorite_first")
             if bookmark_view
-            else ("default", "title", "recent", "modified", "size", "favorite_first")
+            else (
+                "default",
+                "title",
+                "recent",
+                "modified",
+                "size",
+                "favorite_first",
+                "rating_desc",
+                "rating_asc",
+            )
         )
         if self._sort_key not in options:
             self._sort_key = "default"
@@ -679,18 +928,23 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         index = self._sort_combo.findData(self._sort_key)
         self._sort_combo.setCurrentIndex(index if index >= 0 else 0)
         self._sort_combo.blockSignals(False)
+        self._saved_filters_button.setToolTip(
+            t("filter.saved.tooltip", count=len(self._saved_filters))
+        )
         self._update_bulk_tags_button()
         self._update_metadata_action_buttons()
 
     def _on_favorites_only_toggled(self, checked: bool) -> None:
         self._favorites_only = bool(checked)
         self._reload_items(preserve_selection=True)
+        self._persist_view_state()
 
     def _on_sort_changed(self, *_args) -> None:
         key = self._sort_combo.currentData()
         if isinstance(key, str) and key != self._sort_key:
             self._sort_key = key
             self._reload_items(preserve_selection=True)
+            self._persist_view_state()
 
     def _bookmark_sort_key(self) -> str:
         return (
@@ -707,14 +961,25 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         )
 
     def _clear_tag_filter(self) -> None:
-        if not self._selected_tag_ids:
+        if not self._selected_tag_ids and not self._advanced_filter_active():
             return
         self._selected_tag_ids = []
+        self._reset_advanced_filters()
         self._after_tag_change()
 
     def _after_tag_change(self) -> None:
         self._update_tag_filter_ui()
         self._reload_items(preserve_selection=True)
+        self._persist_view_state()
+
+    def _reset_advanced_filters(self) -> None:
+        self._rating_min = 0
+        self._year_from = None
+        self._year_to = None
+        self._creator_query = ""
+        self._artists_query = ""
+        self._voice_actors_query = ""
+        self._availability_filter = "all"
 
     def _open_tag_manager(self) -> None:
         dialog = TagManagerDialog(self._context, self)
@@ -727,10 +992,20 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             selected_ids=self._selected_tag_ids,
             match_mode=self._tag_match_mode,
             parent=self,
+            advanced=self._advanced_filter_values(),
+            advanced_enabled=self._is_library_view(),
         )
         if exec_and_release(dialog):
             self._selected_tag_ids = list(dialog.selected_tag_ids)
             self._tag_match_mode = dialog.match_mode
+            if self._is_library_view():
+                self._rating_min = dialog.rating_min
+                self._year_from = dialog.year_from
+                self._year_to = dialog.year_to
+                self._creator_query = dialog.creator
+                self._artists_query = dialog.artists
+                self._voice_actors_query = dialog.voice_actors
+                self._availability_filter = dialog.availability
             self._after_tag_change()
 
     def _open_bulk_tags_dialog(self) -> None:
@@ -850,6 +1125,18 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._stats_dirty = True
         self._reload_items(preserve_selection=True)
 
+    def _on_rating_changed(self, value: int) -> None:
+        """Persist a 0-5 star rating for the current media item (not bookmarks)."""
+        item = self._current_item
+        if item is None or item.category not in FOLDER_CATEGORIES:
+            return
+        try:
+            self._library.set_rating(item.id, int(value))
+        except LibraryError as exc:
+            QMessageBox.warning(self, self._t("app.name"), str(exc))
+            return
+        self._reload_items(preserve_selection=True)
+
     def _refresh_catalog_stats(self) -> None:
         """Re-read sidebar counts and telemetry totals from the database.
 
@@ -921,6 +1208,13 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 tag_match=self._tag_match_mode,
                 favorites_only=self._favorites_only,
                 sort=self._sort_key,
+                rating_min=self._rating_min,
+                year_from=self._year_from,
+                year_to=self._year_to,
+                creator=self._creator_query,
+                artists=self._artists_query,
+                voice_actors=self._voice_actors_query,
+                availability=self._availability_filter,
             )
             self._bookmark_map = {}
         self._current_item = None
@@ -931,10 +1225,11 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         query = query_text.strip()
         has_tag_filter = filter_view and bool(tag_ids)
         favorites_active = filter_view and self._favorites_only
+        advanced_active = self._is_library_view() and self._advanced_filter_active()
         self._results_label.setText(
             t(
                 "library.results.filtered"
-                if query or has_tag_filter or favorites_active
+                if query or has_tag_filter or favorites_active or advanced_active
                 else "library.results.total",
                 count=len(items),
             )
@@ -982,6 +1277,12 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             title_key, description_key = (
                 "library.empty.tag_filter_title",
                 "library.empty.tag_filter_description",
+            )
+            show_roots = False
+        elif filter_view and self._is_library_view() and self._advanced_filter_active():
+            title_key, description_key = (
+                "library.empty.advanced_title",
+                "library.empty.advanced_description",
             )
             show_roots = False
         elif query:
@@ -1122,6 +1423,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._populate_detail_activity(item)
         self._populate_detail_game_fields(item)
         self._populate_detail_identity(item, is_bookmark, bookmark)
+        self._populate_detail_rating(item)
         self._update_refetch_button()
         self._detail_stack.setCurrentIndex(1)
 
@@ -1363,6 +1665,15 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
         self._detail_field_widgets["indexed"].setVisible(item.category != INBOX_CATEGORY)
 
+    def _populate_detail_rating(self, item: LibraryItem) -> None:
+        show = item.category in FOLDER_CATEGORIES
+        self._rating_row_widget.setVisible(show)
+        if not show:
+            return
+        self._rating_widget.blockSignals(True)
+        self._rating_widget.set_value(item.rating)
+        self._rating_widget.blockSignals(False)
+
     def _metadata_provider_name(self, provider_id: str) -> str:
         provider = self._context.metadata_matcher.registry.get(provider_id)
         return provider.display_name if provider is not None else provider_id
@@ -1394,6 +1705,12 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         creator = metadata.fields.get("creator")
         if creator:
             lines.append(t("metadata.summary.creator", value=creator))
+        artists = metadata.fields.get("artists")
+        if artists:
+            lines.append(t("metadata.summary.artists", value=artists))
+        voice_actors = metadata.fields.get("voice_actors")
+        if voice_actors:
+            lines.append(t("metadata.summary.voice_actors", value=voice_actors))
         release_date = metadata.fields.get("release_date")
         if release_date:
             lines.append(t("metadata.summary.release_date", value=release_date))
@@ -1418,6 +1735,24 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if self._current_item is None:
             return
         dialog = MetadataDialog(self._context, self._current_item, self)
+        exec_and_release(dialog)
+        self._reload_items(preserve_selection=True)
+
+    def _open_metadata_batch_dialog(self) -> None:
+        items = self._selected_items()
+        if not items:
+            QMessageBox.information(
+                self,
+                self._t("metadata.batch.title"),
+                self._t("metadata.batch.select_hint"),
+            )
+            return
+        dialog = MetadataBatchDialog(self._context, items[:30], self)
+        exec_and_release(dialog)
+        self._reload_items(preserve_selection=True)
+
+    def _open_metadata_health_dialog(self) -> None:
+        dialog = MetadataHealthDialog(self._context, self)
         exec_and_release(dialog)
         self._reload_items(preserve_selection=True)
 

@@ -257,6 +257,16 @@ class SettingsDialog(QDialog):
         cache_row.addWidget(self._cache_label, 1)
         cache_row.addWidget(self._clear_cache_button, 0)
         layout.addLayout(cache_row)
+        online_cache_row = QHBoxLayout()
+        online_cache_row.setSpacing(10)
+        self._online_cache_label = self._new_label(card, "settingsHint")
+        self._online_cache_label.setWordWrap(True)
+        self._clear_online_cache_button = self._new_button(
+            card, "secondaryButton", self._on_clear_online_cache_clicked
+        )
+        online_cache_row.addWidget(self._online_cache_label, 1)
+        online_cache_row.addWidget(self._clear_online_cache_button, 0)
+        layout.addLayout(online_cache_row)
         self._watch_checkbox = QCheckBox(card)
         self._watch_checkbox.setObjectName("settingsCheck")
         self._watch_checkbox.toggled.connect(self._on_watch_toggled)
@@ -407,6 +417,7 @@ class SettingsDialog(QDialog):
         self._network_status_label.setText(text)
 
     def _refresh_cache_label(self) -> None:
+        self._refresh_online_cache_label()
         sync = self._context.dlsite_sync
         if sync is None:
             self._cache_label.setText(self._t("settings.cache.disabled"))
@@ -422,6 +433,30 @@ class SettingsDialog(QDialog):
             )
         )
         self._clear_cache_button.setEnabled(True)
+
+    def _refresh_online_cache_label(self) -> None:
+        cache = getattr(self._context, "online_cache", None)
+        if cache is None:
+            self._online_cache_label.setText(self._t("settings.cache.online_disabled"))
+            self._clear_online_cache_button.setEnabled(False)
+            return
+        stats = cache.stats()
+        self._online_cache_label.setText(
+            self._t(
+                "settings.cache.online_summary",
+                fresh=stats.fresh,
+                total=stats.total,
+            )
+        )
+        self._clear_online_cache_button.setEnabled(stats.total > 0)
+
+    def _on_clear_online_cache_clicked(self) -> None:
+        cache = getattr(self._context, "online_cache", None)
+        if cache is None:
+            return
+        cache.clear()
+        self._refresh_online_cache_label()
+        self._network_status_label.setText(self._t("settings.cache.online_cleared"))
 
     def _on_clear_cache_clicked(self) -> None:
         sync = self._context.dlsite_sync
@@ -537,6 +572,7 @@ class SettingsDialog(QDialog):
         self._test_connection_button.setText(t("settings.network.test"))
         self._save_network_button.setText(t("settings.network.save"))
         self._clear_cache_button.setText(t("settings.cache.clear"))
+        self._clear_online_cache_button.setText(t("settings.cache.online_clear"))
         self._watch_checkbox.setText(t("settings.watch.label"))
         self._watch_checkbox.setToolTip(t("settings.watch.hint"))
         if not self._network_status_label.text():

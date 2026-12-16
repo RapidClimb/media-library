@@ -375,6 +375,91 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=12,
+        name="ratings_hierarchy_filters_search_cache",
+        statements=(
+            "ALTER TABLE item_metadata_fields RENAME TO item_metadata_fields_backup_v12",
+            """
+            CREATE TABLE item_metadata_fields (
+                item_id INTEGER NOT NULL,
+                field TEXT NOT NULL CHECK(field IN (
+                    'title', 'original_title', 'creator', 'release_date', 'description',
+                    'artists', 'voice_actors'
+                )),
+                origin TEXT NOT NULL CHECK(origin IN ('provider', 'manual')),
+                value TEXT NOT NULL,
+                provider_id TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(item_id, field, origin),
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            INSERT INTO item_metadata_fields
+                (item_id, field, origin, value, provider_id, updated_at)
+            SELECT item_id, field, origin, value, provider_id, updated_at
+            FROM item_metadata_fields_backup_v12
+            """,
+            "DROP TABLE item_metadata_fields_backup_v12",
+            """
+            CREATE INDEX idx_item_metadata_fields_item
+            ON item_metadata_fields(item_id)
+            """,
+            """
+            ALTER TABLE library_items ADD COLUMN rating INTEGER NOT NULL DEFAULT 0
+            CHECK(rating BETWEEN 0 AND 5)
+            """,
+            """
+            ALTER TABLE tags ADD COLUMN parent_id INTEGER
+            REFERENCES tags(id) ON DELETE SET NULL
+            """,
+            "CREATE INDEX idx_tags_parent ON tags(parent_id)",
+            """
+            CREATE TABLE tag_aliases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                alias TEXT NOT NULL,
+                alias_key TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_tag_aliases_tag ON tag_aliases(tag_id)",
+            """
+            CREATE TABLE saved_filters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                name_key TEXT NOT NULL UNIQUE,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE online_metadata_cache (
+                cache_key TEXT PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                query_text TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '',
+                language TEXT NOT NULL DEFAULT '',
+                candidates_json TEXT NOT NULL,
+                fetched_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_online_metadata_cache_fetched_at
+            ON online_metadata_cache(fetched_at)
+            """,
+            """
+            CREATE VIRTUAL TABLE library_search USING fts5(
+                entity_type UNINDEXED,
+                entity_id UNINDEXED,
+                text,
+                tokenize='trigram'
+            )
+            """,
+        ),
+    ),
 )
 
 

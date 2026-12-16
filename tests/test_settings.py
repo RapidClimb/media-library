@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from media_library.settings import AppSettings, SettingsStore, normalize_proxy_url
+from media_library.filters import LibraryFilterState
+from media_library.settings import (
+    SETTINGS_SCHEMA_VERSION,
+    AppSettings,
+    SettingsStore,
+    normalize_proxy_url,
+)
 
 
 def test_missing_file_uses_defaults(tmp_path: Path) -> None:
@@ -22,13 +28,27 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw == {
-        "schema_version": 3,
+        "schema_version": 4,
         "language": "en",
         "theme": "default",
         "proxy_mode": "system",
         "proxy_url": "",
         "metadata_cache_ttl_days": 30,
         "watch_folders": False,
+        "view_state": {
+            "category": "all",
+            "tags": [],
+            "tag_match": "any",
+            "favorites_only": False,
+            "rating_min": 0,
+            "year_from": None,
+            "year_to": None,
+            "creator": "",
+            "artists": "",
+            "voice_actors": "",
+            "availability": "all",
+            "sort": "default",
+        },
     }
     assert not path.with_name("config.json.tmp").exists()
 
@@ -118,3 +138,45 @@ def test_watch_folders_defaults_to_false_and_round_trips(tmp_path: Path) -> None
     assert store.load().watch_folders is True
     path.write_text('{"watch_folders": "yes"}', encoding="utf-8")
     assert store.load().watch_folders is False
+
+
+def test_view_state_round_trips_and_v3_config_loads_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "language": "en",
+                "theme": "dark",
+                "proxy_mode": "system",
+                "proxy_url": "",
+                "metadata_cache_ttl_days": 30,
+                "watch_folders": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = SettingsStore(path)
+    legacy = store.load()
+    assert legacy.language == "en" and legacy.theme == "dark" and legacy.watch_folders is True
+    assert legacy.view_state == LibraryFilterState()
+
+    state = LibraryFilterState(
+        category="games",
+        tags=(3, 1),
+        tag_match="all",
+        favorites_only=True,
+        rating_min=4,
+        year_from=2020,
+        year_to=2024,
+        creator="Valve",
+        artists="Ellen",
+        voice_actors="Narrator",
+        availability="available",
+        sort="rating_desc",
+    )
+    store.save(AppSettings(language="en", view_state=state))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 4
+    assert raw["view_state"]["tags"] == [3, 1]
+    assert store.load().view_state == state

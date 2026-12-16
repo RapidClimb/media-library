@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..library import LibraryItem
 from .endfield_widgets import _font
 from .paint_kit import cut_path, draw_corner_brackets, elide, widget_theme
+from .paint_kit import text_width as measure_text
 from .theme import card_palette
 
 logger = logging.getLogger(__name__)
@@ -210,7 +211,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         left_text = f"No.{index.row() + 1:03d} / {category_label}"
         kind_label = self.folder_label if item.kind == "folder" else item.kind.upper()
         kind_width = min(
-            QFontMetrics(meta_font).horizontalAdvance(kind_label),
+            measure_text(kind_label, meta_font),
             meta_rect.width() * 0.42,
         )
         painter.drawText(
@@ -340,7 +341,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         font = _font(11, 700)
         painter.save()
         painter.setFont(font)
-        width = min(cover.width() - 20, QFontMetrics(font).horizontalAdvance(caption) + 22)
+        width = min(cover.width() - 20, measure_text(caption, font) + 22)
         block = QRectF(cover.left() + 8, cover.bottom() - 28, width, 20)
         background = QColor("#FFFA00" if selected else "#161616")
         background.setAlpha(235)
@@ -366,11 +367,11 @@ class LibraryCardDelegate(QStyledItemDelegate):
         status_text = self.status_labels.get(item.availability, item.availability)
         status_font = _font(12, 700)
         painter.setFont(status_font)
-        text_width = QFontMetrics(status_font).horizontalAdvance(status_text) + 26
+        pill_width = measure_text(status_text, status_font) + 26
         pill = QRectF(
-            cover.center().x() - text_width / 2,
+            cover.center().x() - pill_width / 2,
             cover.center().y() - 13,
-            text_width,
+            pill_width,
             26,
         )
         if item.availability == "offline":

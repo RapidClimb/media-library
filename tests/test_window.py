@@ -118,13 +118,27 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
-            "schema_version": 3,
+            "schema_version": 4,
             "language": "en",
             "theme": "dark",
             "proxy_mode": "system",
             "proxy_url": "",
             "metadata_cache_ttl_days": 30,
             "watch_folders": False,
+            "view_state": {
+                "category": "all",
+                "tags": [],
+                "tag_match": "any",
+                "favorites_only": False,
+                "rating_min": 0,
+                "year_from": None,
+                "year_to": None,
+                "creator": "",
+                "artists": "",
+                "voice_actors": "",
+                "availability": "all",
+                "sort": "default",
+            },
         }
 
         dialog._theme_buttons["default"].click()
@@ -341,7 +355,7 @@ def test_settings_about_version_summary_and_guide_dialog(
         qapp.processEvents()
         assert f"版本 v{__version__}" in dialog._about_version_label.text()
         assert "GPL-3.0-only" in dialog._about_version_label.text()
-        assert "数据库 schema v11" in dialog._about_summary_label.text()
+        assert "数据库 schema v12" in dialog._about_summary_label.text()
         assert dialog._guide_button.text() == "打开软件功能与使用指南"
         assert dialog.findChild(QScrollArea, "settingsScroll") is not None
 

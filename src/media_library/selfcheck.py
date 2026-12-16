@@ -45,6 +45,7 @@ def run_self_check() -> int:
         checks["schema_at_least_9"] = context.schema_version >= 9
         checks["schema_at_least_10"] = context.schema_version >= 10
         checks["schema_at_least_11"] = context.schema_version >= 11
+        checks["schema_at_least_12"] = context.schema_version >= 12
         checks["settings_schema"] = SETTINGS_SCHEMA_VERSION
         settings = context.settings
         checks["settings_language"] = settings.language
@@ -92,7 +93,7 @@ def run_self_check() -> int:
         report["checks"] = checks
         report["home"] = str(paths.home)
         required = (
-            "schema_at_least_11",
+            "schema_at_least_12",
             "database_integrity_ok",
             "translations_complete",
             "libmpv_found",

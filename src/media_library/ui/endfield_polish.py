@@ -10,12 +10,14 @@ from __future__ import annotations
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QLabel,
     QLineEdit,
     QListWidget,
     QPlainTextEdit,
     QProgressBar,
+    QRadioButton,
     QScrollArea,
     QWidget,
 )
@@ -206,6 +208,13 @@ def polish_endfield(root: QWidget) -> None:
         editor.setPalette(palette)
     for combo in root.findChildren(QComboBox):
         combo.setFont(_font(13, 600))
+    # Check/radio labels are laid out by the base style from their font
+    # metrics; without an explicit Endfield font, CJK labels measure too
+    # narrowly and collide with the indicator or get clipped.
+    for checkbox in root.findChildren(QCheckBox):
+        checkbox.setFont(_font(12, 400))
+    for radio in root.findChildren(QRadioButton):
+        radio.setFont(_font(12, 400))
     for view in root.findChildren(QAbstractItemView):
         # QListWidget inherits QAbstractItemView; the loop may visit it twice,
         # which is fine because the settings below are idempotent.

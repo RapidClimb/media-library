@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from .database import Database
+from .search_index import rebuild as rebuild_search_index
 
 TAG_KINDS: tuple[str, ...] = (
     "highlights",
@@ -67,6 +68,8 @@ class Tag:
     bookmark_count: int
     created_at: str
     updated_at: str
+    parent_id: int | None = None
+    aliases: tuple[str, ...] = ()
 
     @property
     def usage_count(self) -> int:
@@ -131,8 +134,78 @@ def validate_tag_color(color: str) -> str:
     return color.lower()
 
 
+def validate_tag_alias(alias: str) -> str:
+    if not isinstance(alias, str):
+        raise TagError("标签别名必须是文字。", code="tag.error.alias_type")
+    cleaned = " ".join(alias.split())
+    if not cleaned:
+        raise TagError("标签别名不能为空。", code="tag.error.alias_empty")
+    if len(cleaned) > TAG_NAME_MAX_LENGTH:
+        raise TagError(
+            f"标签别名不能超过 {TAG_NAME_MAX_LENGTH} 个字符。",
+            code="tag.error.alias_too_long",
+        )
+    if any(ord(character) < 32 for character in cleaned):
+        raise TagError("标签别名不能包含控制字符。", code="tag.error.alias_control")
+    return cleaned
+
+
+_UNSET = object()
+
+
 def _kind_rank(kind: str) -> int:
     return TAG_KINDS.index(kind) if kind in TAG_KINDS else len(TAG_KINDS)
+
+
+def descendant_tag_sets(
+    connection: sqlite3.Connection, tag_ids: Iterable[int]
+) -> dict[int, set[int]]:
+    """Map each selected tag id to itself plus all of its descendants."""
+    children: dict[int, list[int]] = {}
+    for row in connection.execute("SELECT id, parent_id FROM tags").fetchall():
+        parent = row["parent_id"]
+        if parent is not None:
+            children.setdefault(int(parent), []).append(int(row["id"]))
+    result: dict[int, set[int]] = {}
+    for root in tag_ids:
+        seen: set[int] = set()
+        stack = [int(root)]
+        while stack:
+            current = stack.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            stack.extend(children.get(current, ()))
+        result[int(root)] = seen
+    return result
+
+
+def order_tag_tree(tags: Sequence[Tag]) -> list[tuple[Tag, int]]:
+    """Order tags of one kind as a tree; return ``(tag, depth)`` pairs."""
+    by_id = {tag.id: tag for tag in tags}
+    children: dict[int, list[Tag]] = {}
+    roots: list[Tag] = []
+    for tag in tags:
+        if tag.parent_id is not None and tag.parent_id in by_id:
+            children.setdefault(tag.parent_id, []).append(tag)
+        else:
+            roots.append(tag)
+    ordered: list[tuple[Tag, int]] = []
+    visited: set[int] = set()
+
+    def walk(tag: Tag, depth: int) -> None:
+        if tag.id in visited:
+            return
+        visited.add(tag.id)
+        ordered.append((tag, depth))
+        for child in sorted(children.get(tag.id, []), key=lambda item: item.name.casefold()):
+            walk(child, depth + 1)
+
+    for root in sorted(roots, key=lambda item: item.name.casefold()):
+        walk(root, 0)
+    for tag in sorted(tags, key=lambda item: item.name.casefold()):
+        walk(tag, 0)
+    return ordered
 
 
 class TagService:
@@ -180,6 +253,10 @@ class TagService:
         return ids
 
     def _tag_from_row(self, row) -> Tag:
+        aliases_raw = str(row["aliases"]) if row["aliases"] else ""
+        aliases = tuple(
+            sorted((item for item in aliases_raw.split("\x1f") if item), key=str.casefold)
+        )
         return Tag(
             id=int(row["id"]),
             name=str(row["name"]),
@@ -191,10 +268,12 @@ class TagService:
             bookmark_count=int(row["bookmark_count"]),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
+            parent_id=(int(row["parent_id"]) if row["parent_id"] is not None else None),
+            aliases=aliases,
         )
 
     _TAG_SELECT = """
-        SELECT tags.id, tags.name, tags.kind, tags.color,
+        SELECT tags.id, tags.name, tags.kind, tags.color, tags.parent_id,
                tags.created_at, tags.updated_at,
                (SELECT COUNT(DISTINCT item_id) FROM item_tags
                   WHERE tag_id = tags.id AND origin = 'manual') AS manual_count,
@@ -204,6 +283,8 @@ class TagService:
                   WHERE tag_id = tags.id) AS total_count
                , (SELECT COUNT(*) FROM bookmark_tags
                   WHERE tag_id = tags.id) AS bookmark_count
+               , COALESCE((SELECT group_concat(alias, char(31)) FROM tag_aliases
+                  WHERE tag_id = tags.id), '') AS aliases
         FROM tags
     """
 
@@ -223,19 +304,73 @@ class TagService:
             raise TagError("这个标签已经不存在。", code="tag.error.tag_gone")
         return self._tag_from_row(row)
 
-    def create_tag(self, name: str, kind: str, color: str = DEFAULT_TAG_COLOR) -> Tag:
+    def _validate_parent(
+        self,
+        connection: sqlite3.Connection,
+        tag_id: int | None,
+        parent_id: int | None,
+        kind: str,
+    ) -> int | None:
+        if parent_id is None:
+            return None
+        parent_value = int(parent_id)
+        if tag_id is not None and parent_value == int(tag_id):
+            raise TagError("不能把标签设为自己的父标签。", code="tag.error.parent_self")
+        parent_row = connection.execute(
+            "SELECT id, kind FROM tags WHERE id = ?", (parent_value,)
+        ).fetchone()
+        if parent_row is None:
+            raise TagError("父标签已经不存在。", code="tag.error.parent_missing")
+        if str(parent_row["kind"]) != kind:
+            raise TagError("父标签必须与子标签属于同一个标签类型。", code="tag.error.parent_kind")
+        current: int | None = parent_value
+        seen: set[int] = set()
+        while current is not None and current not in seen:
+            if tag_id is not None and current == int(tag_id):
+                raise TagError("不能把标签移动到它自己的后代下面。", code="tag.error.parent_cycle")
+            seen.add(current)
+            row = connection.execute(
+                "SELECT parent_id FROM tags WHERE id = ?", (current,)
+            ).fetchone()
+            current = (
+                int(row["parent_id"]) if row is not None and row["parent_id"] is not None else None
+            )
+        return parent_value
+
+    def create_tag(
+        self,
+        name: str,
+        kind: str,
+        color: str = DEFAULT_TAG_COLOR,
+        parent_id: int | None = None,
+    ) -> Tag:
         cleaned_name = validate_tag_name(name)
         cleaned_kind = validate_tag_kind(kind)
         cleaned_color = validate_tag_color(color)
         now = _utc_now()
         try:
             with self._connection() as connection:
+                if connection.execute(
+                    "SELECT 1 FROM tag_aliases WHERE alias_key = ?",
+                    (cleaned_name.casefold(),),
+                ).fetchone():
+                    raise TagError("已经有同名标签别名；请换一个名称。", code="tag.error.duplicate")
+                parent_value = self._validate_parent(connection, None, parent_id, cleaned_kind)
                 cursor = connection.execute(
                     """
-                    INSERT INTO tags (name, name_key, kind, color, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO tags
+                        (name, name_key, kind, color, parent_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (cleaned_name, cleaned_name.casefold(), cleaned_kind, cleaned_color, now, now),
+                    (
+                        cleaned_name,
+                        cleaned_name.casefold(),
+                        cleaned_kind,
+                        cleaned_color,
+                        parent_value,
+                        now,
+                        now,
+                    ),
                 )
                 connection.commit()
                 tag_id = int(cursor.lastrowid)
@@ -253,6 +388,7 @@ class TagService:
         name: str | None = None,
         kind: str | None = None,
         color: str | None = None,
+        parent_id: object = _UNSET,
     ) -> Tag:
         current = self.get_tag(tag_id)
         cleaned_name = validate_tag_name(name) if name is not None else current.name
@@ -260,10 +396,49 @@ class TagService:
         cleaned_color = validate_tag_color(color) if color is not None else current.color
         try:
             with self._connection() as connection:
+                if cleaned_name.casefold() != current.name.casefold():
+                    if connection.execute(
+                        "SELECT 1 FROM tag_aliases WHERE alias_key = ?",
+                        (cleaned_name.casefold(),),
+                    ).fetchone():
+                        raise TagError(
+                            "已经有同名标签别名；请换一个名称。",
+                            code="tag.error.duplicate",
+                        )
+                if cleaned_kind != current.kind:
+                    if current.parent_id is not None:
+                        parent_row = connection.execute(
+                            "SELECT kind FROM tags WHERE id = ?", (current.parent_id,)
+                        ).fetchone()
+                        if parent_row is None or str(parent_row["kind"]) != cleaned_kind:
+                            raise TagError(
+                                "标签类型变更会与父标签类型冲突。",
+                                code="tag.error.kind_in_use",
+                            )
+                    child_kinds = {
+                        str(row["kind"])
+                        for row in connection.execute(
+                            "SELECT DISTINCT kind FROM tags WHERE parent_id = ?",
+                            (current.id,),
+                        ).fetchall()
+                    }
+                    if child_kinds - {cleaned_kind}:
+                        raise TagError(
+                            "标签类型变更会与子标签类型冲突。",
+                            code="tag.error.kind_in_use",
+                        )
+                parent_value = current.parent_id
+                if parent_id is not _UNSET:
+                    parent_value = self._validate_parent(
+                        connection,
+                        current.id,
+                        int(parent_id) if parent_id is not None else None,
+                        cleaned_kind,
+                    )
                 connection.execute(
                     """
                     UPDATE tags
-                    SET name = ?, name_key = ?, kind = ?, color = ?, updated_at = ?
+                    SET name = ?, name_key = ?, kind = ?, color = ?, parent_id = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -271,10 +446,17 @@ class TagService:
                         cleaned_name.casefold(),
                         cleaned_kind,
                         cleaned_color,
+                        parent_value,
                         _utc_now(),
                         current.id,
                     ),
                 )
+                if (
+                    cleaned_name != current.name
+                    or cleaned_kind != current.kind
+                    or parent_value != current.parent_id
+                ):
+                    rebuild_search_index(connection)
                 connection.commit()
         except sqlite3.IntegrityError as exc:
             raise TagError(
@@ -283,10 +465,56 @@ class TagService:
             ) from exc
         return self.get_tag(current.id)
 
+    def add_tag_alias(self, tag_id: int, alias: str) -> Tag:
+        """Add an alternate name; aliases are unique across names and aliases."""
+        current = self.get_tag(tag_id)
+        cleaned_alias = validate_tag_alias(alias)
+        alias_key = cleaned_alias.casefold()
+        with self._connection() as connection:
+            if (
+                connection.execute("SELECT 1 FROM tags WHERE name_key = ?", (alias_key,)).fetchone()
+                or connection.execute(
+                    "SELECT 1 FROM tag_aliases WHERE alias_key = ?", (alias_key,)
+                ).fetchone()
+            ):
+                raise TagError(
+                    "这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate"
+                )
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO tag_aliases (tag_id, alias, alias_key, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (current.id, cleaned_alias, alias_key, _utc_now()),
+                )
+                rebuild_search_index(connection)
+                connection.commit()
+            except sqlite3.IntegrityError as exc:
+                connection.rollback()
+                raise TagError(
+                    "这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate"
+                ) from exc
+        return self.get_tag(current.id)
+
+    def remove_tag_alias(self, tag_id: int, alias: str) -> Tag:
+        current = self.get_tag(tag_id)
+        alias_key = " ".join(str(alias).split()).casefold()
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM tag_aliases WHERE tag_id = ? AND alias_key = ?",
+                (current.id, alias_key),
+            )
+            if cursor.rowcount > 0:
+                rebuild_search_index(connection)
+            connection.commit()
+        return self.get_tag(current.id)
+
     def delete_tag(self, tag_id: int) -> None:
         self.get_tag(tag_id)
         with self._connection() as connection:
             connection.execute("DELETE FROM tags WHERE id = ?", (int(tag_id),))
+            rebuild_search_index(connection)
             connection.commit()
 
     def merge_tags(self, source_id: int, target_id: int) -> TagMergeResult:
@@ -295,7 +523,7 @@ class TagService:
         if source_id == target_id:
             raise TagError("不能把标签合并到它自己。", code="tag.error.same_merge")
         self.get_tag(source_id)
-        self.get_tag(target_id)
+        target = self.get_tag(target_id)
         moved_manual = 0
         moved_metadata = 0
         moved_bookmark_links = 0
@@ -337,7 +565,42 @@ class TagService:
                     )
                     if cursor.rowcount > 0:
                         moved_bookmark_links += 1
+                # Move aliases and children. Children keep their hierarchy only
+                # when their kind matches the target and no cycle is introduced.
+                # Reassign (not copy) aliases: alias_key is globally unique and
+                # the source rows still hold their keys until the source is gone.
+                connection.execute(
+                    "UPDATE OR IGNORE tag_aliases SET tag_id = ? WHERE tag_id = ?",
+                    (target_id, source_id),
+                )
+                target_ancestors: set[int] = set()
+                ancestor = target.parent_id
+                while ancestor is not None and ancestor not in target_ancestors:
+                    target_ancestors.add(int(ancestor))
+                    ancestor_row = connection.execute(
+                        "SELECT parent_id FROM tags WHERE id = ?", (int(ancestor),)
+                    ).fetchone()
+                    ancestor = (
+                        int(ancestor_row["parent_id"])
+                        if ancestor_row is not None and ancestor_row["parent_id"] is not None
+                        else None
+                    )
+                children = connection.execute(
+                    "SELECT id, kind FROM tags WHERE parent_id = ?", (source_id,)
+                ).fetchall()
+                for child in children:
+                    child_id = int(child["id"])
+                    keep_parent = (
+                        str(child["kind"]) == target.kind
+                        and child_id != target_id
+                        and child_id not in target_ancestors
+                    )
+                    connection.execute(
+                        "UPDATE tags SET parent_id = ? WHERE id = ?",
+                        (target_id if keep_parent else None, child_id),
+                    )
                 connection.execute("DELETE FROM tags WHERE id = ?", (source_id,))
+                rebuild_search_index(connection)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -405,6 +668,7 @@ class TagService:
                         """,
                         (int(item_id), tag_id, now),
                     )
+                rebuild_search_index(connection)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -429,6 +693,7 @@ class TagService:
                         """,
                         (int(item_id), tag_id, now),
                     )
+                rebuild_search_index(connection)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -509,6 +774,7 @@ class TagService:
                         """,
                         (int(bookmark_id), tag_id, now),
                     )
+                rebuild_search_index(connection)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -545,6 +811,8 @@ class TagService:
                         )
                         if cursor.rowcount > 0:
                             added += 1
+                if added:
+                    rebuild_search_index(connection)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -575,5 +843,7 @@ class TagService:
                 """,
                 [origin, *item_values, *ids],
             )
+            if cursor.rowcount > 0:
+                rebuild_search_index(connection)
             connection.commit()
             return int(cursor.rowcount)

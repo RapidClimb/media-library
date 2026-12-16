@@ -8,9 +8,10 @@ stay ordinary Qt so accessibility, keyboard navigation and tests keep working.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFontMetrics,
@@ -22,8 +23,10 @@ from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QSizePolic
 
 from .paint_kit import (
     button_text,
+    draw_corner_brackets,
     draw_focus_keyline,
     elide,
+    text_width,
 )
 from .paint_kit import (
     cut_path as _cut_path,
@@ -43,6 +46,7 @@ __all__ = [
     "RailNote",
     "SearchLineEdit",
     "SignalBar",
+    "StarRating",
     "TechBackdrop",
     "TelemetryBar",
     "ThemedFrame",
@@ -91,7 +95,7 @@ class ChamferButton(QPushButton):
         if kind == "choice":
             return QSize(200, 52)
         text = button_text(self.text())
-        width = QFontMetrics(self._measure_font()).horizontalAdvance(text) + 34
+        width = text_width(text, self._measure_font()) + 34
         width = max(width, 58)
         if kind == "primary":
             return QSize(width + 4, 38)
@@ -498,6 +502,128 @@ class SearchLineEdit(QLineEdit):
         painter.end()
 
 
+class StarRating(QWidget):
+    """A keyboard-accessible 0-5 star rating painted from theme tokens."""
+
+    valueChanged = Signal(int)
+    _STAR_SIZE = 20.0
+    _STAR_GAP = 4.0
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._value = 0
+        self._hover = -1
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(self._size_for(5))
+        self.setAccessibleDescription("Rating from 0 to 5 stars")
+
+    @classmethod
+    def _size_for(cls, stars: int) -> QSize:
+        return QSize(
+            int(cls._STAR_SIZE * stars + cls._STAR_GAP * max(0, stars - 1)),
+            int(cls._STAR_SIZE),
+        )
+
+    def value(self) -> int:
+        return self._value
+
+    def set_value(self, value: int) -> None:
+        value = max(0, min(5, int(value)))
+        if value == self._value:
+            return
+        self._value = value
+        self.update()
+
+    def _index_at(self, x: float) -> int:
+        step = self._STAR_SIZE + self._STAR_GAP
+        index = int(max(0.0, x) // step) + 1
+        return max(1, min(5, index))
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        hover = self._index_at(event.position().x())
+        if hover != self._hover:
+            self._hover = hover
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        self._hover = -1
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self._index_at(event.position().x())
+            self._set_from_user(0 if index == self._value else index)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        key = event.key()
+        if key in {Qt.Key.Key_Delete, Qt.Key.Key_Backspace}:
+            self._set_from_user(0)
+        elif key in {Qt.Key.Key_Right, Qt.Key.Key_Up}:
+            self._set_from_user(min(5, self._value + 1))
+        elif key in {Qt.Key.Key_Left, Qt.Key.Key_Down}:
+            self._set_from_user(max(0, self._value - 1))
+        elif key == Qt.Key.Key_Home:
+            self._set_from_user(0)
+        elif key == Qt.Key.Key_End:
+            self._set_from_user(5)
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+
+    def _set_from_user(self, value: int) -> None:
+        if value != self._value:
+            self._value = value
+            self.update()
+            self.valueChanged.emit(value)
+
+    @staticmethod
+    def _star_path(rect: QRectF) -> QPainterPath:
+        cx, cy = rect.center().x(), rect.center().y()
+        outer = rect.width() / 2.0
+        inner = outer * 0.44
+        path = QPainterPath()
+        for index in range(10):
+            radius = outer if index % 2 == 0 else inner
+            angle = -90 + index * 36
+            point = QPointF(
+                cx + radius * math.cos(math.radians(angle)),
+                cy + radius * math.sin(math.radians(angle)),
+            )
+            if index == 0:
+                path.moveTo(point)
+            else:
+                path.lineTo(point)
+        path.closeSubpath()
+        return path
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        active = self._hover if self._hover > 0 else self._value
+        ink = QColor(_widget_token(self, "ink"))
+        empty = QColor(_widget_token(self, "rule"))
+        step = self._STAR_SIZE + self._STAR_GAP
+        for index in range(5):
+            rect = QRectF(index * step, 0, self._STAR_SIZE, self._STAR_SIZE)
+            path = self._star_path(rect.adjusted(1.5, 1.5, -1.5, -1.5))
+            color = ink if index < active else empty
+            painter.fillPath(path, color)
+        if self.hasFocus():
+            draw_corner_brackets(
+                painter, QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), color=ink
+            )
+        painter.end()
+
+
 class CommandRail(QFrame):
     """Dark sidebar chrome with ruler ticks and a restrained hatch texture."""
 
@@ -711,8 +837,7 @@ class BadgeLabel(QLabel):
     }
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        metrics = QFontMetrics(self.font())
-        return QSize(max(40, metrics.horizontalAdvance(self.text()) + 22), 24)
+        return QSize(max(40, text_width(self.text(), self.font()) + 22), 24)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()

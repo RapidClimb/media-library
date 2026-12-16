@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .filters import LibraryFilterState
 from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 logger = logging.getLogger(__name__)
-SETTINGS_SCHEMA_VERSION = 3
+SETTINGS_SCHEMA_VERSION = 4
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
 PROXY_MODES: tuple[str, ...] = ("system", "none", "custom")
@@ -44,6 +45,7 @@ class AppSettings:
     proxy_url: str = ""
     metadata_cache_ttl_days: int = DEFAULT_CACHE_TTL_DAYS
     watch_folders: bool = False
+    view_state: LibraryFilterState = field(default_factory=LibraryFilterState)
 
 
 class SettingsStore:
@@ -106,6 +108,7 @@ class SettingsStore:
             proxy_url=proxy_url,
             metadata_cache_ttl_days=cache_ttl,
             watch_folders=watch_folders,
+            view_state=LibraryFilterState.from_dict(raw.get("view_state", {})),
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -128,6 +131,8 @@ class SettingsStore:
             raise ValueError("Metadata cache TTL must be between 1 and 3650 days")
         if not isinstance(settings.watch_folders, bool):
             raise ValueError("watch_folders must be a boolean")
+        if not isinstance(settings.view_state, LibraryFilterState):
+            raise ValueError("view_state must be a LibraryFilterState")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema_version": SETTINGS_SCHEMA_VERSION,
@@ -137,6 +142,7 @@ class SettingsStore:
             "proxy_url": proxy_url,
             "metadata_cache_ttl_days": settings.metadata_cache_ttl_days,
             "watch_folders": settings.watch_folders,
+            "view_state": settings.view_state.to_dict(),
         }
         temporary = self.path.with_name(f"{self.path.name}.tmp")
         try:

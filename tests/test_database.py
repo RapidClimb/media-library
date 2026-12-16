@@ -17,9 +17,9 @@ from media_library.database import (
 def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
     database = Database(tmp_path / "data" / "library.db")
 
-    assert database.initialize() == 11
+    assert database.initialize() == 12
     assert database.path.is_file()
-    assert database.initialize() == 11
+    assert database.initialize() == 12
 
     with database.connect() as connection:
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -38,6 +38,7 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             (9, "dlsite_metadata_genres"),
             (10, "metadata_cache"),
             (11, "playback_positions"),
+            (12, "ratings_hierarchy_filters_search_cache"),
         ]
         tables = {
             row[0]
@@ -60,6 +61,10 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             "item_tags",
             "bookmarks",
             "bookmark_tags",
+            "tag_aliases",
+            "saved_filters",
+            "online_metadata_cache",
+            "library_search",
         } <= tables
 
 
@@ -126,7 +131,7 @@ def test_v9_tag_kind_migration_preserves_item_and_bookmark_tag_links(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 11
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 12
         assert [
             tuple(row)
             for row in connection.execute(

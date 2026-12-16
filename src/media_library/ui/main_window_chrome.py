@@ -39,6 +39,7 @@ from .endfield_widgets import (
     RailNote,
     SearchLineEdit,
     SignalBar,
+    StarRating,
     TechBackdrop,
     TelemetryBar,
     ToneFrame,
@@ -285,6 +286,14 @@ class MainWindowChromeMixin:
         self._metadata_group_label.setObjectName("metadataGroupLabel")
         row.addWidget(self._metadata_group_label)
         row.addSpacing(4)
+        self._batch_metadata_button = self._new_button(
+            bar, handler=self._open_metadata_batch_dialog
+        )
+        self._metadata_health_button = self._new_button(
+            bar, handler=self._open_metadata_health_dialog
+        )
+        row.addWidget(self._batch_metadata_button)
+        row.addWidget(self._metadata_health_button)
         self._fetch_new_metadata_button = self._new_button(bar, handler=self._fetch_new_metadata)
         self._fetch_all_metadata_button = self._new_button(bar, handler=self._fetch_all_metadata)
         self._retry_failed_metadata_button = self._new_button(
@@ -321,6 +330,10 @@ class MainWindowChromeMixin:
         self._new_bookmark_button = add_button(self._open_new_bookmark_dialog)
         self._delete_bookmark_button = add_button(self._delete_selected_bookmarks)
         row.addStretch(1)
+        self._saved_filters_button = self._new_button(
+            controls, handler=self._show_saved_filters_menu
+        )
+        row.addWidget(self._saved_filters_button)
         self._favorites_only_button = self._new_button(
             controls, handler=self._on_favorites_only_toggled
         )
@@ -331,7 +344,7 @@ class MainWindowChromeMixin:
         row.addWidget(self._sort_label)
         self._sort_combo = LanguageComboBox(controls)
         self._sort_combo.setObjectName("categoryCombo")
-        self._sort_combo.setMinimumWidth(148)
+        self._sort_combo.setMinimumWidth(132)
         self._sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         row.addWidget(self._sort_combo)
         controls.hide()
@@ -485,6 +498,19 @@ class MainWindowChromeMixin:
         self._detail_title.setWordWrap(True)
         self._detail_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         detail_layout.addWidget(self._detail_title)
+        detail_layout.addSpacing(8)
+
+        self._rating_row_widget = QWidget(detail_page)
+        rating_row = QHBoxLayout(self._rating_row_widget)
+        rating_row.setContentsMargins(0, 0, 0, 0)
+        rating_row.setSpacing(10)
+        self._rating_label = QLabel(self._rating_row_widget)
+        self._rating_label.setObjectName("detailKey")
+        rating_row.addWidget(self._rating_label)
+        self._rating_widget = StarRating(self._rating_row_widget)
+        rating_row.addWidget(self._rating_widget)
+        rating_row.addStretch(1)
+        detail_layout.addWidget(self._rating_row_widget)
         detail_layout.addSpacing(10)
 
         badge_row = QHBoxLayout()

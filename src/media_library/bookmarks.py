@@ -16,7 +16,8 @@ from PIL import Image, UnidentifiedImageError
 
 from .database import Database
 from .paths import AppPaths
-from .tagging import ItemTag, TagError, TagService
+from .search_index import remove_entity, search_entity_ids, sync_bookmark
+from .tagging import ItemTag, TagError, TagService, descendant_tag_sets
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +305,7 @@ class BookmarkService:
                         """,
                         (bookmark_id, tag_id, now),
                     )
+            sync_bookmark(connection, bookmark_id)
             connection.commit()
         return self.get_bookmark(bookmark_id)
 
@@ -359,6 +361,7 @@ class BookmarkService:
                             """,
                             (current.id, tag_id, now),
                         )
+                sync_bookmark(connection, current.id)
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -371,6 +374,7 @@ class BookmarkService:
         current = self.get_bookmark(bookmark_id)
         with self._connection() as connection:
             connection.execute("DELETE FROM bookmarks WHERE id = ?", (current.id,))
+            remove_entity(connection, "bookmark", current.id)
             connection.commit()
         self._delete_icon_file(current.icon_filename)
 
@@ -407,35 +411,64 @@ class BookmarkService:
         clauses: list[str] = []
         parameters: list[object] = []
         text = query.strip()
-        if text:
-            pattern = f"%{_escape_like(text)}%"
-            clauses.append(
-                "(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' "
-                "OR description LIKE ? ESCAPE '\\')"
-            )
-            parameters.extend((pattern, pattern, pattern))
-        if favorites_only:
-            clauses.append("favorite = 1")
-        if selected_tag_ids:
-            placeholders = ", ".join("?" for _ in selected_tag_ids)
-            if tag_match == "all":
-                clauses.append(
-                    "(SELECT COUNT(DISTINCT tag_id) FROM bookmark_tags "
-                    f"WHERE bookmark_tags.bookmark_id = bookmarks.id "
-                    f"AND bookmark_tags.tag_id IN ({placeholders})) = {len(selected_tag_ids)}"
-                )
-                parameters.extend(selected_tag_ids)
-            else:
-                clauses.append(
-                    "EXISTS (SELECT 1 FROM bookmark_tags "
-                    "WHERE bookmark_tags.bookmark_id = bookmarks.id "
-                    f"AND bookmark_tags.tag_id IN ({placeholders}))"
-                )
-                parameters.extend(selected_tag_ids)
-        sql = self._SELECT
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
         with self._connection() as connection:
+            if text:
+                fts_ids = search_entity_ids(connection, text, "bookmark")
+                if fts_ids is not None:
+                    if fts_ids:
+                        placeholders = ", ".join("?" for _ in fts_ids)
+                        clauses.append(f"bookmarks.id IN ({placeholders})")
+                        parameters.extend(sorted(fts_ids))
+                    else:
+                        clauses.append("0")
+                else:
+                    pattern = f"%{_escape_like(text)}%"
+                    clauses.append(
+                        "(bookmarks.title LIKE ? ESCAPE '\\' OR bookmarks.url LIKE ? ESCAPE '\\' "
+                        "OR bookmarks.description LIKE ? ESCAPE '\\' "
+                        "OR EXISTS (SELECT 1 FROM bookmark_tags JOIN tags "
+                        "ON tags.id = bookmark_tags.tag_id "
+                        "WHERE bookmark_tags.bookmark_id = bookmarks.id "
+                        "AND tags.name LIKE ? ESCAPE '\\') "
+                        "OR EXISTS (SELECT 1 FROM bookmark_tags JOIN tag_aliases "
+                        "ON tag_aliases.tag_id = bookmark_tags.tag_id "
+                        "WHERE bookmark_tags.bookmark_id = bookmarks.id "
+                        "AND tag_aliases.alias LIKE ? ESCAPE '\\'))"
+                    )
+                    parameters.extend((pattern, pattern, pattern, pattern, pattern))
+            if favorites_only:
+                clauses.append("bookmarks.favorite = 1")
+            if selected_tag_ids:
+                descendant_sets = descendant_tag_sets(connection, selected_tag_ids)
+                if tag_match == "all":
+                    for root in selected_tag_ids:
+                        subtree = sorted(descendant_sets.get(root, {root}))
+                        placeholders = ", ".join("?" for _ in subtree)
+                        clauses.append(
+                            "EXISTS (SELECT 1 FROM bookmark_tags "
+                            "WHERE bookmark_tags.bookmark_id = bookmarks.id "
+                            f"AND bookmark_tags.tag_id IN ({placeholders}))"
+                        )
+                        parameters.extend(subtree)
+                else:
+                    all_ids = (
+                        sorted(set().union(*(values for values in descendant_sets.values())))
+                        if descendant_sets
+                        else []
+                    )
+                    if all_ids:
+                        placeholders = ", ".join("?" for _ in all_ids)
+                        clauses.append(
+                            "EXISTS (SELECT 1 FROM bookmark_tags "
+                            "WHERE bookmark_tags.bookmark_id = bookmarks.id "
+                            f"AND bookmark_tags.tag_id IN ({placeholders}))"
+                        )
+                        parameters.extend(all_ids)
+                    else:
+                        clauses.append("0")
+            sql = self._SELECT
+            if clauses:
+                sql += " WHERE " + " AND ".join(clauses)
             rows = connection.execute(sql, parameters).fetchall()
         tags_by_bookmark = self.tags.tags_for_bookmarks([int(row["id"]) for row in rows])
         bookmarks = [

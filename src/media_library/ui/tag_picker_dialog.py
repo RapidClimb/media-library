@@ -6,13 +6,17 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QRadioButton,
     QScrollArea,
     QVBoxLayout,
@@ -20,13 +24,31 @@ from PySide6.QtWidgets import (
 )
 
 from ..library import LibraryItem
-from ..tagging import TagError
+from ..tagging import TagError, order_tag_tree
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .tag_common import group_tags_by_kind, make_color_icon, tag_error_text
 
 if TYPE_CHECKING:
     from ..app import AppContext
+
+
+def _filter_year(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 1000 <= value <= 9999 else None
+
+
+def _filter_text(value: object) -> str:
+    return " ".join(str(value).split()) if isinstance(value, str) else ""
+
+
+def _parse_filter_year(text: str) -> int | None:
+    raw = text.strip()
+    if len(raw) != 4 or not raw.isdigit():
+        return None
+    value = int(raw)
+    return value if 1000 <= value <= 9999 else None
 
 
 class TagAssignmentDialog(QDialog):
@@ -149,17 +171,22 @@ class TagAssignmentDialog(QDialog):
             heading.setObjectName("sectionHeading")
             groups_layout.addWidget(heading)
             groups_layout.addSpacing(4)
-            for tag in tags:
-                checkbox = QCheckBox(tag.name, content)
+            for tag, depth in order_tag_tree(tags):
+                display_name = ("    " * depth + ("└ " if depth else "")) + tag.name
+                checkbox = QCheckBox(display_name, content)
                 checkbox.setIcon(make_color_icon(tag.color, 12))
                 checkbox.setIconSize(QSize(12, 12))
                 checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
+                if tag.aliases:
+                    checkbox.setToolTip(
+                        t("tag.assign.alias_tooltip", aliases=", ".join(tag.aliases))
+                    )
                 if self._single:
                     checked = tag.id in self._item_tag_ids
                     if tag.id in self._read_only_tag_ids:
                         checkbox.setChecked(True)
                         checkbox.setEnabled(False)
-                        checkbox.setText(tag.name + t("tag.assign.metadata_suffix"))
+                        checkbox.setText(display_name + t("tag.assign.metadata_suffix"))
                         checkbox.setToolTip(t("tag.assign.metadata_tooltip"))
                     else:
                         checkbox.setChecked(checked)
@@ -264,6 +291,9 @@ class TagFilterDialog(QDialog):
         selected_ids: Sequence[int] = (),
         match_mode: str = "any",
         parent: QWidget | None = None,
+        *,
+        advanced: dict[str, object] | None = None,
+        advanced_enabled: bool = True,
     ) -> None:
         super().__init__(parent)
         self._context = context
@@ -274,11 +304,28 @@ class TagFilterDialog(QDialog):
         self._checks: dict[int, QCheckBox] = {}
         self.selected_tag_ids: tuple[int, ...] = ()
         self.match_mode = match_mode if match_mode in ("any", "all") else "any"
+        self._advanced_enabled = bool(advanced_enabled)
+        values = advanced if isinstance(advanced, dict) else {}
+        self.rating_min = 0
+        raw_rating = values.get("rating_min", 0)
+        if isinstance(raw_rating, int) and not isinstance(raw_rating, bool):
+            self.rating_min = max(0, min(5, raw_rating))
+        self.year_from = _filter_year(values.get("year_from"))
+        self.year_to = _filter_year(values.get("year_to"))
+        self.creator = _filter_text(values.get("creator"))
+        self.artists = _filter_text(values.get("artists"))
+        self.voice_actors = _filter_text(values.get("voice_actors"))
+        availability = values.get("availability", "all")
+        self.availability = (
+            str(availability)
+            if availability in {"all", "available", "offline", "missing"}
+            else "all"
+        )
         self.setObjectName("tagFilterDialog")
         self.setWindowTitle(self._t("tag.filter.title"))
         self.setModal(True)
-        self.setMinimumSize(620, 560)
-        self.resize(700, 660)
+        self.setMinimumSize(660, 680)
+        self.resize(780, 780)
         self._build_ui()
         polish_endfield(self)
 
@@ -351,18 +398,116 @@ class TagFilterDialog(QDialog):
             heading.setObjectName("sectionHeading")
             groups_layout.addWidget(heading)
             groups_layout.addSpacing(4)
-            for tag in tags:
-                checkbox = QCheckBox(tag.name, content)
+            for tag, depth in order_tag_tree(tags):
+                display_name = ("    " * depth + ("└ " if depth else "")) + tag.name
+                checkbox = QCheckBox(display_name, content)
                 checkbox.setIcon(make_color_icon(tag.color, 12))
                 checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
                 checkbox.setChecked(tag.id in self._initial_selected)
+                if tag.aliases:
+                    checkbox.setToolTip(
+                        t("tag.assign.alias_tooltip", aliases=", ".join(tag.aliases))
+                    )
                 groups_layout.addWidget(checkbox)
                 self._checks[tag.id] = checkbox
             groups_layout.addSpacing(10)
         groups_layout.addStretch(1)
         self._scroll.setWidget(content)
         layout.addWidget(self._scroll, 1)
-        layout.addSpacing(10)
+        layout.addSpacing(8)
+
+        advanced_heading = QLabel(t("filter.advanced.heading"), root)
+        advanced_heading.setObjectName("sectionHeading")
+        layout.addWidget(advanced_heading)
+        layout.addSpacing(4)
+        advanced_grid = QGridLayout()
+        advanced_grid.setHorizontalSpacing(12)
+        advanced_grid.setVerticalSpacing(4)
+
+        def field_label(key: str) -> QLabel:
+            label = QLabel(t(key), root)
+            label.setObjectName("detailKey")
+            return label
+
+        self._rating_filter_combo = QComboBox(root)
+        self._rating_filter_combo.setObjectName("categoryCombo")
+        self._rating_filter_combo.setAccessibleName(t("filter.rating.label"))
+        self._rating_filter_combo.addItem(t("filter.rating.any"), 0)
+        for stars in range(1, 6):
+            self._rating_filter_combo.addItem(t("filter.rating.at_least", value=stars), stars)
+        self._rating_filter_combo.setCurrentIndex(
+            max(0, self._rating_filter_combo.findData(self.rating_min))
+        )
+
+        self._year_from_edit = QLineEdit(root)
+        self._year_from_edit.setObjectName("metadataInput")
+        self._year_from_edit.setMaxLength(4)
+        self._year_from_edit.setValidator(QIntValidator(1000, 9999, self))
+        self._year_from_edit.setPlaceholderText(t("filter.year.from_placeholder"))
+        self._year_from_edit.setText(str(self.year_from) if self.year_from is not None else "")
+        self._year_to_edit = QLineEdit(root)
+        self._year_to_edit.setObjectName("metadataInput")
+        self._year_to_edit.setMaxLength(4)
+        self._year_to_edit.setValidator(QIntValidator(1000, 9999, self))
+        self._year_to_edit.setPlaceholderText(t("filter.year.to_placeholder"))
+        self._year_to_edit.setText(str(self.year_to) if self.year_to is not None else "")
+        year_row = QHBoxLayout()
+        year_row.setSpacing(6)
+        year_row.addWidget(self._year_from_edit)
+        dash = QLabel("–", root)
+        dash.setObjectName("metadataHint")
+        year_row.addWidget(dash)
+        year_row.addWidget(self._year_to_edit)
+
+        self._availability_combo = QComboBox(root)
+        self._availability_combo.setObjectName("categoryCombo")
+        self._availability_combo.setAccessibleName(t("filter.availability.label"))
+        for key in ("all", "available", "offline", "missing"):
+            self._availability_combo.addItem(t(f"filter.availability.{key}"), key)
+        self._availability_combo.setCurrentIndex(
+            max(0, self._availability_combo.findData(self.availability))
+        )
+
+        advanced_grid.addWidget(field_label("filter.rating.label"), 0, 0)
+        advanced_grid.addWidget(field_label("filter.year.label"), 0, 1)
+        advanced_grid.addWidget(field_label("filter.availability.label"), 0, 2)
+        advanced_grid.addWidget(self._rating_filter_combo, 1, 0)
+        advanced_grid.addLayout(year_row, 1, 1)
+        advanced_grid.addWidget(self._availability_combo, 1, 2)
+
+        self._creator_input = QLineEdit(root)
+        self._creator_input.setObjectName("metadataInput")
+        self._creator_input.setPlaceholderText(t("filter.placeholder.contains"))
+        self._creator_input.setText(self.creator)
+        self._artists_input = QLineEdit(root)
+        self._artists_input.setObjectName("metadataInput")
+        self._artists_input.setPlaceholderText(t("filter.placeholder.contains"))
+        self._artists_input.setText(self.artists)
+        self._voice_actors_input = QLineEdit(root)
+        self._voice_actors_input.setObjectName("metadataInput")
+        self._voice_actors_input.setPlaceholderText(t("filter.placeholder.contains"))
+        self._voice_actors_input.setText(self.voice_actors)
+        advanced_grid.addWidget(field_label("filter.creator.label"), 2, 0)
+        advanced_grid.addWidget(field_label("filter.artists.label"), 2, 1)
+        advanced_grid.addWidget(field_label("filter.voice_actors.label"), 2, 2)
+        advanced_grid.addWidget(self._creator_input, 3, 0)
+        advanced_grid.addWidget(self._artists_input, 3, 1)
+        advanced_grid.addWidget(self._voice_actors_input, 3, 2)
+        layout.addLayout(advanced_grid)
+        self._advanced_widgets = (
+            self._rating_filter_combo,
+            self._year_from_edit,
+            self._year_to_edit,
+            self._availability_combo,
+            self._creator_input,
+            self._artists_input,
+            self._voice_actors_input,
+        )
+        if not self._advanced_enabled:
+            for widget in self._advanced_widgets:
+                widget.setEnabled(False)
+                widget.setToolTip(t("filter.advanced.disabled_bookmark"))
+        layout.addSpacing(8)
 
         buttons = QHBoxLayout()
         clear = QPushButton(t("tag.filter.clear"), root)
@@ -386,10 +531,34 @@ class TagFilterDialog(QDialog):
     def _clear_checks(self) -> None:
         for checkbox in self._checks.values():
             checkbox.setChecked(False)
+        if self._advanced_enabled:
+            self._rating_filter_combo.setCurrentIndex(0)
+            self._year_from_edit.clear()
+            self._year_to_edit.clear()
+            self._availability_combo.setCurrentIndex(
+                max(0, self._availability_combo.findData("all"))
+            )
+            self._creator_input.clear()
+            self._artists_input.clear()
+            self._voice_actors_input.clear()
 
     def _apply(self) -> None:
         self.selected_tag_ids = tuple(
             tag.id for tag in self._tags if self._checks[tag.id].isChecked()
         )
         self.match_mode = "all" if self._all_radio.isChecked() else "any"
+        if self._advanced_enabled:
+            self.rating_min = int(self._rating_filter_combo.currentData() or 0)
+            self.year_from = _parse_filter_year(self._year_from_edit.text())
+            self.year_to = _parse_filter_year(self._year_to_edit.text())
+            if (
+                self.year_from is not None
+                and self.year_to is not None
+                and self.year_from > self.year_to
+            ):
+                self.year_from, self.year_to = self.year_to, self.year_from
+            self.creator = self._creator_input.text().strip()
+            self.artists = self._artists_input.text().strip()
+            self.voice_actors = self._voice_actors_input.text().strip()
+            self.availability = str(self._availability_combo.currentData() or "all")
         self.accept()

@@ -214,3 +214,51 @@ class MetadataMatcher:
                 candidate.provider_item_id,
             ),
         )
+
+    def search_partial(
+        self, query: MetadataQuery, *, provider_ids: Iterable[str] | None = None
+    ) -> tuple[list[MetadataCandidate], dict[str, str]]:
+        """Search all requested providers, returning candidates and per-source errors.
+
+        Used by "all online" searches so a total outage is distinguishable from
+        a genuine no-result answer. Never raises provider exceptions.
+        """
+        if provider_ids is None:
+            providers = self.registry.active_providers()
+        else:
+            requested = set(provider_ids)
+            providers = [
+                provider
+                for provider in self.registry.providers()
+                if provider.provider_id in requested and provider.configured
+            ]
+        best: dict[tuple[str, str], MetadataCandidate] = {}
+        errors: dict[str, str] = {}
+        for provider in providers:
+            try:
+                found = provider.find_candidates(query)
+            except Exception as exc:
+                logger.exception("Metadata provider %s failed", provider.provider_id)
+                errors[provider.provider_id] = f"{type(exc).__name__}: {exc}"
+                continue
+            for candidate in found:
+                if candidate.provider_id != provider.provider_id:
+                    logger.warning(
+                        "Provider %s returned candidate for %s; ignoring",
+                        provider.provider_id,
+                        candidate.provider_id,
+                    )
+                    continue
+                key = (candidate.provider_id, candidate.provider_item_id)
+                previous = best.get(key)
+                if previous is None or candidate.confidence > previous.confidence:
+                    best[key] = candidate
+        ordered = sorted(
+            best.values(),
+            key=lambda candidate: (
+                -candidate.confidence,
+                candidate.provider_id.casefold(),
+                candidate.provider_item_id,
+            ),
+        )
+        return ordered, errors

@@ -7,6 +7,8 @@ widgets, the proxy style and the library delegate one source of truth.
 
 from __future__ import annotations
 
+import unicodedata
+
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
@@ -75,8 +77,38 @@ def cut_path(rect: QRectF, cut: float, *, corner: str = "bottom-right") -> QPain
     return path
 
 
+def text_width(text: str, font: QFont) -> int:
+    """Measure text including CJK glyphs whose fallback metrics can under-report.
+
+    Qt's offscreen/Windows font engine may measure East Asian fallback glyphs
+    at roughly half their painted width when the primary family is Saira.
+    Wide/full-width characters are therefore estimated from the font's pixel
+    size while narrow characters use the real font metrics.
+    """
+    wide = sum(1 for ch in text if unicodedata.east_asian_width(ch) in {"W", "F"})
+    narrow = "".join(ch for ch in text if unicodedata.east_asian_width(ch) not in {"W", "F"})
+    pixel = font.pixelSize()
+    if pixel <= 0:
+        pixel = max(10, round(font.pointSizeF() * 96 / 72)) if font.pointSizeF() > 0 else 13
+    return QFontMetrics(font).horizontalAdvance(narrow) + wide * pixel
+
+
 def elide(text: str, font: QFont, width: float) -> str:
-    return QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, max(0, int(width)))
+    """Elide to a pixel width using :func:`text_width` (CJK-aware)."""
+    available = max(0.0, float(width))
+    if text_width(text, font) <= available:
+        return text
+    ellipsis = "…"
+    if text_width(ellipsis, font) > available:
+        return ""
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if text_width(text[:mid] + ellipsis, font) <= available:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low].rstrip() + ellipsis
 
 
 def button_text(text: str) -> str:

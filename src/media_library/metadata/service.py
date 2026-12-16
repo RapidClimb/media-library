@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from ..database import Database
+from ..search_index import sync_item as sync_search_item
 from .models import (
     METADATA_FIELD_MAX_LENGTHS,
     METADATA_FIELDS,
@@ -168,6 +169,7 @@ class MetadataService:
                         """,
                         (item_id, field_name),
                     )
+            sync_search_item(connection, item_id)
             connection.commit()
         return saved
 
@@ -242,6 +244,7 @@ class MetadataService:
                     now,
                 ),
             )
+            sync_search_item(connection, item_id)
             connection.commit()
         logger.info(
             "Metadata candidate applied: item=%s provider=%s id=%s fields=%s",
@@ -267,6 +270,7 @@ class MetadataService:
                 (item_id,),
             )
             connection.execute("DELETE FROM item_metadata_links WHERE item_id = ?", (item_id,))
+            sync_search_item(connection, item_id)
             connection.commit()
 
     def clear_manual_fields(self, item_id: int) -> None:
@@ -275,4 +279,5 @@ class MetadataService:
                 "DELETE FROM item_metadata_fields WHERE item_id = ? AND origin = 'manual'",
                 (item_id,),
             )
+            sync_search_item(connection, item_id)
             connection.commit()

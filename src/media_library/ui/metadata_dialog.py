@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..metadata import (
+    METADATA_FIELD_MAX_LENGTHS,
     METADATA_FIELDS,
     MetadataCandidate,
     MetadataQuery,
@@ -154,13 +155,7 @@ class MetadataDialog(QDialog):
             else:
                 widget = QLineEdit(parent)
                 widget.setObjectName("metadataInput")
-                max_length = {
-                    "title": 300,
-                    "original_title": 300,
-                    "creator": 300,
-                    "release_date": 100,
-                }[field_name]
-                widget.setMaxLength(max_length)
+                widget.setMaxLength(METADATA_FIELD_MAX_LENGTHS[field_name])
             self._inputs[field_name] = widget
             column.addWidget(widget)
             column.addSpacing(8)
@@ -407,7 +402,15 @@ class MetadataDialog(QDialog):
             f"{self._t('metadata.confidence', value=candidate.confidence)}"
         ]
         preview = [
-            value for value in (candidate.title, candidate.creator, candidate.release_date) if value
+            value
+            for value in (
+                candidate.title,
+                candidate.creator,
+                candidate.artists,
+                candidate.voice_actors,
+                candidate.release_date,
+            )
+            if value
         ]
         if preview:
             lines.append(" | ".join(preview))
@@ -447,11 +450,21 @@ class MetadataDialog(QDialog):
                 return
             self._lookup_button.setEnabled(False)
             self._set_status(self._t("metadata.search.pending", source=self._source_name(source)))
-            strict = source != _ALL_ONLINE_SOURCE
+            all_online = source == _ALL_ONLINE_SOURCE
 
             def work() -> None:
                 try:
-                    found = self._matcher.search(query, provider_ids=ids, strict=strict)
+                    if all_online:
+                        found, errors = self._matcher.search_partial(query, provider_ids=ids)
+                        if not found and errors:
+                            detail = "; ".join(
+                                f"{self._provider_name(provider_id)}: {message}"
+                                for provider_id, message in errors.items()
+                            )
+                            self.search_finished.emit(generation, [], detail)
+                            return
+                    else:
+                        found = self._matcher.search(query, provider_ids=ids, strict=True)
                 except Exception as exc:
                     logger.exception("Online metadata search failed")
                     self.search_finished.emit(generation, [], str(exc))
@@ -548,6 +561,14 @@ class MetadataDialog(QDialog):
                 self._t("metadata.apply.failed"),
             )
             return
+        provider = self._matcher.registry.get(candidate.provider_id)
+        if provider is not None and hasattr(provider, "cache_cover"):
+            try:
+                provider.cache_cover(candidate, self._context.paths.covers_dir)
+            except Exception:
+                logger.exception(
+                    "Could not cache cover for candidate %s", candidate.provider_item_id
+                )
         self._effective = self._metadata.effective(self._item.id)
         self._refresh_data_labels()
         self._set_status(

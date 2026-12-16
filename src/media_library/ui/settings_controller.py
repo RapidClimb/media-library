@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
+from ..filters import LibraryFilterState
 from ..settings import (
     PROXY_MODES,
     THEMES,
@@ -121,3 +122,12 @@ class SettingsController(QObject):
             return False
         logger.info("Folder watcher enabled=%s", enabled)
         return True
+
+    def set_view_state(self, view_state: LibraryFilterState) -> bool:
+        """Persist filter/sort/view state silently; failures keep the UI usable."""
+        if not isinstance(view_state, LibraryFilterState):
+            raise ValueError("view_state must be a LibraryFilterState")
+        if view_state == self._settings.view_state:
+            return True
+        candidate = replace(self._settings, view_state=view_state)
+        return self._save(candidate, "error.save_view_state")

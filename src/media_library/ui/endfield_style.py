@@ -10,8 +10,9 @@ and tool buttons. It reads the active Endfield tokens and honours a
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPalette, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
+    QApplication,
     QProxyStyle,
     QStyle,
     QStyleOption,
@@ -28,6 +29,7 @@ from .paint_kit import (
     button_text,
     draw_corner_brackets,
     elide,
+    text_width,
     widget_theme,
 )
 from .paint_kit import cut_path as _cut_path
@@ -103,7 +105,11 @@ class EndfieldStyle(QProxyStyle):
             size.setHeight(max(size.height(), 36))
         elif contents_type == ct.CT_ComboBox:
             size.setHeight(max(size.height(), 34))
-            size.setWidth(max(size.width(), 72))
+            combo_option = QStyleOptionComboBox(option)
+            font = widget.font() if widget is not None else QApplication.font()
+            size.setWidth(
+                max(size.width(), text_width(combo_option.currentText or "", font) + 44, 72)
+            )
         elif contents_type == ct.CT_ScrollBar:
             if size.width() > size.height():
                 size.setHeight(max(size.height(), 10))
@@ -112,7 +118,12 @@ class EndfieldStyle(QProxyStyle):
         elif contents_type == ct.CT_ItemViewItem:
             size.setHeight(max(size.height() + 8, 30))
         elif contents_type in (ct.CT_CheckBox, ct.CT_RadioButton):
-            size.setHeight(max(size.height(), 24))
+            opt = QStyleOptionButton(option)
+            font = widget.font() if widget is not None else QApplication.font()
+            size.setHeight(max(size.height(), QFontMetrics(font).height() + 4, 24))
+            label_width = self._button_label_width(button_text(opt.text), font)
+            icon_width = (opt.iconSize.width() + 4) if not opt.icon.isNull() else 0
+            size.setWidth(max(18, 16 + 6 + icon_width + label_width + 6))
         return size
 
     def subElementRect(  # noqa: N802 - Qt override
@@ -124,6 +135,21 @@ class EndfieldStyle(QProxyStyle):
         rect = super().subElementRect(element, option, widget)
         if element == QStyle.SubElement.SE_LineEditContents:
             return rect.adjusted(8, 0, -8, 0)
+        se = QStyle.SubElement
+        if element in {se.SE_CheckBoxClickRect, se.SE_RadioButtonClickRect}:
+            return option.rect
+        if element in {
+            se.SE_CheckBoxIndicator,
+            se.SE_RadioButtonIndicator,
+        }:
+            return QRect(
+                int(option.rect.left() + 1),
+                int(option.rect.center().y() - 8),
+                16,
+                16,
+            )
+        if element in {se.SE_CheckBoxContents, se.SE_RadioButtonContents}:
+            return option.rect.adjusted(23, 0, 0, 0)
         return rect
 
     # ------------------------------------------------------------------ primitives
@@ -297,6 +323,51 @@ class EndfieldStyle(QProxyStyle):
         painter.restore()
 
     # ------------------------------------------------------------------ controls
+    @staticmethod
+    def _button_label_width(text: str, font) -> int:
+        """Measure checkbox/radio text; fallback CJK widths need an explicit estimate."""
+        return text_width(text, font)
+
+    def _draw_check_label(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None, *, radio: bool
+    ) -> None:
+        opt = QStyleOptionButton(option)
+        rect = QRectF(opt.rect)
+        enabled = self._state(option, QStyle.StateFlag.State_Enabled)
+        indicator_option = QStyleOptionButton(opt)
+        indicator_option.rect = QRect(int(rect.left() + 1), int(rect.center().y() - 8), 16, 16)
+        self._draw_check_indicator(indicator_option, painter, widget, radio=radio)
+        painter.save()
+        x = rect.left() + 1 + 16 + 6
+        if not opt.icon.isNull():
+            mode = QIcon.Mode.Normal if enabled else QIcon.Mode.Disabled
+            icon_size = opt.iconSize if opt.iconSize.isValid() else QSize(12, 12)
+            pixmap = opt.icon.pixmap(icon_size, mode)
+            if not pixmap.isNull():
+                painter.drawPixmap(
+                    int(x),
+                    int(rect.center().y() - pixmap.height() / 2),
+                    pixmap,
+                )
+                x += pixmap.width() + 4
+        font = widget.font() if widget is not None else QApplication.font()
+        painter.setFont(font)
+        painter.setPen(QColor(_tok(widget, "ink") if enabled else _tok(widget, "ink2")))
+        text = button_text(opt.text)
+        if text:
+            painter.drawText(
+                QRectF(x, rect.top(), max(0.0, rect.right() - x - 1), rect.height()),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                elide(text, font, max(0.0, rect.right() - x - 2)),
+            )
+        if self._state(option, QStyle.StateFlag.State_HasFocus):
+            painter.setPen(QPen(QColor(_tok(widget, "ink")), 2.0))
+            painter.drawLine(
+                QPointF(rect.left() + 1, rect.bottom() - 0.5),
+                QPointF(rect.right() - 1, rect.bottom() - 0.5),
+            )
+        painter.restore()
+
     def drawControl(  # noqa: N802 - Qt override
         self,
         element: QStyle.ControlElement,
@@ -305,6 +376,12 @@ class EndfieldStyle(QProxyStyle):
         widget: QWidget | None = None,
     ) -> None:
         ce = QStyle.ControlElement
+        if element == ce.CE_CheckBox:
+            self._draw_check_label(option, painter, widget, radio=False)
+            return
+        if element == ce.CE_RadioButton:
+            self._draw_check_label(option, painter, widget, radio=True)
+            return
         if element == ce.CE_PushButton:
             self._draw_push_button(option, painter, widget)
             return
@@ -365,9 +442,7 @@ class EndfieldStyle(QProxyStyle):
         painter.drawText(
             rect,
             int(Qt.AlignmentFlag.AlignCenter),
-            QFontMetrics(font).elidedText(
-                label, Qt.TextElideMode.ElideRight, int(rect.width() - 12)
-            ),
+            elide(label, font, max(0.0, rect.width() - 12)),
         )
         painter.restore()
 

@@ -11,6 +11,8 @@ METADATA_FIELDS: tuple[str, ...] = (
     "creator",
     "release_date",
     "description",
+    "artists",
+    "voice_actors",
 )
 METADATA_FIELD_MAX_LENGTHS: dict[str, int] = {
     "title": 300,
@@ -18,6 +20,8 @@ METADATA_FIELD_MAX_LENGTHS: dict[str, int] = {
     "creator": 300,
     "release_date": 100,
     "description": 6000,
+    "artists": 300,
+    "voice_actors": 300,
 }
 
 
@@ -54,6 +58,9 @@ class MetadataCandidate:
     release_date: str | None = None
     description: str | None = None
     source_url: str | None = None
+    artists: str | None = None
+    voice_actors: str | None = None
+    cover_url: str | None = None
 
     def __post_init__(self) -> None:
         if not self.provider_id or not self.provider_item_id:
@@ -64,6 +71,8 @@ class MetadataCandidate:
             raise ValueError("Candidate confidence must be between 0 and 100.")
         if self.source_url and not self.source_url.casefold().startswith(("http://", "https://")):
             raise ValueError("Candidate source_url must be an http(s) URL.")
+        if self.cover_url and not self.cover_url.casefold().startswith(("http://", "https://")):
+            raise ValueError("Candidate cover_url must be an http(s) URL.")
 
     def field_values(self) -> dict[str, str]:
         """Return the non-empty metadata fields carried by this candidate."""

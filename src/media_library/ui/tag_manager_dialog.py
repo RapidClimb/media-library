@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
@@ -27,6 +28,7 @@ from ..tagging import (
     Tag,
     TagError,
     TagMergeResult,
+    order_tag_tree,
 )
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield, set_text_tone
@@ -41,6 +43,18 @@ from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
     from ..app import AppContext
+
+
+def _split_aliases(text: str) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[,，、;；\n]", text):
+        value = " ".join(part.split())
+        key = value.casefold()
+        if value and key not in seen:
+            seen.add(key)
+            cleaned.append(value)
+    return cleaned
 
 
 class TagEditorDialog(QDialog):
@@ -63,8 +77,8 @@ class TagEditorDialog(QDialog):
             self._t("tag.editor.edit_title" if tag is not None else "tag.editor.new_title")
         )
         self.setModal(True)
-        self.setMinimumSize(600, 440)
-        self.resize(680, 500)
+        self.setMinimumSize(620, 600)
+        self.resize(720, 680)
         self._build_ui()
         polish_endfield(self)
 
@@ -114,12 +128,22 @@ class TagEditorDialog(QDialog):
         self._kind_combo.setAccessibleName(t("tag.editor.kind"))
         for kind in TAG_KINDS:
             self._kind_combo.addItem(t(f"tag.kind.{kind}"), kind)
-        self._kind_combo.currentIndexChanged.connect(self._update_kind_source)
+        self._kind_combo.currentIndexChanged.connect(self._on_kind_changed)
         layout.addWidget(self._kind_combo)
         layout.addSpacing(4)
         self._kind_source_label = QLabel(root)
         self._kind_source_label.setObjectName("metadataHint")
         layout.addWidget(self._kind_source_label)
+        layout.addSpacing(11)
+
+        parent_label = QLabel(t("tag.editor.parent"), root)
+        parent_label.setObjectName("detailKey")
+        layout.addWidget(parent_label)
+        layout.addSpacing(4)
+        self._parent_combo = LanguageComboBox(root)
+        self._parent_combo.setObjectName("categoryCombo")
+        self._parent_combo.setAccessibleName(t("tag.editor.parent"))
+        layout.addWidget(self._parent_combo)
         layout.addSpacing(11)
 
         color_label = QLabel(t("tag.editor.color"), root)
@@ -136,6 +160,17 @@ class TagEditorDialog(QDialog):
                 value,
             )
         layout.addWidget(self._color_combo)
+        layout.addSpacing(11)
+
+        aliases_label = QLabel(t("tag.editor.aliases"), root)
+        aliases_label.setObjectName("detailKey")
+        layout.addWidget(aliases_label)
+        layout.addSpacing(4)
+        self._aliases_input = QLineEdit(root)
+        self._aliases_input.setObjectName("metadataInput")
+        self._aliases_input.setPlaceholderText(t("tag.editor.aliases_placeholder"))
+        self._aliases_input.setAccessibleName(t("tag.editor.aliases"))
+        layout.addWidget(self._aliases_input)
         layout.addSpacing(11)
 
         hint = QLabel(t("tag.editor.hint"), root)
@@ -185,7 +220,18 @@ class TagEditorDialog(QDialog):
         else:
             self._color_combo.setCurrentIndex(max(0, self._color_combo.findData(DEFAULT_TAG_COLOR)))
         self._update_kind_source()
+        if self._tag is not None:
+            self._aliases_input.setText(", ".join(self._tag.aliases))
+        self._refresh_parent_options()
+        if self._tag is not None and self._tag.parent_id is not None:
+            parent_index = self._parent_combo.findData(self._tag.parent_id)
+            if parent_index >= 0:
+                self._parent_combo.setCurrentIndex(parent_index)
         self._name_input.setFocus()
+
+    def _on_kind_changed(self, *_args) -> None:
+        self._update_kind_source()
+        self._refresh_parent_options()
 
     def _update_kind_source(self, *_args) -> None:
         kind = self._kind_combo.currentData() or TAG_KINDS[0]
@@ -193,16 +239,59 @@ class TagEditorDialog(QDialog):
             self._t("tag.editor.kind_source", source=TAG_KIND_SOURCE.get(kind, kind))
         )
 
+    def _refresh_parent_options(self) -> None:
+        kind = self._kind_combo.currentData() or TAG_KINDS[0]
+        previous = self._parent_combo.currentData() if self._parent_combo.count() else None
+        self._parent_combo.blockSignals(True)
+        self._parent_combo.clear()
+        self._parent_combo.addItem(self._t("tag.editor.parent_none"), None)
+        tags = [tag for tag in self._service.list_tags() if tag.kind == kind]
+        excluded: set[int] = set()
+        if self._tag is not None:
+            excluded.add(self._tag.id)
+            changed = True
+            while changed:
+                changed = False
+                for candidate in tags:
+                    if candidate.parent_id in excluded and candidate.id not in excluded:
+                        excluded.add(candidate.id)
+                        changed = True
+        for tag, depth in order_tag_tree(tags):
+            if tag.id in excluded:
+                continue
+            self._parent_combo.addItem("  " * depth + tag.name, tag.id)
+        index = self._parent_combo.findData(previous)
+        self._parent_combo.setCurrentIndex(index if index >= 0 else 0)
+        self._parent_combo.blockSignals(False)
+
     def _submit(self) -> None:
         self._error_label.setText("")
         name = self._name_input.text()
         kind = self._kind_combo.currentData()
         color = self._color_combo.currentData()
+        parent_id = self._parent_combo.currentData()
+        requested_aliases = _split_aliases(self._aliases_input.text())
+        self._aliases_input.setText(", ".join(requested_aliases))
         try:
             if self._tag is None:
-                tag = self._service.create_tag(name, kind, color)
+                tag = self._service.create_tag(name, kind, color, parent_id=parent_id)
             else:
-                tag = self._service.update_tag(self._tag.id, name=name, kind=kind, color=color)
+                tag = self._service.update_tag(
+                    self._tag.id,
+                    name=name,
+                    kind=kind,
+                    color=color,
+                    parent_id=parent_id,
+                )
+            existing_aliases = set(tag.aliases)
+            for alias in requested_aliases:
+                if alias.casefold() not in {value.casefold() for value in existing_aliases}:
+                    tag = self._service.add_tag_alias(tag.id, alias)
+                    existing_aliases.add(alias)
+            wanted = {alias.casefold() for alias in requested_aliases}
+            for alias in list(tag.aliases):
+                if alias.casefold() not in wanted:
+                    tag = self._service.remove_tag_alias(tag.id, alias)
         except TagError as exc:
             self._error_label.setText(tag_error_text(self._context.translator, exc))
             return
@@ -477,7 +566,7 @@ class TagManagerDialog(QDialog):
                 header.setFont(font)
                 header.setForeground(QColor("#8fb5ca"))
                 self._list.addItem(header)
-                for tag in tags:
+                for tag, depth in order_tag_tree(tags):
                     if tag.bookmark_count:
                         label = t(
                             "tag.manage.item_label_with_bookmarks",
@@ -491,20 +580,25 @@ class TagManagerDialog(QDialog):
                             name=tag.name,
                             count=tag.total_count,
                         )
+                    if depth:
+                        label = "    " * depth + "└ " + label
                     item = QListWidgetItem(
                         make_color_icon(tag.color, 12),
                         label,
                     )
                     item.setData(Qt.ItemDataRole.UserRole, tag.id)
-                    item.setToolTip(
-                        t(
-                            "tag.manage.item_tooltip",
-                            kind=t(f"tag.kind.{tag.kind}"),
-                            manual=tag.manual_count,
-                            metadata=tag.metadata_count,
-                            bookmarks=tag.bookmark_count,
-                        )
+                    tooltip = t(
+                        "tag.manage.item_tooltip",
+                        kind=t(f"tag.kind.{tag.kind}"),
+                        manual=tag.manual_count,
+                        metadata=tag.metadata_count,
+                        bookmarks=tag.bookmark_count,
                     )
+                    if tag.aliases:
+                        tooltip += "\n" + t(
+                            "tag.manage.item_alias_tooltip", aliases=", ".join(tag.aliases)
+                        )
+                    item.setToolTip(tooltip)
                     self._list.addItem(item)
                     self._rows[tag.id] = self._list.row(item)
         target_row = self._rows.get(previous) if previous is not None else None

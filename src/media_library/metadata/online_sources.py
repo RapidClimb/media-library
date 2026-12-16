@@ -1,9 +1,9 @@
 """Keyless public metadata sources: Steam, Bangumi and VNDB (TMDB optional).
 
-All providers return candidates only. They never bind, write the database,
-or touch media files. Network access happens only when the metadata dialog's
-explicit source search runs in a background thread; the provider never calls
-out during application start or during automatic scan/online DLsite fetch.
+All providers return candidates only: they never bind or touch media files.
+The optional cache store persists search results, but only an explicit search
+or the user's confirmed binding triggers network access; nothing runs during
+application start, scanning or automatic DLsite fetch.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Mapping
 from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
@@ -25,6 +26,7 @@ from urllib.request import ProxyHandler, Request, build_opener, getproxies
 
 from .. import __version__
 from ..settings import PROXY_MODES, normalize_proxy_url
+from .covers import MAX_COVER_BYTES, cover_filename, save_cover_jpeg
 from .models import METADATA_FIELD_MAX_LENGTHS, MetadataCandidate, MetadataQuery
 
 logger = logging.getLogger(__name__)
@@ -113,6 +115,7 @@ class OnlineMetadataProvider:
         *,
         settings_supplier: Callable[[], Any] | None = None,
         http_request: HttpRequest | None = None,
+        cache_store: Any | None = None,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         min_interval: float | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -128,6 +131,7 @@ class OnlineMetadataProvider:
         self._clock = clock
         self._sleep = sleep
         self._cache_ttl = max(0.0, float(cache_ttl_seconds))
+        self._cache_store = cache_store
         self._last_request_at: float | None = None
         self._cache: dict[str, tuple[float, tuple[MetadataCandidate, ...]]] = {}
         self._lock = threading.Lock()
@@ -243,11 +247,36 @@ class OnlineMetadataProvider:
             cached = self._cache.get(key)
             if cached is not None and cached[0] > now:
                 return list(cached[1])
+        persistent_key = f"{self.provider_id}|{_normalize(term)}|{query.category}|{query.language}"
+        if self._cache_store is not None:
+            try:
+                stored = self._cache_store.get(persistent_key)
+            except Exception:
+                logger.exception(
+                    "Could not read persistent metadata cache for %s", self.provider_id
+                )
+                stored = None
+            if stored is not None:
+                with self._lock:
+                    self._cache[key] = (now + self._cache_ttl, tuple(stored))
+                return list(stored)
         results = self._search_source(term, query)
         with self._lock:
             if len(self._cache) >= 128:
                 self._cache.clear()
             self._cache[key] = (now + self._cache_ttl, tuple(results))
+        if self._cache_store is not None:
+            try:
+                self._cache_store.put(
+                    persistent_key,
+                    provider_id=self.provider_id,
+                    query_text=term,
+                    category=query.category,
+                    language=query.language,
+                    candidates=results,
+                )
+            except Exception:
+                logger.exception("Could not persist metadata cache for %s", self.provider_id)
         return results
 
     def _search_source(self, term: str, query: MetadataQuery) -> list[MetadataCandidate]:
@@ -274,6 +303,9 @@ class OnlineMetadataProvider:
         creator: str | None = None,
         release_date: str | None = None,
         description: str | None = None,
+        artists: str | None = None,
+        voice_actors: str | None = None,
+        cover_url: str | None = None,
     ) -> MetadataCandidate:
         return MetadataCandidate(
             provider_id=self.provider_id,
@@ -290,7 +322,36 @@ class OnlineMetadataProvider:
                 release_date, maximum=METADATA_FIELD_MAX_LENGTHS["release_date"]
             ),
             description=_clean_text(description, maximum=METADATA_FIELD_MAX_LENGTHS["description"]),
+            artists=_clean_text(artists, maximum=METADATA_FIELD_MAX_LENGTHS["artists"]),
+            voice_actors=_clean_text(
+                voice_actors, maximum=METADATA_FIELD_MAX_LENGTHS["voice_actors"]
+            ),
+            cover_url=cover_url,
         )
+
+    def cache_cover(self, candidate: MetadataCandidate, covers_dir: Path) -> Path | None:
+        """Download a candidate cover after explicit binding; failures are non-fatal."""
+        if not candidate.cover_url or not self.provider_id:
+            return None
+        destination = Path(covers_dir) / cover_filename(
+            self.provider_id, candidate.provider_item_id
+        )
+        try:
+            with self._lock:
+                self._wait_turn()
+                status, raw = self._http_request(
+                    "GET",
+                    candidate.cover_url,
+                    {"User-Agent": USER_AGENT, "Accept": "image/*"},
+                    None,
+                )
+            if status < 200 or status >= 300 or len(raw) > MAX_COVER_BYTES:
+                logger.info("Cover download rejected for %s (HTTP %s)", candidate.cover_url, status)
+                return None
+            return destination if save_cover_jpeg(raw, destination) else None
+        except Exception:
+            logger.info("Cover download failed for %s", candidate.cover_url, exc_info=True)
+            return None
 
 
 class SteamProvider(OnlineMetadataProvider):
@@ -352,6 +413,7 @@ class SteamProvider(OnlineMetadataProvider):
                     creator=creator,
                     release_date=str(release.get("date") or "") or None,
                     description=description,
+                    cover_url=str(data.get("header_image") or "") or None,
                 )
             )
         return results
@@ -369,9 +431,9 @@ class BangumiProvider(OnlineMetadataProvider):
         )
 
     @staticmethod
-    def _creator(infobox: object) -> str | None:
+    def _infobox_values(infobox: object) -> dict[str, str]:
         if not isinstance(infobox, list):
-            return None
+            return {}
         values: dict[str, str] = {}
         for entry in infobox:
             if not isinstance(entry, Mapping):
@@ -380,6 +442,13 @@ class BangumiProvider(OnlineMetadataProvider):
             value = _field_value(entry.get("value"))
             if key and value:
                 values[key] = value
+        return values
+
+    @classmethod
+    def _creator(cls, infobox: object) -> str | None:
+        values = cls._infobox_values(infobox)
+        if not values:
+            return None
         priority = (
             "开发",
             "开发商",
@@ -396,6 +465,13 @@ class BangumiProvider(OnlineMetadataProvider):
             for key, value in values.items():
                 if key.casefold() in {"developer", "developer(s)", "studio", "author", "brand"}:
                     found.append(value)
+        return " / ".join(dict.fromkeys(found))[:300] or None
+
+    @classmethod
+    def _people(cls, infobox: object, keys: tuple[str, ...]) -> str | None:
+        values = cls._infobox_values(infobox)
+        wanted = {key.casefold() for key in keys}
+        found = [value for key, value in values.items() if key.casefold() in wanted]
         return " / ".join(dict.fromkeys(found))[:300] or None
 
     def _search_source(self, term: str, query: MetadataQuery) -> list[MetadataCandidate]:
@@ -439,6 +515,16 @@ class BangumiProvider(OnlineMetadataProvider):
             confidence = name_confidence(query_title, title)
             if original_title:
                 confidence = max(confidence, name_confidence(query_title, original_title))
+            images = detail.get("images") or entry.get("images")
+            cover_url = None
+            if isinstance(images, Mapping):
+                for size_key in ("large", "common", "medium", "small"):
+                    candidate_url = images.get(size_key)
+                    if isinstance(candidate_url, str) and candidate_url.strip():
+                        cover_url = candidate_url.strip()
+                        break
+            if cover_url and cover_url.startswith("//"):
+                cover_url = "https:" + cover_url
             results.append(
                 self._candidate(
                     item_id=subject_id,
@@ -450,6 +536,28 @@ class BangumiProvider(OnlineMetadataProvider):
                     creator=self._creator(detail.get("infobox")),
                     release_date=str(detail.get("date") or entry.get("air_date") or "") or None,
                     description=str(detail.get("summary") or entry.get("summary") or "") or None,
+                    artists=self._people(
+                        detail.get("infobox"),
+                        (
+                            "作画",
+                            "原画",
+                            "插画",
+                            "插畫",
+                            "画师",
+                            "繪師",
+                            "絵師",
+                            "角色设计",
+                            "角色設計",
+                            "人物设定",
+                            "人物設定",
+                            "キャラクターデザイン",
+                        ),
+                    ),
+                    voice_actors=self._people(
+                        detail.get("infobox"),
+                        ("声优", "聲優", "声優", "CV", "配音", "主要配音"),
+                    ),
+                    cover_url=cover_url,
                 )
             )
         return results
@@ -467,7 +575,8 @@ class VndbProvider(OnlineMetadataProvider):
             body={
                 "filters": ["search", "=", term],
                 "fields": (
-                    "id,title,alttitle,released,description,developers.name,developers.original"
+                    "id,title,alttitle,released,description,developers.name,developers.original,"
+                    "image.url"
                 ),
                 "results": 4,
                 "sort": "searchrank",
@@ -497,6 +606,8 @@ class VndbProvider(OnlineMetadataProvider):
             confidence = name_confidence(query_title, title)
             if original_title:
                 confidence = max(confidence, name_confidence(query_title, original_title))
+            image = entry.get("image")
+            cover_url = str(image.get("url") or "") or None if isinstance(image, Mapping) else None
             results.append(
                 self._candidate(
                     item_id=vid,
@@ -508,6 +619,7 @@ class VndbProvider(OnlineMetadataProvider):
                     creator=creator or None,
                     release_date=str(entry.get("released") or "") or None,
                     description=str(entry.get("description") or "") or None,
+                    cover_url=cover_url,
                 )
             )
         return results
@@ -567,6 +679,12 @@ class TmdbProvider(OnlineMetadataProvider):
             confidence = name_confidence(query_title, title)
             if original_title:
                 confidence = max(confidence, name_confidence(query_title, original_title))
+            poster_path = str(entry.get("poster_path") or "").strip()
+            cover_url = (
+                f"https://image.tmdb.org/t/p/w600_and_h900_bestv2{poster_path}"
+                if poster_path
+                else None
+            )
             results.append(
                 self._candidate(
                     item_id=f"{media_type}-{entry.get('id')}",
@@ -578,6 +696,7 @@ class TmdbProvider(OnlineMetadataProvider):
                     release_date=str(entry.get("release_date") or entry.get("first_air_date") or "")
                     or None,
                     description=str(entry.get("overview") or "") or None,
+                    cover_url=cover_url,
                 )
             )
         return results
@@ -587,11 +706,16 @@ def online_registry(
     *,
     settings_supplier: Callable[[], Any] | None = None,
     http_request: HttpRequest | None = None,
+    cache_store: Any | None = None,
 ) -> Any:
     """Registry used by the application: local DLsite id + opt-in online search."""
     from .providers import DlsiteProvider, MetadataProviderRegistry, PlaceholderProvider
 
-    common = {"settings_supplier": settings_supplier, "http_request": http_request}
+    common = {
+        "settings_supplier": settings_supplier,
+        "http_request": http_request,
+        "cache_store": cache_store,
+    }
     return MetadataProviderRegistry(
         [
             DlsiteProvider(),
