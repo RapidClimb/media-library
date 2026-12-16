@@ -2,7 +2,7 @@
 
 日期：2026-12-15。基线版本：v1.3.1（schema v9，144 tests）。本文把“与 Bakabase / Neokikoeru / dlsite-async 等相比的不足”转成可逐步推进的架构改造顺序。原则：**先可靠性，后自动化，最后才扩展生态**；每一阶段都能独立验收、可回退，保持本地优先与不修改媒体文件。
 
-> **发布说明（2026-12-15 用户明确要求）**：先不公开发布，等用户认为可以发布再发布，不要擅自发布。未获用户明确授权前：不把 GitHub 仓库改为公开、不创建 GitHub Release / 上传安装包或 zip 到 Releases、不发公告 / 不对外宣传、不提交许可证以外的公开发布准备（许可证已由用户选定为 GPL-3.0-only，2026-12-15）。可以继续在GitHub 仓库提交代码与文档，并在本地 `.local` / `dist` 构建与验证。Step 1 中的“发布工程”拆成“GitHub 仓库内可做”与“等用户授权再做”两部分；下方带 `[发布门禁]` 的条目须用户明确说“可以发布”之后才执行。
+> **历史说明（v1.15.0 起）**：本文记录 v1.3.x–v1.14 期间的分阶段改造计划；其中“未授权公开发布 / GitHub 仓库 / 发布门禁”等描述是当时状态，现在公开与发布由维护者决定，许可证固定为 GPL-3.0-only。带“[发布门禁]”的旧条目保留为历史记录。
 
 ## 0. 目标架构（逻辑分层）
 
@@ -62,7 +62,7 @@
 - 版本号 / 设置页 / 默认与黑暗主题 / 设置左下；`docs/IMPROVEMENT_ARCHITECTURE.md` 本文。
 
 ### Step 1（已完成，v1.3.2，P0）：发布工程与工程基线
-目标：让别人能从 GitHub 下载并信任，让每次改动有自动门禁。**公开发布仍未授权，以下完成项均只进入GitHub 仓库 / 本地构建。**
+目标：让别人能从 GitHub 下载并信任，让每次改动有自动门禁。以下完成项已进入仓库与 CI（发布流程由维护者决定）。
 - [x] **许可证**：2026-12-15 用户选定 **GPL-3.0-only**；新增根 `LICENSE`（GNU GPL v3.0 官方文本）和 `pyproject.toml` 的 SPDX/`license-files` 声明；打包脚本把 `LICENSE` 复制进 `app/`。
 - [x] **GitHub 仓库 CI**：新增 `.github/workflows/ci.yml`（只跑测试/检查，不发布、不上传资产）：Windows runner、Python 3.12、安装 `.[dev]`、`ruff check .`、`ruff format --check .`、`pytest -q`；`test_selfcheck` 在无 libmpv 的 runner 上 `pytest.skip`（`test_playback` 已有 skip）。**GitHub Actions 尚未在该GitHub 仓库实际触发（需要在 GitHub 页面启用并 push 后确认）**。
 - [x] **文档/贡献**：新增 `CONTRIBUTING.md`、`.github/ISSUE_TEMPLATE/bug_report.md`、`feature_request.md`；把 `stage15_*` 截图复制到 `docs/screenshots/` 并在 README 顶部放使用截图；README 增加许可证 / 贡献说明；把 `SQLite v8` 陈旧描述改为 v9。
@@ -86,7 +86,7 @@
 - 验收：**161 passed**；`tests/test_tasks.py` 覆盖 pending 存储、失败落盘 + 新控制器重试、并发互斥 / 取消；UI 重试按钮测试；设置控制器网络应用失败回滚测试。Step 3 完成。
 
 ### Step 4（已完成，v1.5.0–v1.10.0）：自动化与播放体验
-- [x] **设置页版本概要与软件使用指南（v1.8.0，用户追加）**：设置页增加“版本概要与使用指南”卡片（版本 / GPL-3.0-only / schema / 私有测试状态摘要 + 打开按钮）；新增可滚动 `ui/guide_dialog.py::GuideDialog`，9 个章节覆盖快速开始、馆藏、播放续播、DLsite 网络规则、标签书签、待整理、备份恢复、设置、常见问题，中英双语；设置页右侧改为 `QScrollArea`；测试 174 passed。
+- [x] **设置页版本概要与软件使用指南（v1.8.0，用户追加）**：设置页增加“版本概要与使用指南”卡片（版本 / GPL-3.0-only / schema / 功能摘要摘要 + 打开按钮）；新增可滚动 `ui/guide_dialog.py::GuideDialog`，9 个章节覆盖快速开始、馆藏、播放续播、DLsite 网络规则、标签书签、待整理、备份恢复、设置、常见问题，中英双语；设置页右侧改为 `QScrollArea`；测试 174 passed。
 - [x] **可选文件监听（v1.9.0）**：`tasks/watcher.py::LibraryWatcher`（QFileSystemWatcher + 3 秒防抖）；设置 `watch_folders` 默认关闭；设置页复选框即时保存并更新 watcher；触发 `_start_scan()`，仍不自动联网。所谓“新媒体队列”继续使用动态 `new_media_targets()` 计数（无独立队列）。
 - [x] **播放位置记忆（v1.5.0，Step 4 第一项）**：schema v11 `playback_positions`；`PlaybackPositions` 服务、`is_resumable`（≥3 秒且距结尾 ≥3 秒）；`PlayerDialog` 打开时定位上次文件并续播，播放中约每 2 秒及关闭 / 停止 / 切文件保存，EOF 清除；“重新播放”忽略续播并清除；测试 166 passed。**Step 4 尚未全部完成，版本暂用 v1.5.0。**
 - [x] **播放器音轨 / 字幕 / 倍速 / A-B 循环（v1.10.0）**：MpvEngine 新增 `speed` / `set_speed` / `set_track` / `set_ab_loop` / `clear_ab_loop`（mpv 属性赋值）；PlayerDialog 右侧“播放选项”含音轨 / 字幕下拉、倍速循环按钮（0.5×–2×）、A-B 设置 / 清除与状态提示（B 晚于 A ≥0.5s，切文件 / 停止清除）；测试 179 passed；真实 libmpv smoke test 通过速度 / A-B 循环。

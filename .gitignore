@@ -26,6 +26,7 @@ dist/
 data/
 covers/
 logs/
+config.json
 *.db
 *.sqlite*
 

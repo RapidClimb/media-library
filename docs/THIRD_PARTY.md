@@ -37,3 +37,15 @@
 
 - 猫娘图标 `catgirl_icon_rounded_dark.ico` 与 `catgirl_icon_transparent.png` 来自用户提供的 `catgirl_icons_pack.zip`，由项目所有者 **迅猛攀登**（GitHub: RapidClimb）提供，使用 Google Gemini 生成，用作本应用 Logo、窗口/任务栏图标、exe 与安装器图标以及左上角 BrandMark。
 - 素材放在 `src/media_library/assets/branding/`；GPL-3.0-only 是源代码许可证，不自动覆盖这些图片素材。来源与署名同时记录在 `src/media_library/assets/branding/README.md`。
+
+## 分发前注意（v1.15.0 公开准备核对）
+
+以下是工程核对清单，不构成法律意见；公开仓库改为公开、上传二进制或创建 Release 前，建议按实际分发方式复核：
+
+- **项目源代码**：根 `LICENSE` 为 GNU GPL v3.0 only；`pyproject.toml` 使用 SPDX `GPL-3.0-only` 并附带 `license-files`。分发修改版 / 二进制时需随附许可证并提供对应源代码（包括打包脚本与修改）。
+- **libmpv**：Windows 运行库来自 mpv 官方 CI 的 LGPL 构建（来源与 SHA-256 见上）；当前安装包 / 便携包会把 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md` 与 `THIRD_PARTY.md` 放入 `app\libmpv` / `app\`。LGPL 组件分发应保留许可证与替换 / 重新链接的可行途径（DLL 独立存放于 `app\libmpv`），并确认能从官方来源取得对应源码及构建信息；不要把它说成 GPL-3.0-only 源文件的一部分。
+- **PySide6**：来自 PyPI / 本机 Anaconda 环境时通常为 LGPLv3（或商业 / GPL 选项；以实际安装包内 licenses 为准），分发二进制时需随附 Qt / PySide6 的许可证文本与署名；本项目没有购买商业许可，不应暗示有商业再分发许可。
+- **Pillow**（HPND）、**python-mpv / mpv**（GPLv2+ 或 LGPLv2.1+ 双许可）、**Python**（PSF）与 **imageio-ffmpeg**（仅开发依赖）各有自己的许可证，分发时以各上游发行包内的 LICENSE 为准并保留声明。
+- **Saira 字体**：OFL 1.1，`Saira-OFL.txt` 随 `assets/fonts` 打包；保留版权与许可证文本，不改数字独立命名 / 授权含义。
+- **Logo**：署名「迅猛攀登（GitHub: RapidClimb）提供，使用 Google Gemini 生成」，来源与授权说明见 `src/media_library/assets/branding/README.md`；GPL 并不自动覆盖该图片素材，若公开分发前需确认素材授权范围。
+- **凭据**：TMDB API Key / Access Token 不得提交进仓库、日志、测试或截图；设置页输入只保存在本机 `data/config.json`。不要将 `.local/`、`.dev-home/`、`data/`、`dist/`、`config.json` 或真实媒体加入 Git。

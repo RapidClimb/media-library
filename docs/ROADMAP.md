@@ -380,3 +380,12 @@
 ## v1.14.1 补丁（2026-12-16）
 
 - 修复空分类 / 空书签 / 空搜索结果等说明与已配置目录路径的换行截断（QLabel 在 `AlignHCenter` 布局项下不按 heightForWidth 分配高度；现按卡片宽度设明确宽度并 adjustSize，窗口缩放时重算）；新增 `tests/test_empty_state_layout.py`；220 passed；重建 1.14.1 便携包 / 安装器并完成便携自检 + 隔离安装验证。
+
+
+## v1.15.0 已交付（2026-12-16，在线元数据来源设置 + 公开准备审计）
+
+- 设置页「在线元数据来源」：Steam / Bangumi / VNDB / TMDB 来源开关；TMDB API Key / Read Access Token 密码输入（可显示）、本机保存、环境变量优先；设置 schema v5；保存立即生效；停用来源不出现在单条 / 批量 / 全部在线来源，显式指定也不请求。
+- Provider / 日志：`source_enabled` 动态开关、`ProviderStatus.disabled`、TMDB v4 bearer / v3 query、传输错误脱敏（不回显 URL / 原始异常）。
+- 公开准备：packaging data 添加 `assets/branding/*`、`project.urls`；新增 SECURITY.md；更新 CONTRIBUTING / Issue 模板 / README 概览 / About / 指南；清理当前树中的本地路径与用户名；新增 [PUBLIC_RELEASE_AUDIT.md](PUBLIC_RELEASE_AUDIT.md)。
+- 验证：完整 **226 passed**；无本地 libmpv 的干净导出 **219 passed / 7 skipped**；wheel 包含 branding/fonts/locales；便携自检（1.15.0 / schema 12 / settings 5）与隔离安装→升级→卸载 PASS；`dist` 1.15.0 便携 zip / 安装器已构建（SHA-256 见 PACKAGING）。
+- 待用户决定：是否在公开前重写 git 历史以去掉旧本地路径/用户名和内部交接记录；GitHub 安全设置、Actions 首次运行、第三方许可复核。

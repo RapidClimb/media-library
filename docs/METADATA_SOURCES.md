@@ -18,7 +18,7 @@
 - **本地库**：通常读 `steamapps/libraryfolders.vdf`、`appmanifest_<appid>.acf` 或 `steam_appid.txt` 来找已安装 Steam 游戏的 AppID（Playnite 等本地库管理器都走类似路线）。**本轮按用户选择“只对馆藏按名称搜索匹配”没有实现本地 Steam 库扫描 / 导入**。
 - **商店搜索**：`GET https://store.steampowered.com/api/storesearch/?term=<关键词>&l=<schinese|english>&cc=CN`，返回 AppID 与名称，无需 key。
 - **商品详情**：`GET https://store.steampowered.com/api/appdetails?appids=<appid>&l=...&cc=CN`，返回名称、开发商、发行商、发行日期、简介等；我们的 provider 对前 4 个搜索结果逐条取详情并清洗 HTML。
-- **未使用**：Steam Web API key 接口（个人库 / 成就）、`appreviews` 评论汇总、SteamGridDB 封面、SteamSpy / SteamDB 页面抓取。当前字段模型只有 `title / original_title / creator / release_date / description` 五项，够用即可，不为了字段数扩大抓取面。
+- **未使用**：Steam Web API key 接口（个人库 / 成就）、`appreviews` 评论汇总、SteamGridDB 封面、SteamSpy / SteamDB 页面抓取。v1.13.0 时字段模型为 `title / original_title / creator / release_date / description` 五项；v1.14.0 增加了 `artists`（画师 / 原画等）与 `voice_actors`（声优 / CV）。
 
 ## 其他来源（公开、无需登录）
 
@@ -27,7 +27,7 @@
 | Steam | Store `storesearch` | `appdetails`：名称、开发商 / 发行商、发售日期、简介（HTML 清洗） | 仅按名称搜馆藏；不读本地 VDF、不登录 |
 | Bangumi | `GET https://api.bgm.tv/search/subject/<关键词>?type=<类型>&responseGroup=large&max_results=4` | `v0/subjects/<id>`：`name` / `name_cn` / `date` / `summary` / `infobox`（开发、制作、原作等） | 需带可识别的 User-Agent；类别映射 games→4、anime→2、voice→3、videos→6 |
 | VNDB | `POST https://api.vndb.org/kana/vn`，`filters: ["search","=",关键词]` | `id,title,alttitle,released,description,developers.name,developers.original` | Kana API v2，无需 key；实测返回结果（Everlasting Summer） |
-| TMDB | `GET https://api.themoviedb.org/3/search/multi` | 电影 / 电视剧的 `title/name`、原文名、上映 / 首播日期、overview | **可选**：需 `MEDIA_LIBRARY_TMDB_API_KEY`（v3 key）或 `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN`（v4 bearer）；未配置时状态明确显示，不发请求 |
+| TMDB | `GET https://api.themoviedb.org/3/search/multi` | 电影 / 电视剧的 `title/name`、原文名、上映 / 首播日期、overview | **可选**：v1.15.0 起在「设置 → 在线元数据来源」填写 TMDB API Key（v3）或 Read Access Token（v4），旧环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 仍可覆盖；未配置或被停用时不发请求 |
 | DLsite | 本地编号 / 链接识别（既有 DlsiteProvider） | 仅识别 RJ 编号和来源链接，不在此对话框直接联网 | 批量联网补全仍走既有 null-base API 手动任务 |
 
 ## v1.13.0 实际采用的方案
@@ -41,3 +41,9 @@
 - **缓存**：每个 provider 实例内存缓存搜索结果，默认 TTL 900 秒、最多 128 条，键含归一化关键词、类别、语言；不写入 DLsite 的 30 天持久化缓存，避免把未确认候选混入自动绑定队列。缓存只对当前进程有效，重启清空。
 - **边界**：不登录、不存 cookie、不读本机 Steam 库、不自动批量抓取商店；所有多来源查询由用户在元数据对话框里逐次触发；不使用 IGDB（保留未配置占位）。
 - **实测**：自动化测试全部走可注入的 Fake HTTP，不消耗外部配额。真实网络 smoke test：VNDB 成功返回 4 个候选；Steam 与 Bangumi 在本机测试时发生读取超时（网络环境原因，未验证其外部可达性）。上线前请在你的网络 / 代理下实际搜索一次 Steam 与 Bangumi；若持续超时，错误会显示在对话框底部，不会影响手动保存元数据。
+
+## v1.14.0 / v1.15.0 更新
+
+- **v1.14.0**：在线候选持久缓存改为 SQLite `online_metadata_cache`（7 天 TTL，独立于 DLsite 30 天作品缓存），缓存键仍为来源 + 归一化关键词 + 类别 + 语言、不含任何凭据；设置页可查看 / 清除。新增 `artists` / `voice_actors` 字段与封面 URL（Steam `header_image`、Bangumi images、VNDB `image.url`、TMDB `poster_path`）；绑定后由 provider 下载并转 JPEG 保存到 `data/covers`。新增批量多源匹配对话框（最多 30 条、后台线程、逐条手动绑定）、资料体检、`search_partial()` 汇总失败（全部在线又全部失败时显示错误）。自动批量与自动绑定仍然不做。
+- **v1.15.0**：新增「设置 → 在线元数据来源」卡片：Steam / Bangumi / VNDB / TMDB 四个来源可单独启用或停用，TMDB API Key / Read Access Token 保存在本机 `data/config.json`（明文；不写日志、不入库），环境变量仍优先。`settings_schema` 升为 v5；`OnlineMetadataProvider.source_enabled` 每次读取设置，`ProviderStatus.state` 可返回 `disabled`；被停用的来源不出现在来源下拉、不参与「全部在线」、显式指定时也不会发起请求。TMDB v4 Token 走 `Authorization: Bearer` 请求头，v3 Key 用查询参数；传输错误只保留异常类型，不回显 URL 或原始异常文本，避免 `api_key` 进入日志或错误提示。
+- **当前字段模型**：`title`、`original_title`、`creator`、`release_date`、`description`、`artists`、`voice_actors`；封面来自候选的 `cover_url` 而非字段。全部候选仍需手动确认绑定；IGDB 仍为未配置占位。
