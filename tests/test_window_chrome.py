@@ -4,7 +4,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QRect, QSize
 from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionComboBox, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QStyle,
+    QStyleOptionComboBox,
+    QStyleOptionMenuItem,
+    QWidget,
+)
 
 from media_library.app import bootstrap
 from media_library.ui.endfield import token_color
@@ -261,3 +267,45 @@ def test_cjk_text_metrics_prevent_radio_and_checkbox_clipping(qapp):
     )
     assert size.width() >= 16 + 6 + 48
     assert size.height() >= 24
+
+
+def test_menu_and_combo_popup_items_use_base_style_size(qapp):
+    """Unhandled CT_MenuItem sizes must come from Fusion, not the 640x480 hint.
+
+    QComboBox popups (sort / language / format combos) and QMenus size their
+    rows through CT_MenuItem. Returning the caller's placeholder size made
+    every row 640x480, so dropdown options were huge and impossible to pick.
+    """
+    style = EndfieldStyle()
+    option = QStyleOptionMenuItem()
+    option.text = "最近加入"
+    item_size = style.sizeFromContents(
+        QStyle.ContentsType.CT_MenuItem, option, QSize(640, 480), None
+    )
+    base_size = style.baseStyle().sizeFromContents(
+        QStyle.ContentsType.CT_MenuItem, option, QSize(640, 480), None
+    )
+    assert item_size == base_size
+    assert item_size.height() < 100
+
+    combo = QComboBox()
+    combo.addItems(["默认", "最近加入", "评分最高", "标题"])
+    combo.resize(160, 34)
+    combo.show()
+    qapp.processEvents()
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.mouseClick(combo, Qt.MouseButton.LeftButton, pos=combo.rect().center())
+        qapp.processEvents()
+        view = combo.view()
+        assert view.isVisible() is True
+        rects = [view.visualRect(view.model().index(row, 0)) for row in range(combo.count())]
+        assert all(0 < rect.height() <= 60 for rect in rects)
+        assert view.window().height() < 400
+        combo.hidePopup()
+    finally:
+        combo.close()
+        combo.deleteLater()
+        qapp.processEvents()

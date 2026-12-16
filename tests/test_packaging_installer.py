@@ -26,6 +26,19 @@ def test_installer_defaults_to_first_non_system_fixed_drive() -> None:
     desktop_task = next(line for line in text.splitlines() if 'Name: "desktopicon"' in line)
     assert "unchecked" not in desktop_task
     assert "Tasks: desktopicon" in text
+    # Shortcuts point at an explicitly installed copy of the catgirl ICO.
+    # Relying on the default ",0" icon location let Explorer keep showing a
+    # stale cached icon after upgrades.
+    assert (
+        'Source: "..\\src\\media_library\\assets\\branding\\catgirl_icon_rounded_dark.ico"; '
+        'DestDir: "{app}"; DestName: "MediaLibrary.ico"' in text
+    )
+    shortcut_lines = [line for line in text.splitlines() if line.startswith("Name: ")]
+    icon_lines = [line for line in shortcut_lines if "MediaLibrary.exe" in line]
+    assert len(icon_lines) == 2
+    assert all(
+        'IconFilename: "{app}\\MediaLibrary.ico"; IconIndex: 0' in line for line in icon_lines
+    )
 
 
 def test_build_spec_ships_and_embeds_catgirl_icon() -> None:

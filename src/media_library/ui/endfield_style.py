@@ -124,6 +124,12 @@ class EndfieldStyle(QProxyStyle):
             label_width = self._button_label_width(button_text(opt.text), font)
             icon_width = (opt.iconSize.width() + 4) if not opt.icon.isNull() else 0
             size.setWidth(max(18, 16 + 6 + icon_width + label_width + 6))
+        else:
+            # Unhandled contents types MUST be delegated to the base style.
+            # QComboBox popups (and QMenu) size their items via CT_MenuItem;
+            # returning the caller's placeholder QSize (e.g. 640x480) makes
+            # every popup item enormous and the dropdown unusable.
+            return self.baseStyle().sizeFromContents(contents_type, option, size, widget)
         return size
 
     def subElementRect(  # noqa: N802 - Qt override

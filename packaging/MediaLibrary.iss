@@ -56,6 +56,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\src\media_library\assets\branding\catgirl_icon_rounded_dark.ico"; DestDir: "{app}"; DestName: "MediaLibrary.ico"; Flags: ignoreversion
 
 [Dirs]
 Name: "{app}\data"; Flags: uninsneveruninstall
@@ -67,8 +68,8 @@ Name: "{app}\图片"; Flags: uninsneveruninstall
 Name: "{app}\音声"; Flags: uninsneveruninstall
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\app\MediaLibrary.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\app\MediaLibrary.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\app\MediaLibrary.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MediaLibrary.ico"; IconIndex: 0
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\app\MediaLibrary.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MediaLibrary.ico"; IconIndex: 0; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\app\MediaLibrary.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
