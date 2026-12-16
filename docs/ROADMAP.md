@@ -402,4 +402,4 @@
 - 修复单条在线元数据「全部来源」部分失败时丢候选（现在保留候选并显示失败来源）、图片查看器中文长路径省略（`paint_kit.elide_middle`）、畸形 `view_state.tag_match` 导致 `TypeError`、备份显式目标父目录未创建、缩略图 / 书签图标 `DecompressionBombError`、DLsite 数字时间戳不可达分支与封面限流不停队列、批量元数据对话框运行中仍可绑定 / 重查、标签别名非事务写入、书签对话框取消后遗留临时图标。
 - 全仓精简：清理无引用符号 / 只写属性；合并原子 JSON 写入为 `json_store.write_json_atomic()`、合并元数据匹配器 / 标签子树 / 设置网络校验的重复实现；测试 sqlite 连接显式关闭，`pytest -W error` 无 `ResourceWarning`。
 - **233 passed**（标准与 `-W error`）；便携自检、GUI smoke、隔离身份安装→自检→升级→卸载与快捷方式验证 PASS；v1.15.2 产物 SHA-256 见 [PACKAGING.md](PACKAGING.md) 的 v1.15.2 摘要（旧 1.15.1 dist 已删）。
-- GitHub 旧对象残留已由维护者授权删除并重建同名私有仓库清除（详见交接文档 / 发布审计最新状态）；仓库仍为 private，发布前设置见发布审计。
+- GitHub 旧对象残留已由维护者授权删除并重建同名仓库清除；仓库随后正式改为 public，v1.15.2 Release 已发布（详见 [PUBLIC_RELEASE_AUDIT.md](PUBLIC_RELEASE_AUDIT.md)）。
