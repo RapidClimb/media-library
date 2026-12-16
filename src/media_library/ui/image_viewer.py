@@ -14,14 +14,14 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from ..media_files import MediaFile
-from .theme import style_for
+from .endfield_polish import polish_endfield
+from .endfield_widgets import ChamferButton as QPushButton
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -108,10 +108,10 @@ class ImageViewerDialog(QDialog):
         self.setObjectName("imageDialog")
         self.setWindowTitle(self._t("image.window_title", title=item.effective_title))
         self.setModal(True)
-        self.setStyleSheet(style_for("player"))
         self.setMinimumSize(900, 620)
         self.resize(1240, 860)
         self._build_ui()
+        polish_endfield(self)
         if self._files:
             self._load_current()
         else:

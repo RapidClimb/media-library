@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -30,8 +29,10 @@ from ..bookmarks import (
     BookmarkError,
 )
 from ..tagging import TagError
+from .endfield_polish import polish_endfield, set_text_tone
+from .endfield_widgets import ChamferButton as QPushButton
+from .endfield_widgets import CoverLabel
 from .tag_common import group_tags_by_kind, make_color_icon, tag_error_text
-from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -80,10 +81,10 @@ class BookmarkDialog(QDialog):
             )
         )
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(680, 640)
         self.resize(760, 720)
         self._build_ui()
+        polish_endfield(self)
         if bookmark is not None:
             self._url_input.setText(bookmark.url)
             self._title_input.setText(bookmark.title)
@@ -166,14 +167,10 @@ class BookmarkDialog(QDialog):
         layout.addSpacing(3)
         icon_row = QHBoxLayout()
         icon_row.setSpacing(12)
-        self._icon_preview = QLabel(root)
+        self._icon_preview = CoverLabel(root)
         self._icon_preview.setObjectName("bookmarkIconPreview")
         self._icon_preview.setFixedSize(64, 64)
         self._icon_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._icon_preview.setStyleSheet(
-            "QLabel#bookmarkIconPreview { background-color: #0f1b27;"
-            " border: 1px solid #233a4d; border-radius: 10px; color: #8fa8be; }"
-        )
         icon_row.addWidget(self._icon_preview)
         icon_actions = QVBoxLayout()
         icon_actions.setSpacing(5)
@@ -245,7 +242,7 @@ class BookmarkDialog(QDialog):
 
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
-        self._error_label.setStyleSheet("color: #ffb1b1;")
+        set_text_tone(self._error_label, "danger")
         self._error_label.setWordWrap(True)
         layout.addWidget(self._error_label)
         layout.addSpacing(7)

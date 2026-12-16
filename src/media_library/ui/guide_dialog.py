@@ -15,8 +15,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .endfield_polish import polish_endfield
+from .endfield_widgets import AccentTitle
 from .endfield_widgets import ChamferButton as QPushButton
-from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -47,8 +48,8 @@ class GuideDialog(QDialog):
         self.setModal(True)
         self.setMinimumSize(760, 560)
         self.resize(880, 760)
-        self.setStyleSheet(style_for("metadata"))
         self._build_ui()
+        polish_endfield(self)
         self._retranslate()
         context.translator.language_changed.connect(self._on_language_changed)
 
@@ -67,7 +68,7 @@ class GuideDialog(QDialog):
 
         header = QHBoxLayout()
         header.setSpacing(12)
-        self._title_label = QLabel(root)
+        self._title_label = AccentTitle(root)
         self._title_label.setObjectName("settingsPageTitle")
         header.addWidget(self._title_label, 1)
         self._close_button = QPushButton(root)

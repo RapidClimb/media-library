@@ -169,13 +169,30 @@ class MetadataMatcher:
     def __init__(self, registry: MetadataProviderRegistry) -> None:
         self.registry = registry
 
-    def search(self, query: MetadataQuery) -> list[MetadataCandidate]:
+    def search(
+        self,
+        query: MetadataQuery,
+        *,
+        provider_ids: Iterable[str] | None = None,
+        strict: bool = False,
+    ) -> list[MetadataCandidate]:
+        if provider_ids is None:
+            providers = self.registry.active_providers()
+        else:
+            requested = set(provider_ids)
+            providers = [
+                provider
+                for provider in self.registry.providers()
+                if provider.provider_id in requested and provider.configured
+            ]
         best: dict[tuple[str, str], MetadataCandidate] = {}
-        for provider in self.registry.active_providers():
+        for provider in providers:
             try:
                 found = provider.find_candidates(query)
             except Exception:
                 logger.exception("Metadata provider %s failed", provider.provider_id)
+                if strict:
+                    raise
                 continue
             for candidate in found:
                 if candidate.provider_id != provider.provider_id:

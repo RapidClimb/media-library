@@ -12,13 +12,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
+from .endfield_polish import polish_endfield
+from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_clock, format_local_time
-from .theme import style_for
 
 if TYPE_CHECKING:
     from ..games import GameService
@@ -43,10 +43,10 @@ class GameHistoryDialog(QDialog):
         self.setObjectName("gameHistoryDialog")
         self.setWindowTitle(self._t("game.history.window_title", title=item.effective_title))
         self.setModal(True)
-        self.setStyleSheet(style_for("player"))
         self.setMinimumSize(640, 440)
         self.resize(820, 580)
         self._build_ui()
+        polish_endfield(self)
         self._populate()
         self._center_on_parent(parent)
 

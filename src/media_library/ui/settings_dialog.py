@@ -27,10 +27,10 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..settings import PROXY_MODES, SETTINGS_SCHEMA_VERSION, THEMES, normalize_proxy_url
+from .endfield_polish import polish_endfield
+from .endfield_widgets import AccentTitle, CommandRail, CornerPanel
 from .endfield_widgets import ChamferButton as QPushButton
-from .endfield_widgets import CornerPanel
 from .guide_dialog import GuideDialog
-from .theme import style_for
 from .widgets import LanguageComboBox
 
 logger = logging.getLogger(__name__)
@@ -56,8 +56,8 @@ class SettingsDialog(QDialog):
         self.setModal(True)
         self.setMinimumSize(860, 720)
         self.resize(940, 860)
-        self.setStyleSheet(style_for("metadata"))
         self._build_ui()
+        polish_endfield(self)
         self._retranslate()
         self._sync_controls()
         context.translator.language_changed.connect(self._on_external_language)
@@ -76,7 +76,7 @@ class SettingsDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        sidebar = QFrame(root)
+        sidebar = CommandRail(root)
         sidebar.setObjectName("settingsSidebar")
         sidebar.setFixedWidth(188)
         sidebar_layout = QVBoxLayout(sidebar)
@@ -105,7 +105,7 @@ class SettingsDialog(QDialog):
 
         header = QHBoxLayout()
         header.setSpacing(12)
-        self._page_title = QLabel(content)
+        self._page_title = AccentTitle(content)
         self._page_title.setObjectName("settingsPageTitle")
         header.addWidget(self._page_title, 1)
         self._close_button = QPushButton(content)
@@ -363,7 +363,7 @@ class SettingsDialog(QDialog):
     def _on_theme_button_clicked(self, theme: str) -> None:
         if theme != self._context.settings.theme:
             if self._host.set_theme(theme):
-                self.setStyleSheet(style_for("metadata"))
+                polish_endfield(self)
                 for widget in self.findChildren(QWidget):
                     widget.update()
         self._sync_controls()

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -16,7 +18,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -27,14 +28,19 @@ from ..metadata import (
     MetadataQuery,
     MetadataValidationError,
 )
+from .endfield_polish import polish_endfield
+from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time
-from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
     from ..library import LibraryItem
 
 logger = logging.getLogger(__name__)
+
+_IDENTIFY_SOURCE = "__identify__"
+_ALL_ONLINE_SOURCE = "__all_online__"
+_REMOTE_PROVIDER_IDS = {"steam", "bangumi", "vndb", "tmdb"}
 
 
 class MetadataDialog(QDialog):
@@ -44,6 +50,8 @@ class MetadataDialog(QDialog):
     after pressing save; candidate binding applies immediately after the user
     presses the bind button. Closing the dialog discards unsaved manual text.
     """
+
+    search_finished = Signal(int, object, str)
 
     def __init__(
         self,
@@ -60,14 +68,16 @@ class MetadataDialog(QDialog):
         self._manual = self._metadata.manual_fields(item.id)
         self._effective = self._metadata.effective(item.id)
         self._candidates: list[MetadataCandidate] = []
+        self._search_generation = 0
         self._inputs: dict[str, QLineEdit | QPlainTextEdit] = {}
         self.setObjectName("metadataDialog")
         self.setWindowTitle(self._t("metadata.window_title", title=item.effective_title))
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(1040, 720)
         self.resize(1120, 800)
         self._build_ui()
+        polish_endfield(self)
+        self.search_finished.connect(self._on_search_finished)
         self._load_manual_inputs()
         self._refresh_data_labels()
         self._search_candidates("")
@@ -185,6 +195,28 @@ class MetadataDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addSpacing(8)
+        source_row = QHBoxLayout()
+        source_row.setSpacing(6)
+        source_label = QLabel(t("metadata.source.label"), panel)
+        source_label.setObjectName("detailKey")
+        self._source_combo = QComboBox(panel)
+        self._source_combo.setObjectName("categoryCombo")
+        providers = self._matcher.registry.providers()
+        if any(provider.identify_only for provider in providers):
+            self._source_combo.addItem(t("metadata.source.identify"), _IDENTIFY_SOURCE)
+        remote_ids: list[str] = []
+        for provider in providers:
+            if provider.online_lookup_enabled and provider.configured:
+                self._source_combo.addItem(provider.display_name, provider.provider_id)
+                remote_ids.append(provider.provider_id)
+        if len(remote_ids) > 1:
+            self._source_combo.addItem(t("metadata.source.all_online"), _ALL_ONLINE_SOURCE)
+        if self._source_combo.count() == 0:
+            self._source_combo.addItem(t("metadata.source.identify"), _IDENTIFY_SOURCE)
+        source_row.addWidget(source_label)
+        source_row.addWidget(self._source_combo, 1)
+        layout.addLayout(source_row)
+        layout.addSpacing(6)
         lookup_row = QHBoxLayout()
         lookup_row.setSpacing(6)
         self._lookup_input = QLineEdit(panel)
@@ -254,7 +286,14 @@ class MetadataDialog(QDialog):
         self._providers_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         status_lines = [t("metadata.providers.heading")]
         for status in self._matcher.registry.statuses():
-            status_lines.append(f"{status.display_name} — {t(f'metadata.provider.{status.state}')}")
+            if status.provider_id == "tmdb" and not status.configured:
+                status_lines.append(
+                    f"{status.display_name} — {t('metadata.provider.tmdb_unconfigured')}"
+                )
+            else:
+                status_lines.append(
+                    f"{status.display_name} — {t(f'metadata.provider.{status.state}')}"
+                )
         self._providers_label.setText("\n".join(status_lines))
         layout.addWidget(self._providers_label)
         return panel
@@ -364,31 +403,99 @@ class MetadataDialog(QDialog):
 
     def _candidate_text(self, candidate: MetadataCandidate) -> str:
         lines = [
-            f"{self._provider_name(candidate.provider_id)} · {candidate.provider_item_id} · "
+            f"{self._provider_name(candidate.provider_id)} | {candidate.provider_item_id} | "
             f"{self._t('metadata.confidence', value=candidate.confidence)}"
         ]
         preview = [
             value for value in (candidate.title, candidate.creator, candidate.release_date) if value
         ]
         if preview:
-            lines.append(" · ".join(preview))
+            lines.append(" | ".join(preview))
         lines.append(self._reason_text(candidate.reason))
         if not candidate.field_values():
             lines.append(self._t("metadata.candidate.id_only"))
         return "\n".join(lines)
 
     def _search_candidates(self, text: str) -> None:
+        self._search_generation += 1
+        generation = self._search_generation
         query = MetadataQuery(
             item_title=self._item.title,
             item_name=self._item.name,
             text=text.strip(),
             category=self._item.category,
+            language=getattr(self._context.settings, "language", ""),
         )
+        source = str(self._source_combo.currentData() or _IDENTIFY_SOURCE)
+        registry = self._matcher.registry
+        if source == _IDENTIFY_SOURCE:
+            ids = [
+                provider.provider_id for provider in registry.providers() if provider.identify_only
+            ]
+        elif source == _ALL_ONLINE_SOURCE:
+            ids = [
+                provider.provider_id
+                for provider in registry.providers()
+                if provider.online_lookup_enabled and provider.configured
+            ]
+        else:
+            ids = [source]
+        if source in _REMOTE_PROVIDER_IDS or source == _ALL_ONLINE_SOURCE:
+            if not ids:
+                self._apply_candidates([])
+                return
+            self._lookup_button.setEnabled(False)
+            self._set_status(self._t("metadata.search.pending", source=self._source_name(source)))
+            strict = source != _ALL_ONLINE_SOURCE
+
+            def work() -> None:
+                try:
+                    found = self._matcher.search(query, provider_ids=ids, strict=strict)
+                except Exception as exc:
+                    logger.exception("Online metadata search failed")
+                    self.search_finished.emit(generation, [], str(exc))
+                else:
+                    self.search_finished.emit(generation, found, "")
+
+            threading.Thread(target=work, daemon=True, name="metadata-search").start()
+            return
         try:
-            self._candidates = self._matcher.search(query)
+            found = self._matcher.search(query, provider_ids=ids or None)
         except Exception:
             logger.exception("Metadata candidate search failed for item %s", self._item.id)
-            self._candidates = []
+            found = []
+        if generation == self._search_generation:
+            self._apply_candidates(found)
+
+    def _source_name(self, source: str) -> str:
+        if source == _IDENTIFY_SOURCE:
+            return self._t("metadata.source.identify")
+        if source == _ALL_ONLINE_SOURCE:
+            return self._t("metadata.source.all_online")
+        return self._provider_name(source)
+
+    def _on_search_finished(self, generation: int, candidates: object, error: str) -> None:
+        if generation != self._search_generation:
+            return
+        self._lookup_button.setEnabled(True)
+        if error:
+            self._apply_candidates([])
+            self._set_status(
+                self._t(
+                    "metadata.search.failed",
+                    source=self._provider_name(str(self._source_combo.currentData() or "")),
+                )
+            )
+            return
+        found = list(candidates) if isinstance(candidates, list) else []
+        self._apply_candidates(found)
+        if found:
+            self._set_status(self._t("metadata.search.found", count=len(found)))
+        else:
+            self._set_status("")
+
+    def _apply_candidates(self, candidates: list[MetadataCandidate]) -> None:
+        self._candidates = list(candidates)
         self._candidate_list.blockSignals(True)
         self._candidate_list.clear()
         for candidate in self._candidates:

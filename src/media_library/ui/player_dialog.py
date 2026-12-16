@@ -17,12 +17,10 @@ from PySide6.QtGui import QCloseEvent, QCursor, QKeyEvent, QKeySequence, QShortc
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QPushButton,
     QSizePolicy,
     QSlider,
     QToolButton,
@@ -35,9 +33,13 @@ from ..playback.engine import MpvEngine
 from ..playback.history import PlaybackSessionTracker
 from ..playback.positions import RESUME_NEAR_END_SECONDS, is_resumable
 from ..playback.runtime import PlaybackError
+from .endfield_polish import polish_endfield
+from .endfield_style import endfield_palette
+from .endfield_widgets import BadgeLabel, VideoSurface
+from .endfield_widgets import ChamferButton as QPushButton
+from .endfield_widgets import ThemedFrame as QFrame
 from .formatting import format_clock, format_local_time
 from .player_widgets import SeekBar, make_player_icon
-from .theme import MEDIA_PLAYER_STYLE
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -102,10 +104,12 @@ class PlayerDialog(QDialog):
         self.setWindowTitle(self._t("player.window_title", title=item.effective_title))
         self.setModal(True)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
-        self.setStyleSheet(MEDIA_PLAYER_STYLE)
+        self.setProperty("endfieldTheme", "dark")
+        self.setPalette(endfield_palette("dark"))
         self.setMinimumSize(960, 600)
         self.resize(1280, 760)
         self._build_ui()
+        polish_endfield(self)
         self._install_shortcuts()
 
         self._engine = MpvEngine(
@@ -200,7 +204,7 @@ class PlayerDialog(QDialog):
         stage_layout.setContentsMargins(0, 0, 0, 0)
         stage_layout.setSpacing(0)
 
-        self._surface = QWidget(stage)
+        self._surface = VideoSurface(stage)
         self._surface.setObjectName("videoSurface")
         self._surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         self._surface.setMinimumSize(640, 360)
@@ -264,7 +268,7 @@ class PlayerDialog(QDialog):
         row.addWidget(self._replay_button)
         row.addStretch(1)
 
-        self._state_badge = QLabel(t("player.state.ready"), panel)
+        self._state_badge = BadgeLabel(t("player.state.ready"), panel)
         self._state_badge.setObjectName("stateBadge")
         self._state_badge.setProperty("state", "ready")
         self._state_badge.setVisible(False)
@@ -1078,9 +1082,7 @@ class PlayerDialog(QDialog):
         self._state = state
         self._state_badge.setText(self._t(f"player.state.{state}"))
         self._state_badge.setProperty("state", state)
-        style = self._state_badge.style()
-        style.unpolish(self._state_badge)
-        style.polish(self._state_badge)
+        self._state_badge.updateGeometry()
         self._state_badge.update()
 
     def _refresh_ui(self) -> None:

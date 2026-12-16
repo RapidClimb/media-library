@@ -32,6 +32,15 @@ from .models import (
     MetadataQuery,
     MetadataValidationError,
 )
+from .online_sources import (
+    BangumiProvider,
+    OnlineMetadataProvider,
+    SourceFetchError,
+    SteamProvider,
+    TmdbProvider,
+    VndbProvider,
+    online_registry,
+)
 from .providers import (
     DlsiteProvider,
     MetadataMatcher,
@@ -53,6 +62,7 @@ __all__ = [
     "METADATA_FIELD_MAX_LENGTHS",
     "METADATA_FIELDS",
     "ApplyResult",
+    "BangumiProvider",
     "DlsiteCacheEntry",
     "DlsiteCancelled",
     "DlsiteFetchError",
@@ -77,12 +87,18 @@ __all__ = [
     "MetadataQuery",
     "MetadataService",
     "MetadataValidationError",
+    "OnlineMetadataProvider",
     "PlaceholderProvider",
     "ProviderStatus",
+    "SourceFetchError",
+    "SteamProvider",
+    "TmdbProvider",
+    "VndbProvider",
     "cover_filename",
     "default_registry",
     "dlsite_product_url",
     "extract_item_rj_code",
     "extract_rj_codes",
     "map_product",
+    "online_registry",
 ]

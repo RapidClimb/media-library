@@ -135,3 +135,9 @@
 - 新增 `ui/endfield_widgets.py`：`ChamferButton`（主窗口 / 设置 / 指南按钮全部替换；按 objectName 自绘导航编号、黄底选中、悬停 / 按下、右下切角、焦点虚线）、`CommandRail`（深色侧栏 + 斜线纹）、`TechBackdrop`（纸面 + 等高线 + 短斜线）、`CornerPanel`（详情面板 / 设置卡片切角 + 顶线）。
 - `LibraryCardDelegate` 卡片加右下切角；`theme.py` 的 `endfield_tokens()` 动态读当前主题修复 dark 切换；主窗口主题切换刷新所有自绘控件；设置对话框 `QFrame` 卡片换 `CornerPanel`。
 - QSS 仍作为输入 / 下拉 / 列表 / 复杂弹窗的兼容回退；测试 **183 passed**；构建 / 便携 / 隔离安装见 PACKAGING v1.12.0。
+
+## 7. 用户追加：全量去 QSS + 多来源元数据（v1.13.0，2026-12-16）
+
+- 彻底删除全部 QSS 与 `style_for`：新增 `ui/endfield_style.py`（`EndfieldStyle(QProxyStyle)`：按钮 / 复选 / 输入 / 列表 / 滚动条 / 滑块 / 下拉 / ToolButton / 进度条自绘，`endfield_palette`）；`ui/endfield_polish.py`（程序化字体 / 语义色 / palette）；`endfield_widgets.py` 增 `AccentTitle` / `BadgeLabel` / `CoverLabel` / `RailNote` / `ThemedFrame` / `VideoSurface`。所有弹窗按钮使用 `ChamferButton`；主窗口 / 设置 / 指南 / 播放器 / 标签 / 书签 / 元数据 / 根目录均不再调用 `setStyleSheet`；`playback/lab.py` 同步迁移。`LanguageComboBox` 去掉重复箭头绘制；命令栏标签和滚动区底色由 polish 正确处理。
+- 多来源元数据：新增 `metadata/online_sources.py`：`SteamProvider`（storesearch + appdetails，按名称）、`BangumiProvider`（搜索 + v0 subject 详情 / infobox 创作者）、`VndbProvider`（Kana v2 POST）、`TmdbProvider`（可选环境变量 key / bearer token）；在线源显式查询、后台线程、限速 0.8–0.9 秒、12 秒超时、内存缓存 900 秒、动态读取代理；无登录 / 无 cookie / 不扫描本地 Steam 库 / 不自动批量。`online_registry()` 接入 app；`default_registry()` 保持旧测试接口。`MetadataQuery.language`、`MetadataMatcher.search(provider_ids, strict)`；元数据对话框来源下拉 + 异步信号 + 错误 / 成功状态，所有候选仍须手动确认绑定，手动字段优先。
+- 调研记录见 [METADATA_SOURCES.md](METADATA_SOURCES.md)。测试新增 `test_online_metadata.py` 9 项：provider 字段映射、缓存、错误、strict 匹配、source 限定、TMDB 可选、异步 UI 绑定；全套 **193 passed**，Ruff 通过。

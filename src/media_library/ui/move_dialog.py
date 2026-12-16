@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -22,8 +21,9 @@ from PySide6.QtWidgets import (
 from ..inbox import InboxEntry, suggest_categories
 from ..library import FOLDER_CATEGORIES
 from ..moving import MovePlan, MoveResult, MoveService
+from .endfield_polish import polish_endfield, set_text_tone
+from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_size
-from .theme import style_for
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -59,10 +59,10 @@ class MoveDialog(QDialog):
         self.setObjectName("moveDialog")
         self.setWindowTitle(self._t("inbox.move.window_title", title=entry.title))
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(780, 640)
         self.resize(880, 700)
         self._build_ui()
+        polish_endfield(self)
         self._center_on_parent(parent)
 
     @property
@@ -317,8 +317,7 @@ class MoveDialog(QDialog):
         self._move_button.setEnabled(True)
 
     def _set_status(self, text: str, *, tone: str = "ok") -> None:
-        colors = {"ok": "#8fdccf", "warning": "#ffcc8a", "error": "#ffb1b1"}
-        self._status_label.setStyleSheet(f"color: {colors.get(tone, colors['ok'])};")
+        set_text_tone(self._status_label, "danger" if tone == "error" else "ink")
         self._status_label.setText(text)
 
     def _set_busy(self, busy: bool) -> None:

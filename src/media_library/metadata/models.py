@@ -37,6 +37,7 @@ class MetadataQuery:
     item_name: str = ""
     text: str = ""
     category: str = ""
+    language: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -33,6 +33,7 @@
 | 10.13 | v1.10.0 Step 4 完成：播放器选项 + 自检优化 | 音轨 / 字幕下拉、倍速 0.5×–2×、A-B 循环（≥0.5s，切文件清除）；MpvEngine 相关属性方法；--self-check report_version 2 新增 DB 完整性、翻译完整、配置 / 目录 / 库统计、待处理计数；测试 179 通过 | **已完成（待用户验收）** |
 | 10.14 | v1.11.0 Endfield 工业机能风 UI 重构 | 参考 endfield-ui-skill 与 YHMX（不使用游戏素材）；纸白 / 墨黑 / 单一荧光黄、深色命令栏、三色条、`//` 眉标、Saira 打包、直角卡片、`No.xxx` 记录、黄底选中、对话框 / 播放器 override、设置文案去 Steam；测试 182 通过 | **已完成（待用户验收）** |
 | 10.15 | v1.12.0 QSS → QPainter 自绘控件 | 新增 ChamferButton（切角 / 编号导航 / hover / 选中 / 焦点）、CommandRail（深色侧栏斜线）、TechBackdrop（等高线 / 斜线背景）、CornerPanel（详情 / 设置切角）；卡片右下切角；主题 token 动态解析；测试 183 通过 | **已完成（待用户验收）** |
+| 10.16 | v1.13.0 全量去除 QSS + 多来源元数据 | EndfieldStyle(QProxyStyle) + 程序化 polish + 全部弹窗 / 播放器自绘 / 配色；删除所有 setStyleSheet 与 style_for；Steam / Bangumi / VNDB / 可选 TMDB provider，显式来源搜索、后台线程、限速、代理、缓存、手动确认；调研 docs/METADATA_SOURCES.md；测试 192 通过 | **已完成（待用户验收）** |
 
 ## 每阶段工作流
 

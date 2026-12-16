@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -30,8 +29,10 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..app import AppContext, bootstrap
 from ..ui.branding import BrandMark, make_app_icon
+from ..ui.endfield_polish import polish_endfield
+from ..ui.endfield_widgets import ChamferButton as QPushButton
 from ..ui.formatting import format_clock
-from ..ui.theme import LAB_STYLE, apply_app_style
+from ..ui.theme import apply_app_style
 from .engine import MpvEngine
 from .runtime import PlaybackError, PlaybackUnavailable
 from .sample_media import ValidationMedia, generate_validation_media
@@ -75,11 +76,11 @@ class PlaybackLabWindow(QMainWindow):
         self._detail_values: dict[str, QLabel] = {}
 
         self.setWindowIcon(make_app_icon())
-        self.setStyleSheet(LAB_STYLE)
         self.setWindowTitle(self._t("lab.window_title"))
         self.setMinimumSize(1100, 760)
         self.resize(1260, 840)
         self._build_ui()
+        polish_endfield(self)
         self._engine = MpvEngine(
             window_id=int(self._surface.winId()),
             extra_options={"volume": 32},

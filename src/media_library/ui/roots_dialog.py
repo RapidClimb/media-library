@@ -15,14 +15,14 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from ..i18n import Translator
 from ..library import FOLDER_CATEGORIES, LibraryError, LibraryService
-from .theme import style_for
+from .endfield_polish import polish_endfield
+from .endfield_widgets import ChamferButton as QPushButton
 from .widgets import LanguageComboBox
 
 logger = logging.getLogger(__name__)
@@ -52,8 +52,8 @@ class RootsDialog(QDialog):
         self.setModal(True)
         self.setMinimumSize(700, 500)
         self.resize(820, 580)
-        self.setStyleSheet(style_for("app"))
         self._build_ui()
+        polish_endfield(self)
         self._category_combo.setCurrentIndex(FOLDER_CATEGORIES.index(self._current_category))
         self._reload_roots()
 

@@ -13,6 +13,7 @@ from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QFileDialog,
     QFrame,
@@ -57,8 +58,18 @@ from ..tagging import TAG_KINDS, ItemTag
 from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
-from .endfield import token_color
-from .endfield_widgets import ChamferButton, CommandRail, CornerPanel, TechBackdrop
+from .endfield_polish import polish_endfield
+from .endfield_style import endfield_palette
+from .endfield_widgets import (
+    AccentTitle,
+    BadgeLabel,
+    ChamferButton,
+    CommandRail,
+    CornerPanel,
+    CoverLabel,
+    RailNote,
+    TechBackdrop,
+)
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_clock, format_local_time, format_size
 from .game_history_dialog import GameHistoryDialog
@@ -79,7 +90,7 @@ from .settings_controller import SettingsController
 from .settings_dialog import SettingsDialog
 from .tag_manager_dialog import TagManagerDialog
 from .tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
-from .theme import set_active_theme, style_for
+from .theme import set_active_theme
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -156,10 +167,13 @@ class MainWindow(QMainWindow):
 
         self.setWindowIcon(make_app_icon())
         set_active_theme(self._settings.theme)
-        self.setStyleSheet(style_for("app"))
+        app = QApplication.instance()
+        if app is not None:
+            app.setPalette(endfield_palette(self._settings.theme))
         self.setMinimumSize(1120, 800)
         self.resize(1380, 860)
         self._build_ui()
+        polish_endfield(self)
         self._settings_ctl.theme_changed.connect(self._apply_theme)
         self._task_center.scan_finished.connect(self._on_scan_finished)
         self._task_center.scan_failed.connect(self._on_scan_failed)
@@ -257,7 +271,7 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
 
-        note = QFrame(sidebar)
+        note = RailNote(sidebar)
         note.setObjectName("sidebarNote")
         note_layout = QVBoxLayout(note)
         note_layout.setContentsMargins(16, 14, 16, 14)
@@ -302,7 +316,7 @@ class MainWindow(QMainWindow):
         heading.setSpacing(4)
         self._eyebrow = QLabel(content)
         self._eyebrow.setObjectName("eyebrow")
-        self._page_title = QLabel(content)
+        self._page_title = AccentTitle(content)
         self._page_title.setObjectName("pageTitle")
         heading.addWidget(self._eyebrow)
         heading.addWidget(self._page_title)
@@ -577,7 +591,7 @@ class MainWindow(QMainWindow):
         detail_layout = QVBoxLayout(detail_page)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.setSpacing(0)
-        self._detail_cover = QLabel(detail_page)
+        self._detail_cover = CoverLabel(detail_page)
         self._detail_cover.setObjectName("detailCover")
         self._detail_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._detail_cover.setFixedHeight(116)
@@ -591,7 +605,7 @@ class MainWindow(QMainWindow):
         detail_layout.addSpacing(8)
         badge_row = QHBoxLayout()
         badge_row.setSpacing(0)
-        self._detail_status = QLabel(detail_page)
+        self._detail_status = BadgeLabel(detail_page)
         self._detail_status.setObjectName("availabilityBadge")
         self._detail_status.setProperty("state", "available")
         self._detail_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -737,7 +751,10 @@ class MainWindow(QMainWindow):
 
     def _apply_theme(self, theme: str) -> None:
         set_active_theme(theme)
-        self.setStyleSheet(style_for("app"))
+        app = QApplication.instance()
+        if app is not None:
+            app.setPalette(endfield_palette(theme))
+        polish_endfield(self)
         for widget in self.findChildren(QWidget):
             if isinstance(widget, (ChamferButton, CommandRail, CornerPanel, TechBackdrop)):
                 widget.update()
@@ -1578,13 +1595,6 @@ class MainWindow(QMainWindow):
         )
         self._detail_cover.setPixmap(QPixmap())
         self._detail_cover.setText(t(cover_key))
-        self._detail_cover.setStyleSheet(
-            "QLabel#detailCover { "
-            f"background-color: {token_color('chip')}; "
-            f"border: 1px solid {token_color('rule')}; "
-            f"border-radius: 0px; color: {token_color('ink')}; "
-            "font-size: 18px; font-weight: 800; }"
-        )
         if is_bookmark and bookmark is not None:
             icon_path = self._bookmarks.icon_path(bookmark.icon_filename)
             icon_pixmap = (
@@ -1606,11 +1616,6 @@ class MainWindow(QMainWindow):
             cover_pixmap = QPixmap(item.cover_path)
             if not cover_pixmap.isNull():
                 self._detail_cover.setText("")
-                self._detail_cover.setStyleSheet(
-                    "QLabel#detailCover { background-color: "
-                    f"{token_color('panel')}; border: 1px solid {token_color('rule')}; "
-                    "border-radius: 0px; }"
-                )
                 self._detail_cover.setPixmap(
                     cover_pixmap.scaled(
                         max(280, self._detail_cover.width()),
@@ -1628,9 +1633,6 @@ class MainWindow(QMainWindow):
         )
         self._detail_status.setText(t(status_key))
         self._detail_status.setProperty("state", status_state)
-        style = self._detail_status.style()
-        style.unpolish(self._detail_status)
-        style.polish(self._detail_status)
         self._detail_status.update()
 
         if is_inbox:

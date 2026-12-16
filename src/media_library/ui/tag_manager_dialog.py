@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -29,13 +28,14 @@ from ..tagging import (
     TagError,
     TagMergeResult,
 )
+from .endfield_polish import polish_endfield, set_text_tone
+from .endfield_widgets import ChamferButton as QPushButton
 from .tag_common import (
     color_display_name,
     group_tags_by_kind,
     make_color_icon,
     tag_error_text,
 )
-from .theme import style_for
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -62,10 +62,10 @@ class TagEditorDialog(QDialog):
             self._t("tag.editor.edit_title" if tag is not None else "tag.editor.new_title")
         )
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(600, 440)
         self.resize(680, 500)
         self._build_ui()
+        polish_endfield(self)
 
     def _build_ui(self) -> None:
         t = self._t
@@ -145,7 +145,7 @@ class TagEditorDialog(QDialog):
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
         self._error_label.setWordWrap(True)
-        self._error_label.setStyleSheet("color: #ffb1b1;")
+        set_text_tone(self._error_label, "danger")
         layout.addWidget(self._error_label)
         layout.addStretch(1)
 
@@ -229,10 +229,10 @@ class MergeTagDialog(QDialog):
         self.setObjectName("mergeTagDialog")
         self.setWindowTitle(self._t("tag.merge.title"))
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(600, 400)
         self.resize(680, 460)
         self._build_ui()
+        polish_endfield(self)
         self._update_explanation()
 
     @property
@@ -295,7 +295,7 @@ class MergeTagDialog(QDialog):
         layout.addSpacing(8)
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
-        self._error_label.setStyleSheet("color: #ffb1b1;")
+        set_text_tone(self._error_label, "danger")
         self._error_label.setWordWrap(True)
         layout.addWidget(self._error_label)
         layout.addStretch(1)
@@ -360,10 +360,10 @@ class TagManagerDialog(QDialog):
         self.setObjectName("tagManagerDialog")
         self.setWindowTitle(self._t("tag.manage.window_title"))
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(760, 580)
         self.resize(860, 660)
         self._build_ui()
+        polish_endfield(self)
         self._reload_tags()
 
     def _build_ui(self) -> None:
@@ -540,7 +540,7 @@ class TagManagerDialog(QDialog):
             self._on_edit()
 
     def _set_status(self, text: str, *, error: bool = False) -> None:
-        self._status_label.setStyleSheet(f"color: {'#ffb1b1' if error else '#8fdccf'};")
+        set_text_tone(self._status_label, "danger" if error else "ink")
         self._status_label.setText(text)
 
     def _on_new(self) -> None:

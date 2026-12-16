@@ -17,11 +17,20 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
 )
-from PySide6.QtWidgets import QFrame, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QWidget
 
-from .endfield import token_color
+from .endfield import token_color as _global_token_color
 
 _UI_FAMILIES = ["Saira", "Segoe UI", "Microsoft YaHei UI"]
+
+
+def _widget_token(widget: QWidget, key: str) -> str:
+    """Resolve a token using an optional per-window forced theme."""
+    window = widget.window()
+    forced = window.property("endfieldTheme") if window is not None else None
+    if forced in {"default", "dark"}:
+        return _global_token_color(key, str(forced))
+    return _global_token_color(key)
 
 
 def _font(pixel_size: int, weight: int = 600) -> QFont:
@@ -136,93 +145,93 @@ class ChamferButton(QPushButton):
         if kind == "primary":
             if not enabled:
                 background, foreground, border = (
-                    token_color("chip"),
-                    token_color("ink2"),
-                    token_color("chip"),
+                    _widget_token(self, "chip"),
+                    _widget_token(self, "ink2"),
+                    _widget_token(self, "chip"),
                 )
             elif pressed:
                 background, foreground, border = (
-                    token_color("ink"),
-                    token_color("paper"),
-                    token_color("ink"),
+                    _widget_token(self, "ink"),
+                    _widget_token(self, "paper"),
+                    _widget_token(self, "ink"),
                 )
             elif hovered:
                 background, foreground, border = (
-                    token_color("signal"),
-                    token_color("on_signal"),
-                    token_color("signal"),
+                    _widget_token(self, "signal"),
+                    _widget_token(self, "on_signal"),
+                    _widget_token(self, "signal"),
                 )
             else:
                 background, foreground, border = (
-                    token_color("ink"),
-                    token_color("paper"),
-                    token_color("ink"),
+                    _widget_token(self, "ink"),
+                    _widget_token(self, "paper"),
+                    _widget_token(self, "ink"),
                 )
             cut = 8.0
         elif kind == "choice":
             if not enabled:
                 background, foreground, border = (
-                    token_color("chip"),
-                    token_color("ink2"),
-                    token_color("rule"),
+                    _widget_token(self, "chip"),
+                    _widget_token(self, "ink2"),
+                    _widget_token(self, "rule"),
                 )
             elif checked:
                 background, foreground, border = (
-                    token_color("signal"),
-                    token_color("on_signal"),
-                    token_color("signal"),
+                    _widget_token(self, "signal"),
+                    _widget_token(self, "on_signal"),
+                    _widget_token(self, "signal"),
                 )
             elif hovered:
                 background, foreground, border = (
-                    token_color("chip"),
-                    token_color("ink"),
-                    token_color("ink"),
+                    _widget_token(self, "chip"),
+                    _widget_token(self, "ink"),
+                    _widget_token(self, "ink"),
                 )
             else:
                 background, foreground, border = (
-                    token_color("paper"),
-                    token_color("ink"),
-                    token_color("rule"),
+                    _widget_token(self, "paper"),
+                    _widget_token(self, "ink"),
+                    _widget_token(self, "rule"),
                 )
             cut = 8.0
         else:
             if not enabled:
                 background, foreground, border = (
-                    token_color("paper"),
-                    token_color("ink2"),
-                    token_color("rule"),
+                    _widget_token(self, "paper"),
+                    _widget_token(self, "ink2"),
+                    _widget_token(self, "rule"),
                 )
             elif checked:
                 background, foreground, border = (
-                    token_color("signal"),
-                    token_color("on_signal"),
-                    token_color("signal"),
+                    _widget_token(self, "signal"),
+                    _widget_token(self, "on_signal"),
+                    _widget_token(self, "signal"),
                 )
             elif pressed:
                 background, foreground, border = (
-                    token_color("ink"),
-                    token_color("paper"),
-                    token_color("ink"),
+                    _widget_token(self, "ink"),
+                    _widget_token(self, "paper"),
+                    _widget_token(self, "ink"),
                 )
             elif hovered:
                 background, foreground, border = (
-                    token_color("signal"),
-                    token_color("on_signal"),
-                    token_color("signal"),
+                    _widget_token(self, "signal"),
+                    _widget_token(self, "on_signal"),
+                    _widget_token(self, "signal"),
                 )
             else:
                 background, foreground, border = (
-                    token_color("chip"),
-                    token_color("ink"),
-                    token_color("rule"),
+                    _widget_token(self, "chip"),
+                    _widget_token(self, "ink"),
+                    _widget_token(self, "rule"),
                 )
             cut = 7.0 if kind == "secondary" else 5.0
 
         if self.objectName() == "secondaryButton" and self.isCheckable() and checked:
             background, foreground, border = (
-                token_color("signal"),
-                token_color("on_signal"),
-                token_color("signal"),
+                _widget_token(self, "signal"),
+                _widget_token(self, "on_signal"),
+                _widget_token(self, "signal"),
             )
         path = _cut_path(rect, cut, corner="bottom-right")
         painter.fillPath(path, QColor(background))
@@ -267,23 +276,23 @@ class ChamferButton(QPushButton):
         checked: bool,
     ) -> None:
         del pressed
-        command = token_color("command")
+        command = _widget_token(self, "command")
         if checked:
             background, foreground, border = (
-                token_color("signal"),
-                token_color("on_signal"),
-                token_color("signal"),
+                _widget_token(self, "signal"),
+                _widget_token(self, "on_signal"),
+                _widget_token(self, "signal"),
             )
         elif hovered:
             background, foreground, border = (
-                token_color("command_hover"),
-                token_color("command_text"),
-                token_color("command_line"),
+                _widget_token(self, "command_hover"),
+                _widget_token(self, "command_text"),
+                _widget_token(self, "command_line"),
             )
         else:
             background, foreground, border = (
                 command,
-                token_color("command_text"),
+                _widget_token(self, "command_text"),
                 command,
             )
         path = _cut_path(rect, 8.0, corner="bottom-right")
@@ -354,8 +363,8 @@ class CommandRail(QFrame):
         del event
         painter = QPainter(self)
         rect = self.rect()
-        painter.fillRect(rect, QColor(token_color("command")))
-        painter.setPen(QPen(QColor(token_color("command_line")), 1.0))
+        painter.fillRect(rect, QColor(_widget_token(self, "command")))
+        painter.setPen(QPen(QColor(_widget_token(self, "command_line")), 1.0))
         painter.drawLine(rect.right(), rect.top(), rect.right(), rect.bottom())
         # subtle 45-degree hatch in the lower part of the rail, clipped to a band
         painter.save()
@@ -384,9 +393,9 @@ class TechBackdrop(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w = float(self.width())
         h = float(self.height())
-        painter.fillRect(self.rect(), QColor(token_color("paper")))
+        painter.fillRect(self.rect(), QColor(_widget_token(self, "paper")))
         # open contour lines, top-right corner only
-        ink = QColor(token_color("ink"))
+        ink = QColor(_widget_token(self, "ink"))
         ink.setAlpha(22)
         painter.setPen(QPen(ink, 1.0))
         for index in range(6):
@@ -403,7 +412,7 @@ class TechBackdrop(QWidget):
             )
             painter.drawPath(path)
         # hatch block, lower-left near the empty edge
-        hatch_ink = QColor(token_color("ink"))
+        hatch_ink = QColor(_widget_token(self, "ink"))
         hatch_ink.setAlpha(20)
         painter.setPen(QPen(hatch_ink, 1.0))
         hatch = QRectF(26, h - 72, 170, 46)
@@ -433,16 +442,142 @@ class CornerPanel(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = _cut_path(rect, self._cut, corner="bottom-right")
-        painter.fillPath(path, QColor(token_color("panel")))
-        painter.setPen(QPen(QColor(token_color("rule")), 1.0))
+        painter.fillPath(path, QColor(_widget_token(self, "panel")))
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
         painter.drawPath(path)
         if self.objectName() == "itemDetailPanel":
             # heavy tab rule along the top edge (does not cross the cut corner)
-            painter.setPen(QPen(QColor(token_color("ink")), 5.0))
+            painter.setPen(QPen(QColor(_widget_token(self, "ink")), 5.0))
             painter.drawLine(
                 rect.left() + 1,
                 rect.top() + 1,
                 rect.right() - self._cut - 1,
                 rect.top() + 1,
             )
+        painter.end()
+
+
+class RailNote(QFrame):
+    """Small outlined card on the dark command rail."""
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = _cut_path(rect, 9.0, corner="bottom-right")
+        painter.fillPath(path, QColor(_widget_token(self, "command_hover")))
+        painter.setPen(QPen(QColor(_widget_token(self, "command_line")), 1.0))
+        painter.drawPath(path)
+        painter.end()
+
+
+class AccentTitle(QLabel):
+    """A label with the signature yellow block at its left edge."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        if isinstance(text, QWidget) and parent is None:
+            parent = text
+            text = ""
+        super().__init__(text, parent)
+        self.setIndent(18)
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.fillRect(2, 3, 7, max(0, self.height() - 6), QColor(_widget_token(self, "signal")))
+        painter.end()
+        super().paintEvent(event)
+
+
+class BadgeLabel(QLabel):
+    """Small painted status badge (replaces QSS dynamic-property rules)."""
+
+    _ALERT_STATES = {
+        "offline",
+        "missing",
+        "staged",
+        "bookmark",
+        "paused",
+        "ended",
+        "error",
+    }
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        metrics = QFontMetrics(self.font())
+        return QSize(max(36, metrics.horizontalAdvance(self.text()) + 20), 24)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return self.sizeHint()
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0, 0, -0.5, -1)
+        state = str(self.property("state") or "")
+        if state in self._ALERT_STATES:
+            background, foreground = _widget_token(self, "signal"), _widget_token(self, "on_signal")
+        else:
+            background, foreground = _widget_token(self, "chip"), _widget_token(self, "ink2")
+        path = _cut_path(rect, 5.0, corner="bottom-right")
+        painter.fillPath(path, QColor(background))
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
+        painter.drawPath(path)
+        painter.setFont(self.font())
+        painter.setPen(QColor(foreground))
+        painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.text())
+        painter.end()
+
+
+class CoverLabel(QLabel):
+    """Label that draws a flat chip surface before its pixmap/placeholder text."""
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.fillRect(rect, QColor(_widget_token(self, "chip")))
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
+        painter.drawRect(rect)
+        painter.end()
+        super().paintEvent(event)
+
+
+class ThemedFrame(QFrame):
+    """Flat surface frame for the player; role comes from its objectName."""
+
+    _SURFACES: dict[str, tuple[str, str | None, str | None]] = {
+        "playerControls": ("command", "top", "rule"),
+        "playlistPanel": ("panel", "left", "rule"),
+        "playlistFooter": ("paper", "top", "rule"),
+        "playbackOptions": ("paper", "top", "rule"),
+        "transportBar": ("panel", "top", "rule"),
+        "sidePanel": ("panel", "left", "rule"),
+    }
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        surface = self._SURFACES.get(self.objectName())
+        if surface is None:
+            super().paintEvent(event)
+            return
+        del event
+        color_key, edge, edge_color_key = surface
+        painter = QPainter(self)
+        rect = self.rect()
+        painter.fillRect(rect, QColor(_widget_token(self, color_key)))
+        if edge and edge_color_key:
+            painter.setPen(QPen(QColor(_widget_token(self, edge_color_key)), 1.0))
+            if edge == "top":
+                painter.drawLine(rect.left(), rect.top(), rect.right(), rect.top())
+            elif edge == "left":
+                painter.drawLine(rect.left(), rect.top(), rect.left(), rect.bottom())
+        painter.end()
+
+
+class VideoSurface(QWidget):
+    """Always-black viewing surface behind the native mpv window."""
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#0d0d0d"))
         painter.end()

@@ -20,7 +20,7 @@ from .i18n import Translator
 from .inbox import InboxService
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
-from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, default_registry
+from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, online_registry
 from .moving import MoveService
 from .paths import AppPaths
 from .playback.history import PlaybackHistory
@@ -84,7 +84,7 @@ def bootstrap(
     thumbnails = ThumbnailCache(paths.thumbs_dir)
     games = GameService(database)
     metadata = MetadataService(database)
-    metadata_matcher = MetadataMatcher(default_registry())
+    metadata_matcher = MetadataMatcher(online_registry(settings_supplier=settings_store.load))
     inbox = InboxService(paths)
     inbox.ensure_inbox()
     mover = MoveService(database, paths.inbox_dir)

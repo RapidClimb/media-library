@@ -1,0 +1,523 @@
+"""A QProxyStyle that paints standard controls without any Qt style sheets.
+
+The application uses Fusion as a fallback for uncommon controls. This style
+draws the controls that make up the Endfield look: flat cut-corner buttons,
+square inputs, check boxes, combo boxes, scroll bars, sliders, progress bars
+and tool buttons. It reads the active Endfield tokens and honours a
+``endfieldTheme`` property on a dialog (used by the always-dark player).
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPalette, QPen
+from PySide6.QtWidgets import (
+    QProxyStyle,
+    QStyle,
+    QStyleOption,
+    QStyleOptionButton,
+    QStyleOptionComboBox,
+    QStyleOptionProgressBar,
+    QStyleOptionSlider,
+    QStyleOptionToolButton,
+    QWidget,
+)
+
+from .endfield import endfield_tokens, token_color
+from .endfield_widgets import _cut_path, _font
+
+_ITEM_VIEWS = {"tagList", "candidateList", "rootsList", "trackList", "libraryView"}
+
+
+def _theme_for_widget(widget: QWidget | None) -> str:
+    if widget is not None:
+        window = widget.window()
+        forced = window.property("endfieldTheme") if window is not None else None
+        if forced in {"default", "dark"}:
+            return str(forced)
+    from .theme import active_theme
+
+    return active_theme()
+
+
+def _tok(widget: QWidget | None, key: str) -> str:
+    return token_color(key, _theme_for_widget(widget))
+
+
+def endfield_palette(theme: str | None = None) -> QPalette:
+    """Build a complete light or dark palette for the Endfield tokens."""
+    if theme not in {"default", "dark"}:
+        from .theme import active_theme
+
+        theme = active_theme()
+    t = endfield_tokens(theme)
+    pal = QPalette()
+    group = QPalette.ColorGroup
+    role = QPalette.ColorRole
+    for g in (group.Active, group.Inactive, group.Disabled):
+        pal.setColor(g, role.Window, QColor(t["paper"]))
+        pal.setColor(g, role.WindowText, QColor(t["ink"] if g != group.Disabled else t["ink2"]))
+        pal.setColor(g, role.Base, QColor(t["panel"]))
+        pal.setColor(g, role.AlternateBase, QColor(t["chip"]))
+        pal.setColor(g, role.ToolTipBase, QColor(t["command"]))
+        pal.setColor(g, role.ToolTipText, QColor(t["command_text"]))
+        pal.setColor(g, role.Text, QColor(t["ink"] if g != group.Disabled else t["ink2"]))
+        pal.setColor(g, role.Button, QColor(t["chip"]))
+        pal.setColor(g, role.ButtonText, QColor(t["ink"] if g != group.Disabled else t["ink2"]))
+        pal.setColor(g, role.BrightText, QColor(t["on_signal"]))
+        pal.setColor(g, role.Highlight, QColor(t["signal"]))
+        pal.setColor(g, role.HighlightedText, QColor(t["on_signal"]))
+        pal.setColor(g, role.Light, QColor(t["panel"]))
+        pal.setColor(g, role.Midlight, QColor(t["rule"]))
+        pal.setColor(g, role.Mid, QColor(t["rule"]))
+        pal.setColor(g, role.Dark, QColor(t["ink2"]))
+        pal.setColor(g, role.Shadow, QColor(t["ink2"]))
+        pal.setColor(g, role.Link, QColor(t["ink"]))
+        pal.setColor(g, role.LinkVisited, QColor(t["ink2"]))
+        pal.setColor(g, role.PlaceholderText, QColor(t["ink2"]))
+    return pal
+
+
+class EndfieldStyle(QProxyStyle):
+    """Paint Endfield controls using QPainter; no QSS involved."""
+
+    def __init__(self) -> None:
+        super().__init__("Fusion")
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _state(option: QStyleOption | None, flag: QStyle.StateFlag) -> bool:
+        return bool(option is not None and option.state & flag)
+
+    # ------------------------------------------------------------------ metrics
+    def sizeFromContents(  # noqa: N802 - Qt override
+        self,
+        contents_type: QStyle.ContentsType,
+        option: QStyleOption,
+        size: QSize,
+        widget: QWidget | None = None,
+    ) -> QSize:
+        ct = QStyle.ContentsType
+        if contents_type == ct.CT_PushButton:
+            size.setHeight(max(size.height(), 34))
+            size.setWidth(size.width() + 8)
+        elif contents_type == ct.CT_LineEdit:
+            size.setHeight(max(size.height(), 36))
+        elif contents_type == ct.CT_ComboBox:
+            size.setHeight(max(size.height(), 34))
+            size.setWidth(max(size.width(), 72))
+        elif contents_type == ct.CT_ScrollBar:
+            if size.width() > size.height():
+                size.setHeight(max(size.height(), 10))
+            else:
+                size.setWidth(max(size.width(), 10))
+        elif contents_type == ct.CT_ItemViewItem:
+            size.setHeight(max(size.height() + 8, 30))
+        elif contents_type in (ct.CT_CheckBox, ct.CT_RadioButton):
+            size.setHeight(max(size.height(), 24))
+        return size
+
+    def subElementRect(  # noqa: N802 - Qt override
+        self,
+        element: QStyle.SubElement,
+        option: QStyleOption,
+        widget: QWidget | None = None,
+    ) -> QRect:
+        rect = super().subElementRect(element, option, widget)
+        if element == QStyle.SubElement.SE_LineEditContents:
+            return rect.adjusted(8, 0, -8, 0)
+        return rect
+
+    # ------------------------------------------------------------------ primitives
+    def drawPrimitive(  # noqa: N802 - Qt override
+        self,
+        element: QStyle.PrimitiveElement,
+        option: QStyleOption,
+        painter: QPainter,
+        widget: QWidget | None = None,
+    ) -> None:
+        pe = QStyle.PrimitiveElement
+        if element == pe.PE_PanelLineEdit:
+            self._draw_input_panel(option, painter, widget)
+            return
+        if element == pe.PE_IndicatorCheckBox:
+            self._draw_check_indicator(option, painter, widget, radio=False)
+            return
+        if element == pe.PE_IndicatorRadioButton:
+            self._draw_check_indicator(option, painter, widget, radio=True)
+            return
+        if element == pe.PE_PanelItemViewItem:
+            self._draw_item_panel(option, painter, widget)
+            return
+        if element == pe.PE_FrameFocusRect:
+            pen = QPen(QColor(_tok(widget, "ink")), 1.0, Qt.PenStyle.DotLine)
+            painter.save()
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(option.rect.adjusted(2, 2, -2, -2))
+            painter.restore()
+            return
+        if element == pe.PE_PanelButtonTool:
+            self._draw_tool_panel(option, painter, widget)
+            return
+        if element == pe.PE_IndicatorArrowDown:
+            self._draw_chevron(painter, QRectF(option.rect), widget)
+            return
+        if element == pe.PE_IndicatorArrowRight:
+            self._draw_chevron(painter, QRectF(option.rect), widget, right=True)
+            return
+        super().drawPrimitive(element, option, painter, widget)
+
+    def _draw_input_panel(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        state = QStyle.StateFlag
+        rect = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -0.5)
+        focused = self._state(option, state.State_HasFocus)
+        enabled = self._state(option, state.State_Enabled)
+        background = _tok(widget, "panel") if enabled else _tok(widget, "chip")
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillRect(rect, QColor(background))
+        painter.setPen(QPen(QColor(_tok(widget, "ink") if focused else _tok(widget, "rule")), 1.0))
+        painter.drawRect(rect)
+        painter.restore()
+
+    def _draw_check_indicator(
+        self,
+        option: QStyleOption,
+        painter: QPainter,
+        widget: QWidget | None,
+        *,
+        radio: bool,
+    ) -> None:
+        state = QStyle.StateFlag
+        enabled = self._state(option, state.State_Enabled)
+        checked = self._state(option, state.State_On) or self._state(option, state.State_NoChange)
+        rect = QRectF(option.rect)
+        # Use a consistent 16px square no matter which control asks.
+        rect.setSize(QRectF(0, 0, 16, 16).size())
+        rect.moveCenter(QRectF(option.rect).center())
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if checked:
+            fill = _tok(widget, "signal") if enabled else _tok(widget, "rule")
+            border = _tok(widget, "signal") if enabled else _tok(widget, "rule")
+        else:
+            fill = _tok(widget, "panel") if enabled else _tok(widget, "chip")
+            border = _tok(widget, "ink2") if enabled else _tok(widget, "rule")
+        if radio:
+            path = _cut_path(rect, 0.0)
+        else:
+            path = _cut_path(rect, 3.0)
+        painter.fillPath(path, QColor(fill))
+        painter.setPen(QPen(QColor(border), 1.0))
+        painter.drawPath(path)
+        if checked:
+            painter.setPen(QPen(QColor(_tok(widget, "on_signal")), 1.8))
+            if radio:
+                inner = rect.adjusted(4.5, 4.5, -4.5, -4.5)
+                painter.fillRect(inner, QColor(_tok(widget, "on_signal")))
+            else:
+                painter.drawLine(
+                    rect.left() + 3.5,
+                    rect.center().y(),
+                    rect.center().x() - 0.5,
+                    rect.bottom() - 4.0,
+                )
+                painter.drawLine(
+                    rect.center().x() - 0.5,
+                    rect.bottom() - 4.0,
+                    rect.right() - 3.0,
+                    rect.top() + 4.0,
+                )
+        painter.restore()
+
+    def _draw_item_panel(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        state = QStyle.StateFlag
+        selected = self._state(option, state.State_Selected)
+        hovered = self._state(option, state.State_MouseOver)
+        if not selected and not hovered:
+            # list panels are already the base palette; only draw active rows
+            return
+        painter.save()
+        if selected:
+            painter.fillRect(option.rect, QColor(_tok(widget, "signal")))
+        else:
+            painter.fillRect(option.rect, QColor(_tok(widget, "chip")))
+        painter.restore()
+
+    def _draw_tool_panel(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        state = QStyle.StateFlag
+        if not (
+            self._state(option, state.State_MouseOver)
+            or self._state(option, state.State_Sunken)
+            or self._state(option, state.State_On)
+        ):
+            return
+        rect = QRectF(option.rect).adjusted(1, 1, -1, -1)
+        painter.save()
+        if self._state(option, state.State_On) or self._state(option, state.State_Sunken):
+            color = _tok(widget, "signal")
+            painter.fillRect(rect, QColor(color))
+        else:
+            painter.fillRect(rect, QColor(_tok(widget, "chip")))
+        painter.restore()
+
+    @staticmethod
+    def _draw_chevron(
+        painter: QPainter,
+        rect: QRectF,
+        widget: QWidget | None,
+        *,
+        right: bool = False,
+    ) -> None:
+        painter.save()
+        pen = QPen(QColor(_tok(widget, "ink")), 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.SquareCap)
+        painter.setPen(pen)
+        cx, cy = rect.center().x(), rect.center().y()
+        if right:
+            painter.drawLine(cx - 3, cy - 4, cx + 1, cy)
+            painter.drawLine(cx + 1, cy, cx - 3, cy + 4)
+        else:
+            painter.drawLine(cx - 4, cy - 2, cx, cy + 2)
+            painter.drawLine(cx, cy + 2, cx + 4, cy - 2)
+        painter.restore()
+
+    # ------------------------------------------------------------------ controls
+    def drawControl(  # noqa: N802 - Qt override
+        self,
+        element: QStyle.ControlElement,
+        option: QStyleOption,
+        painter: QPainter,
+        widget: QWidget | None = None,
+    ) -> None:
+        ce = QStyle.ControlElement
+        if element == ce.CE_PushButton:
+            self._draw_push_button(option, painter, widget)
+            return
+        if element == ce.CE_ProgressBarGroove:
+            painter.save()
+            painter.fillRect(option.rect, QColor(_tok(widget, "chip")))
+            painter.restore()
+            return
+        if element == ce.CE_ProgressBarContents:
+            self._draw_progress(option, painter, widget)
+            return
+        if element == ce.CE_ProgressBarLabel:
+            return
+        super().drawControl(element, option, painter, widget)
+
+    def _draw_push_button(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        state = QStyle.StateFlag
+        opt = QStyleOptionButton(option)
+        enabled = self._state(option, state.State_Enabled)
+        hovered = self._state(option, state.State_MouseOver)
+        pressed = self._state(option, state.State_Sunken)
+        checked = self._state(option, state.State_On)
+        name = widget.objectName() if widget is not None else ""
+        primary = name == "primaryButton"
+        if not enabled:
+            bg, fg, border = _tok(widget, "chip"), _tok(widget, "ink2"), _tok(widget, "rule")
+        elif checked or hovered:
+            bg, fg, border = (
+                _tok(widget, "signal"),
+                _tok(widget, "on_signal"),
+                _tok(widget, "signal"),
+            )
+        elif primary:
+            bg, fg, border = _tok(widget, "ink"), _tok(widget, "paper"), _tok(widget, "ink")
+        elif pressed:
+            bg, fg, border = _tok(widget, "ink"), _tok(widget, "paper"), _tok(widget, "ink")
+        else:
+            bg, fg, border = _tok(widget, "chip"), _tok(widget, "ink"), _tok(widget, "rule")
+        rect = QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = _cut_path(rect, 7.0, corner="bottom-right")
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillPath(path, QColor(bg))
+        painter.setPen(QPen(QColor(border), 1.0))
+        painter.drawPath(path)
+        font = _font(13, 800 if primary else 600)
+        painter.setFont(font)
+        painter.setPen(QColor(fg))
+        painter.drawText(
+            rect,
+            int(Qt.AlignmentFlag.AlignCenter),
+            QFontMetrics(font).elidedText(
+                opt.text, Qt.TextElideMode.ElideRight, int(rect.width() - 12)
+            ),
+        )
+        painter.restore()
+
+    def _draw_progress(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        opt = QStyleOptionProgressBar(option)
+        if opt.maximum <= opt.minimum:
+            return
+        span = max(0.0, min(1.0, (opt.progress - opt.minimum) / (opt.maximum - opt.minimum)))
+        rect = QRectF(opt.rect)
+        painter.save()
+        painter.fillRect(rect, QColor(_tok(widget, "chip")))
+        if span > 0:
+            painter.fillRect(
+                QRectF(rect.left(), rect.top(), rect.width() * span, rect.height()),
+                QColor(_tok(widget, "signal")),
+            )
+        painter.restore()
+
+    # ------------------------------------------------------------------ complex controls
+    def drawComplexControl(  # noqa: N802 - Qt override
+        self,
+        control: QStyle.ComplexControl,
+        option: QStyleOption,
+        painter: QPainter,
+        widget: QWidget | None = None,
+    ) -> None:
+        cc = QStyle.ComplexControl
+        if control == cc.CC_ScrollBar:
+            self._draw_scrollbar(option, painter, widget)
+            return
+        if control == cc.CC_Slider:
+            self._draw_slider(option, painter, widget)
+            return
+        if control == cc.CC_ComboBox:
+            self._draw_combo(option, painter, widget)
+            return
+        if control == cc.CC_ToolButton:
+            self._draw_toolbutton(option, painter, widget)
+            return
+        super().drawComplexControl(control, option, painter, widget)
+
+    def _draw_scrollbar(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        opt = QStyleOptionSlider(option)
+        base = self.baseStyle()
+        slider = base.subControlRect(
+            QStyle.ComplexControl.CC_ScrollBar, opt, QStyle.SubControl.SC_ScrollBarSlider, widget
+        )
+        state = QStyle.StateFlag
+        horizontal = opt.orientation == Qt.Orientation.Horizontal
+        rect = QRectF(opt.rect)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if horizontal:
+            track = QRectF(rect.left(), rect.center().y() - 2, rect.width(), 4)
+            handle = QRectF(slider.left(), rect.center().y() - 3, slider.width(), 6)
+        else:
+            track = QRectF(rect.center().x() - 2, rect.top(), 4, rect.height())
+            handle = QRectF(rect.center().x() - 3, slider.top(), 6, slider.height())
+        painter.fillRect(track, QColor(_tok(widget, "rule")))
+        handle_color = _tok(widget, "ink2")
+        if self._state(option, state.State_MouseOver) or self._state(option, state.State_Sunken):
+            handle_color = _tok(widget, "ink")
+        painter.fillRect(handle, QColor(handle_color))
+        painter.restore()
+
+    def _draw_slider(self, option: QStyleOption, painter: QPainter, widget: QWidget | None) -> None:
+        opt = QStyleOptionSlider(option)
+        base = self.baseStyle()
+        groove = QRectF(
+            base.subControlRect(
+                QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, widget
+            )
+        )
+        handle_rect = QRectF(
+            base.subControlRect(
+                QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, widget
+            )
+        )
+        horizontal = opt.orientation == Qt.Orientation.Horizontal
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        if horizontal:
+            cy = groove.center().y()
+            painter.fillRect(
+                QRectF(groove.left(), cy - 2, groove.width(), 4), QColor(_tok(widget, "chip"))
+            )
+            painter.fillRect(
+                QRectF(groove.left(), cy - 2, handle_rect.center().x() - groove.left(), 4),
+                QColor(_tok(widget, "signal")),
+            )
+            painter.fillRect(
+                QRectF(handle_rect.center().x() - 3, groove.center().y() - 8, 6, 16),
+                QColor(_tok(widget, "ink")),
+            )
+        else:
+            cx = groove.center().x()
+            painter.fillRect(
+                QRectF(cx - 2, groove.top(), 4, groove.height()), QColor(_tok(widget, "chip"))
+            )
+            painter.fillRect(
+                QRectF(
+                    cx - 2, handle_rect.center().y(), 4, groove.bottom() - handle_rect.center().y()
+                ),
+                QColor(_tok(widget, "signal")),
+            )
+            painter.fillRect(
+                QRectF(groove.center().x() - 8, handle_rect.center().y() - 3, 16, 6),
+                QColor(_tok(widget, "ink")),
+            )
+        painter.restore()
+
+    def _draw_combo(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None = None
+    ) -> None:
+        opt = QStyleOptionComboBox(option)
+        state = QStyle.StateFlag
+        enabled = self._state(option, state.State_Enabled)
+        hovered = self._state(option, state.State_MouseOver)
+        focused = self._state(option, state.State_HasFocus)
+        rect = QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillRect(rect, QColor(_tok(widget, "panel") if enabled else _tok(widget, "chip")))
+        painter.setPen(
+            QPen(
+                QColor(
+                    _tok(widget, "ink")
+                    if (hovered or focused) and enabled
+                    else _tok(widget, "rule")
+                ),
+                1.0,
+            )
+        )
+        painter.drawRect(rect)
+        font = _font(13, 500)
+        painter.setFont(font)
+        painter.setPen(QColor(_tok(widget, "ink") if enabled else _tok(widget, "ink2")))
+        text_rect = QRectF(rect.left() + 10, rect.top(), rect.width() - 34, rect.height())
+        painter.drawText(
+            text_rect,
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            QFontMetrics(font).elidedText(
+                opt.currentText, Qt.TextElideMode.ElideRight, int(text_rect.width())
+            ),
+        )
+        self._draw_chevron(
+            painter, QRectF(rect.right() - 24, rect.top(), 24, rect.height()), widget
+        )
+        painter.restore()
+
+    def _draw_toolbutton(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        opt = QStyleOptionToolButton(option)
+        state = QStyle.StateFlag
+        rect = QRectF(opt.rect).adjusted(1, 1, -1, -1)
+        painter.save()
+        if self._state(option, state.State_On) or self._state(option, state.State_Sunken):
+            painter.fillRect(rect, QColor(_tok(widget, "signal")))
+        elif self._state(option, state.State_MouseOver):
+            painter.fillRect(rect, QColor(_tok(widget, "chip")))
+        self.baseStyle().drawControl(QStyle.ControlElement.CE_ToolButtonLabel, opt, painter, widget)
+        painter.restore()

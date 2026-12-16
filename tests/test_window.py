@@ -11,7 +11,7 @@ from media_library.app import bootstrap
 from media_library.settings import SettingsStore
 from media_library.ui.main_window import ALL_VIEW, NAV_ENTRIES, MainWindow
 from media_library.ui.settings_dialog import SettingsDialog
-from media_library.ui.theme import active_theme, style_for
+from media_library.ui.theme import active_theme
 
 
 @pytest.fixture
@@ -113,7 +113,8 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert active_theme() == "dark"
         assert window._settings.theme == "dark"
         assert window._context.settings.theme == "dark"
-        assert window.styleSheet() == style_for("app", "dark")
+        assert window.styleSheet() == ""
+        assert qapp.palette().window().color().name().upper() == "#191919"
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
@@ -130,7 +131,8 @@ def test_settings_dialog_changes_language_and_theme_live(
         qapp.processEvents()
         assert active_theme() == "default"
         assert window._settings.theme == "default"
-        assert window.styleSheet() == style_for("app", "default")
+        assert window.styleSheet() == ""
+        assert qapp.palette().window().color().name().upper() == "#F4F4F2"
         assert dialog._theme_buttons["default"].isChecked() is True
 
         window._nav_buttons["voice"].click()

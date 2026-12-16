@@ -12,13 +12,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
+from .endfield_polish import polish_endfield
+from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time, format_size
-from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -34,10 +34,10 @@ class MoveHistoryDialog(QDialog):
         self.setObjectName("moveHistoryDialog")
         self.setWindowTitle(self._t("inbox.history.window_title"))
         self.setModal(True)
-        self.setStyleSheet(style_for("player"))
         self.setMinimumSize(720, 460)
         self.resize(980, 640)
         self._build_ui()
+        polish_endfield(self)
         self._populate()
         self._center_on_parent(parent)
 

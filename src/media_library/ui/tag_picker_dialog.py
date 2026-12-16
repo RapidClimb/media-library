@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QRadioButton,
     QScrollArea,
     QVBoxLayout,
@@ -22,8 +21,9 @@ from PySide6.QtWidgets import (
 
 from ..library import LibraryItem
 from ..tagging import TagError
+from .endfield_polish import polish_endfield, set_text_tone
+from .endfield_widgets import ChamferButton as QPushButton
 from .tag_common import group_tags_by_kind, make_color_icon, tag_error_text
-from .theme import style_for
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -64,10 +64,10 @@ class TagAssignmentDialog(QDialog):
             else self._t("tag.assign.bulk_title")
         )
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(620, 540)
         self.resize(700, 640)
         self._build_ui()
+        polish_endfield(self)
 
     def _build_ui(self) -> None:
         t = self._t
@@ -175,7 +175,7 @@ class TagAssignmentDialog(QDialog):
 
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
-        self._error_label.setStyleSheet("color: #ffb1b1;")
+        set_text_tone(self._error_label, "danger")
         self._error_label.setWordWrap(True)
         layout.addWidget(self._error_label)
         layout.addSpacing(8)
@@ -277,10 +277,10 @@ class TagFilterDialog(QDialog):
         self.setObjectName("tagFilterDialog")
         self.setWindowTitle(self._t("tag.filter.title"))
         self.setModal(True)
-        self.setStyleSheet(style_for("metadata"))
         self.setMinimumSize(620, 560)
         self.resize(700, 660)
         self._build_ui()
+        polish_endfield(self)
 
     def _build_ui(self) -> None:
         t = self._t
