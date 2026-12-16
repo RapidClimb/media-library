@@ -389,3 +389,10 @@
 - 公开准备：packaging data 添加 `assets/branding/*`、`project.urls`；新增 SECURITY.md；更新 CONTRIBUTING / Issue 模板 / README 概览 / About / 指南；清理当前树中的本地路径与用户名；新增 [PUBLIC_RELEASE_AUDIT.md](PUBLIC_RELEASE_AUDIT.md)。
 - 验证：完整 **226 passed**；无本地 libmpv 的干净导出 **219 passed / 7 skipped**；wheel 包含 branding/fonts/locales；便携自检（1.15.0 / schema 12 / settings 5）与隔离安装→升级→卸载 PASS；`dist` 1.15.0 便携 zip / 安装器已构建（SHA-256 见 PACKAGING）。
 - 已完成用户批准的历史重写脱敏：用 git-filter-repo 移除全部 `docs/HANDOFF*.md`，把旧本地路径/用户名/私有措辞替换为通用内容，并强推 main 与所有 tags；重写后历史无这些敏感命中。GitHub 安全设置、Actions 首次运行、第三方许可复核仍待维护者。
+
+
+## v1.15.1 补丁（2026-12-16，下拉弹窗与桌面快捷方式图标修复）
+
+- 修复 `EndfieldStyle.sizeFromContents` 未对 `CT_MenuItem` 等未处理内容类型委托 Fusion 基线导致 QComboBox / QMenu 弹窗项为 640×480、排序 / 设置语言等下拉无法选择的问题；新增回归测试。
+- 安装器显式安装 `{app}\MediaLibrary.ico` 并为开始菜单 / 桌面快捷方式设置 `IconFilename` / `IconIndex: 0`，避免默认 `,0` 目标图标缓存导致的快捷方式图标错误；隔离变体验证新链接 IconLocation 为猫娘 ICO。
+- **227 passed**；v1.15.1 便携自检与隔离安装验证通过；产物 SHA-256 见 PACKAGING v1.15.1 摘要（旧 1.15.0 dist 已删）；历史重写后重新 clone 的 `main` 继续向前提交并推送。

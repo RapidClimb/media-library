@@ -11,7 +11,7 @@
 
 ## 历史重写脱敏（2026-12-16，用户批准）
 
-- **备份（仅本地、被 Git 忽略）**：重写前完整 refs 备份 `.local/verification/pre-rewrite-backup/media-library-all-refs.bundle`（7.36 MB）；内部交接文档本地副本 `.local/internal-docs-backup/`。确认公开无问题后请删除这些本地备份——它们仍含旧内容。
+- **备份（仅本地、被 Git 忽略）**：重写前曾创建完整 refs 备份（`.local/verification/pre-rewrite-backup/media-library-all-refs.bundle`，7.36 MB）与内部交接文档本地副本（`.local/internal-docs-backup/`）。**已按用户要求于 2026-12-16 删除这些旧备份、旧 clone / 导出副本**，并从重写后的 main 重新 clone 工作副本（新 `.git`，原目录下的 `.venv` / `.local` / `dist` 保留）。
 - **移除路径（所有历史提交）**：`docs/HANDOFF.md`、`docs/HANDOFF-v1.13.0.md`、`docs/HANDOFF-v1.14.0.md`、`docs/HANDOFF-v1.14.1.md`、`docs/HANDOFF-v1.15.0.md`。当前树中的 README / ROADMAP / IMPROVEMENT_ARCHITECTURE 对它们的链接引用已删除；旧版本 README 中仍可能看到指向已删除文件的文字引用，但文件内容已不在任何 Git 对象中。
 - **替换规则（所有历史 blob 文本）**：
   - 本地仓库路径 → `C:\path\to\media-library`；旧安装盘路径 → `C:\MediaLibrary`；用户临时目录路径中的 Windows 用户名 → `C:\Users\Public\...`；
@@ -28,7 +28,7 @@
 4. **移除“私有测试版”文案**：设置页 About 摘要（中英）、README 概览 / 许可证、CONTRIBUTING、指南均改为公开可用的中性说明；指南补充来源开关、TMDB key 与批量匹配入口；英文设置侧栏标签缩写避免截断。指南中提到凭据保存在本机 `data/config.json`（明文）、环境变量覆盖、不写日志。
 5. **README / CONTRIBUTING / Issue 模板**：README 增加 v1.15.0 功能概览与当前版本说明，修正阶段 3/6/7 中已过时的“尚未实现”描述；CONTRIBUTING 去掉私有仓库 / 禁止公开等旧措辞，改为 QPainter / 无 QSS / `source_enabled` / 迁移规范；Issue 模板不再写死旧 `v1.3.x`；新增 [SECURITY.md](../SECURITY.md)。
 6. **第三方许可记录**：[THIRD_PARTY.md](THIRD_PARTY.md) 新增分发前核对（libmpv LGPL、PySide6、Pillow、字体、Logo、凭据）。[METADATA_SOURCES.md](METADATA_SOURCES.md) 更新到 v1.14/1.15 的字段、缓存与设置页入口。
-7. **隐私清理**：文档中开发者盘符路径、安装盘路径、Windows 用户名替换为通用路径；截图主图用中性临时路径重新生成（临时目录已删），`docs/screenshots` 新增 `settings-sources.png`；`.gitignore` 增加 `config.json`；内部 HANDOFF 文档已从当前树和历史中移除（本地备份见上）。
+7. **隐私清理**：文档中开发者盘符路径、安装盘路径、Windows 用户名替换为通用路径；截图主图用中性临时路径重新生成（临时目录已删），`docs/screenshots` 新增 `settings-sources.png`；`.gitignore` 增加 `config.json`；内部 HANDOFF 文档已从当前树和历史中移除（旧本地备份已删除）。
 8. **测试 / 构建**：完整测试、lint、干净导出测试、wheel 构建、便携自检与隔离安装验证均通过（见下）。
 
 ## 验证证据
@@ -48,7 +48,7 @@
 
 ## 还需要你处理
 
-- **最强隐私保证**：如果对 GitHub 残留旧对象不放心，请在公开前删除并重建仓库，或联系 GitHub Support 清理缓存；公开后检查旧 SHA URL 是否仍可访问（无登录环境无法在本轮验证）。本地旧备份确认不再需要后请删除。
+- **最强隐私保证**：如果对 GitHub 残留旧对象不放心，请在公开前删除并重建仓库，或联系 GitHub Support 清理缓存；公开后检查旧 SHA URL 是否仍可访问（无登录环境无法在本轮验证）。
 - **GitHub 网页端**：确认仓库描述、Topics、README 截图；确认 GitHub 将 `LICENSE` 识别为 **GPL-3.0**。
 - **Security**：启用 Secret scanning 与 Push protection、Dependabot alerts / security updates、Private vulnerability reporting；检查 Actions 的 fork PR 权限设置。
 - **Actions**：`.github/workflows/ci.yml` 存在（Windows + Python 3.12，ruff + pytest，只读权限、不发布资产），但本轮没有观察到它在远端实际运行。公开 / push 后在 Actions 页确认首次运行绿；可把 `actions/checkout` / `setup-python` 进一步固定到 commit SHA（当前为 v4 / v5 标签）。
