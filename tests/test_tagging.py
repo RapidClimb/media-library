@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -221,7 +222,7 @@ def test_delete_tag_removes_links_but_never_items(tmp_path: Path) -> None:
     with pytest.raises(TagError):
         service.delete_tag(tag.id)
     with pytest.raises(sqlite3.IntegrityError):
-        with context.database.connect() as connection:
+        with closing(context.database.connect()) as connection:
             connection.execute(
                 """
                 INSERT INTO tags (name, name_key, kind, color, created_at, updated_at)
@@ -273,3 +274,32 @@ def test_library_list_items_filters_by_tags_with_any_all_category_and_search(
     # Removing a metadata link through a re-scrape must not affect manual links.
     service.set_metadata_tags(sound, [])
     assert names("all", tag_ids=[asmr.id]) == ["Alpha", "Beta"]
+
+
+def test_save_tag_with_aliases_rolls_back_on_alias_conflict(tmp_path: Path) -> None:
+    context, _items = _context_with_items(tmp_path)
+    service = context.tags
+    other = service.create_tag("Other", "highlights")
+    service.add_tag_alias(other.id, "taken")
+
+    with pytest.raises(TagError) as excinfo:
+        service.save_tag(None, name="Fresh", kind="highlights", aliases=["ok", "taken"])
+    assert excinfo.value.code == "tag.error.alias_duplicate"
+    assert [tag.name for tag in service.list_tags()] == ["Other"]
+
+    target = service.create_tag("Target", "highlights")
+    with pytest.raises(TagError) as excinfo:
+        service.save_tag(target.id, name="Renamed", kind="highlights", aliases=["taken"])
+    assert excinfo.value.code == "tag.error.alias_duplicate"
+    unchanged = service.get_tag(target.id)
+    assert unchanged.name == "Target" and unchanged.aliases == ()
+
+    saved = service.save_tag(
+        target.id,
+        name="Target",
+        kind="highlights",
+        color="#7fc8ff",
+        aliases=["Alias A", "alias b", "ALIAS A"],
+    )
+    assert saved.color == "#7fc8ff"
+    assert saved.aliases == ("Alias A", "alias b")

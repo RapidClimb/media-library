@@ -269,6 +269,24 @@ def test_cjk_text_metrics_prevent_radio_and_checkbox_clipping(qapp):
     assert size.height() >= 24
 
 
+def test_cjk_middle_elision_keeps_both_ends_within_width(qapp):
+    from media_library.ui.paint_kit import elide_middle, text_width, ui_font
+
+    font = ui_font(14, 700)
+    text = (
+        "非常长的中文目录名称/第二层同样很长的中文子目录/"
+        "第三层也是很长很长的中文目录/最终图片文件名.png"
+    )
+    elided = elide_middle(text, font, 300)
+    assert elided != text
+    assert "…" in elided
+    assert elided.startswith("非常")
+    assert elided.endswith("最终图片文件名.png")
+    assert text_width(elided, font) <= 300
+    assert elide_middle("短标签", font, 300) == "短标签"
+    assert elide_middle(text, font, 0) == ""
+
+
 def test_menu_and_combo_popup_items_use_base_style_size(qapp):
     """Unhandled CT_MenuItem sizes must come from Fusion, not the 640x480 hint.
 

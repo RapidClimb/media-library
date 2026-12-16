@@ -456,6 +456,7 @@
   "metadata.search.pending": "Searching {source}…",
   "metadata.search.failed": "Search failed: {source}. Check the network / proxy and try again later.",
   "metadata.search.found": "Found {count} candidates. Review one before binding.",
+  "metadata.search.partial": "Found {count} candidate(s), but some sources failed: {detail}",
   "metadata.confidence": "confidence {value}%",
   "metadata.reason.rj_from_query": "recognised from the entered code or link",
   "metadata.reason.rj_in_title": "recognised from an RJ code in the item name",

@@ -15,10 +15,6 @@ from ..database import Database
 logger = logging.getLogger(__name__)
 
 
-def utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat(timespec="microseconds")
-
-
 def _iso_utc(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)

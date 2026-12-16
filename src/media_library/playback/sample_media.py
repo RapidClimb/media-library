@@ -53,13 +53,13 @@ ASS_DOCUMENT = (
     "[Events]\n"
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     r"Dialogue: 0,0:00:00.20,0:00:03.60,StageTwo,,0,0,0,,{\fad(150,150)}"
-    "ASS 字幕：黄色描边样式"
-    r"\NASS subtitle · styled by libass"
-    "\n"
-    r"Dialogue: 0,0:00:04.00,0:00:07.60,StageTwo,,0,0,0,,{\fad(150,150)}"
-    "ASS 第二段：外挂字幕已加载"
-    r"\NAssertion two · external subtitle is active"
-    "\n"
+    + ASS_CUE_ONE
+    + r"\NASS subtitle · styled by libass"
+    + "\n"
+    + r"Dialogue: 0,0:00:04.00,0:00:07.60,StageTwo,,0,0,0,,{\fad(150,150)}"
+    + ASS_CUE_TWO
+    + r"\NAssertion two · external subtitle is active"
+    + "\n"
 )
 
 

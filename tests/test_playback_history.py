@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -75,7 +76,7 @@ def test_record_sessions_and_aggregate_stats(tmp_path: Path) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         history.record_session(424242, "a", "b", 1.0)
 
-    with database.connect() as connection:
+    with closing(database.connect()) as connection:
         connection.execute("DELETE FROM library_items WHERE id = ?", (first_id,))
         connection.commit()
         remaining = connection.execute(

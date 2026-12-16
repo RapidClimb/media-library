@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +11,7 @@ from urllib.parse import urlsplit
 
 from .filters import LibraryFilterState
 from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
+from .json_store import write_json_atomic
 
 logger = logging.getLogger(__name__)
 SETTINGS_SCHEMA_VERSION = 5
@@ -138,10 +138,9 @@ class SettingsStore:
             watch_folders = False
         raw_sources = raw.get("online_metadata_sources", ONLINE_METADATA_SOURCE_IDS)
         if isinstance(raw_sources, (list, tuple)):
+            requested_sources = {item for item in raw_sources if isinstance(item, str)}
             online_sources = tuple(
-                source
-                for source in ONLINE_METADATA_SOURCE_IDS
-                if source in set(item for item in raw_sources if isinstance(item, str))
+                source for source in ONLINE_METADATA_SOURCE_IDS if source in requested_sources
             )
         else:
             logger.warning("Invalid online_metadata_sources setting; enabling all sources")
@@ -172,9 +171,7 @@ class SettingsStore:
         if settings.proxy_mode not in PROXY_MODES:
             raise ValueError(f"Unsupported proxy mode: {settings.proxy_mode}")
         proxy_url = settings.proxy_url.strip()
-        if settings.proxy_mode == "custom":
-            proxy_url = normalize_proxy_url(proxy_url)
-        elif proxy_url:
+        if settings.proxy_mode == "custom" or proxy_url:
             proxy_url = normalize_proxy_url(proxy_url)
         if (
             isinstance(settings.metadata_cache_ttl_days, bool)
@@ -188,7 +185,6 @@ class SettingsStore:
             raise ValueError("view_state must be a LibraryFilterState")
         online_sources = normalize_online_metadata_sources(settings.online_metadata_sources)
         tmdb_api_key = normalize_api_key(settings.tmdb_api_key)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema_version": SETTINGS_SCHEMA_VERSION,
             "language": settings.language,
@@ -201,14 +197,4 @@ class SettingsStore:
             "online_metadata_sources": list(online_sources),
             "tmdb_api_key": tmdb_api_key,
         }
-        temporary = self.path.with_name(f"{self.path.name}.tmp")
-        try:
-            with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-                json.dump(payload, handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            if temporary.exists():
-                temporary.unlink()
+        write_json_atomic(self.path, payload)

@@ -44,12 +44,23 @@ def test_thumbnail_is_small_jpeg_and_reused(tmp_path: Path) -> None:
     assert second.is_file()
 
 
-def test_thumbnail_cache_handles_missing_or_bad_sources_and_clear(tmp_path: Path) -> None:
+def test_thumbnail_cache_handles_missing_or_bad_sources_and_clear(
+    tmp_path: Path, monkeypatch
+) -> None:
     cache = ThumbnailCache(tmp_path / "thumbs")
     assert cache.get_or_create(tmp_path / "missing.jpg") is None
     bad = tmp_path / "bad.jpg"
     bad.write_bytes(b"not an image")
     assert cache.get_or_create(bad) is None
+    huge = tmp_path / "huge.jpg"
+    huge.write_bytes(b"placeholder")
+
+    def _bomb(*_args, **_kwargs):
+        raise Image.DecompressionBombError("too many pixels")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Image, "open", _bomb)
+        assert cache.get_or_create(huge) is None
 
     good = tmp_path / "good.jpg"
     _cover(good, (640, 480))

@@ -4,6 +4,7 @@ import math
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -131,7 +132,7 @@ def test_session_history_stats_and_cascade(tmp_path: Path) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         games.record_session(987654, "a", "b", 1.0)
 
-    with context.database.connect() as connection:
+    with closing(context.database.connect()) as connection:
         connection.execute("DELETE FROM library_items WHERE id = ?", (item.id,))
         connection.commit()
         target_count = connection.execute("SELECT COUNT(*) AS c FROM game_targets").fetchone()["c"]

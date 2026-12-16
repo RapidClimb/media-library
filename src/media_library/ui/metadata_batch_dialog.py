@@ -65,7 +65,6 @@ class MetadataBatchDialog(QDialog):
         self._finished_count = 0
         self._pending_count = 0
         self._cancel_event = threading.Event()
-        self._thread: threading.Thread | None = None
         self._provider_names: dict[str, str] = {
             status.provider_id: status.display_name for status in self._matcher.registry.statuses()
         }
@@ -195,10 +194,10 @@ class MetadataBatchDialog(QDialog):
         self._bind_button.setEnabled(False)
         self._bind_button.clicked.connect(self._bind_selected_candidate)
         bind_row.addWidget(self._bind_button)
-        retry = QPushButton(t("metadata.batch.requery_current"), self)
-        retry.setObjectName("secondaryButton")
-        retry.clicked.connect(self._requery_current)
-        bind_row.addWidget(retry)
+        self._retry_button = QPushButton(t("metadata.batch.requery_current"), self)
+        self._retry_button.setObjectName("secondaryButton")
+        self._retry_button.clicked.connect(self._requery_current)
+        bind_row.addWidget(self._retry_button)
         bind_row.addStretch(1)
         right.addLayout(bind_row)
         self._hint_label = QLabel(t("metadata.batch.bind_hint"), self)
@@ -250,7 +249,8 @@ class MetadataBatchDialog(QDialog):
         row = self._candidate_list.currentRow()
         candidates = self._results.get(index, [])
         self._bind_button.setEnabled(
-            0 <= index < len(self._items)
+            not self._running
+            and 0 <= index < len(self._items)
             and index not in self._bound
             and 0 <= row < len(candidates)
         )
@@ -335,6 +335,8 @@ class MetadataBatchDialog(QDialog):
         self._start_worker(indices)
 
     def _requery_current(self) -> None:
+        if self._running:
+            return
         index = self._item_list.currentRow()
         if not 0 <= index < len(self._items):
             return
@@ -371,6 +373,8 @@ class MetadataBatchDialog(QDialog):
         self._source_combo.setEnabled(False)
         self._close_button.setEnabled(False)
         self._query_edit.setEnabled(False)
+        self._retry_button.setEnabled(False)
+        self._update_bind_button()
         name_map = dict(self._provider_names)
         all_online = source == ALL_ONLINE_SOURCE
         worker = threading.Thread(
@@ -379,7 +383,6 @@ class MetadataBatchDialog(QDialog):
             name="metadata-batch",
             daemon=True,
         )
-        self._thread = worker
         worker.start()
 
     def _run_batch(
@@ -455,7 +458,7 @@ class MetadataBatchDialog(QDialog):
         self._source_combo.setEnabled(True)
         self._close_button.setEnabled(True)
         self._query_edit.setEnabled(self._item_list.currentRow() not in self._bound)
-        self._thread = None
+        self._retry_button.setEnabled(True)
         if self._cancel_event.is_set():
             self._progress_label.setText(
                 self._t(
@@ -481,6 +484,8 @@ class MetadataBatchDialog(QDialog):
 
     # ------------------------------------------------------------------ binding
     def _bind_selected_candidate(self) -> None:
+        if self._running:
+            return
         index = self._item_list.currentRow()
         row = self._candidate_list.currentRow()
         candidates = self._results.get(index, [])

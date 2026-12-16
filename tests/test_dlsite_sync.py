@@ -306,6 +306,24 @@ def test_cover_failure_does_not_discard_fetched_metadata(tmp_path: Path) -> None
     assert effective.link is not None and effective.fields
 
 
+def test_cover_rate_limit_stops_the_queue_and_records_failure(tmp_path: Path) -> None:
+    context, report, _items = _make_library(tmp_path / "home")
+    targets = _sync_for(context, FakeClient()).eligible_targets(report.new_item_ids)
+    assert len(targets) == 3
+    client = FakeClient(cover_error=DlsiteRateLimited("cover blocked", code="blocked"))
+    sync = _sync_for(context, client)
+
+    result = sync.sync(targets)
+
+    assert result.updated == ()
+    assert [failure.item_id for failure in result.failed] == [targets[0].item_id]
+    assert result.failed[0].code == "blocked"
+    assert result.stop_reason == "blocked"
+    assert result.skipped == (targets[1].item_id, targets[2].item_id)
+    assert client.calls == [targets[0].rj_code]
+    assert sync.cache.active_cooldown() == (True, "blocked")
+
+
 def test_identify_only_rebind_preserves_online_provider_fields(tmp_path: Path) -> None:
     context, report, _items = _make_library(tmp_path / "home")
     target = _sync_for(context, FakeClient()).eligible_targets(report.new_item_ids)[0]

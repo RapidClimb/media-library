@@ -57,7 +57,7 @@ class ThumbnailCache:
                 self.directory.mkdir(parents=True, exist_ok=True)
                 image.save(temporary, "JPEG", quality=84, optimize=True)
             os.replace(temporary, target)
-        except (UnidentifiedImageError, OSError, ValueError):
+        except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError):
             logger.warning("Could not create a thumbnail for %s", source, exc_info=True)
             try:
                 temporary.unlink(missing_ok=True)

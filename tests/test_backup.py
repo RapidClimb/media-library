@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -35,8 +36,12 @@ def test_backup_database_is_consistent_unique_and_restorable(tmp_path: Path) -> 
     second = service.backup_database()
     assert first.is_file() and second.is_file() and first != second
     assert first.parent == context.paths.data_dir / "backups"
+    # An explicit destination's missing parent directory is created too.
+    explicit = service.backup_database(tmp_path / "exports" / "nested" / "snapshot.db")
+    assert explicit == tmp_path / "exports" / "nested" / "snapshot.db"
+    assert explicit.is_file()
 
-    with sqlite3.connect(first) as connection:
+    with closing(sqlite3.connect(first)) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM playback_positions").fetchone()[0] == 1
@@ -50,10 +55,10 @@ def test_backup_database_is_consistent_unique_and_restorable(tmp_path: Path) -> 
     assert result.safety_backup.parent == service.backups_dir
     assert [bookmark.title for bookmark in context.bookmarks.list_bookmarks()] == ["Example"]
     assert context.playback_positions.get(item.id).position_seconds == 4.0
-    with sqlite3.connect(result.safety_backup) as connection:
+    with closing(sqlite3.connect(result.safety_backup)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 2
     # The restored database has been migrated to the current schema before the connection closes.
-    with context.database.connect() as connection:
+    with closing(context.database.connect()) as connection:
         assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 12
 
 
@@ -87,15 +92,16 @@ def test_restore_rejects_bad_files_and_newer_schema(tmp_path: Path) -> None:
         service.restore_database(text_file)
 
     unrelated = tmp_path / "unrelated.db"
-    with sqlite3.connect(unrelated) as connection:
+    with closing(sqlite3.connect(unrelated)) as connection:
         connection.execute("CREATE TABLE unrelated (id INTEGER)")
+        connection.commit()
     with pytest.raises(BackupError, match="not a Media Library database"):
         service.restore_database(unrelated)
 
     backup = service.backup_database()
     future = tmp_path / "future.db"
     future.write_bytes(backup.read_bytes())
-    with sqlite3.connect(future) as connection:
+    with closing(sqlite3.connect(future)) as connection:
         connection.execute(
             "INSERT INTO schema_migrations (version, name, applied_at) "
             "VALUES (999, 'future', 'now')"

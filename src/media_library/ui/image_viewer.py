@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from ..media_files import MediaFile
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
+from .paint_kit import elide_middle
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -208,9 +209,9 @@ class ImageViewerDialog(QDialog):
             self._canvas.set_message(
                 self._t("image.load_error", name=Path(media.relative_path).name)
             )
-        elided = self._name_label.fontMetrics().elidedText(
-            media.relative_path, Qt.TextElideMode.ElideMiddle, 440
-        )
+        # CJK-aware middle elision: Qt's elidedText under-reports CJK widths
+        # with the Saira-first font stack and would overflow the footer.
+        elided = elide_middle(media.relative_path, self._name_label.font(), 440)
         self._name_label.setText(elided)
         self._name_label.setToolTip(str(media.path))
         self._counter_label.setText(

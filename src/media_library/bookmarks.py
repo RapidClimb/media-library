@@ -185,7 +185,7 @@ class BookmarkService:
                 filename = f"{uuid.uuid4().hex}.png"
                 target = self._icon_directory() / filename
                 image.save(target, "PNG")
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
+        except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
             raise BookmarkError(
                 "图标必须是可读取的图片文件。", code="bookmark.error.icon_invalid"
             ) from exc
@@ -212,6 +212,10 @@ class BookmarkService:
                 path.unlink()
         except OSError:
             logger.warning("Could not remove bookmark icon %s", path, exc_info=True)
+
+    def discard_icon(self, filename: str | None) -> None:
+        """Delete an imported icon that was never attached to a bookmark."""
+        self._delete_icon_file(filename)
 
     # ------------------------------------------------------------------ CRUD
     def _tags_for(self, bookmark_id: int) -> tuple[ItemTag, ...]:

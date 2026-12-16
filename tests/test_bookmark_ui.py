@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,7 @@ def bookmark_window(qapp, tmp_path: Path, wait_for_scan):
     gamma = context.bookmarks.create_bookmark(
         "https://example.net/gamma", "Gamma Site", "Third site"
     )
-    with context.database.connect() as connection:
+    with closing(context.database.connect()) as connection:
         for bookmark, created_at in (
             (alpha, "2026-01-01T00:00:00+00:00"),
             (gamma, "2026-01-02T00:00:00+00:00"),
@@ -398,15 +399,33 @@ def test_bookmark_dialog_icon_picker_wires_file_dialog_and_preview(
         )
         dialog._choose_icon()
         qapp.processEvents()
-        assert dialog._icon_filename is not None
-        assert context.bookmarks.icon_path(dialog._icon_filename).is_file()
+        first_filename = dialog._icon_filename
+        assert first_filename is not None
+        first_path = context.bookmarks.icon_path(first_filename)
+        assert first_path is not None and first_path.is_file()
         assert dialog._remove_icon_button.isEnabled() is True
         assert dialog._icon_preview.pixmap() is not None
         assert not dialog._icon_preview.pixmap().isNull()
+        # Choosing another image discards the pending, still-unattached one.
+        dialog._choose_icon()
+        second_filename = dialog._icon_filename
+        second_path = context.bookmarks.icon_path(second_filename)
+        assert second_filename != first_filename
+        assert second_path is not None and second_path.is_file()
+        assert not first_path.exists()
         dialog._remove_icon()
         assert dialog._icon_filename is None
         assert dialog._remove_icon_button.isEnabled() is False
         assert dialog._icon_preview.text() == "自动"
+        assert not second_path.exists()
+
+        # Cancelling the dialog must not leave an imported icon behind either.
+        dialog._choose_icon()
+        cancelled_filename = dialog._icon_filename
+        cancelled_path = context.bookmarks.icon_path(cancelled_filename)
+        assert cancelled_path is not None and cancelled_path.is_file()
+        dialog.reject()
+        assert not cancelled_path.exists()
     finally:
         dialog.close()
         dialog.deleteLater()

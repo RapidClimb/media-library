@@ -71,6 +71,7 @@ class BookmarkDialog(QDialog):
         self._tags = context.tags.list_tags()
         self._tag_checks: dict[int, QCheckBox] = {}
         self._icon_filename: str | None = bookmark.icon_filename if bookmark else None
+        self._pending_icons: set[str] = set()
         self.saved_bookmark: Bookmark | None = None
         self.setObjectName("bookmarkDialog")
         self.setWindowTitle(
@@ -297,10 +298,19 @@ class BookmarkDialog(QDialog):
         except BookmarkError as exc:
             self._error_label.setText(bookmark_error_text(self._context, exc))
             return
+        if self._icon_filename in self._pending_icons:
+            previous = self._icon_filename
+            self._pending_icons.discard(previous)
+            self._service.discard_icon(previous)
         self._icon_filename = filename
+        self._pending_icons.add(filename)
         self._update_icon_preview()
 
     def _remove_icon(self) -> None:
+        if self._icon_filename in self._pending_icons:
+            previous = self._icon_filename
+            self._pending_icons.discard(previous)
+            self._service.discard_icon(previous)
         self._icon_filename = None
         self._update_icon_preview()
 
@@ -328,5 +338,16 @@ class BookmarkDialog(QDialog):
         except (BookmarkError, TagError) as exc:
             self._error_label.setText(bookmark_error_text(self._context, exc))
             return
+        self._pending_icons.clear()
         self.saved_bookmark = saved
         self.accept()
+
+    def _discard_pending_icons(self) -> None:
+        for filename in list(self._pending_icons):
+            self._service.discard_icon(filename)
+        self._pending_icons.clear()
+
+    def done(self, result: int) -> None:
+        if result != QDialog.DialogCode.Accepted:
+            self._discard_pending_icons()
+        super().done(result)

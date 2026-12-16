@@ -438,7 +438,8 @@ class SettingsDialog(QDialog):
         self._proxy_url_edit.setAccessibleName(self._t("settings.network.proxy_url"))
         self._proxy_mode_combo.setAccessibleName(self._t("settings.network.proxy_mode"))
 
-    def _on_save_network_clicked(self) -> None:
+    def _network_fields(self) -> tuple[str, str] | None:
+        """Return the validated (mode, URL) pair, or show the error and return None."""
         mode = str(self._proxy_mode_combo.currentData() or "system")
         url = self._proxy_url_edit.text().strip() if mode == "custom" else ""
         if mode == "custom":
@@ -446,7 +447,14 @@ class SettingsDialog(QDialog):
                 url = normalize_proxy_url(url)
             except ValueError:
                 self._network_status_label.setText(self._t("settings.network.invalid_proxy"))
-                return
+                return None
+        return mode, url
+
+    def _on_save_network_clicked(self) -> None:
+        fields = self._network_fields()
+        if fields is None:
+            return
+        mode, url = fields
         if self._host.set_network_settings(mode, url):
             self._network_status_label.setText(self._t("settings.network.saved"))
             self._sync_controls()
@@ -488,14 +496,10 @@ class SettingsDialog(QDialog):
         return client.check_connection()
 
     def _on_test_connection_clicked(self) -> None:
-        mode = str(self._proxy_mode_combo.currentData() or "system")
-        url = self._proxy_url_edit.text().strip() if mode == "custom" else ""
-        if mode == "custom":
-            try:
-                url = normalize_proxy_url(url)
-            except ValueError:
-                self._network_status_label.setText(self._t("settings.network.invalid_proxy"))
-                return
+        fields = self._network_fields()
+        if fields is None:
+            return
+        mode, url = fields
         self._test_connection_button.setEnabled(False)
         self._network_status_label.setText(self._t("settings.network.testing"))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)

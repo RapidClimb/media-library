@@ -85,6 +85,15 @@ def test_map_public_work_handles_missing_optional_fields_and_rejects_mismatch() 
     with pytest.raises(DlsiteFetchError, match="no title"):
         map_product({"id": "RJ01123467"}, requested_id="RJ01123467")
 
+    # The public API may carry a Unix timestamp; it must not be returned as text.
+    timestamped = map_product(_payload(releaseDate=1703462400), requested_id="RJ01123467")
+    assert timestamped.release_date == "2023-12-25"
+    assert map_product(_payload(releaseDate=True), requested_id="RJ01123467").release_date is None
+    assert (
+        map_product(_payload(releaseDate="2023/12/23"), requested_id="RJ01123467").release_date
+        == "2023/12/23"
+    )
+
 
 def test_extract_item_rj_code_requires_exactly_one_code() -> None:
     assert extract_item_rj_code("RJ01234567 作品", "RJ01234567 作品.mp3") == "RJ01234567"

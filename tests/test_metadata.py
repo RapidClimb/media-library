@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -224,7 +225,7 @@ def test_metadata_rows_cascade_when_item_is_removed(tmp_path: Path) -> None:
     context.metadata.apply_candidate(
         item.id, MetadataCandidate("p", "I-1", 60, "r", title="Provider title")
     )
-    with context.database.connect() as connection:
+    with closing(context.database.connect()) as connection:
         connection.execute("DELETE FROM library_items WHERE id = ?", (item.id,))
         connection.commit()
         fields = connection.execute("SELECT COUNT(*) AS c FROM item_metadata_fields").fetchone()[

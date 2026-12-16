@@ -268,6 +268,10 @@ def test_library_filter_state_and_saved_filters_round_trip(tmp_path: Path) -> No
     assert state.sort == "default"
     assert LibraryFilterState.from_dict(state.to_dict()) == state
     assert LibraryFilterState.from_dict("garbage") == LibraryFilterState()
+    # Malformed JSON may hold unhashable values for enum-like fields; the
+    # tolerant loader must fall back instead of raising TypeError.
+    for malformed in ({"tag_match": []}, {"tag_match": {}}, {"tag_match": ["all"]}):
+        assert LibraryFilterState.from_dict(malformed).tag_match == "any"
     assert state.advanced_active is True
 
     service = SavedFilterService(context.database)

@@ -172,13 +172,6 @@ class SeekBar(QSlider):
         bounded = max(self.minimum(), min(self.maximum(), int(value)))
         return self._duration * (bounded - self.minimum()) / max(1, self.maximum() - self.minimum())
 
-    def value_for_seconds(self, seconds: float) -> int:
-        if self._duration <= 0:
-            return 0
-        clamped = max(0.0, min(self._duration, float(seconds)))
-        span = self.maximum() - self.minimum()
-        return int(round(self.minimum() + clamped / self._duration * span))
-
     def _track_bounds(self) -> tuple[float, float]:
         margin = self.HANDLE_RADIUS + 1.0
         return margin, max(margin, self.width() - margin)

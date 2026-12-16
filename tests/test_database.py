@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
     assert database.path.is_file()
     assert database.initialize() == 12
 
-    with database.connect() as connection:
+    with closing(database.connect()) as connection:
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         rows = connection.execute(
             "SELECT version, name FROM schema_migrations ORDER BY version"

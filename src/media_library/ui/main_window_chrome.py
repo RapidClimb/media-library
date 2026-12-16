@@ -158,7 +158,6 @@ class MainWindowChromeMixin:
     # ------------------------------------------------------------------ content deck
     def _build_content(self, parent: QWidget) -> QWidget:
         content = TechBackdrop(parent)
-        self._backdrop = content
         layout = QVBoxLayout(content)
         layout.setContentsMargins(32, 22, 32, 22)
         layout.setSpacing(0)

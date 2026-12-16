@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from media_library.app import bootstrap
 from media_library.metadata import (
     BangumiProvider,
+    MetadataCandidate,
     MetadataMatcher,
     MetadataQuery,
     SourceFetchError,
@@ -331,6 +332,72 @@ def test_metadata_dialog_local_search_replaces_pending_remote_request(
         # The stale remote reply is ignored and cannot leave the button stuck.
         assert dialog._lookup_button.isEnabled() is True
         assert dialog._candidate_list.count() == 0
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_metadata_dialog_keeps_partial_results_and_surfaces_source_errors(
+    qapp: QApplication, tmp_path: Path, monkeypatch
+) -> None:
+    home = tmp_path / "home"
+    context = bootstrap(home, console_log=False)
+    folder = home / "游戏" / "Portal 2"
+    folder.mkdir(parents=True)
+    (folder / "readme.txt").write_text("x", encoding="utf-8")
+    context.library.scan(categories=["games"])
+    item = context.library.list_items("games")[0]
+
+    responses = [
+        (
+            [MetadataCandidate("steam", "10", 90, "name_match", title="Portal 2", creator="Valve")],
+            {"bangumi": "connection timed out"},
+        ),
+        ([], {"steam": "connection refused"}),
+    ]
+    calls: list[tuple[str, ...]] = []
+
+    def fake_search_partial(query: MetadataQuery, *, provider_ids=None):
+        del query
+        calls.append(tuple(provider_ids or ()))
+        return responses.pop(0)
+
+    monkeypatch.setattr(context.metadata_matcher, "search_partial", fake_search_partial)
+    dialog = MetadataDialog(context, item)
+    try:
+        values = [
+            dialog._source_combo.itemData(index) for index in range(dialog._source_combo.count())
+        ]
+        dialog._source_combo.setCurrentIndex(values.index("__all_online__"))
+
+        dialog._search_candidates("Portal 2")
+        deadline = time.monotonic() + 5.0
+        while not dialog._lookup_button.isEnabled() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+        assert len(calls) == 1 and len(calls[0]) > 1
+        # A failure from one source must not discard usable candidates from
+        # the others, and the partial error has to stay visible.
+        assert dialog._candidate_list.count() == 1
+        assert dialog._bind_button.isEnabled() is True
+        assert dialog._candidates[0].provider_item_id == "10"
+        partial_status = dialog._status_label.text()
+        assert "1" in partial_status and "部分来源失败" in partial_status
+        assert "Bangumi" in partial_status and "connection timed out" in partial_status
+
+        # With no candidates at all, the full-failure status names the source.
+        dialog._search_candidates("Portal 2")
+        deadline = time.monotonic() + 5.0
+        while not dialog._lookup_button.isEnabled() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+        assert len(calls) == 2
+        assert dialog._candidate_list.count() == 0
+        assert "查询失败：全部在线来源" in dialog._status_label.text()
+        assert "__all_online__" not in dialog._status_label.text()
     finally:
         dialog.close()
         dialog.deleteLater()

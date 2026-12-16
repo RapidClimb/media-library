@@ -40,7 +40,6 @@ class GuideDialog(QDialog):
 
     def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._context = context
         self._t = context.translator.tr
         self._section_titles: dict[str, QLabel] = {}
         self._section_bodies: dict[str, QLabel] = {}

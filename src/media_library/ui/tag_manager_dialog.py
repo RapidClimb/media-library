@@ -273,25 +273,14 @@ class TagEditorDialog(QDialog):
         requested_aliases = _split_aliases(self._aliases_input.text())
         self._aliases_input.setText(", ".join(requested_aliases))
         try:
-            if self._tag is None:
-                tag = self._service.create_tag(name, kind, color, parent_id=parent_id)
-            else:
-                tag = self._service.update_tag(
-                    self._tag.id,
-                    name=name,
-                    kind=kind,
-                    color=color,
-                    parent_id=parent_id,
-                )
-            existing_aliases = set(tag.aliases)
-            for alias in requested_aliases:
-                if alias.casefold() not in {value.casefold() for value in existing_aliases}:
-                    tag = self._service.add_tag_alias(tag.id, alias)
-                    existing_aliases.add(alias)
-            wanted = {alias.casefold() for alias in requested_aliases}
-            for alias in list(tag.aliases):
-                if alias.casefold() not in wanted:
-                    tag = self._service.remove_tag_alias(tag.id, alias)
+            tag = self._service.save_tag(
+                None if self._tag is None else self._tag.id,
+                name=name,
+                kind=kind,
+                color=color,
+                parent_id=parent_id,
+                aliases=requested_aliases,
+            )
         except TagError as exc:
             self._error_label.setText(tag_error_text(self._context.translator, exc))
             return

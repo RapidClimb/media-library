@@ -43,7 +43,6 @@ from ..media_files import (
 from ..metadata import (
     DlsiteMetadataSync,
     DlsiteSyncReport,
-    DlsiteSyncTarget,
     EffectiveMetadata,
 )
 from ..tagging import TAG_KINDS, ItemTag
@@ -113,7 +112,6 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._games = context.games
         self._metadata = context.metadata
         self._inbox = context.inbox
-        self._mover = context.mover
         self._tags = context.tags
         self._bookmarks = context.bookmarks
 
@@ -714,17 +712,6 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             ctl.retry_pending()
         except Exception:
             logger.exception("Could not retry pending DLsite metadata tasks")
-
-    def _start_metadata_sync(
-        self, targets: list[DlsiteSyncTarget], *, prefer_cache: bool = False
-    ) -> None:
-        ctl = self._metadata_ctl
-        if ctl.sync is None or ctl.active or not targets:
-            return
-        try:
-            ctl.start(targets, prefer_cache=prefer_cache)
-        except Exception:
-            logger.exception("Could not start DLsite metadata sync")
 
     def _update_metadata_progress_label(self) -> None:
         if not hasattr(self, "_metadata_progress_label"):

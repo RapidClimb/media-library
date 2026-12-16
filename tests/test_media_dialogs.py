@@ -578,6 +578,39 @@ def test_image_viewer_handles_corrupt_image(qapp, tmp_path: Path) -> None:
         dialog.close()
 
 
+def test_image_viewer_cjk_middle_elides_long_relative_path(qapp, tmp_path: Path) -> None:
+    from media_library.ui.paint_kit import text_width
+
+    home = tmp_path / "home"
+    folder = home / "图片" / "Art"
+    long_relative = (
+        "非常长的中文目录名称/第二层同样很长的中文子目录/"
+        "第三层也是很长很长的中文目录/最终图片文件名.png"
+    )
+    _make_image(folder / long_relative, (60, 80, 120))
+    context = bootstrap(home, console_log=False)
+    context.library.scan(categories=["images"])
+    item = next(item for item in context.library.list_items("images") if item.name == "Art")
+    files = discover_media_files(item)
+    assert [media.relative_path for media in files] == [long_relative]
+
+    dialog = ImageViewerDialog(context, item, files)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        label_text = dialog._name_label.text()
+        assert label_text != long_relative
+        assert label_text.startswith("非常")
+        assert label_text.endswith("最终图片文件名.png")
+        assert "…" in label_text
+        assert text_width(label_text, dialog._name_label.font()) <= 440
+        assert dialog._name_label.toolTip() == str(files[0].path)
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
 def test_player_resumes_last_played_file_and_persists_position_on_close(
     qapp, tmp_path: Path, fake_mpv
 ) -> None:

@@ -145,10 +145,6 @@ class TaskCenter(QObject):
         return self._metadata_worker is not None
 
     @property
-    def metadata_signals(self) -> _MetadataSignals | None:
-        return self._metadata_signals
-
-    @property
     def metadata_worker(self) -> _MetadataWorker | None:
         return self._metadata_worker
 

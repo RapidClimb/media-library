@@ -9,8 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -35,11 +34,9 @@ class OnlineSearchCache:
         database: Database,
         *,
         ttl_seconds: float = ONLINE_CACHE_TTL_SECONDS,
-        clock: Callable[[], float] = time.time,
     ) -> None:
         self.database = database
         self.ttl_seconds = max(0.0, float(ttl_seconds))
-        self._clock = clock
 
     @staticmethod
     def make_key(provider_id: str, term: str, category: str, language: str) -> str:

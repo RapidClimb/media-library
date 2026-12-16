@@ -94,12 +94,6 @@ def _field_value(value: object) -> str:
     return ""
 
 
-def _first(value: object) -> str:
-    if isinstance(value, list) and value:
-        return str(value[0])
-    return str(value) if value is not None else ""
-
-
 class OnlineMetadataProvider:
     """Shared rate-limited, proxy-aware, per-session-cached HTTP behaviour."""
 

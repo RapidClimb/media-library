@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import shutil
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -147,7 +148,7 @@ def test_scan_prunes_legacy_ignored_sidecar_items(tmp_path: Path, resolver_class
         for root in service.list_roots("videos")
         if root.resolved_root == (paths.home / "视频").resolve()
     )
-    with database.connect() as connection:
+    with closing(database.connect()) as connection:
         connection.execute(
             """
             INSERT INTO library_items (
@@ -169,7 +170,7 @@ def test_scan_prunes_legacy_ignored_sidecar_items(tmp_path: Path, resolver_class
     assert [item.name for item in service.list_items("videos")] == ["Clip.mp4"]
     assert service.counts_by_category()["videos"] == 1
     assert report.roots[0].missing == 0
-    with database.connect() as connection:
+    with closing(database.connect()) as connection:
         remaining = connection.execute(
             "SELECT COUNT(*) AS count FROM library_items WHERE id = ?", (legacy_id,)
         ).fetchone()["count"]

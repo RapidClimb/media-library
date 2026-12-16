@@ -87,14 +87,12 @@ class PlayerDialog(QDialog):
         self._state = ""
         self._initial_load_scheduled = False
         self._shut_down = False
-        self._stopped = False
         self._last_position_saved_at = 0.0
         self._position_save_interval_seconds = 2.0
         self._loop_a: float | None = None
         self._loop_b: float | None = None
         self._speed_index = self.PLAYBACK_SPEEDS.index(1.0)
         self._seeking = False
-        self._seek_preview_seconds: float | None = None
         self._playlist_visible = True
         self._playlist_before_fullscreen = True
         self._controls_hovered = False
@@ -740,9 +738,7 @@ class PlayerDialog(QDialog):
             self._finish_session()
         self._error_message = None
         self._track_duration = None
-        self._stopped = False
         self._seeking = False
-        self._seek_preview_seconds = None
         self._current_index = index
         self._set_track_row(index)
         media = self._files[index]
@@ -839,9 +835,7 @@ class PlayerDialog(QDialog):
         except PlaybackError as exc:
             logger.exception("Could not stop playback")
             self._error_message = str(exc)
-        self._stopped = True
         self._seeking = False
-        self._seek_preview_seconds = None
         self._track_duration = None
         self._session_value.setText("00:00")
         self._reset_ab_loop()
@@ -886,12 +880,10 @@ class PlayerDialog(QDialog):
             return
         self._seeking = True
         preview = max(0.0, min(float(seconds), duration))
-        self._seek_preview_seconds = preview
         self._time_label.setText(f"{format_clock(preview)} / {format_clock(duration)}")
 
     def _on_seek_committed(self, seconds: float) -> None:
         self._seeking = False
-        self._seek_preview_seconds = None
         self._seek_to(seconds)
 
     def _replay(self) -> None:
@@ -1116,7 +1108,7 @@ class PlayerDialog(QDialog):
         if self._error_message is not None:
             state = "error"
         elif self._current_index < 0:
-            state = "loading" if self._initial_load_scheduled and not self._stopped else "ready"
+            state = "loading" if self._initial_load_scheduled else "ready"
         elif engine.media_path is None:
             state = "ready"
         elif engine.paused:

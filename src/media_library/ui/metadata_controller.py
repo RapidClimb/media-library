@@ -127,14 +127,6 @@ class MetadataController(QObject):
             return False
         return self.start(targets, prefer_cache=True) if targets else False
 
-    def start_all(self) -> bool:
-        try:
-            targets = self.all_targets()
-        except Exception:
-            logger.exception("Could not determine full DLsite metadata targets")
-            return False
-        return self.start(targets) if targets else False
-
     def retry_pending(self) -> bool:
         if self._sync is None:
             return False

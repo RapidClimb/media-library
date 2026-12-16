@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ENV_HOME = "MEDIA_LIBRARY_HOME"
-APP_DIR_NAME = "app"
 DATA_DIR_NAME = "data"
 DEV_HOME_DIR_NAME = ".dev-home"
 INBOX_DIR_NAME = "待整理"

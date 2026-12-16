@@ -242,18 +242,20 @@ def _absolute_url(value: str | None) -> str | None:
 
 # --------------------------------------------------------------------------- mapping
 def _format_release_date(value: Any) -> str | None:
-    text = _text(value)
-    if text:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
         try:
-            return datetime.strptime(text[:10], "%Y-%m-%d").date().isoformat()
-        except ValueError:
-            return text
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return datetime.fromtimestamp(int(value), tz=_JST).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    text = _text(value)
+    if not text:
         return None
     try:
-        return datetime.fromtimestamp(int(value), tz=_JST).date().isoformat()
-    except (OverflowError, OSError, ValueError):
-        return None
+        return datetime.strptime(text[:10], "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        return text
 
 
 def _genre_names(value: Any) -> tuple[str, ...]:

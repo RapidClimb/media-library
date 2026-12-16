@@ -365,3 +365,35 @@ def test_batch_metadata_dialog_queries_and_requires_manual_bind(
         dialog.close()
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def test_batch_metadata_dialog_blocks_bind_and_requery_while_running(qapp, tmp_path: Path) -> None:
+    context = bootstrap(tmp_path / "home", console_log=False)
+    _write(context.paths.home / "游戏" / "Alpha.exe")
+    context.library.scan()
+    item = context.library.list_items("games")[0]
+    dialog = MetadataBatchDialog(context, [item])
+    try:
+        candidate = MetadataCandidate("steam", "10", 90, "name_match", title="Portal 2")
+        dialog._results[0] = [candidate]
+        dialog._statuses[0] = "done"
+        dialog._show_item_results(0)
+        assert dialog._bind_button.isEnabled() is True
+
+        dialog._running = True
+        dialog._update_bind_button()
+        assert dialog._bind_button.isEnabled() is False
+        dialog._bind_selected_candidate()
+        assert context.metadata.effective(item.id).fields.get("title") is None
+        dialog._bound.add(0)
+        dialog._requery_current()
+        assert 0 in dialog._bound
+
+        dialog._running = False
+        dialog._bound.discard(0)
+        dialog._update_bind_button()
+        assert dialog._bind_button.isEnabled() is True
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()

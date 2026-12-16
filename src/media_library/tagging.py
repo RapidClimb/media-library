@@ -465,6 +465,148 @@ class TagService:
             ) from exc
         return self.get_tag(current.id)
 
+    def save_tag(
+        self,
+        tag_id: int | None,
+        *,
+        name: str,
+        kind: str,
+        color: str = DEFAULT_TAG_COLOR,
+        parent_id: int | None = None,
+        aliases: Iterable[str] = (),
+    ) -> Tag:
+        """Create or update a tag and replace its aliases atomically."""
+        current = self.get_tag(tag_id) if tag_id is not None else None
+        cleaned_name = validate_tag_name(name)
+        cleaned_kind = validate_tag_kind(kind)
+        cleaned_color = validate_tag_color(color)
+        requested: dict[str, str] = {}
+        for raw in aliases:
+            alias = validate_tag_alias(raw)
+            requested.setdefault(alias.casefold(), alias)
+        name_key = cleaned_name.casefold()
+        if name_key in requested:
+            raise TagError("这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate")
+        try:
+            with self._connection() as connection:
+                if current is None or name_key != current.name.casefold():
+                    if connection.execute(
+                        "SELECT 1 FROM tag_aliases WHERE alias_key = ?", (name_key,)
+                    ).fetchone():
+                        raise TagError(
+                            "已经有同名标签别名；请换一个名称。", code="tag.error.duplicate"
+                        )
+                if requested:
+                    keys = tuple(requested)
+                    marks = ",".join("?" for _ in keys)
+                    if connection.execute(
+                        f"SELECT 1 FROM tags WHERE name_key IN ({marks}) LIMIT 1", keys
+                    ).fetchone():
+                        raise TagError(
+                            "这个别名已被标签名或其它别名占用。",
+                            code="tag.error.alias_duplicate",
+                        )
+                    other_tag = -1 if current is None else current.id
+                    if connection.execute(
+                        f"SELECT 1 FROM tag_aliases WHERE alias_key IN ({marks}) "
+                        "AND tag_id != ? LIMIT 1",
+                        (*keys, other_tag),
+                    ).fetchone():
+                        raise TagError(
+                            "这个别名已被标签名或其它别名占用。",
+                            code="tag.error.alias_duplicate",
+                        )
+                if current is None:
+                    parent_value = self._validate_parent(connection, None, parent_id, cleaned_kind)
+                    now = _utc_now()
+                    cursor = connection.execute(
+                        """
+                        INSERT INTO tags
+                            (name, name_key, kind, color, parent_id, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            cleaned_name,
+                            name_key,
+                            cleaned_kind,
+                            cleaned_color,
+                            parent_value,
+                            now,
+                            now,
+                        ),
+                    )
+                    saved_id = int(cursor.lastrowid)
+                    changed = True
+                else:
+                    if cleaned_kind != current.kind:
+                        if current.parent_id is not None:
+                            parent_row = connection.execute(
+                                "SELECT kind FROM tags WHERE id = ?", (current.parent_id,)
+                            ).fetchone()
+                            if parent_row is None or str(parent_row["kind"]) != cleaned_kind:
+                                raise TagError(
+                                    "标签类型变更会与父标签类型冲突。",
+                                    code="tag.error.kind_in_use",
+                                )
+                        child_kinds = {
+                            str(row["kind"])
+                            for row in connection.execute(
+                                "SELECT DISTINCT kind FROM tags WHERE parent_id = ?",
+                                (current.id,),
+                            ).fetchall()
+                        }
+                        if child_kinds - {cleaned_kind}:
+                            raise TagError(
+                                "标签类型变更会与子标签类型冲突。",
+                                code="tag.error.kind_in_use",
+                            )
+                    parent_value = self._validate_parent(
+                        connection, current.id, parent_id, cleaned_kind
+                    )
+                    connection.execute(
+                        """
+                        UPDATE tags
+                        SET name = ?, name_key = ?, kind = ?, color = ?, parent_id = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            cleaned_name,
+                            name_key,
+                            cleaned_kind,
+                            cleaned_color,
+                            parent_value,
+                            _utc_now(),
+                            current.id,
+                        ),
+                    )
+                    saved_id = current.id
+                    changed = (
+                        cleaned_name != current.name
+                        or cleaned_kind != current.kind
+                        or parent_value != current.parent_id
+                        or requested != {alias.casefold(): alias for alias in current.aliases}
+                    )
+                connection.execute("DELETE FROM tag_aliases WHERE tag_id = ?", (saved_id,))
+                now = _utc_now()
+                for alias_key, alias in requested.items():
+                    connection.execute(
+                        """
+                        INSERT INTO tag_aliases (tag_id, alias, alias_key, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (saved_id, alias, alias_key, now),
+                    )
+                if changed or requested:
+                    rebuild_search_index(connection)
+                connection.commit()
+        except sqlite3.IntegrityError as exc:
+            raise TagError(
+                "已经有同名标签；如果它们相同，可以使用“合并”。",
+                code="tag.error.duplicate",
+            ) from exc
+        return self.get_tag(saved_id)
+
     def add_tag_alias(self, tag_id: int, alias: str) -> Tag:
         """Add an alternate name; aliases are unique across names and aliases."""
         current = self.get_tag(tag_id)
@@ -495,19 +637,6 @@ class TagService:
                 raise TagError(
                     "这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate"
                 ) from exc
-        return self.get_tag(current.id)
-
-    def remove_tag_alias(self, tag_id: int, alias: str) -> Tag:
-        current = self.get_tag(tag_id)
-        alias_key = " ".join(str(alias).split()).casefold()
-        with self._connection() as connection:
-            cursor = connection.execute(
-                "DELETE FROM tag_aliases WHERE tag_id = ? AND alias_key = ?",
-                (current.id, alias_key),
-            )
-            if cursor.rowcount > 0:
-                rebuild_search_index(connection)
-            connection.commit()
         return self.get_tag(current.id)
 
     def delete_tag(self, tag_id: int) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -124,7 +125,7 @@ def test_bookmark_crud_search_tags_favorites_and_sorts(tmp_path: Path) -> None:
     three = service.create_bookmark(
         "https://example.net/three", "Gamma site", "third description", favorite=True
     )
-    with context.database.connect() as connection:
+    with closing(context.database.connect()) as connection:
         connection.execute(
             "UPDATE bookmarks SET created_at = ?, updated_at = ? WHERE id = ?",
             ("2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00", one.id),
@@ -223,7 +224,7 @@ def test_bookmark_crud_search_tags_favorites_and_sorts(tmp_path: Path) -> None:
         service.set_favorite(99999, True)
 
 
-def test_bookmark_icons_are_normalized_local_pngs_and_cleaned(tmp_path: Path) -> None:
+def test_bookmark_icons_are_normalized_local_pngs_and_cleaned(tmp_path: Path, monkeypatch) -> None:
     context = bootstrap(tmp_path / "home", console_log=False)
     service = context.bookmarks
     source_one = tmp_path / "big.png"
@@ -287,6 +288,15 @@ def test_bookmark_icons_are_normalized_local_pngs_and_cleaned(tmp_path: Path) ->
         service.import_icon(tmp_path / "missing.png")
     assert service.icon_path("../evil.png") is None
 
+    def _bomb(*_args, **_kwargs):
+        raise Image.DecompressionBombError("too many pixels")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Image, "open", _bomb)
+        with pytest.raises(BookmarkError) as error:
+            service.import_icon(source_one)
+        assert error.value.code == "bookmark.error.icon_invalid"
+
 
 def test_library_favorites_filter_and_sorting(tmp_path: Path) -> None:
     context = bootstrap(tmp_path / "home", console_log=False)
@@ -298,7 +308,7 @@ def test_library_favorites_filter_and_sorting(tmp_path: Path) -> None:
     items = {item.name: item for item in context.library.list_items("all")}
     context.library.set_favorite(items["Alpha"].id, True)
     context.library.set_favorite(items["Clip.mp4"].id, True)
-    with context.database.connect() as connection:
+    with closing(context.database.connect()) as connection:
         for name, indexed_at, modified_ns in (
             ("Alpha", "2026-01-01T00:00:00+00:00", 100),
             ("Beta", "2026-01-04T00:00:00+00:00", 400),

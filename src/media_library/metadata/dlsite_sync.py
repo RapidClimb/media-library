@@ -299,6 +299,10 @@ class DlsiteMetadataSync:
             self._save_cover(work, cancel_event=cancel_event)
         except DlsiteCancelled:
             logger.info("Cover download cancelled for item %s", item_id)
+        except DlsiteRateLimited:
+            # The metadata is already applied, but a 403/429 from the image
+            # CDN must still stop the queue like any other rate limit.
+            raise
         except Exception:
             logger.exception("Could not store DLsite cover for item %s", item_id)
 
@@ -423,6 +427,16 @@ class DlsiteMetadataSync:
                 continue
             try:
                 self._apply_work(target.item_id, work, cancel_event=cancel_event)
+            except DlsiteRateLimited as exc:
+                failed.append(DlsiteSyncFailure(target.item_id, exc.code, str(exc)))
+                stop_reason = exc.code
+                skipped.extend(item.item_id for item in items[index + 1 :])
+                try:
+                    self.cache.set_cooldown(exc.code)
+                except Exception:
+                    logger.exception("Could not persist DLsite rate-limit cooldown")
+                logger.warning("DLsite cover download stopped for %s: %s", target.rj_code, exc)
+                break
             except Exception as exc:
                 logger.exception("Could not apply DLsite metadata for item %s", target.item_id)
                 failed.append(DlsiteSyncFailure(target.item_id, "apply_error", str(exc)))

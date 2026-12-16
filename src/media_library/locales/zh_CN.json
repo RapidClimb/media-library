@@ -456,6 +456,7 @@
   "metadata.search.pending": "正在查询 {source}…",
   "metadata.search.failed": "查询失败：{source}。请检查网络 / 代理，或稍后重试。",
   "metadata.search.found": "找到 {count} 个候选，请手动确认后绑定。",
+  "metadata.search.partial": "找到 {count} 个候选，但部分来源失败：{detail}",
   "metadata.confidence": "置信度 {value}%",
   "metadata.reason.rj_from_query": "识别自输入的编号或链接",
   "metadata.reason.rj_in_title": "识别自条目名称中的 RJ 编号",

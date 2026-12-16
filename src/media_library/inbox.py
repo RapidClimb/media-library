@@ -230,6 +230,3 @@ class InboxService:
             self.to_library_item(entry, -(index + 1))
             for index, entry in enumerate(self.entries(query))
         ]
-
-    def suggestions(self, entry: InboxEntry) -> list[CategorySuggestion]:
-        return suggest_categories(entry)

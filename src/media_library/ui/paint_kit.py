@@ -111,6 +111,52 @@ def elide(text: str, font: QFont, width: float) -> str:
     return text[:low].rstrip() + ellipsis
 
 
+def elide_middle(text: str, font: QFont, width: float) -> str:
+    """Elide the middle of *text* using :func:`text_width` (CJK-aware).
+
+    Unlike Qt's ``QFontMetrics.elidedText`` under the Saira-first font stack,
+    this measures fallback CJK glyphs correctly. Keeping both ends is useful
+    for long relative paths where the directory start and the file name
+    both carry meaning.
+    """
+    available = max(0.0, float(width))
+    if text_width(text, font) <= available:
+        return text
+    ellipsis = "…"
+    ellipsis_width = text_width(ellipsis, font)
+    if ellipsis_width > available:
+        return ""
+    budget = available - ellipsis_width
+
+    def largest_prefix(limit: int, room: float) -> int:
+        low, high = 0, limit
+        while low < high:
+            mid = (low + high + 1) // 2
+            if text_width(text[:mid], font) <= room:
+                low = mid
+            else:
+                high = mid - 1
+        return low
+
+    def largest_suffix(limit: int, room: float) -> int:
+        low, high = 0, limit
+        while low < high:
+            mid = (low + high + 1) // 2
+            if text_width(text[len(text) - mid :], font) <= room:
+                low = mid
+            else:
+                high = mid - 1
+        return low
+
+    # Split the available room between both ends. The tail (typically the
+    # file name) gets at least half, and may use any prefix-side leftover.
+    prefix_len = largest_prefix(len(text), budget / 2.0)
+    prefix = text[:prefix_len].rstrip()
+    suffix_len = largest_suffix(len(text) - len(prefix), budget - text_width(prefix, font))
+    suffix = text[len(text) - suffix_len :] if suffix_len else ""
+    return prefix + ellipsis + suffix
+
+
 def button_text(text: str) -> str:
     """Strip Qt mnemonic markers while keeping an escaped ``&&`` literal."""
     return text.replace("&&", "\0").replace("&", "").replace("\0", "&")

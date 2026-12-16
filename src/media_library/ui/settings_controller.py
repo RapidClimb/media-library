@@ -28,7 +28,6 @@ class SettingsController(QObject):
     """Atomically validates, saves, and applies language / theme / network settings."""
 
     theme_changed = Signal(str)
-    changed = Signal(object)
 
     def __init__(self, context: AppContext, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -51,7 +50,6 @@ class SettingsController(QObject):
             return False
         self._settings = candidate
         self._context.settings = candidate
-        self.changed.emit(candidate)
         return True
 
     def set_language(self, language: str) -> bool:
@@ -84,10 +82,7 @@ class SettingsController(QObject):
         if proxy_mode not in PROXY_MODES:
             raise ValueError(f"Unsupported proxy mode: {proxy_mode}")
         raw_url = proxy_url.strip()
-        if proxy_mode == "custom":
-            normalized_url = normalize_proxy_url(raw_url)
-        else:
-            normalized_url = normalize_proxy_url(raw_url) if raw_url else ""
+        normalized_url = normalize_proxy_url(raw_url) if proxy_mode == "custom" or raw_url else ""
         candidate = replace(self._settings, proxy_mode=proxy_mode, proxy_url=normalized_url)
         old_settings = self._settings
         if candidate != self._settings:

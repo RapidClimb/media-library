@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import sqlite3
@@ -12,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .database import MIGRATIONS, Database, apply_migrations
+from .json_store import write_json_atomic
 from .paths import AppPaths
 
 logger = logging.getLogger(__name__)
@@ -78,9 +78,8 @@ class BackupService:
     def backup_database(self, destination: Path | None = None) -> Path:
         """Write a consistent snapshot using ``VACUUM INTO`` and verify it."""
         directory = self.backups_dir if destination is None else Path(destination).parent
-        self.backups_dir.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True)
         if destination is None:
-            directory.mkdir(parents=True, exist_ok=True)
             destination = _unique_path(directory, f"library-{_timestamp()}", ".db")
         else:
             destination = Path(destination)
@@ -137,18 +136,9 @@ class BackupService:
             "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "tables": tables,
         }
-        temporary = destination.with_name(
-            f".{destination.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-        )
         try:
-            with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-                json.dump(payload, handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, destination)
+            write_json_atomic(destination, payload)
         except OSError as exc:
-            temporary.unlink(missing_ok=True)
             raise BackupError(f"Could not export metadata: {exc}") from exc
         logger.info("Metadata exported: %s", destination)
         return destination

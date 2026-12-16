@@ -457,20 +457,18 @@ class MetadataDialog(QDialog):
                 try:
                     if all_online:
                         found, errors = self._matcher.search_partial(query, provider_ids=ids)
-                        if not found and errors:
-                            detail = "; ".join(
-                                f"{self._provider_name(provider_id)}: {message}"
-                                for provider_id, message in errors.items()
-                            )
-                            self.search_finished.emit(generation, [], detail)
-                            return
+                        error = "; ".join(
+                            f"{self._provider_name(provider_id)}: {message}"
+                            for provider_id, message in errors.items()
+                        )
                     else:
                         found = self._matcher.search(query, provider_ids=ids, strict=True)
+                        error = ""
                 except Exception as exc:
                     logger.exception("Online metadata search failed")
                     self.search_finished.emit(generation, [], str(exc))
                 else:
-                    self.search_finished.emit(generation, found, "")
+                    self.search_finished.emit(generation, found, error)
 
             threading.Thread(target=work, daemon=True, name="metadata-search").start()
             return
@@ -496,16 +494,22 @@ class MetadataDialog(QDialog):
         if generation != self._search_generation:
             return
         self._lookup_button.setEnabled(True)
-        if error:
-            self._apply_candidates([])
-            self._set_status(
-                self._t(
-                    "metadata.search.failed",
-                    source=self._provider_name(str(self._source_combo.currentData() or "")),
-                )
-            )
-            return
         found = list(candidates) if isinstance(candidates, list) else []
+        if error:
+            if found:
+                # Some sources failed but others returned usable candidates:
+                # keep them bindable and make the partial failure visible.
+                self._apply_candidates(found)
+                self._set_status(self._t("metadata.search.partial", count=len(found), detail=error))
+            else:
+                self._apply_candidates([])
+                self._set_status(
+                    self._t(
+                        "metadata.search.failed",
+                        source=self._source_name(str(self._source_combo.currentData() or "")),
+                    )
+                )
+            return
         self._apply_candidates(found)
         if found:
             self._set_status(self._t("metadata.search.found", count=len(found)))

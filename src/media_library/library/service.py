@@ -14,6 +14,7 @@ from ..database import Database
 from ..metadata.covers import cover_filename
 from ..paths import AppPaths
 from ..search_index import rebuild_database_index, search_entity_ids
+from ..tagging import descendant_tag_sets
 from .models import (
     CATEGORY_FOLDER_NAMES,
     CATEGORY_ORDER,
@@ -415,28 +416,6 @@ class LibraryService:
             f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'provider'))"
         )
 
-    @staticmethod
-    def _descendant_sets(
-        connection: sqlite3.Connection, tag_ids: Sequence[int]
-    ) -> dict[int, set[int]]:
-        children: dict[int, list[int]] = {}
-        for row in connection.execute("SELECT id, parent_id FROM tags").fetchall():
-            parent = row["parent_id"]
-            if parent is not None:
-                children.setdefault(int(parent), []).append(int(row["id"]))
-        result: dict[int, set[int]] = {}
-        for root in tag_ids:
-            seen: set[int] = set()
-            stack = [int(root)]
-            while stack:
-                current = stack.pop()
-                if current in seen:
-                    continue
-                seen.add(current)
-                stack.extend(children.get(current, ()))
-            result[int(root)] = seen
-        return result
-
     def list_items(
         self,
         category: str | None = None,
@@ -526,7 +505,7 @@ class LibraryService:
                 )
         if selected_tag_ids:
             with self._connection() as connection:
-                descendant_sets = self._descendant_sets(connection, selected_tag_ids)
+                descendant_sets = descendant_tag_sets(connection, selected_tag_ids)
             if tag_match == "all":
                 # Every selected tag must be matched by at least one tag in
                 # its own subtree (the selected tag itself or a descendant).

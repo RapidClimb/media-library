@@ -130,7 +130,9 @@ class LibraryFilterState:
                     if value not in tags:
                         tags.append(value)
         tag_match = raw.get("tag_match", "any")
-        if tag_match not in {"any", "all"}:
+        # Use a tuple here: malformed JSON can carry an unhashable value
+        # (e.g. a list), and membership in a tuple cannot raise TypeError.
+        if tag_match not in ("any", "all"):
             tag_match = "any"
         favorites_only = raw.get("favorites_only", False)
         if not isinstance(favorites_only, bool):
