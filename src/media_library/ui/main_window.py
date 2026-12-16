@@ -1239,6 +1239,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if not items:
             self._update_empty_state()
             self._stack.setCurrentWidget(self._empty_state)
+            self._fit_empty_state_text()
             self._show_no_detail()
             return
 
@@ -1355,6 +1356,38 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._empty_roots_heading.setVisible(heading_visible)
         self._empty_roots.setText(roots_text)
         self._empty_roots.setVisible(bool(roots_text))
+        self._fit_empty_state_text()
+
+    def _fit_empty_state_text(self) -> None:
+        """Size wrapped empty-state labels explicitly so long CJK copy never clips.
+
+        Centred widgets get their sizeHint width from the layout rather than the
+        available width; QLabel word-wrap height then lags behind text changes.
+        Giving the copy a concrete width and re-running adjustSize keeps every
+        wrapped line inside the card, including after navigation and resizing.
+        """
+        if not hasattr(self, "_empty_description") or not hasattr(self, "_empty_roots"):
+            return
+        available = self._empty_state.width() - 88
+        if available < 120:
+            return
+        width = max(180, min(580, available))
+        roots_width = max(180, min(600, available))
+        for label, target in (
+            (self._empty_description, width),
+            (self._empty_roots, roots_width),
+        ):
+            if (
+                label.width() != target
+                or label.minimumWidth() != target
+                or label.maximumWidth() != target
+            ):
+                label.setFixedWidth(target)
+            label.adjustSize()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._fit_empty_state_text()
 
     def _show_no_detail(self) -> None:
         self._current_item = None
