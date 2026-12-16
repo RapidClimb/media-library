@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -59,6 +58,8 @@ from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import BrandMark, make_app_icon
 from .endfield import token_color
+from .endfield_widgets import ChamferButton, CommandRail, CornerPanel, TechBackdrop
+from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_clock, format_local_time, format_size
 from .game_history_dialog import GameHistoryDialog
 from .image_viewer import ImageViewerDialog
@@ -210,7 +211,7 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(self._build_content(root), 1)
 
     def _build_sidebar(self, parent: QWidget) -> QFrame:
-        sidebar = QFrame(parent)
+        sidebar = CommandRail(parent)
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(248)
         layout = QVBoxLayout(sidebar)
@@ -284,7 +285,8 @@ class MainWindow(QMainWindow):
         return sidebar
 
     def _build_content(self, parent: QWidget) -> QWidget:
-        content = QWidget(parent)
+        content = TechBackdrop(parent)
+        self._backdrop = content
         layout = QVBoxLayout(content)
         layout.setContentsMargins(36, 28, 36, 26)
         layout.setSpacing(0)
@@ -537,7 +539,7 @@ class MainWindow(QMainWindow):
         return column
 
     def _build_detail_panel(self, parent: QWidget) -> QFrame:
-        panel = QFrame(parent)
+        panel = CornerPanel(parent, cut=18.0)
         panel.setObjectName("itemDetailPanel")
         panel.setFixedWidth(304)
         layout = QVBoxLayout(panel)
@@ -736,6 +738,9 @@ class MainWindow(QMainWindow):
     def _apply_theme(self, theme: str) -> None:
         set_active_theme(theme)
         self.setStyleSheet(style_for("app"))
+        for widget in self.findChildren(QWidget):
+            if isinstance(widget, (ChamferButton, CommandRail, CornerPanel, TechBackdrop)):
+                widget.update()
         if hasattr(self, "_list_view"):
             self._list_view.viewport().update()
         if self._current_item is not None:

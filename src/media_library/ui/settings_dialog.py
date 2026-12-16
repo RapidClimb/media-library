@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -28,6 +27,8 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..settings import PROXY_MODES, SETTINGS_SCHEMA_VERSION, THEMES, normalize_proxy_url
+from .endfield_widgets import ChamferButton as QPushButton
+from .endfield_widgets import CornerPanel
 from .guide_dialog import GuideDialog
 from .theme import style_for
 from .widgets import LanguageComboBox
@@ -320,7 +321,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(scroll, 1)
 
     def _make_card(self, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
-        card = QFrame(parent)
+        card = CornerPanel(parent, cut=12.0)
         card.setObjectName("settingsCard")
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(18, 14, 18, 16)
@@ -363,6 +364,8 @@ class SettingsDialog(QDialog):
         if theme != self._context.settings.theme:
             if self._host.set_theme(theme):
                 self.setStyleSheet(style_for("metadata"))
+                for widget in self.findChildren(QWidget):
+                    widget.update()
         self._sync_controls()
 
     def _on_proxy_mode_changed(self, _index: int | None = None) -> None:

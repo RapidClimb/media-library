@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
+
 from media_library.ui.endfield import endfield_tokens
+from media_library.ui.endfield_widgets import ChamferButton
 from media_library.ui.theme import card_palette, style_for
 
 
@@ -34,3 +38,15 @@ def test_saira_font_and_license_are_bundled() -> None:
     assert (fonts / "Saira.ttf").is_file()
     assert (fonts / "Saira.ttf").stat().st_size > 100_000
     assert "SIL OPEN FONT LICENSE" in (fonts / "Saira-OFL.txt").read_text(encoding="utf-8")
+
+
+def test_chamfer_button_paints_transparent_cut_corner(qapp) -> None:
+    button = ChamferButton("扫描媒体库")
+    button.setObjectName("primaryButton")
+    button.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    button.resize(button.sizeHint())
+    image = QImage(button.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    button.render(image)
+    assert image.pixelColor(button.width() - 1, button.height() - 1).alpha() == 0
+    assert image.pixelColor(button.width() // 2, button.height() // 2).alpha() > 0

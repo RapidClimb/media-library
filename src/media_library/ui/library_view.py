@@ -16,6 +16,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..library import LibraryItem
+from .endfield_widgets import _cut_path
 from .theme import card_palette
 
 logger = logging.getLogger(__name__)
@@ -128,9 +129,10 @@ class LibraryCardDelegate(QStyledItemDelegate):
             background, border = palette["card_bg"], palette["card_border"]
             border_width = 1.0
 
-        painter.fillRect(card, QColor(background))
+        card_path = _cut_path(card, 10.0, corner="bottom-right")
+        painter.fillPath(card_path, QColor(background))
         painter.setPen(QPen(QColor(border), border_width))
-        painter.drawRect(card)
+        painter.drawPath(card_path)
 
         cover = QRectF(card.left() + 9, card.top() + 9, card.width() - 18, 108)
         painter.save()

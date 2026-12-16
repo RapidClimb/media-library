@@ -294,3 +294,13 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.11.0-portable.zip`（106.7 MB，SHA-256 `1E7BFA9F1678B47BDE9BB76F1F117732C39ED8E8C113AB6FFA3E85802B6D9CBF`）、`dist\installer\MediaLibrary-Setup-1.11.0.exe`（78.6 MB，SHA-256 `577F2F6450E4ABEB93D4F669E5B9579B60A864B46E6554406928DF9F9396BB3B`）；旧 1.10.0 dist 已删；构建日志 `.local\verification\stage28_build.log`。
 - **便携 / 安装验收**：`.local\packaging-verify\portable-v1110` 自检 exit 0（version 1.11.0、schema 11、ok；`_internal/media_library/assets/fonts/Saira.ttf` 483,700 字节）、GUI 正常启动关闭；`.local\install-verify-v1110` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage28_install_verify_variant.log`）。验证时真实安装注册表为 `Media Library 1.10.0 @ C:\MediaLibrary`（用户自行升级，未触碰）。
 - **限制 / 未验证**：Endfield 化为主要表面与对话框 override，个别极深弹窗 / Qt 原生提示仍可能保留旧基础样式；未在真实安装 / 真实显示器上点验字体渲染、DPI 缩放与全部对话流程。Qt QSS 不支持 CSS 多边形切角，按钮采用直角块 + 黄强调而不是物理切角；已保留实用性布局，未加装饰动画。
+
+## v1.12.0 实测摘要（2026-12-16，QSS → QPainter 自绘控件）
+
+- **版本 / 测试**：**1.12.0**（minor）；schema 仍 v11、settings schema 3。完整 **183 passed**（新增 `test_chamfer_button_paints_transparent_cut_corner`：离屏渲染确认切角透明、主体非空），Ruff check / format 通过（117 文件）。
+- **自绘控件**：新增 `ui/endfield_widgets.py`：`ChamferButton`（`QPushButton` 子类，主窗口 / 设置 / 指南按钮别名替换；自绘导航编号 + 黄底选中 + chevron、主按钮墨底纸字 → hover 黄底、次按钮灰块 → hover 黄、主题选择块、右下切角、焦点虚线、禁用态）、`CommandRail`（侧栏深色命令栏 + 底部斜线纹）、`TechBackdrop`（纸面 + 右上开放等高线 + 左下斜线块）、`CornerPanel`（详情面板 / 设置卡片右下切角、详情顶部 5px 墨线页签）。`LibraryCardDelegate` 卡片右下切角。`SettingsDialog` 卡片换 `CornerPanel`，主题切换刷新子控件；`GuideDialog` 按钮换 `ChamferButton`。`endfield_tokens()` 默认按当前 active_theme 解析（修复 dark 主题切角 / 背景误用浅色 token）。
+- **QSS 仍保留**：输入框、下拉框、列表、滚动条、播放器、元数据 / 标签 / 书签等复杂弹窗与旧控件继续以 QSS 为兼容基础；主窗口 / 设置 / 指南按钮、导航、背景、卡片、详情与设置面板由 QPainter 控制。
+- **预览**：默认浅色 / 黑暗主窗口、浅色设置 / 指南重新渲染；`docs/screenshots/{default-light,dark,settings,guide}.png` 更新；`.local/verification/stage15_default_preview.png`、`stage15_dark_preview.png`、`stage27_settings_light.png`、`stage27_guide_light.png`。
+- **产物**：`dist\MediaLibrary-1.12.0-portable.zip`（106.7 MB，SHA-256 `DF31B9E9BFF8FB6225748379B60409385258ECDF5C1CE3FD3414576ADEE86DC3`）、`dist\installer\MediaLibrary-Setup-1.12.0.exe`（78.6 MB，SHA-256 `F20EA86619F961A6E417ADA25FD636BE5E6641F1A6B768191201266DCBEA2835`）；旧 1.11.0 dist 已删；构建日志 `.local\verification\stage29_build.log`。
+- **便携 / 安装验收**：`.local\packaging-verify\portable-v1120` 自检 exit 0（version 1.12.0、schema 11、ok）、GUI 正常启动关闭；`.local\install-verify-v1120` 隔离身份安装→自检→重装→卸载 PASS（`.local\verification\stage29_install_verify_variant.log`）。验证时真实安装注册表仍为 `Media Library 1.10.0 @ C:\MediaLibrary`（未触碰）。
+- **限制 / 未验证**：自绘测试仅覆盖按钮切角与 theme token 静态断言；无真实显示器上的 DPI 缩放 / 点击 hover 截图；设置 / 指南部分按钮用自绘、其余弹窗（元数据、标签、书签、根目录等）仍保留 QSS 旧样式，视觉统一是渐进过程。无新增动效（本轮仅静态切角与 hover 状态）。

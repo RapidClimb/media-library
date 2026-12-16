@@ -55,6 +55,10 @@ END_DARK: dict[str, str] = {
 
 
 def endfield_tokens(theme: str | None = None) -> dict[str, str]:
+    if theme not in {"default", "dark"}:
+        from .theme import active_theme
+
+        theme = active_theme()
     name = "dark" if theme == "dark" else "default"
     return dict(END_DARK if name == "dark" else END_LIGHT)
 

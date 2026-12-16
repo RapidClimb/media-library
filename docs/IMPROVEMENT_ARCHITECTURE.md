@@ -129,3 +129,9 @@
 - `ui/endfield.py`：浅色（`#F4F4F2` paper / `#161616` ink / `#FFFA00` signal）与黑暗（`#191919` / `#222222` / `#EDEDED`）完整 token；`endfield_override` 注入 app/lab/player/metadata 样式；`card_palette` 改为直角纸墨黄配色；`branding.py` 黄底墨色标记；`theme.py` 打包并注册 Saira（`assets/fonts/Saira.ttf` + OFL）；主窗口三色条、`//` 眉标、深色命令栏侧栏 + 黄底当前项；卡片 delegate `No.xxx / 分类` 编号 + 选中黄底；详情占位直角灰块；设置 / 指南 / 主要对话框 override；播放器深色终端覆盖；文案去 Steam 字样。
 - 测试：新增 `tests/test_endfield_theme.py`（3 项）；全套 **182 passed**；构建 / 便携 / 隔离安装验收见 PACKAGING v1.11.0。
 - 未使用游戏素材；Saira 及 OFL 已随包附带（`docs/THIRD_PARTY.md`）。Qt QSS 无多边形切角，按钮为直角块 + 黄填充，功能布局不变。
+
+## 6. 用户追加：QSS → QPainter 自绘（v1.12.0，2026-12-16）
+
+- 新增 `ui/endfield_widgets.py`：`ChamferButton`（主窗口 / 设置 / 指南按钮全部替换；按 objectName 自绘导航编号、黄底选中、悬停 / 按下、右下切角、焦点虚线）、`CommandRail`（深色侧栏 + 斜线纹）、`TechBackdrop`（纸面 + 等高线 + 短斜线）、`CornerPanel`（详情面板 / 设置卡片切角 + 顶线）。
+- `LibraryCardDelegate` 卡片加右下切角；`theme.py` 的 `endfield_tokens()` 动态读当前主题修复 dark 切换；主窗口主题切换刷新所有自绘控件；设置对话框 `QFrame` 卡片换 `CornerPanel`。
+- QSS 仍作为输入 / 下拉 / 列表 / 复杂弹窗的兼容回退；测试 **183 passed**；构建 / 便携 / 隔离安装见 PACKAGING v1.12.0。

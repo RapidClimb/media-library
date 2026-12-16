@@ -10,12 +10,12 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from .endfield_widgets import ChamferButton as QPushButton
 from .theme import style_for
 
 if TYPE_CHECKING:
