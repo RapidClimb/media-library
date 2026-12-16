@@ -388,4 +388,4 @@
 - Provider / 日志：`source_enabled` 动态开关、`ProviderStatus.disabled`、TMDB v4 bearer / v3 query、传输错误脱敏（不回显 URL / 原始异常）。
 - 公开准备：packaging data 添加 `assets/branding/*`、`project.urls`；新增 SECURITY.md；更新 CONTRIBUTING / Issue 模板 / README 概览 / About / 指南；清理当前树中的本地路径与用户名；新增 [PUBLIC_RELEASE_AUDIT.md](PUBLIC_RELEASE_AUDIT.md)。
 - 验证：完整 **226 passed**；无本地 libmpv 的干净导出 **219 passed / 7 skipped**；wheel 包含 branding/fonts/locales；便携自检（1.15.0 / schema 12 / settings 5）与隔离安装→升级→卸载 PASS；`dist` 1.15.0 便携 zip / 安装器已构建（SHA-256 见 PACKAGING）。
-- 待用户决定：是否在公开前重写 git 历史以去掉旧本地路径/用户名和内部交接记录；GitHub 安全设置、Actions 首次运行、第三方许可复核。
+- 已完成用户批准的历史重写脱敏：用 git-filter-repo 移除全部 `docs/HANDOFF*.md`，把旧本地路径/用户名/私有措辞替换为通用内容，并强推 main 与所有 tags；重写后历史无这些敏感命中。GitHub 安全设置、Actions 首次运行、第三方许可复核仍待维护者。

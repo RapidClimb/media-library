@@ -410,7 +410,7 @@ Set-Location C:\path\to\media-library
 - **设置 → 在线元数据来源**：四个开关（Steam / Bangumi / VNDB / TMDB）可单独启用或停用；TMDB 可填写 API Key（v3）或 Read Access Token（v4），输入框默认以密码形式显示并可切换「显示密钥」。设置保存在 `data/config.json`（明文；不写入日志、不进入仓库），保存后立即影响单条「元数据…」、批量「批量匹配元数据…」与「全部在线来源」；被停用的来源不会出现在来源下拉，也不参与查询。环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 优先于界面保存的值；IGDB 仍为未实现的占位。
 - **Provider 行为**：`OnlineMetadataProvider.source_enabled` 动态读取设置；`ProviderStatus.state` 新增 `disabled`；TMDB 的 v4 Read Access Token 使用 Bearer 请求头，v3 Key 才放入查询参数。传输错误消息不再回显请求 URL 或原始异常文本（避免 TMDB `api_key` 进入日志 / 错误提示）。
 - **设置兼容性**：设置 schema 升到 **v5**（新增 `online_metadata_sources` 与 `tmdb_api_key`）；旧配置自动默认四个来源均启用、无 API Key。
-- **公开准备**：补齐设置页 / 指南 / About 文案，移除“私有测试版”提示；更新贡献指南，新增安全策略与公开仓库审计报告；补齐打包数据 `assets/branding/*` 与 `[project.urls]`；清理文档中的个人绝对路径与内部发布说明（详见 [docs/PUBLIC_RELEASE_AUDIT.md](docs/PUBLIC_RELEASE_AUDIT.md)）。
+- **公开准备**：补齐设置页 / 指南 / About 文案，移除“私有测试版”提示；更新贡献指南，新增安全策略与公开仓库审计报告；补齐打包数据 `assets/branding/*` 与 `[project.urls]`；清理文档中的个人绝对路径与内部发布说明。随后经用户批准完成 **Git 历史重写脱敏**：移除全部 `docs/HANDOFF*.md`，用 `git filter-repo` 替换历史中的本地路径、Windows 用户名与私有发布措辞，并强推重写后的 `main` 与所有 tags（详见 [docs/PUBLIC_RELEASE_AUDIT.md](docs/PUBLIC_RELEASE_AUDIT.md)）。
 - **测试**：新增来源开关、API Key 持久化 / 校验、provider 动态启用 / TMDB 凭据 / 日志脱敏、设置页与元数据对话框 / 注册表集成测试；完整测试结果与构建哈希见 [docs/PACKAGING.md](docs/PACKAGING.md) 的 v1.15.0 摘要。
 
 ### 空状态换行修复（v1.14.1）
