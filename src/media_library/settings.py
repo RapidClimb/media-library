@@ -9,12 +9,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import credentials
+from .credentials import CredentialError, CredentialStore
 from .filters import LibraryFilterState
 from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from .json_store import write_json_atomic
 
 logger = logging.getLogger(__name__)
-SETTINGS_SCHEMA_VERSION = 5
+SETTINGS_SCHEMA_VERSION = 6
+TMDB_CREDENTIAL_NAME = "tmdb-api-key"
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
 PROXY_MODES: tuple[str, ...] = ("system", "none", "custom")
@@ -84,14 +87,73 @@ class AppSettings:
 
 
 class SettingsStore:
-    """Load and save ``config.json`` inside the install data directory."""
+    """Load and save ``config.json`` inside the install data directory.
 
-    def __init__(self, path: Path) -> None:
+    The TMDB credential is never stored in ``config.json``. It lives in Windows
+    Credential Manager through :mod:`media_library.credentials`; a legacy
+    plaintext ``tmdb_api_key`` is migrated out of the file on first load.
+    """
+
+    def __init__(self, path: Path, credential_store: CredentialStore | None = None) -> None:
         self.path = Path(path)
+        self._credential_store = credential_store
+
+    @property
+    def credential_store(self) -> CredentialStore:
+        if self._credential_store is None:
+            self._credential_store = credentials.default_credential_store()
+        return self._credential_store
+
+    def _stored_api_key(self) -> str:
+        try:
+            stored = self.credential_store.get(TMDB_CREDENTIAL_NAME)
+        except (CredentialError, OSError):
+            logger.warning("Could not read the TMDB credential from Windows Credential Manager")
+            return ""
+        if not isinstance(stored, str) or not stored:
+            return ""
+        try:
+            return normalize_api_key(stored)
+        except ValueError:
+            logger.warning("Stored TMDB credential is invalid; ignoring it")
+            return ""
+
+    def _load_and_migrate_api_key(self, raw: dict) -> str:
+        """Return the TMDB credential, moving any legacy plaintext value out of config."""
+        field_present = "tmdb_api_key" in raw
+        plaintext = raw.get("tmdb_api_key", "")
+        migrated_value = ""
+        if isinstance(plaintext, str):
+            try:
+                migrated_value = normalize_api_key(plaintext)
+            except ValueError:
+                logger.warning("Invalid tmdb_api_key in settings; ignoring it")
+        elif field_present:
+            logger.warning("Invalid tmdb_api_key in settings; ignoring it")
+        if migrated_value:
+            try:
+                self.credential_store.set(TMDB_CREDENTIAL_NAME, migrated_value)
+            except (CredentialError, OSError):
+                logger.warning(
+                    "Could not migrate the TMDB credential to Windows Credential Manager; "
+                    "keeping the existing settings value for this session"
+                )
+                return migrated_value
+        if field_present:
+            candidate = dict(raw)
+            candidate.pop("tmdb_api_key", None)
+            candidate["schema_version"] = SETTINGS_SCHEMA_VERSION
+            try:
+                write_json_atomic(self.path, candidate)
+            except OSError:
+                logger.warning("Could not rewrite settings after credential migration")
+        if migrated_value:
+            return migrated_value
+        return self._stored_api_key()
 
     def load(self) -> AppSettings:
         if not self.path.exists():
-            return AppSettings()
+            return AppSettings(tmdb_api_key=self._stored_api_key())
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
@@ -145,12 +207,7 @@ class SettingsStore:
         else:
             logger.warning("Invalid online_metadata_sources setting; enabling all sources")
             online_sources = ONLINE_METADATA_SOURCE_IDS
-        raw_api_key = raw.get("tmdb_api_key", "")
-        try:
-            tmdb_api_key = normalize_api_key(raw_api_key) if isinstance(raw_api_key, str) else ""
-        except ValueError:
-            logger.warning("Invalid tmdb_api_key in settings; ignoring it")
-            tmdb_api_key = ""
+        tmdb_api_key = self._load_and_migrate_api_key(raw)
         return AppSettings(
             language=language,
             theme=theme,
@@ -195,6 +252,11 @@ class SettingsStore:
             "watch_folders": settings.watch_folders,
             "view_state": settings.view_state.to_dict(),
             "online_metadata_sources": list(online_sources),
-            "tmdb_api_key": tmdb_api_key,
         }
+        # Persist the secret first: if Credential Manager refuses, no partial
+        # settings file is written and the caller sees the failure.
+        if tmdb_api_key:
+            self.credential_store.set(TMDB_CREDENTIAL_NAME, tmdb_api_key)
+        else:
+            self.credential_store.delete(TMDB_CREDENTIAL_NAME)
         write_json_atomic(self.path, payload)

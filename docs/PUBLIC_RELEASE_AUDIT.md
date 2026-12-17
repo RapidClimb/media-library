@@ -10,6 +10,19 @@
 - **正式公开发布（2026-12-16，维护者确认）**：仓库已为 **public**。`v1.15.2` 已发布；随后 GitHub Dependabot 对默认分支报告 43 条 Pillow 12.3.0 安全告警（5 critical / 24 high / 14 medium），全部标记在 Pillow 13.0.0 修复，因此立即发布 **v1.15.3**：`Pillow==13.0.0`，其余代码与 v1.15.2 相同。`v1.15.2` Release 保留为历史并在说明中标注不再建议使用；最新 Release 为 `v1.15.3`。
 - 仓库描述与 14 个 topics 已补全；Dependabot alerts / automated security fixes、Secret scanning + Push protection、Private vulnerability reporting、`main` 分支保护均已启用。没有做 GitHub 之外的对外宣传。
 
+## v1.16.0 发布审计（2026-12-17）
+
+- **状态**：基于 `main` / `origin/main` 的 `26f4984`，在工作树中完成 P0 稳定性与发布工程及已知识别的小缺口修复。经维护者确认后提交为 release commit，在 HEAD 创建 annotated tag `v1.16.0` 并推送 main / tag；GitHub Actions 3.12 / 3.13 通过后由 `scripts/release.ps1 -Publish` 创建 GitHub Release。发布状态、CI 结果与校验和以 GitHub 为准。
+- **版本 / 结构**：`__version__ = 1.16.0` 为唯一版本号来源（`pyproject.toml` 改为动态版本，`tool.setuptools.dynamic.version.attr = "media_library.__version__"`）；数据库 schema **v12** 不变；设置 schema **v6**。新增 `tests/test_version.py`、`scripts/check_release.py`，要求 SemVer、动态版本、CHANGELOG 小节与 `docs/releases/v1.16.0.md` 一致。
+- **凭据**：新增 `src/media_library/credentials.py`（ctypes `advapi32` `CredWriteW` / `CredReadW` / `CredDeleteW`），TMDB API Key / v4 Token 保存在当前用户 Windows 凭据管理器的 `MediaLibrary/tmdb-api-key`；`data/config.json` 不再写入 `tmdb_api_key`。旧配置首次加载时自动迁移并移除明文，迁移失败时保留原文件与原值供本次会话使用；凭据写入失败时保存报错且不写半成品配置；环境变量仍优先。测试由 `conftest.py` 的 `memory_credential_store` autouse fixture 使用内存后端，不接触真实凭据库；另用随机临时 target 对真实 Windows 凭据管理器做过一次写入 / 读取 / 更新 / 删除往返验证，完成后已删除该临时凭据（未使用真实 TMDB key）。
+- **诊断包隐私**：新增 `src/media_library/diagnostics.py` 与设置页「导出脱敏诊断包…」。仅在用户确认预览文件清单后写入本地 `data/exports`；包内只有 `diagnostics.json`、`summary.txt`、`logs/application.log`（末尾最多 400 行）。`redact_text` 对 Home / Windows / POSIX / UNC 路径、含口令的 URL 用户信息、`api_key` / `access_token` / `token` / `password` 等键值、Bearer 头、JWT 与当前凭据值打码；不读取数据库内容、媒体文件、标题或文件名。测试断言测试用的路径 / 标题片段 / key / JWT / 代理口令均不出现在包内任何文件中。
+- **健壮性修复**：设置页读取 DLsite 元数据缓存统计、在线候选缓存统计以及两个缓存清除操作均捕获异常，显示本地化「不可用 / 失败」提示并禁用清除按钮；中英文切换后同样不冒泡（对应 v1.15.3 已知边界）。
+- **CI / 发布**：`.github/workflows/ci.yml` 改为 Windows Python **3.12 + 3.13** 矩阵（`fail-fast: false`），测试命令 `pytest -q -W error`；Python 3.12 的矩阵名称仍是 `Test (Windows, Python 3.12)`，保持分支保护所需检查名。新增 `scripts/release.ps1`（Windows PowerShell 5.1+）：默认只做版本 / 干净工作树校验 → Ruff → 测试 → 构建 → 生成并回读自检 `dist/SHA256SUMS.txt`；仅 `-Publish` 才推送缺失的 annotated tag（不 force、不移动已有 tag）、创建 draft Release、上传资产并发布，遇到已有 Release 或 tag 不一致直接中止。GitHub token 经 `git credential fill` 读取，不打印、不写入文件。
+- **签名**：新增 [CODE_SIGNING.md](CODE_SIGNING.md) 评估（OV / EV / Azure Trusted Signing / 开源计划的成本、SmartScreen 影响与未来接入清单）；仍未签名，未改动构建签名流程。
+- **本地验证**：`pytest -q -p no:cacheprovider -W error` **255 passed**（Python 3.14.6）；Ruff check / format（149 files）、`compileall`、`git diff --check` 通过。远端 Python 3.12 / 3.13 CI 以该提交的 Actions 运行记录为准。
+- **发布产物**：GitHub Release `v1.16.0` 的安装器、便携 zip 与 `SHA256SUMS.txt`（两行 basename 校验和）；**哈希以 Release 随附的 `SHA256SUMS.txt` 为准**（本地重新构建会改变哈希）。便携自检 / 离屏 GUI smoke / 临时身份隔离安装→自检→升级→卸载均 PASS（针对本地候选构建；证据与细节见 [PACKAGING.md](PACKAGING.md) 的 v1.16.0 摘要及 `.local\verification\v1160_*`，不提交）。
+- **未做 / 仍待确认**：未接入代码签名、未做真实外部网络 TMDB key 验证；未重跑 v1.15.3 的快捷方式专项变体（安装器与快捷方式定义未改动）；第三方许可遗留项仍由维护者 / 法务复核。
+
 ## 历史重写与旧对象清理（已完成，留档）
 
 - 2026-12-16 用户批准并完成历史重写脱敏：所有提交移除 `docs/HANDOFF*.md`，并用 `--replace-text` 替换旧开发者路径、Windows 用户名与旧私有措辞；31 个旧 tags 重建、main 与 tags 强推。
@@ -41,16 +54,16 @@
 - **Security 设置（已启用）**：Dependabot vulnerability alerts、automated security fixes、Secret scanning、Secret scanning push protection、Private vulnerability reporting；`main` 分支保护要求 `Test (Windows, Python 3.12)` 状态检查（strict=true），禁止 force push 与分支删除；`enforce_admins=false` 允许管理员紧急绕过。Secret scanning non-provider patterns / validity checks 未启用，可按需在 Settings 打开。
 - **Actions**：Windows + Python 3.12 CI 在远端成功运行；v1.15.3 及最终文档提交的 CI 结果以 Actions 页最新记录为准。`actions/checkout` / `setup-python` 仍为 v4 / v5 标签，可考虑固定到 commit SHA。
 - **第三方许可 / 分发**：[THIRD_PARTY.md](THIRD_PARTY.md) 记录了 libmpv LGPL、PySide6 / Qt、Pillow、Saira OFL、Logo 与凭据核对清单；已随包附带 GPL `LICENSE`、`THIRD_PARTY.md`、libmpv 的 `LICENSE.LGPL` / `build-details.md` 与 Saira OFL。上游许可文本 / 署名（尤其 PySide6 / Qt、Pillow）是否需要在后续二进制中进一步补齐，仍建议由维护者 / 法律顾问复核；本审计不构成法律意见。没有代码签名，SmartScreen 可能提示未知发布者。
-- **凭据**：TMDB API Key / Read Access Token 为本机 `data/config.json` 明文（或环境变量），不要提交 / 分享；若怀疑泄露请吊销并重生成。
+- **凭据**：v1.15.3 及以前 TMDB API Key / Read Access Token 为本机 `data/config.json` 明文（或环境变量）；v1.16.0 本地候选起改为 Windows 凭据管理器并自动迁出旧明文（见上）。任何时候都不要提交 / 分享凭据；若怀疑泄露请吊销并重生成。
 
 ## 已知限制（非阻塞）
 
 - Windows-only：Win32 卷 / Job Object / Inno Setup；不支持 macOS / Linux。
 - 没有代码签名、自动更新；安装器 / 便携包由本地脚本生成，GitHub Release 资产由维护者正式发布。
-- CI 为 Windows + Python 3.12；本地开发环境 Python 3.14.6。TMDB 仅有 Fake HTTP 自动化测试，未做真实 key 网络验证；未做法务审计与真实高 DPI / 多显示器全流程点验。
+- v1.15.3 时 CI 为 Windows + Python 3.12；v1.16.0 本地候选已加 Python 3.13 矩阵（尚未远端运行），本地开发环境 Python 3.14.6。TMDB 仅有 Fake HTTP 自动化测试，未做真实 key 网络验证；未做法务审计与真实高 DPI / 多显示器全流程点验。
 - 媒体维护工具（去重、缺失文件重联、批量重命名 / 移动）、通用自定义字段、插件 / 外部服务同步：按用户要求延后；IGDB 仍为未实现占位。
 - README 保留历次版本流水，适合后续拆到独立 CHANGELOG。
-- 本轮未处理、且不影响当前验证的已知边界：设置页读取 DLsite 缓存统计时若底层数据库已损坏，异常仍可能冒泡；可在后续迭代加入独立错误提示。
+- v1.15.3 时未处理的已知边界：设置页读取 DLsite 缓存统计时若底层数据库已损坏，异常仍可能冒泡；**v1.16.0 本地候选已修复**（统计与清除操作均捕获异常并显示本地化提示），见上。
 
 ## 本轮明确没有做
 

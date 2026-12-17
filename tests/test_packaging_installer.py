@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,3 +54,31 @@ def test_build_spec_ships_and_embeds_catgirl_icon() -> None:
     branding = PROJECT_ROOT / "src" / "media_library" / "assets" / "branding"
     assert (branding / "catgirl_icon_rounded_dark.ico").stat().st_size > 50_000
     assert (branding / "catgirl_icon_transparent.png").stat().st_size > 500_000
+
+
+def test_release_script_defaults_to_local_build_and_requires_publish_flag() -> None:
+    script = (PROJECT_ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8")
+    assert "if (-not $Publish)" in script
+    assert "-Publish requires a full clean run" in script
+    assert "if ($Publish -and ($AllowDirty -or $SkipTests -or $SkipBuild))" in script
+    assert "SHA256SUMS.txt" in script
+    # Keep the script runnable with the stock Windows PowerShell 5.1.
+    assert "-SkipHttpErrorCheck" not in script
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell parser check")
+def test_release_script_parses_under_windows_powershell() -> None:
+    path = PROJECT_ROOT / "scripts" / "release.ps1"
+    command = (
+        "$t=$null;$e=$null;"
+        f"[void][System.Management.Automation.Language.Parser]::ParseFile('{path}',[ref]$t,[ref]$e);"
+        "if($e -and $e.Count){ $e | ForEach-Object { $_.Message }; exit 1 }"
+    )
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command", command],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

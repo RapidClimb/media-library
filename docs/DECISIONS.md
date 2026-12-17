@@ -116,3 +116,14 @@
 - 项目 `.venv` 以 `--system-site-packages` 创建，复用 Anaconda base 中已验证可用的 PySide6 6.11.0。
 - 原因：PyPI 版 PySide6 6.11.0 的全新 venv 在这台机器上加载 Qt6Core 失败（其依赖的 ICU 与系统版本不匹配）。不要删除 base 的 PySide6 后在 venv 中安装同名 wheel，除非重新验证导入成功。
 - 项目自身的包、测试和代码隔离在仓库中；后续打包时要显式带上可用的 Qt 运行库并做干净环境验证。
+
+## 9. v1.16.0 稳定性与发布工程决策（2026-12-17，维护者已确认）
+
+- **版本规范**：采用 SemVer，新功能升 minor、仅修复 / 安全升 patch；v1.16.0 把 P0 与设置页缓存小缺口合并为一次发布。`src/media_library/__init__.py` 的 `__version__` 是唯一真源，`pyproject.toml` 动态读取；版本只在准备发布时提升，`tests/test_version.py` 与 `scripts/check_release.py` 校验 CHANGELOG 小节与 `docs/releases/v<version>.md`。
+- **凭据**：选 Windows 凭据管理器（不选 DPAPI 文件，不做混合）；target 为 `MediaLibrary/tmdb-api-key`，仅当前用户可用。旧 `data/config.json` 明文 `tmdb_api_key` 首次加载时自动迁移并移除；环境变量继续优先；设置 schema 升 v6。测试不触碰真实凭据库。
+- **诊断包**：只包含白名单元数据（版本、schema、计数、脱敏设置摘要）、英文快速摘要与脱敏日志末尾；导出前在对话框列出文件清单由用户确认；不含标题 / 文件名 / 绝对路径 / 数据库 / 凭据。
+- **发布脚本**：默认只做校验、测试、构建并生成 `SHA256SUMS.txt`，不接触 GitHub；只有 `-Publish` 才推送缺失的 annotated tag（不 force、不移动已有 tag）、创建 draft Release、上传资产并发布。已有 Release / 资产 / tag 绝不替换，需升版本。`-AllowDirty` / `-SkipTests` / `-SkipBuild` 仅本地验证。
+- **CI**：Windows Python 3.12 + 3.13 矩阵，测试 `-W error`；保留 `Test (Windows, Python 3.12)` 这一必需检查名。
+- **代码签名**：本轮只出 [CODE_SIGNING.md](CODE_SIGNING.md) 书面评估；无证书、不接入签名、不伪造签名状态。
+- **缓存健壮性**：设置页的缓存统计与清除全部兜底为本地化提示并禁用危险按钮；不在数据库损坏时冒泡异常。
+- **发布授权边界**：本轮只在本地实现与验证；commit、push、tag、创建 GitHub Release 都必须先得到维护者明确确认。

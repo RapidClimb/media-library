@@ -8,6 +8,7 @@ import pytest
 from media_library.paths import ENV_HOME
 from media_library.playback.runtime import find_libmpv_dir
 from media_library.selfcheck import run_self_check
+from media_library.settings import SETTINGS_SCHEMA_VERSION
 
 
 def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path: Path) -> None:
@@ -32,7 +33,7 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert checks["database_integrity_ok"] is True
     assert checks["translations_complete"] is True
     assert checks["translation_key_count"] > 100
-    assert checks["settings_schema"] == 5
+    assert checks["settings_schema"] == SETTINGS_SCHEMA_VERSION == 6
     assert checks["data_writable"] is True
     assert checks["thumbs_dir_ready"] is True
     assert checks["pending_tasks_readable"] is True

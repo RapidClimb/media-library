@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..diagnostics import build_diagnostic_bundle, write_diagnostic_bundle
 from ..settings import (
     MAX_API_KEY_LENGTH,
     ONLINE_METADATA_SOURCE_IDS,
@@ -343,9 +344,13 @@ class SettingsDialog(QDialog):
         self._backup_button = self._new_button(card, "secondaryButton", self._on_backup_clicked)
         self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
         self._restore_button = self._new_button(card, "secondaryButton", self._on_restore_clicked)
+        self._diagnostics_button = self._new_button(
+            card, "secondaryButton", self._on_export_diagnostics_clicked
+        )
         actions.addWidget(self._backup_button)
         actions.addWidget(self._export_button)
         actions.addWidget(self._restore_button)
+        actions.addWidget(self._diagnostics_button)
         actions.addStretch(1)
         layout.addSpacing(4)
         layout.addLayout(actions)
@@ -524,7 +529,13 @@ class SettingsDialog(QDialog):
             self._cache_label.setText(self._t("settings.cache.disabled"))
             self._clear_cache_button.setEnabled(False)
             return
-        stats = sync.cache.stats()
+        try:
+            stats = sync.cache.stats()
+        except Exception:
+            logger.exception("Could not read the DLsite metadata cache statistics")
+            self._cache_label.setText(self._t("settings.cache.unavailable"))
+            self._clear_cache_button.setEnabled(False)
+            return
         self._cache_label.setText(
             self._t(
                 "settings.cache.summary",
@@ -541,7 +552,13 @@ class SettingsDialog(QDialog):
             self._online_cache_label.setText(self._t("settings.cache.online_disabled"))
             self._clear_online_cache_button.setEnabled(False)
             return
-        stats = cache.stats()
+        try:
+            stats = cache.stats()
+        except Exception:
+            logger.exception("Could not read the online metadata cache statistics")
+            self._online_cache_label.setText(self._t("settings.cache.online_unavailable"))
+            self._clear_online_cache_button.setEnabled(False)
+            return
         self._online_cache_label.setText(
             self._t(
                 "settings.cache.online_summary",
@@ -555,7 +572,13 @@ class SettingsDialog(QDialog):
         cache = getattr(self._context, "online_cache", None)
         if cache is None:
             return
-        cache.clear()
+        try:
+            cache.clear()
+        except Exception:
+            logger.exception("Could not clear the online metadata cache")
+            self._network_status_label.setText(self._t("settings.cache.online_clear_failed"))
+            self._refresh_online_cache_label()
+            return
         self._refresh_online_cache_label()
         self._network_status_label.setText(self._t("settings.cache.online_cleared"))
 
@@ -563,7 +586,13 @@ class SettingsDialog(QDialog):
         sync = self._context.dlsite_sync
         if sync is None:
             return
-        sync.cache.clear()
+        try:
+            sync.cache.clear()
+        except Exception:
+            logger.exception("Could not clear the DLsite metadata cache")
+            self._network_status_label.setText(self._t("settings.cache.clear_failed"))
+            self._refresh_cache_label()
+            return
         self._refresh_cache_label()
         self._network_status_label.setText(self._t("settings.cache.cleared"))
 
@@ -594,6 +623,43 @@ class SettingsDialog(QDialog):
             self._set_storage_status(self._t("settings.storage.export_failed", detail=str(exc)))
             return
         self._set_storage_status(self._t("settings.storage.export_done", path=str(path)))
+
+    def _on_export_diagnostics_clicked(self) -> None:
+        try:
+            bundle = build_diagnostic_bundle(self._context)
+        except Exception as exc:
+            logger.exception("Could not collect diagnostics")
+            self._set_storage_status(
+                self._t("settings.storage.diagnostics_failed", detail=str(exc))
+            )
+            return
+        entries = "\n".join(
+            f"• {entry.name} ({len(entry.data)} B) — {self._t(entry.description_key)}"
+            for entry in bundle.files
+        )
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.diagnostics_preview_title"),
+            self._t(
+                "settings.storage.diagnostics_preview",
+                version=bundle.version,
+                files=entries,
+                size=bundle.total_bytes,
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            path = write_diagnostic_bundle(bundle, self._context.backup_service.exports_dir)
+        except Exception as exc:
+            logger.exception("Could not write the diagnostic bundle")
+            self._set_storage_status(
+                self._t("settings.storage.diagnostics_failed", detail=str(exc))
+            )
+            return
+        self._set_storage_status(self._t("settings.storage.diagnostics_done", path=str(path)))
 
     def _on_restore_clicked(self) -> None:
         selected, _filter = QFileDialog.getOpenFileName(
@@ -699,6 +765,7 @@ class SettingsDialog(QDialog):
         self._backup_button.setText(t("settings.storage.backup"))
         self._export_button.setText(t("settings.storage.export"))
         self._restore_button.setText(t("settings.storage.restore"))
+        self._diagnostics_button.setText(t("settings.storage.diagnostics"))
         self._about_title.setText(t("settings.about.title"))
         self._about_version_label.setText(t("settings.about.version", version=__version__))
         self._about_summary_label.setText(

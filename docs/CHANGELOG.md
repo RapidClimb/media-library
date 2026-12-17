@@ -1,8 +1,19 @@
 # 更新日志与历史版本记录
 
-本文件归档 Media Library 公开前 README 中的详细版本记录、阶段说明与开发笔记，覆盖到 v1.15.3。项目当前介绍见 [README](../README.md)。
+本文件归档 Media Library 公开前 README 中的详细版本记录、阶段说明与开发笔记，覆盖到 v1.16.0。项目当前介绍见 [README](../README.md)。
 
 > 以下内容按当时的版本状态编写；“计划 / 尚未实现 / 未公开”等表述只反映当时情况。当前行为以 [README](../README.md)、应用内使用指南与最新 Release 为准。
+
+### 稳定性与发布工程（v1.16.0）
+
+- **脱敏诊断包**：设置 → 存储与备份新增「导出脱敏诊断包…」，导出前先在对话框列出文件清单，确认后写入 `data/exports/MediaLibrary-diagnostics-<version>-<时间>.zip`。包内仅含 `diagnostics.json`（应用 / 系统 / Python 版本、schema、馆藏计数、数据库完整性、脱敏设置摘要）、`summary.txt` 与 `logs/application.log`（末尾最多 400 行）；不含媒体文件、标题 / 文件名、绝对路径、数据库或凭据。日志中的路径、含口令的 URL 用户信息、`api_key` / `token` / `password` 键值、Bearer 头与 JWT 会被替换为 `<path>` / `<redacted>`。新增 `src/media_library/diagnostics.py` 与中英文文案。
+- **TMDB 凭据改用 Windows 凭据管理器**：新增 `src/media_library/credentials.py`（ctypes 调用 `advapi32` 的 `CredWriteW` / `CredReadW` / `CredDeleteW`，无新依赖）；凭据保存在当前用户凭据库的 `MediaLibrary/tmdb-api-key`。`SettingsStore` 在首次加载时把旧 `data/config.json` 中的明文 `tmdb_api_key` 自动迁入并移除该字段；凭据管理器不可用时读取回退为空、写入保存失败并保持原设置，不丢明文配置。环境变量仍然优先。设置 schema 升为 **v6**。
+- **设置页缓存健壮性**：DLsite 元数据缓存统计、在线候选缓存统计以及两个缓存清除操作都捕获数据库异常，显示本地化「不可用 / 失败」提示并禁用清除按钮，不再向对话框外抛出异常；切换语言后重试同样安全。
+- **版本规范**：`pyproject.toml` 改为动态版本（`tool.setuptools.dynamic.version = {attr = "media_library.__version__"}`），`src/media_library/__init__.py` 成为唯一版本号来源；新增 `tests/test_version.py` 与 `scripts/check_release.py`，要求 SemVer、`docs/CHANGELOG.md` 含对应小节、`docs/releases/v<version>.md` 存在且非空。
+- **CI**：Windows 矩阵加入 Python **3.13**（3.12 + 3.13，`fail-fast: false`）；测试改为 `pytest -q -W error`；必需检查名 `Test (Windows, Python 3.12)` 保留。
+- **发布脚本**：新增 `scripts/release.ps1`。默认流程：版本 / 干净工作树前置校验 → Ruff check / format → `pytest -q -W error` → `packaging/build.ps1` → 生成并自检 `dist/SHA256SUMS.txt`。仅 `-Publish` 才要求 `main` 上的 annotated tag `v<version>` 指向 HEAD 且与 `origin/main` 一致、推送缺失的 tag（不 force、不移动已有 tag）、创建草稿 Release、上传安装器 / 便携包 / `SHA256SUMS.txt` 并发布；已有 Release 或 tag 不一致时直接中止，不替换资产。GitHub 认证来自 Git Credential Manager，token 不打印。
+- **代码签名**：新增 [docs/CODE_SIGNING.md](CODE_SIGNING.md) 评估（OV / EV、Azure Trusted Signing、开源签名计划、自签名无效、未来接入清单）；本版本未签名，不修改构建签名流程。
+- **发布说明**：新增 `docs/releases/v1.16.0.md`；`scripts/release.ps1 -Publish` 以它作为 Release 正文。
 
 ---
 
@@ -25,7 +36,7 @@
 ## 当前功能概览（v1.15.0）
 
 - **馆藏与媒体**：Windows 媒体库，管理游戏、番剧、视频、图片、音声与网站书签；顶层目录扫描、卷标识与离线 / 缺失状态、搜索、收藏、安全移动（待整理）、游戏启动计时、内嵌 libmpv 播放与续播、图片查看。
-- **元数据**：DLsite 手动触发的元数据获取；Steam / Bangumi / VNDB / 可选 TMDB 按名称在线查询；单条「元数据…」与多选「批量匹配元数据…」都只返回候选，**必须手动确认才绑定**。支持画师 / 声优、封面缓存、资料体检、7 天在线候选缓存。**设置 → 在线元数据来源** 可启用 / 停用各来源并填写 TMDB API Key / Read Access Token（保存在本机 `data/config.json`，环境变量可覆盖；不写入日志、不进入仓库）。
+- **元数据**：DLsite 手动触发的元数据获取；Steam / Bangumi / VNDB / 可选 TMDB 按名称在线查询；单条「元数据…」与多选「批量匹配元数据…」都只返回候选，**必须手动确认才绑定**。支持画师 / 声优、封面缓存、资料体检、7 天在线候选缓存。**设置 → 在线元数据来源** 可启用 / 停用各来源并填写 TMDB API Key / Read Access Token（v1.16.0 起保存在 Windows 凭据管理器，环境变量可覆盖；不写入日志、不进入仓库）。
 - **整理**：单父标签树与别名、合并 / 删除规则、标签联合筛选（父标签含后代）、0–5 星媒体评分、FTS5 全文搜索、高级组合筛选、排序、已保存筛选方案、视图状态持久化。
 - **其他**：数据库备份 / 元数据 JSON 导出 / 恢复；`--self-check` 诊断；中英双语；两套主题；Windows 安装器 / 便携包构建脚本。
 - **尚未实现 / 明确延后**：媒体维护（重复检测、缺失文件重联、批量重命名 / 移动）、通用自定义字段、插件 / 外部服务同步、自动更新、代码签名、macOS / Linux 支持。
@@ -35,7 +46,7 @@
 
 - Python 3.12+（本机开发环境为 Python 3.14.6）
 - PySide6（Qt Widgets）
-- SQLite（schema v12：馆藏目录配置、顶层条目索引、播放 / 游戏会话、元数据与来源绑定、整理记录、标签树/别名与条目关联、网站书签与收藏、DLsite 元数据标签、元数据/在线候选缓存、保存的筛选方案、媒体评分、FTS5 全文索引）；配置 schema v5
+- SQLite（schema v12：馆藏目录配置、顶层条目索引、播放 / 游戏会话、元数据与来源绑定、整理记录、标签树/别名与条目关联、网站书签与收藏、DLsite 元数据标签、元数据/在线候选缓存、保存的筛选方案、媒体评分、FTS5 全文索引）；配置 schema v6（v1.16.0 起）
 - Git；GitHub 仓库：<https://github.com/RapidClimb/media-library>（GPL-3.0-only）
 - 播放内核：libmpv + python-mpv（阶段 2 已验证内嵌视频、音声、暂停、跳转与外挂 SRT/ASS 字幕）
 - 图片解码：Pillow（程序内查看，自动处理 EXIF 方向）
@@ -536,7 +547,7 @@ C:\path\to\media-library\       源码与 Git 仓库
 
 ## 安全约定
 
-- 不提交 API 密钥、Cookie、真实媒体、数据库、封面缓存或个人配置文件。TMDB API Key / Read Access Token 只保存在本机安装目录的 `data/config.json`（明文，请勿分享该文件或整个 `data` 文件夹）；环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 会覆盖已保存的值。
+- 不提交 API 密钥、Cookie、真实媒体、数据库、封面缓存或个人配置文件。v1.16.0 起 TMDB API Key / Read Access Token 保存在当前用户的 Windows 凭据管理器（`MediaLibrary/tmdb-api-key`），不再写入 `data/config.json`；请勿分享 `data` 文件夹、凭据导出或含密钥的日志截图。环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 会覆盖已保存的值。
 - 在移动、删除或批量处理任何真实媒体之前，先用合成测试数据验证。
 - 反馈问题时请先移除日志与截图中的个人路径、媒体标题与敏感信息。
 

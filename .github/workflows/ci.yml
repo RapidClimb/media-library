@@ -10,9 +10,13 @@ permissions:
 
 jobs:
   test-windows:
-    name: Test (Windows, Python 3.12)
+    name: Test (Windows, Python ${{ matrix.python-version }})
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
     env:
       PYTHONUTF8: "1"
       QT_QPA_PLATFORM: offscreen
@@ -21,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install project and test dependencies
         run: python -m pip install -e ".[dev]"
@@ -29,5 +33,5 @@ jobs:
         run: python -m ruff check .
       - name: Check formatting
         run: python -m ruff format --check .
-      - name: Run tests
-        run: python -m pytest -q
+      - name: Run tests (warnings are errors)
+        run: python -m pytest -q -W error

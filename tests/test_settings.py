@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from media_library.credentials import CredentialError, MemoryCredentialStore
 from media_library.filters import LibraryFilterState
 from media_library.settings import (
     SETTINGS_SCHEMA_VERSION,
+    TMDB_CREDENTIAL_NAME,
     AppSettings,
     SettingsStore,
     normalize_proxy_url,
@@ -28,7 +30,7 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw == {
-        "schema_version": 5,
+        "schema_version": 6,
         "language": "en",
         "theme": "default",
         "proxy_mode": "system",
@@ -36,7 +38,6 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
         "metadata_cache_ttl_days": 30,
         "watch_folders": False,
         "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb"],
-        "tmdb_api_key": "",
         "view_state": {
             "category": "all",
             "tags": [],
@@ -179,7 +180,7 @@ def test_view_state_round_trips_and_v3_config_loads_defaults(tmp_path: Path) -> 
     )
     store.save(AppSettings(language="en", view_state=state))
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 5
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 6
     assert raw["view_state"]["tags"] == [3, 1]
     assert store.load().view_state == state
 
@@ -198,7 +199,8 @@ def test_online_metadata_sources_and_tmdb_key_round_trip(tmp_path: Path) -> None
     assert loaded.tmdb_api_key == "test-key.value-value"
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw["online_metadata_sources"] == ["steam", "tmdb"]
-    assert raw["tmdb_api_key"] == "test-key.value-value"
+    assert "tmdb_api_key" not in raw
+    assert store.credential_store.get(TMDB_CREDENTIAL_NAME) == "test-key.value-value"
 
     # All sources may be disabled; checking none is a valid choice.
     store.save(AppSettings(online_metadata_sources=()))
@@ -210,6 +212,7 @@ def test_online_metadata_sources_and_tmdb_key_round_trip(tmp_path: Path) -> None
     with pytest.raises(ValueError):
         store.save(AppSettings(tmdb_api_key="x" * 513))
 
+    store.credential_store.delete(TMDB_CREDENTIAL_NAME)
     path.write_text(
         json.dumps(
             {
@@ -222,10 +225,71 @@ def test_online_metadata_sources_and_tmdb_key_round_trip(tmp_path: Path) -> None
     loaded = store.load()
     assert loaded.online_metadata_sources == ("steam",)
     assert loaded.tmdb_api_key == ""
+    assert "tmdb_api_key" not in json.loads(path.read_text(encoding="utf-8"))
     path.write_text('{"online_metadata_sources": "steam"}', encoding="utf-8")
     loaded = store.load()
     assert loaded.online_metadata_sources == ("steam", "bangumi", "vndb", "tmdb")
     assert loaded.tmdb_api_key == ""
+
+
+def test_legacy_plaintext_tmdb_key_is_migrated_out_of_config(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    memory = MemoryCredentialStore()
+    store = SettingsStore(path, credential_store=memory)
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 5,
+                "language": "en",
+                "theme": "dark",
+                "online_metadata_sources": ["tmdb"],
+                "tmdb_api_key": "legacy-plaintext-key",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = store.load()
+
+    assert loaded.tmdb_api_key == "legacy-plaintext-key"
+    assert loaded.language == "en" and loaded.theme == "dark"
+    assert memory.get(TMDB_CREDENTIAL_NAME) == "legacy-plaintext-key"
+    raw_text = path.read_text(encoding="utf-8")
+    assert "legacy-plaintext-key" not in raw_text
+    raw = json.loads(raw_text)
+    assert "tmdb_api_key" not in raw
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 6
+
+    # Removing the file must not lose the credential; it now comes from the store.
+    path.unlink()
+    assert store.load().tmdb_api_key == "legacy-plaintext-key"
+
+
+def test_invalid_stored_tmdb_credential_is_ignored(tmp_path: Path) -> None:
+    memory = MemoryCredentialStore()
+    memory.set(TMDB_CREDENTIAL_NAME, "bad key")
+    store = SettingsStore(tmp_path / "config.json", credential_store=memory)
+    assert store.load().tmdb_api_key == ""
+
+
+def test_credential_failure_is_reported_and_config_is_not_written(tmp_path: Path) -> None:
+    class FailingStore:
+        def get(self, name: str) -> str | None:
+            raise CredentialError(5, "CredReadW failed")
+
+        def set(self, name: str, value: str) -> None:
+            raise CredentialError(5, "CredWriteW failed")
+
+        def delete(self, name: str) -> None:
+            raise CredentialError(5, "CredDeleteW failed")
+
+    path = tmp_path / "config.json"
+    store = SettingsStore(path, credential_store=FailingStore())
+    with pytest.raises(CredentialError):
+        store.save(AppSettings(language="en", tmdb_api_key="secret-value"))
+    assert not path.exists()
+    # Reading must not crash when Credential Manager is unavailable.
+    assert store.load() == AppSettings()
 
 
 def test_legacy_settings_default_to_all_online_sources(tmp_path: Path) -> None:

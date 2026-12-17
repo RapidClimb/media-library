@@ -66,6 +66,20 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
 - `dist\MediaLibrary-<version>-portable.zip` — 解压后运行 `app\MediaLibrary.exe`，首次启动在 zip 根目录创建 `data\` 与分类目录。
 - `dist\installer\MediaLibrary-Setup-<version>.exe` — Inno 安装器。
 
+### 发布流程脚本（v1.16.0 起）
+
+`scripts\release.ps1` 把发布前检查、测试、构建、校验和与 GitHub 上传串起来（Windows PowerShell 5.1 与 PowerShell 7 均可，说明见 `CONTRIBUTING.md` 的「版本与发布」）：
+
+```powershell
+Set-Location C:\path\to\media-library
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1
+```
+
+- **默认（不加 `-Publish`）**：`scripts/check_release.py` 校验版本 / 动态 pyproject / CHANGELOG 小节 / 发布说明 → 要求干净工作树 → Ruff check / format → `pytest -q -W error` → `packaging\build.ps1` → 生成 `dist\SHA256SUMS.txt`（标准 `sha256sum -c` 格式，basename 行）并立即回读自检。不会提交、打 tag、推送或上传。
+- **`-Publish`**：要求 `main` 分支、干净工作树且已存在指向 HEAD 的 annotated tag `v<version>`；确认 `origin/main` 与 HEAD 一致，缺失的 tag 以普通 `git push` 重试推送（**绝不 force / 移动已有 tag**）；用 API 确认该 tag 尚无 Release；创建 **draft** Release（正文来自 `docs\releases\v<version>.md`），上传安装器、便携 zip 与 `SHA256SUMS.txt`，最后发布并回查资产名称 / 大小 / GitHub digest。已有 Release 或 tag 不一致会直接中止，不替换资产。认证通过 `git credential fill`（Git Credential Manager）读取，token 不写入输出。
+- `-AllowDirty`、`-SkipTests`、`-SkipBuild` 仅供本地验证（例如只重新生成 SHA256SUMS），**不允许**与 `-Publish` 同用。
+- 代码签名评估见 [CODE_SIGNING.md](CODE_SIGNING.md)；当前仍未签名。
+
 ## 安装器行为（MediaLibrary.iss）
 
 - `AppId` 固定，用于同一程序的升级 / 卸载关联；`PrivilegesRequired=lowest`，默认每用户安装；`DefaultDirName={code:GetDefaultInstallDir}`，`UsePreviousAppDir=yes`。
@@ -376,3 +390,13 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **产物**：`dist\MediaLibrary-1.15.3-portable.zip`（117,800,973 B，SHA-256 `BC8ABECD453CE0E5D97BACAB3CF37F0FA765C326EAEDF246688D2CE682F76EB0`）、`dist\installer\MediaLibrary-Setup-1.15.3.exe`（86,147,438 B，SHA-256 `F66D628DBEB477385092586BCA1E92920224C20955AA90D1375C55BC0AB8A0DA`）；旧 1.15.2 dist 已删；构建日志 `.local\verification\v1153_build.log`。
 - **便携验收**：`.local\packaging-verify\portable-v1153` 解压后 `app\MediaLibrary.exe --self-check` exit 0（version 1.15.3 / frozen=true / schema 12 / settings 5 / ok=true / libmpv_loaded=true / translations_complete=true）；offscreen GUI smoke alive=True responding=True，日志初始化 1.15.3、5 roots、0 errors；日志 `.local\verification\v1153_portable_selfcheck.log`、`v1153_portable_gui_smoke.log`。
 - **隔离安装 / 快捷方式**：临时身份变体 `.local\verify-variant\MediaLibrary-Setup-1.15.3.exe` 在 `.local\install-verify-v1153` 安装→自检→升级→卸载 PASS（`.local\verification\v1153_install_verify_variant.log`）；快捷方式变体 `.local\verify-shortcut\MediaLibrary-Setup-1.15.3.exe` 重定向桌面链接，验证 `IconLocation=<test root>\MediaLibrary.ico,0`、ICO 115,762 B、卸载移除（`.local\verification\v1153_shortcut_verify.log`）。仓库 `verify_install.ps1` 的安全守卫未改；真实安装 / 真实桌面 / 真实媒体未触碰。
+
+## v1.16.0 实测摘要（2026-12-17，稳定性与发布工程）
+
+- **版本 / schema**：**1.16.0**（minor）；`__version__` 为唯一版本来源，`pyproject.toml` 改为动态版本；数据库 schema **v12** 不变，设置 schema **v5 → v6**（TMDB 凭据移出 `config.json`）。版本、CHANGELOG 小节、`docs/releases/v1.16.0.md` 由 `tests/test_version.py` 与 `scripts/check_release.py` 校验。
+- **变更**：新增脱敏诊断包导出（`src/media_library/diagnostics.py` + 设置页预览 / 导出）；TMDB 凭据改存 Windows 凭据管理器（`src/media_library/credentials.py`，旧明文自动迁移）；设置页 DLsite / 在线候选缓存统计与清除的数据库异常改为本地化提示并禁用按钮；CI 改为 Windows Python 3.12 + 3.13 矩阵并加 `-W error`；新增 `scripts/release.ps1` 与 [CODE_SIGNING.md](CODE_SIGNING.md)（未签名，仅评估）。
+- **测试与静态检查（本地）**：Python 3.14.6（项目 `.venv`）下 `python -m pytest -q -p no:cacheprovider -W error` → **255 passed**；Ruff check、`ruff format --check`（149 files）、`compileall`、`git diff --check` 通过。GitHub Actions 的 Python 3.12 / 3.13 矩阵以该提交的 Actions 运行记录为准（本地无 3.12 / 3.13 解释器）。本地无真实 TMDB key 外部网络验证；凭据的 Windows API 读写用随机临时 target 做过一次真实凭据管理器往返验证并已删除。
+- **产物与校验**：发布资产为 `MediaLibrary-Setup-1.16.0.exe`、`MediaLibrary-1.16.0-portable.zip` 与 `SHA256SUMS.txt`（两行 basename 校验和）。**哈希以 GitHub Release v1.16.0 随附的 `SHA256SUMS.txt` 为准**：PyInstaller / Inno Setup 的本地重新构建会改变哈希（时间戳等），旧本地构建的哈希不用于核对上传资产。`scripts\release.ps1 -Publish` 在上传前重新构建并回读自检 `dist\SHA256SUMS.txt`，发布后再校验资产名称 / 大小 / GitHub digest。本地候选构建的验收日志在 `.local\verification\v1160_*`（不提交）；旧的 1.15.3 本地产物仍留在 `dist\`，未删除。
+- **便携验收**：`.local\packaging-verify\portable-v1160` 解压后 `app\MediaLibrary.exe --self-check` 生成报告：app_version `1.16.0`、frozen `true`、ok `true`、schema `12`、settings_schema `6`、libmpv_loaded `true`、translations_complete `true`、translation_key_count `751`（`.local\verification\v1160_portable_selfcheck.log`）。`.local\packaging-verify\portable-v1160-gui` 离屏 GUI smoke：进程存活且 Responding=`True`，日志 `Media Library 1.16.0 initialized | schema=v12`、5 roots、0 entries、0 errors；离屏窗口无原生主窗口可正常 CloseMainWindow，验证后强制结束进程（`.local\verification\v1160_portable_gui_smoke.log`）。
+- **隔离安装 / 升级 / 卸载**：临时身份变体 `.local\verify-variant\MediaLibrary-Setup-1.16.0.exe`（编译日志 `.local\verification\v1160_installer_variant_compile.log`）在 `.local\install-verify-v1160` 完成安装 → 自检（`1.16.0`、`ok=True`、`settings_schema=6`）→ 重装 / 升级（保留 data 与分类 sentinel）→ 静默卸载（保留用户数据与分类目录）PASS（`.local\verification\v1160_install_verify_variant.log`）。安装器 / 快捷方式定义未改动，本轮未重复 v1.15.3 的快捷方式专项变体；真实安装目录 / 真实媒体 / 真实桌面快捷方式未触碰。
+- **发布状态**：v1.16.0 经维护者确认后按 `scripts\release.ps1 -Publish` 流程发布（release commit → push main → annotated tag `v1.16.0` → GitHub Actions 3.12 / 3.13 → `-Publish`）。Release 状态、CI 结果与校验和以 GitHub 为准。

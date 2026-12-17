@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -8,7 +10,7 @@ from PySide6.QtWidgets import QLabel, QMessageBox, QScrollArea
 
 from media_library import __version__
 from media_library.app import bootstrap
-from media_library.settings import SettingsStore
+from media_library.settings import TMDB_CREDENTIAL_NAME, SettingsStore
 from media_library.ui.main_window import ALL_VIEW, NAV_ENTRIES, MainWindow
 from media_library.ui.settings_dialog import SettingsDialog
 from media_library.ui.theme import active_theme
@@ -118,7 +120,7 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
-            "schema_version": 5,
+            "schema_version": 6,
             "language": "en",
             "theme": "dark",
             "proxy_mode": "system",
@@ -126,7 +128,6 @@ def test_settings_dialog_changes_language_and_theme_live(
             "metadata_cache_ttl_days": 30,
             "watch_folders": False,
             "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb"],
-            "tmdb_api_key": "",
             "view_state": {
                 "category": "all",
                 "tags": [],
@@ -445,7 +446,10 @@ def test_settings_online_sources_switch_and_tmdb_key(
         assert dialog._sources_status_label.text() == "来源设置已保存并立即生效。"
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved["online_metadata_sources"] == ["bangumi", "vndb", "tmdb"]
-        assert saved["tmdb_api_key"] == "saved-key"
+        assert "tmdb_api_key" not in saved
+        assert (
+            window._context.settings_store.credential_store.get(TMDB_CREDENTIAL_NAME) == "saved-key"
+        )
 
         registry = window._context.metadata_matcher.registry
         assert registry.get("steam").source_enabled is False
@@ -476,3 +480,103 @@ def test_settings_online_sources_switch_and_tmdb_key(
     finally:
         dialog.close()
         qapp.processEvents()
+
+
+def test_settings_diagnostics_previews_then_exports_redacted_zip(
+    qapp, window: MainWindow, tmp_path: Path, monkeypatch
+) -> None:
+    dialog = SettingsDialog(window._context, window)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog._diagnostics_button.text() == "导出脱敏诊断包…"
+        captured: dict[str, str] = {}
+
+        def confirm(_parent, title: str, text: str, *_args, **_kwargs):
+            captured["title"] = title
+            captured["text"] = text
+            return QMessageBox.StandardButton.Yes
+
+        monkeypatch.setattr(QMessageBox, "question", confirm)
+        dialog._on_export_diagnostics_clicked()
+        qapp.processEvents()
+
+        assert captured["title"] == "导出脱敏诊断包"
+        assert "diagnostics.json" in captured["text"]
+        assert "summary.txt" in captured["text"]
+        assert "logs/application.log" in captured["text"]
+        assert "不会包含" in captured["text"]
+        assert "诊断包已导出" in dialog._storage_status_label.text()
+        exports = tmp_path / "home" / "data" / "exports"
+        bundles = list(exports.glob("MediaLibrary-diagnostics-*.zip"))
+        assert len(bundles) == 1
+        with zipfile.ZipFile(bundles[0]) as archive:
+            assert sorted(archive.namelist()) == [
+                "diagnostics.json",
+                "logs/application.log",
+                "summary.txt",
+            ]
+            log_text = archive.read("logs/application.log").decode("utf-8")
+            diagnostics = json.loads(archive.read("diagnostics.json").decode("utf-8"))
+        assert str(tmp_path).lower() not in log_text.lower()
+        assert "home" not in diagnostics
+        assert "tmdb_api_key" not in diagnostics["settings"]
+
+        # Declining the preview must not write anything.
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+        dialog._on_export_diagnostics_clicked()
+        assert len(list(exports.glob("MediaLibrary-diagnostics-*.zip"))) == 1
+    finally:
+        dialog.close()
+        qapp.processEvents()
+
+
+def test_settings_cache_statistics_failure_is_handled_in_the_ui(
+    qapp, window: MainWindow, monkeypatch
+) -> None:
+    class BrokenCache:
+        def stats(self):
+            raise sqlite3.DatabaseError("database disk image is malformed")
+
+        def clear(self) -> None:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+
+    class BrokenSync:
+        cache = BrokenCache()
+
+    context = window._context
+    original_sync = context.dlsite_sync
+    original_cache = context.online_cache
+    context.dlsite_sync = BrokenSync()  # type: ignore[assignment]
+    context.online_cache = BrokenCache()  # type: ignore[assignment]
+    dialog = None
+    try:
+        dialog = SettingsDialog(context, window)
+        dialog.show()
+        qapp.processEvents()
+        assert "不可用" in dialog._cache_label.text()
+        assert dialog._clear_cache_button.isEnabled() is False
+        assert "不可用" in dialog._online_cache_label.text()
+        assert dialog._clear_online_cache_button.isEnabled() is False
+
+        dialog._on_clear_cache_clicked()
+        assert "清除元数据缓存失败" in dialog._network_status_label.text()
+        assert "不可用" in dialog._cache_label.text()
+
+        dialog._on_clear_online_cache_clicked()
+        assert "清除在线候选缓存失败" in dialog._network_status_label.text()
+        assert "不可用" in dialog._online_cache_label.text()
+
+        # Switching language re-runs the guarded refresh without raising.
+        dialog._language_combo.setCurrentIndex(dialog._language_combo.findData("en"))
+        qapp.processEvents()
+        assert "unavailable" in dialog._cache_label.text()
+        assert dialog._clear_cache_button.isEnabled() is False
+        assert dialog._clear_online_cache_button.isEnabled() is False
+        window.set_language("zh_CN")
+    finally:
+        if dialog is not None:
+            dialog.close()
+            qapp.processEvents()
+        context.dlsite_sync = original_sync
+        context.online_cache = original_cache

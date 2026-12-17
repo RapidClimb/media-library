@@ -12,6 +12,7 @@ os.environ.setdefault("MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE", "1")
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from media_library import credentials
 from media_library.library import LibraryError, VolumeIdentity
 from media_library.ui.theme import apply_app_style
 
@@ -23,6 +24,14 @@ def qapp():
         app = QApplication(["pytest"])
     apply_app_style(app)
     yield app
+
+
+@pytest.fixture(autouse=True)
+def memory_credential_store(monkeypatch):
+    """Keep tests off the developer's real Windows Credential Manager."""
+    store = credentials.MemoryCredentialStore()
+    monkeypatch.setattr(credentials, "default_credential_store", lambda: store)
+    return store
 
 
 class FakeVolumeResolver:

@@ -48,4 +48,4 @@
 - **Pillow**（HPND）、**python-mpv / mpv**（GPLv2+ 或 LGPLv2.1+ 双许可）、**Python**（PSF）与 **imageio-ffmpeg**（仅开发依赖）各有自己的许可证，分发时以各上游发行包内的 LICENSE 为准并保留声明。
 - **Saira 字体**：OFL 1.1，`Saira-OFL.txt` 随 `assets/fonts` 打包；保留版权与许可证文本，不改数字独立命名 / 授权含义。
 - **Logo**：署名「迅猛攀登（GitHub: RapidClimb）提供，使用 Google Gemini 生成」，来源与授权说明见 `src/media_library/assets/branding/README.md`；GPL 并不自动覆盖该图片素材，若公开分发前需确认素材授权范围。
-- **凭据**：TMDB API Key / Access Token 不得提交进仓库、日志、测试或截图；设置页输入只保存在本机 `data/config.json`。不要将 `.local/`、`.dev-home/`、`data/`、`dist/`、`config.json` 或真实媒体加入 Git。
+- **凭据**：TMDB API Key / Access Token 不得提交进仓库、日志、测试或截图；v1.16.0 起设置页输入保存在当前用户的 Windows 凭据管理器（`MediaLibrary/tmdb-api-key`），不写入 `data/config.json`；升级时旧明文值会自动迁出。不要将 `.local/`、`.dev-home/`、`data/`、`dist/`、`config.json` 或真实媒体加入 Git。
