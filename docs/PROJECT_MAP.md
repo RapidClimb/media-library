@@ -14,7 +14,7 @@
 | `scripts/` | `release.ps1`（本地构建/发布流水线）、`check_release.py`、`benchmark_large_library.py` |
 | `.github/` | CI 工作流与 Issue 模板 |
 | 根文件 | `pyproject.toml`、`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`LICENSE`、`.gitignore` 等 |
-| `dist/`（本地，忽略） | 最新本地测试包：`installer/MediaLibrary-Setup-1.16.5.exe`、`MediaLibrary-1.16.5-portable.zip`、`SHA256SUMS.txt`、`README.md`（本地交付说明） |
+| `dist/`（本地，忽略） | 当前正式发布包的本地副本：`installer/MediaLibrary-Setup-1.16.5.exe`、`MediaLibrary-1.16.5-portable.zip`、`SHA256SUMS.txt`、`README.md`（交付说明）；旧候选测试包已替换 |
 | `.local/`（本地，忽略） | 交接文档、审查/计划、视觉样例、备份与截图、libmpv 等；旧的大体积验证副本已清理 |
 | `.venv/`（本地，忽略） | 项目 Python 3.14 虚拟环境（测试/构建用，保留） |
 | `.dev-home/`（本地，忽略） | 开发/测试运行时目录（保留，勿当发布数据） |
@@ -83,8 +83,8 @@
 
 ## 本地交付与清理记录（2026-12-18）
 
-- 最新测试包（**本地、未签名、未发布**）位于 `dist/`：见 `dist/README.md`。`dist/` 只保留 1.16.5 一套文件。
+- 当前正式发布包（**v1.16.5 已在 GitHub Releases 发布，未签名**）的本地副本位于 `dist/`：见 `dist/README.md`。`dist/` 只保留 1.16.5 一套正式文件（旧 `-AllowDirty` 候选构建已替换）。
 - 已清理的可重建/过时内容：`.mypy_cache/`、`.pytest_cache/`、`.ruff_cache/`、`build/`、`**/__pycache__`、`dist/MediaLibrary/`（PyInstaller 解压产物）、旧便携包 `MediaLibrary-1.15.3-portable.zip` 与 `MediaLibrary-1.16.0-portable.zip`（旧版本仍可从 GitHub Releases 获取）。
 - 已清理的旧验证副本：`.local/packaging-verify/`（各旧版本便携解压副本）、`.local/verify-variant/`、`.local/verify-shortcut/`、`.local/verify-home/`、`.local/ui-work/portable-v1165/`、`.local/v9-migration-test/`、`.local/iss-probe/`，合计释放约 **8.9 GB**。
 - 仍保留的本地关键内容：`.local/HANDOFF*.md`、`NEXT_VERSION_PLAN.md`、`review_*`、`gapfill-snapshot/`、`backup-v1160-release/`（1.16.0 备份）、`libmpv/`（构建依赖）、`downloads/`、`ui-proposal/`、`ui-work/` 最新日志与截图、其余小型参考/预览资料。
-- 提醒：`dist/`、`.local/`、`.venv/`、`.dev-home/` 都不提交；清理不会影响仓库 HEAD 与既有发布 tag；任何新改动仍未 commit / tag / push / 发布。
+- 提醒：`dist/`、`.local/`、`.venv/`、`.dev-home/` 都不提交；清理不会影响发布 tag；v1.16.5 已于 2026-12-18 发布（tag `v1.16.5`，release commit `faab749`，Release id `487682635`）。
