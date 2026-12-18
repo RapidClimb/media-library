@@ -202,7 +202,7 @@ class TagAssignmentDialog(QDialog):
 
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
-        set_text_tone(self._error_label, "danger")
+        set_text_tone(self._error_label, "attention")
         self._error_label.setWordWrap(True)
         layout.addWidget(self._error_label)
         layout.addSpacing(8)
@@ -320,6 +320,10 @@ class TagFilterDialog(QDialog):
             str(availability)
             if availability in {"all", "available", "offline", "missing"}
             else "all"
+        )
+        completion = values.get("completion", "all")
+        self.completion = (
+            str(completion) if completion in {"all", "finished", "unfinished"} else "all"
         )
         self.setObjectName("tagFilterDialog")
         self.setWindowTitle(self._t("tag.filter.title"))
@@ -468,6 +472,15 @@ class TagFilterDialog(QDialog):
             max(0, self._availability_combo.findData(self.availability))
         )
 
+        self._completion_combo = QComboBox(root)
+        self._completion_combo.setObjectName("categoryCombo")
+        self._completion_combo.setAccessibleName(t("filter.completion.label"))
+        for key in ("all", "finished", "unfinished"):
+            self._completion_combo.addItem(t(f"filter.completion.{key}"), key)
+        self._completion_combo.setCurrentIndex(
+            max(0, self._completion_combo.findData(self.completion))
+        )
+
         advanced_grid.addWidget(field_label("filter.rating.label"), 0, 0)
         advanced_grid.addWidget(field_label("filter.year.label"), 0, 1)
         advanced_grid.addWidget(field_label("filter.availability.label"), 0, 2)
@@ -493,12 +506,15 @@ class TagFilterDialog(QDialog):
         advanced_grid.addWidget(self._creator_input, 3, 0)
         advanced_grid.addWidget(self._artists_input, 3, 1)
         advanced_grid.addWidget(self._voice_actors_input, 3, 2)
+        advanced_grid.addWidget(field_label("filter.completion.label"), 4, 0)
+        advanced_grid.addWidget(self._completion_combo, 5, 0)
         layout.addLayout(advanced_grid)
         self._advanced_widgets = (
             self._rating_filter_combo,
             self._year_from_edit,
             self._year_to_edit,
             self._availability_combo,
+            self._completion_combo,
             self._creator_input,
             self._artists_input,
             self._voice_actors_input,
@@ -538,6 +554,7 @@ class TagFilterDialog(QDialog):
             self._availability_combo.setCurrentIndex(
                 max(0, self._availability_combo.findData("all"))
             )
+            self._completion_combo.setCurrentIndex(max(0, self._completion_combo.findData("all")))
             self._creator_input.clear()
             self._artists_input.clear()
             self._voice_actors_input.clear()
@@ -561,4 +578,5 @@ class TagFilterDialog(QDialog):
             self.artists = self._artists_input.text().strip()
             self.voice_actors = self._voice_actors_input.text().strip()
             self.availability = str(self._availability_combo.currentData() or "all")
+            self.completion = str(self._completion_combo.currentData() or "all")
         self.accept()

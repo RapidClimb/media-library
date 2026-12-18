@@ -29,11 +29,19 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert checks["schema_at_least_10"] is True
     assert checks["schema_at_least_11"] is True
     assert checks["schema_at_least_12"] is True
+    assert checks["schema_at_least_13"] is True
+    assert checks["schema_at_least_14"] is True
+    assert checks["schema_at_least_15"] is True
+    assert checks["schema_at_least_16"] is True
+    assert checks["schema_at_least_17"] is True
+    assert checks["schema_at_least_18"] is True
+    assert checks["schema"] == 18
     assert checks["database_integrity"] == "ok"
     assert checks["database_integrity_ok"] is True
     assert checks["translations_complete"] is True
     assert checks["translation_key_count"] > 100
-    assert checks["settings_schema"] == SETTINGS_SCHEMA_VERSION == 6
+    assert checks["settings_schema"] == SETTINGS_SCHEMA_VERSION == 8
+    assert checks["auto_build_fingerprints"] is True
     assert checks["data_writable"] is True
     assert checks["thumbs_dir_ready"] is True
     assert checks["pending_tasks_readable"] is True

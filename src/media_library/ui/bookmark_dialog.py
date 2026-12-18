@@ -243,7 +243,7 @@ class BookmarkDialog(QDialog):
 
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
-        set_text_tone(self._error_label, "danger")
+        set_text_tone(self._error_label, "attention")
         self._error_label.setWordWrap(True)
         layout.addWidget(self._error_label)
         layout.addSpacing(7)

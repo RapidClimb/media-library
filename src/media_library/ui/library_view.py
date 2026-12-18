@@ -3,15 +3,26 @@
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
+from pathlib import Path
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import (
+    QAbstractListModel,
+    QModelIndex,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+)
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..library import LibraryItem
-from .endfield_widgets import _font
+from .motion import ROW_MS, animations_enabled, make_animation, mech_curve
 from .paint_kit import cut_path, draw_corner_brackets, elide, widget_theme
 from .paint_kit import text_width as measure_text
+from .paint_kit import ui_font as _font
 from .theme import card_palette
 
 logger = logging.getLogger(__name__)
@@ -26,6 +37,7 @@ GRID_MIN_WIDTH = 214
 # width (not the viewport) keeps the column count stable when the scrollbar
 # appears or disappears.
 GRID_SCROLL_RESERVE = 18
+COVER_CACHE_LIMIT = 64
 _NO_PARENT = QModelIndex()
 
 
@@ -44,6 +56,101 @@ def fit_grid_size(available_width: int, *, cell_height: int = CELL_HEIGHT) -> QS
 
 class LibraryGridView(QListView):
     """Icon-mode grid whose cell width follows the viewport width."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._selection_animation: QVariantAnimation | None = None
+        self._selection_value = 1.0
+        self._animated_row: int | None = None
+
+    def selection_progress(self, row: int) -> float:
+        """Return the 0..1 landing progress of the current row's selection trace.
+
+        Every other row — and any row once the animation has finished, or when
+        motion is reduced — reports 1.0 (the fully landed state).
+        """
+        if row == self._animated_row and self._selection_animation is not None:
+            return max(0.0, min(1.0, self._selection_value))
+        return 1.0
+
+    def _stop_selection_animation(self) -> None:
+        animation = self._selection_animation
+        self._selection_animation = None
+        self._animated_row = None
+        self._selection_value = 1.0
+        if animation is not None:
+            animation.stop()
+            animation.deleteLater()
+
+    def _update_row(self, row: int | None) -> None:
+        """Repaint one card and its surrounding focus brackets, not the whole grid."""
+        model = self.model()
+        if row is None or model is None:
+            self.viewport().update()
+            return
+        rect = self.visualRect(model.index(row, 0))
+        if rect.isValid():
+            self.viewport().update(rect)
+        else:
+            self.viewport().update()
+
+    def _on_selection_value(self, value: object) -> None:
+        if self.sender() is not self._selection_animation:
+            return
+        if isinstance(value, (int, float)):
+            self._selection_value = max(0.0, min(1.0, float(value)))
+        else:
+            self._selection_value = 1.0
+        self._update_row(self._animated_row)
+
+    def _on_selection_finished(self) -> None:
+        animation = self.sender()
+        if animation is not self._selection_animation:
+            return
+        row = self._animated_row
+        self._selection_animation = None
+        self._animated_row = None
+        self._selection_value = 1.0
+        if animation is not None:
+            animation.deleteLater()
+        self._update_row(row)
+
+    def currentChanged(  # noqa: N802 - Qt override
+        self, current: QModelIndex, previous: QModelIndex
+    ) -> None:
+        """Animate a newly current row; initial population lands fully."""
+        super().currentChanged(current, previous)
+        self._stop_selection_animation()
+        fresh_selection = (
+            animations_enabled()
+            and current.isValid()
+            and previous.isValid()
+            and current.model() is previous.model()
+            and current.row() != previous.row()
+        )
+        if not fresh_selection:
+            self.viewport().update()
+            return
+        self._animated_row = current.row()
+        self._selection_value = 0.0
+        animation = make_animation(
+            self,
+            start=0.0,
+            end=1.0,
+            duration_ms=ROW_MS,
+            curve=mech_curve(),
+        )
+        animation.valueChanged.connect(self._on_selection_value)
+        animation.finished.connect(self._on_selection_finished)
+        self._selection_animation = animation
+        animation.start()
+        self.viewport().update()
+
+    def reset(self) -> None:  # noqa: N802 - Qt override
+        """Drop a running landing animation when the model is replaced."""
+        self._stop_selection_animation()
+        super().reset()
+        self.viewport().update()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -107,6 +214,9 @@ class LibraryCardDelegate(QStyledItemDelegate):
 
     Placeholder covers invert to ink-on-yellow when selected, so the active
     record is readable at a glance without relying on a thin outline alone.
+    The current record lands a trace strip on its left edge and steps its
+    title band right, while keyboard focus draws registration brackets on any
+    focused card.
     """
 
     def __init__(self, parent=None) -> None:
@@ -117,6 +227,9 @@ class LibraryCardDelegate(QStyledItemDelegate):
         self.folder_label = "Folder"
         self.thumbnails = None
         self._cell_width = CELL_WIDTH
+        # Decoded + scaled cover art is cached per delegate (small LRU). Without
+        # it every selection-animation frame re-decoded every visible cover.
+        self._cover_cache: OrderedDict[tuple[str, int, int, int, int], QPixmap] = OrderedDict()
 
     def set_cell_width(self, width: int) -> None:
         """Fluid card width, driven by :class:`LibraryGridView` on resize."""
@@ -157,6 +270,10 @@ class LibraryCardDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
+        progress = 1.0
+        widget = option.widget
+        if isinstance(widget, LibraryGridView):
+            progress = max(0.0, min(1.0, widget.selection_progress(index.row())))
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
@@ -180,9 +297,26 @@ class LibraryCardDelegate(QStyledItemDelegate):
         cover = QRectF(card.left() + 2, card.top() + 2, card.width() - 4, 114)
         cover_caption = self._paint_cover(painter, item, cover, palette, selected, index.row())
         if cover_caption:
-            self._paint_cover_caption(painter, cover_caption, cover, selected)
+            self._paint_cover_caption(painter, cover_caption, cover, palette, selected)
         if item.availability != "available":
             self._paint_status_overlay(painter, item, cover, palette)
+
+        # The current record lands a 4px ink trace down the left of its yellow
+        # title band and steps the text band right. Both are driven by the same
+        # progress so the move settles together; the cut-corner path keeps the
+        # strip inside the card.
+        shift = 6.0 * progress if selected else 0.0
+        if selected:
+            trace_top = cover.bottom() + 2.0
+            trace_height = max(0.0, (card.bottom() - 2.0 - trace_top) * progress)
+            if trace_height > 0.0:
+                painter.save()
+                painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
+                painter.fillRect(
+                    QRectF(card.left() + 2.0, trace_top, 4.0, trace_height),
+                    QColor(palette["title_selected"]),
+                )
+                painter.restore()
 
         title_font = _font(13, 800)
         painter.setFont(title_font)
@@ -193,7 +327,13 @@ class LibraryCardDelegate(QStyledItemDelegate):
         else:
             title_color = QColor(palette["title_unavailable"])
         painter.setPen(title_color)
-        title_rect = QRectF(card.left() + 11, cover.bottom() + 9, card.width() - 22, 20)
+        text_width_available = max(1.0, card.width() - 22.0 - shift)
+        title_rect = QRectF(
+            card.left() + 11.0 + shift,
+            cover.bottom() + 9,
+            text_width_available,
+            20,
+        )
         painter.drawText(
             title_rect,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
@@ -207,26 +347,38 @@ class LibraryCardDelegate(QStyledItemDelegate):
             meta_color.setAlpha(190)
         painter.setPen(meta_color)
         category_label = self.category_labels.get(item.category, item.category)
-        meta_rect = QRectF(card.left() + 11, title_rect.bottom() + 1, card.width() - 22, 15)
+        meta_rect = QRectF(
+            card.left() + 11.0 + shift,
+            title_rect.bottom() + 1,
+            text_width_available,
+            15,
+        )
         left_text = f"No.{index.row() + 1:03d} / {category_label}"
         kind_label = self.folder_label if item.kind == "folder" else item.kind.upper()
+        kind_font = _font(10, 600, width=125)
         kind_width = min(
-            measure_text(kind_label, meta_font),
+            measure_text(kind_label, kind_font),
             meta_rect.width() * 0.42,
         )
-        painter.drawText(
-            QRectF(meta_rect.left(), meta_rect.top(), meta_rect.width() - kind_width - 8, 15),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            elide(left_text, meta_font, meta_rect.width() - kind_width - 8),
-        )
+        painter.setFont(kind_font)
         painter.drawText(
             meta_rect,
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            elide(kind_label, meta_font, kind_width),
+            elide(kind_label, kind_font, kind_width),
         )
-        if selected and focused:
-            # Registration brackets around the current card show keyboard
-            # focus for the grid without competing with the yellow selection.
+        painter.setFont(meta_font)
+        left_width = max(1.0, meta_rect.width() - kind_width - 8.0)
+        painter.drawText(
+            QRectF(meta_rect.left(), meta_rect.top(), left_width, 15),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            elide(left_text, meta_font, left_width),
+        )
+        if focused:
+            # Registration brackets show keyboard focus on both selected and
+            # unselected cards. They sit just outside the card on the viewport
+            # panel, so plain ink (light) / near-white (dark) is the legible
+            # choice for both states; title_selected would vanish on the dark
+            # panel background around a yellow selected card.
             draw_corner_brackets(
                 painter,
                 QRectF(option.rect).adjusted(1.2, 1.2, -1.2, -1.2),
@@ -248,7 +400,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         """Paint the cover area; return a caption to overlay on real art."""
         painter.save()
         painter.setClipRect(cover)
-        placeholder_bg = QColor("#161616") if selected else QColor(palette["cover_bg"])
+        placeholder_bg = QColor(palette["title_selected"] if selected else palette["cover_bg"])
         painter.fillRect(cover, placeholder_bg)
         drew_art = False
 
@@ -279,7 +431,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         # Placeholder: large file number as a drafting watermark, plus category.
         number_font = _font(34, 800)
         painter.setFont(number_font)
-        watermark = QColor("#FFFA00" if selected else palette["cover_ink"])
+        watermark = QColor(palette["selected_bg"] if selected else palette["cover_ink"])
         watermark.setAlpha(58 if selected else 44)
         painter.setPen(watermark)
         painter.drawText(
@@ -287,7 +439,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop),
             f"{row + 1:03d}",
         )
-        hatch = QColor("#FFFA00" if selected else palette["cover_ink"])
+        hatch = QColor(palette["selected_bg"] if selected else palette["cover_ink"])
         hatch.setAlpha(38 if selected else 34)
         painter.setPen(QPen(hatch, 1.0))
         painter.drawLine(
@@ -296,9 +448,9 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.drawLine(
             QPointF(cover.left(), cover.bottom() - 16), QPointF(cover.left() + 44, cover.bottom())
         )
-        cover_font = _font(14, 800)
+        cover_font = _font(14, 800, width=125)
         painter.setFont(cover_font)
-        painter.setPen(QColor("#FFFA00" if selected else palette["cover_ink"]))
+        painter.setPen(QColor(palette["selected_bg"] if selected else palette["cover_ink"]))
         caption = self.cover_labels.get(item.category, item.category.upper())
         painter.drawText(
             QRectF(cover.left() + 14, cover.bottom() - 36, cover.width() - 28, 22),
@@ -319,6 +471,16 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 thumbnail = None
             if thumbnail is not None:
                 source = str(thumbnail)
+        try:
+            info = Path(source).stat()
+            signature = (int(info.st_mtime_ns), int(info.st_size))
+        except OSError:
+            signature = (0, 0)
+        key = (source, target.width(), target.height(), signature[0], signature[1])
+        cached = self._cover_cache.pop(key, None)
+        if cached is not None:
+            self._cover_cache[key] = cached
+            return cached
         pixmap = QPixmap(source)
         if pixmap.isNull() and source != cover_path:
             pixmap = QPixmap(cover_path)
@@ -331,22 +493,30 @@ class LibraryCardDelegate(QStyledItemDelegate):
         )
         x = max(0, (scaled.width() - target.width()) // 2)
         y = max(0, (scaled.height() - target.height()) // 2)
-        return scaled.copy(x, y, target.width(), target.height())
+        result = scaled.copy(x, y, target.width(), target.height())
+        self._cover_cache[key] = result
+        while len(self._cover_cache) > COVER_CACHE_LIMIT:
+            self._cover_cache.popitem(last=False)
+        return result
 
     @staticmethod
     def _paint_cover_caption(
-        painter: QPainter, caption: str, cover: QRectF, selected: bool
+        painter: QPainter,
+        caption: str,
+        cover: QRectF,
+        palette: dict[str, str],
+        selected: bool,
     ) -> None:
         """A dark label block keeps the category readable over any artwork."""
-        font = _font(11, 700)
+        font = _font(11, 700, width=125)
         painter.save()
         painter.setFont(font)
         width = min(cover.width() - 20, measure_text(caption, font) + 22)
         block = QRectF(cover.left() + 8, cover.bottom() - 28, width, 20)
-        background = QColor("#FFFA00" if selected else "#161616")
+        background = QColor(palette["selected_bg"] if selected else palette["title_selected"])
         background.setAlpha(235)
         painter.fillRect(block, background)
-        painter.setPen(QColor("#161616" if selected else "#FFFA00"))
+        painter.setPen(QColor(palette["title_selected"] if selected else palette["selected_bg"]))
         painter.drawText(
             block,
             int(Qt.AlignmentFlag.AlignCenter),
@@ -363,7 +533,9 @@ class LibraryCardDelegate(QStyledItemDelegate):
     ) -> None:
         painter.save()
         painter.setClipRect(cover)
-        painter.fillRect(cover, QColor(22, 22, 22, 150))
+        scrim = QColor(palette["title_selected"])
+        scrim.setAlpha(150)
+        painter.fillRect(cover, scrim)
         status_text = self.status_labels.get(item.availability, item.availability)
         status_font = _font(12, 700)
         painter.setFont(status_font)

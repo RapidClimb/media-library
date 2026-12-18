@@ -46,11 +46,18 @@ def run_self_check() -> int:
         checks["schema_at_least_10"] = context.schema_version >= 10
         checks["schema_at_least_11"] = context.schema_version >= 11
         checks["schema_at_least_12"] = context.schema_version >= 12
+        checks["schema_at_least_13"] = context.schema_version >= 13
+        checks["schema_at_least_14"] = context.schema_version >= 14
+        checks["schema_at_least_15"] = context.schema_version >= 15
+        checks["schema_at_least_16"] = context.schema_version >= 16
+        checks["schema_at_least_17"] = context.schema_version >= 17
+        checks["schema_at_least_18"] = context.schema_version >= 18
         checks["settings_schema"] = SETTINGS_SCHEMA_VERSION
         settings = context.settings
         checks["settings_language"] = settings.language
         checks["settings_theme"] = settings.theme
         checks["watch_folders"] = settings.watch_folders
+        checks["auto_build_fingerprints"] = settings.auto_build_fingerprints
         checks["data_writable"] = True
         checks["thumbs_dir_ready"] = paths.thumbs_dir.is_dir()
         catalogs = load_catalogs()
@@ -59,9 +66,10 @@ def run_self_check() -> int:
             bool(key_sets) and all(keys == key_sets[0] for keys in key_sets)
         ) and all(all(value.strip() for value in catalog.values()) for catalog in catalogs.values())
         checks["translation_key_count"] = len(key_sets[0]) if key_sets else 0
-        checks["translation_keys"] = {
+        translation_keys = {
             language: bool(Translator(language).tr("app.name")) for language in ("zh_CN", "en")
         }
+        checks["translation_keys"] = translation_keys
         checks["default_roots"] = len(context.library.list_roots())
         connection = context.database.connect()
         try:
@@ -93,7 +101,7 @@ def run_self_check() -> int:
         report["checks"] = checks
         report["home"] = str(paths.home)
         required = (
-            "schema_at_least_12",
+            "schema_at_least_18",
             "database_integrity_ok",
             "translations_complete",
             "libmpv_found",
@@ -103,7 +111,7 @@ def run_self_check() -> int:
             "pending_tasks_readable",
         )
         report["ok"] = all(checks.get(key) is True for key in required) and all(
-            checks["translation_keys"].values()  # type: ignore[union-attr]
+            translation_keys.values()
         )
     except Exception as exc:  # A self-check must always leave a readable report.
         report["error"] = f"{type(exc).__name__}: {exc}"

@@ -17,17 +17,20 @@
 
 Media Library 是一个本地优先的 Windows 桌面媒体库，用来管理散落在硬盘里的个人收藏：游戏、番剧、视频、图片、音声作品和网站书签。你不需要重新整理目录或注册账号；它为现有的顶层文件夹建立一个统一、可搜索、可播放的馆藏界面。
 
-> **English:** Media Library is a local-first desktop catalog for Windows. It brings games, anime, videos, images, audio works and website bookmarks together in one clean, searchable library, with built-in playback, tags, metadata lookup and carefully verified file moves. No account or telemetry; your files and data stay on your PC. The first public release is **v1.15.3** — see [Releases](https://github.com/RapidClimb/media-library/releases/latest) to download.
+> **English:** Media Library is a local-first desktop catalog for Windows. It brings games, anime, videos, images, audio works and website bookmarks together in one clean, searchable library, with built-in playback, tags, metadata lookup and carefully verified file moves. No account or telemetry; your files and data stay on your PC. The first public release was **v1.15.3**; see [Releases](https://github.com/RapidClimb/media-library/releases/latest) for the latest published version and downloads.
 
 ## 主要功能
 
 - **统一馆藏**：扫描现有的顶层文件夹，自动识别可用 / 离线 / 缺失状态；支持收藏、评分、排序与多条件筛选。
-- **内置播放与查看**：libmpv 视频 / 音声播放，支持外挂字幕、音轨切换、倍速、A-B 循环、全屏和播放列表；图片可直接在应用内查看；支持播放进度记忆与续播。
-- **游戏启动与计时**：为游戏文件夹指定主程序，从媒体库直接启动，并记录游玩时长。
+- **馆藏体检与导入预览**：区分卷未连接与根路径缺失，可重新定位根目录；扫描后默认在后台自动建立 / 更新文件 / 目录指纹（可在设置关闭，按大小 / 修改时间判定过期），为缺失条目查找同分类的指纹候选，确认后归位并可撤销。导入预览会先只读分析来源目录的根建议、引擎标记、候选条目与建议主程序，确认后才写入。
+- **虚拟合集**：把条目组织成多对多的虚拟合集（描述、评分、封面、成员管理），并汇总观看 / 游戏时长与已看完数量；不移动任何文件。
+- **内置播放与查看**：libmpv 视频 / 音声播放，支持外挂字幕、音轨切换、倍速、A-B 循环、全屏和播放列表；音频支持顺序 / 随机 / 单曲循环与同名 `.lrc` 同步歌词；图片查看支持缩放、平移、全屏与预加载；支持播放进度记忆、「继续观看…」、95% / 播完的完播状态与完成度筛选。
+- **阅读器**：支持 TXT、无 DRM 的 EPUB 与 CBZ / ZIP 漫画，可调整字号、翻页并记住阅读位置。
+- **游戏启动与计时**：为每个游戏配置多个启动动作（可执行文件、启动参数、工作目录、默认动作），主按钮启动默认动作；支持原始进程 + 子进程、仅原始进程、按目录、按进程名 4 种计时跟踪方式。
 - **搜索与标签**：SQLite FTS5 全文搜索，分层标签树与别名、合并，any / all 标签筛选，以及可保存的筛选方案。
-- **元数据**：按 RJ 编号识别 DLsite 作品；按名称从 Steam、Bangumi、VNDB 与可选的 TMDB 查询。只在你主动触发时联网，候选必须手动确认后才会绑定，手填字段优先。
+- **元数据**：按 RJ 编号识别 DLsite 作品；按名称从 Steam、Bangumi、VNDB 与可选的 TMDB 查询。DLsite 在线取数可在「在线来源」中开关（默认开启，关闭不影响本地编号识别）。只在你主动触发时联网，候选必须手动确认后才会绑定，手填字段优先。
 - **待整理与安全移动**：为散落条目提供本地分类建议；同盘 / 跨盘移动前校验目标、重名与文件完整性，并保留整理历史。
-- **备份与诊断**：数据库备份 / 恢复、元数据 JSON 导出、`--self-check` 自检、设置页一键导出脱敏诊断包（仅含版本 / 计数 / 脱敏设置摘要与脱敏日志末尾，导出前预览文件清单）；中英双语界面与浅色 / 深色主题。
+- **备份与诊断**：数据库迁移前自动创建并校验快照备份，手动数据库备份 / 恢复、元数据 JSON 导出、`--self-check` 自检、设置页一键导出脱敏诊断包（仅含版本 / 计数 / 脱敏设置摘要与脱敏日志末尾，导出前预览文件清单）；中英双语界面与浅色 / 深色主题。
 
 ## 下载与安装
 
@@ -80,7 +83,10 @@ Media Library 是一个本地优先的 Windows 桌面媒体库，用来管理散
 
 - 仅支持 Windows 10/11 x64；暂无 macOS / Linux 版本。
 - 尚无代码签名与自动更新；新版本需要从 Releases 手动下载。
-- 首个公开版本聚焦个人馆藏、播放、元数据与整理；插件系统、通用自定义字段和批量媒体维护工具尚未实现。
+- 阅读器目前支持 TXT、无 DRM 的 EPUB 与 CBZ / ZIP 漫画；不支持 CBR / RAR、DRM 加密 EPUB 或 MOBI / AZW3，也尚未提供「最近阅读」列表界面。
+- 馆藏体检目前提供根重定位、指纹索引与缺失条目的精确指纹归位（含撤销）；指纹索引在扫描后自动于后台建立 / 更新（默认开启，可在设置关闭），也可在「馆藏体检」中手动运行；未变化条目不重复计算，不可读条目失败后保持「待建」并在下次重试，尚无持久化的「无指纹」标记或超大目录上限。重复检测与批量重命名 / 移动尚未实现。导入预览中的主程序选择不会写入启动配置。
+- 插件系统、通用自定义字段以及商店 / 模拟器配置尚未实现。
+- 数据库迁移前会自动在 `data/backups/` 创建并校验 `library-pre-migration-*.db` 快照；若备份无法写入或校验失败，应用会中止启动而不迁移。升级前仍建议在「设置 → 存储与备份」手动再备份一份。
 - 在线元数据依赖第三方公开接口，来源方变更时相应查询可能暂时不可用。
 
 ## 许可证

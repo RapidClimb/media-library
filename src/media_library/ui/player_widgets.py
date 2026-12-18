@@ -16,7 +16,11 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QSizePolicy, QSlider
 
-ICON_COLOR = "#e4e4e4"
+from .endfield import token_color
+from .paint_kit import widget_token
+
+# The player is always dark; the stock glyph colour follows command_text.
+ICON_COLOR = token_color("command_text", "dark")
 
 
 def _pen(color: QColor, width: float) -> QPen:
@@ -40,19 +44,19 @@ def _paint_icon(painter: QPainter, name: str, color: QColor) -> None:
         _fill_polygon(painter, color, [(7.0, 4.5), (20.0, 12.0), (7.0, 19.5)])
     elif name == "pause":
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QRectF(6.5, 5.0, 4.0, 14.0), 1.0, 1.0)
-        painter.drawRoundedRect(QRectF(13.5, 5.0, 4.0, 14.0), 1.0, 1.0)
+        painter.drawRect(QRectF(6.5, 5.0, 4.0, 14.0))
+        painter.drawRect(QRectF(13.5, 5.0, 4.0, 14.0))
     elif name == "stop":
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QRectF(6.0, 6.0, 12.0, 12.0), 1.0, 1.0)
+        painter.drawRect(QRectF(6.0, 6.0, 12.0, 12.0))
     elif name == "previous":
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QRectF(5.0, 5.0, 2.4, 14.0), 0.8, 0.8)
+        painter.drawRect(QRectF(5.0, 5.0, 2.4, 14.0))
         _fill_polygon(painter, color, [(18.5, 5.0), (18.5, 19.0), (9.0, 12.0)])
     elif name == "next":
         painter.setPen(Qt.PenStyle.NoPen)
         _fill_polygon(painter, color, [(5.5, 5.0), (15.0, 12.0), (5.5, 19.0)])
-        painter.drawRoundedRect(QRectF(16.6, 5.0, 2.4, 14.0), 0.8, 0.8)
+        painter.drawRect(QRectF(16.6, 5.0, 2.4, 14.0))
     elif name in {"back10", "forward10"}:
         painter.save()
         if name == "forward10":
@@ -144,9 +148,10 @@ class SeekBar(QSlider):
     previewChanged = Signal(float)
     seekCommitted = Signal(float)
 
-    HANDLE_RADIUS = 5.0
+    HANDLE_WIDTH = 6.0
+    HANDLE_HEIGHT = 16.0
     TRACK_HEIGHT = 3.0
-    ACCENT = QColor("#e7b52f")
+    TRACK_MARGIN = 6.0
 
     def __init__(self, parent=None) -> None:
         super().__init__(Qt.Orientation.Horizontal, parent)
@@ -173,7 +178,7 @@ class SeekBar(QSlider):
         return self._duration * (bounded - self.minimum()) / max(1, self.maximum() - self.minimum())
 
     def _track_bounds(self) -> tuple[float, float]:
-        margin = self.HANDLE_RADIUS + 1.0
+        margin = self.TRACK_MARGIN
         return margin, max(margin, self.width() - margin)
 
     def x_for_value(self, value: int) -> float:
@@ -243,41 +248,35 @@ class SeekBar(QSlider):
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         left, right = self._track_bounds()
         center_y = self.height() / 2.0
-        half = self.TRACK_HEIGHT / 2.0
+        track_top = round(center_y - self.TRACK_HEIGHT / 2.0)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#4a4a4a"))
-        painter.drawRoundedRect(
-            QRectF(left, center_y - half, right - left, self.TRACK_HEIGHT), half, half
-        )
+        painter.setBrush(widget_token(self, "rule"))
+        painter.drawRect(QRectF(left, track_top, right - left, self.TRACK_HEIGHT))
         if self._duration <= 0:
             return
 
         position = self.x_for_value(self.value())
         enabled = self.isEnabled()
-        accent = QColor(self.ACCENT) if enabled else QColor("#777777")
         if position > left:
-            painter.setBrush(accent)
-            painter.drawRoundedRect(
-                QRectF(left, center_y - half, position - left, self.TRACK_HEIGHT), half, half
-            )
+            fill = widget_token(self, "signal") if enabled else widget_token(self, "ink2")
+            painter.setBrush(fill)
+            painter.drawRect(QRectF(left, track_top, position - left, self.TRACK_HEIGHT))
 
         if enabled and not self._dragging and self._hover_value is not None:
             hover_x = self.x_for_value(self._hover_value)
             if hover_x > position:
-                painter.setBrush(QColor(231, 181, 47, 90))
-                painter.drawRoundedRect(
-                    QRectF(position, center_y - half, hover_x - position, self.TRACK_HEIGHT),
-                    half,
-                    half,
-                )
-            painter.setPen(QPen(QColor("#d0d0d0"), 1.2))
+                preview = widget_token(self, "signal")
+                preview.setAlpha(90)
+                painter.setBrush(preview)
+                painter.drawRect(QRectF(position, track_top, hover_x - position, self.TRACK_HEIGHT))
+            painter.setPen(QPen(widget_token(self, "ink"), 1.2))
             painter.drawLine(QPointF(hover_x, center_y - 6.0), QPointF(hover_x, center_y + 6.0))
-
-        if enabled:
-            radius = self.HANDLE_RADIUS + (1.0 if self._dragging else 0.0)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#ffffff") if self._dragging else QColor("#e2e2e2"))
-            painter.drawEllipse(QPointF(position, center_y), radius, radius)
+
+        handle_left = round(position - self.HANDLE_WIDTH / 2.0)
+        handle_top = round(center_y - self.HANDLE_HEIGHT / 2.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(widget_token(self, "ink") if enabled else widget_token(self, "ink2"))
+        painter.drawRect(QRectF(handle_left, handle_top, self.HANDLE_WIDTH, self.HANDLE_HEIGHT))

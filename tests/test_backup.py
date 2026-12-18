@@ -59,7 +59,7 @@ def test_backup_database_is_consistent_unique_and_restorable(tmp_path: Path) -> 
         assert connection.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 2
     # The restored database has been migrated to the current schema before the connection closes.
     with closing(context.database.connect()) as connection:
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 12
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 18
 
 
 def test_export_metadata_json_contains_readable_tables(tmp_path: Path) -> None:
@@ -77,6 +77,82 @@ def test_export_metadata_json_contains_readable_tables(tmp_path: Path) -> None:
     assert [row["name"] for row in tables["tags"]] == ["Favorite"]
     assert next(row for row in tables["library_items"] if row["id"] == item.id)["name"] == "Pack"
     assert tables["playback_positions"][0]["position_seconds"] == 4.0
+
+
+def test_export_metadata_includes_collections_completion_reading_and_game_actions(
+    tmp_path: Path,
+) -> None:
+    from media_library.collections import CollectionService
+    from media_library.reader import ReadingPositions
+
+    context, item = _context(tmp_path)
+    home = tmp_path / "home"
+    _write(home / "游戏" / "Quest" / "Quest.exe", b"game")
+    (home / "游戏" / "Quest" / "data").mkdir()
+    context.library.scan(["games"])
+    game_item = next(
+        entry for entry in context.library.list_items("games") if entry.name == "Quest"
+    )
+    collections = CollectionService(context.database)
+    collection = collections.create_collection(
+        "Weekend", description="Backlog", cover_item_id=item.id, rating=4
+    )
+    collections.add_items(collection.id, [item.id, game_item.id])
+    context.playback_completion.mark_completed(item.id)
+    reader_path = home / "books" / "novel.txt"
+    reading = ReadingPositions(context.database).save(
+        reader_path, '{"kind":"text","chapter":3,"char":120}', 42.5
+    )
+    action = context.games.create_action(
+        game_item,
+        name="Windowed",
+        executable_path=home / "游戏" / "Quest" / "Quest.exe",
+        arguments="--windowed",
+        working_directory="data",
+        tracking_mode="directory",
+    )
+
+    path = context.backup_service.export_metadata()
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    tables = payload["tables"]
+    assert {
+        "collections",
+        "collection_items",
+        "playback_completion",
+        "reading_positions",
+        "game_actions",
+    } <= set(tables)
+
+    [exported_collection] = tables["collections"]
+    assert exported_collection["name"] == "Weekend"
+    assert exported_collection["description"] == "Backlog"
+    assert exported_collection["cover_item_id"] == item.id
+    assert exported_collection["rating"] == 4
+    assert exported_collection["created_at"] and exported_collection["updated_at"]
+    assert {(row["collection_id"], row["item_id"]) for row in tables["collection_items"]} == {
+        (collection.id, item.id),
+        (collection.id, game_item.id),
+    }
+
+    [completion] = tables["playback_completion"]
+    assert completion["item_id"] == item.id
+    assert completion["completed_at"] and completion["updated_at"]
+
+    [position] = tables["reading_positions"]
+    assert position["path_key"] == reading.path_key
+    assert position["locator"] == '{"kind":"text","chapter":3,"char":120}'
+    assert position["percent"] == 42.5
+    assert position["updated_at"]
+
+    [exported_action] = tables["game_actions"]
+    assert exported_action["id"] == action.id
+    assert exported_action["item_id"] == game_item.id
+    assert exported_action["name"] == "Windowed"
+    assert exported_action["executable_relative_path"] == "Quest.exe"
+    assert exported_action["arguments"] == "--windowed"
+    assert exported_action["working_directory"] == "data"
+    assert exported_action["tracking_mode"] == "directory"
+    assert exported_action["is_default"] == 1
 
 
 def test_restore_rejects_bad_files_and_newer_schema(tmp_path: Path) -> None:

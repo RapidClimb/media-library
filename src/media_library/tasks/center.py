@@ -1,4 +1,4 @@
-"""Unified background task runners for scanning and metadata sync."""
+"""Unified background task runners for scanning, metadata sync, and fingerprints."""
 
 from __future__ import annotations
 
@@ -6,13 +6,16 @@ import logging
 import threading
 from collections.abc import Sequence
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
+from ..fingerprint_index import FingerprintIndex
 from ..library import FOLDER_CATEGORIES, LibraryService
 from ..metadata import DlsiteMetadataSync, DlsiteSyncReport, DlsiteSyncTarget
 from ..thumbnails import ThumbnailCache
 
 logger = logging.getLogger(__name__)
+
+__all__ = ["FingerprintWorker", "TaskCenter"]
 
 
 class _ScanSignals(QObject):
@@ -112,8 +115,65 @@ class _ThumbnailPrefetchWorker(QRunnable):
                 logger.exception("Unexpected thumbnail prefetch error for %s", path)
 
 
+class _FingerprintSignals(QObject):
+    """Signals emitted from the fingerprint worker thread."""
+
+    progress = Signal(int, int)
+    finished = Signal(object)
+    failed = Signal(str)
+
+
+class FingerprintWorker(QRunnable):
+    """Run ``FingerprintIndex.refresh_missing_fingerprints`` off the UI thread.
+
+    Progress and the final report are emitted as Qt signals, so receivers'
+    slots run on their own thread. Any exception is reported through ``failed``
+    instead of escaping into the thread pool.
+    """
+
+    def __init__(
+        self,
+        index: FingerprintIndex,
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
+        super().__init__()
+        self.signals = _FingerprintSignals()
+        self._index = index
+        self._cancel_event = cancel_event if cancel_event is not None else threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            report = self._index.refresh_missing_fingerprints(
+                progress=self._emit_progress,
+                cancel=self._cancel_event.is_set,
+            )
+        except Exception as exc:  # never let a worker exception escape the pool
+            logger.exception("Fingerprint refresh worker failed")
+            try:
+                self.signals.failed.emit(str(exc) or type(exc).__name__)
+            except RuntimeError:
+                pass
+        else:
+            try:
+                self.signals.finished.emit(report)
+            except RuntimeError:
+                pass
+
+    def _emit_progress(self, done: int, total: int) -> None:
+        self.signals.progress.emit(int(done), int(total))
+
+
 class TaskCenter(QObject):
-    """Owns running workers and exposes one task lifecycle for scan / metadata."""
+    """Owns running workers and exposes one task lifecycle for scan / metadata / fingerprints."""
 
     scan_started = Signal()
     scan_finished = Signal(object)
@@ -123,6 +183,10 @@ class TaskCenter(QObject):
     metadata_item_updated = Signal(int)
     metadata_progress = Signal(int, int)
     metadata_finished = Signal(object)
+    fingerprints_started = Signal()
+    fingerprints_progress = Signal(int, int)
+    fingerprints_finished = Signal(object)
+    fingerprints_failed = Signal(str)
     busy_changed = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -132,6 +196,9 @@ class TaskCenter(QObject):
         self._metadata_worker: _MetadataWorker | None = None
         self._metadata_signals: _MetadataSignals | None = None
         self._metadata_cancel: threading.Event | None = None
+        self._fingerprint_worker: FingerprintWorker | None = None
+        self._fingerprint_signals: _FingerprintSignals | None = None
+        self._fingerprint_cancel: threading.Event | None = None
         self._prefetch_pool = QThreadPool(self)
         self._prefetch_pool.setMaxThreadCount(2)
         self._shutting_down = False
@@ -147,6 +214,10 @@ class TaskCenter(QObject):
     @property
     def metadata_worker(self) -> _MetadataWorker | None:
         return self._metadata_worker
+
+    @property
+    def fingerprint_active(self) -> bool:
+        return self._fingerprint_worker is not None
 
     def start_scan(self, service: LibraryService) -> bool:
         if self._scan_worker is not None or self._shutting_down:
@@ -228,8 +299,51 @@ class TaskCenter(QObject):
         if self._metadata_cancel is not None:
             self._metadata_cancel.set()
 
+    def start_fingerprints(self, index: FingerprintIndex) -> bool:
+        """Start one fingerprint refresh on the global pool; refuse while one runs."""
+        if self._fingerprint_worker is not None or self._shutting_down:
+            return False
+        cancel_event = threading.Event()
+        worker = FingerprintWorker(index, cancel_event=cancel_event)
+        signals = worker.signals
+        signals.setParent(self)
+        signals.progress.connect(self.fingerprints_progress.emit)
+        signals.finished.connect(self._on_fingerprints_finished)
+        signals.failed.connect(self._on_fingerprints_failed)
+        self._fingerprint_signals = signals
+        self._fingerprint_worker = worker
+        self._fingerprint_cancel = cancel_event
+        self.fingerprints_started.emit()
+        self.busy_changed.emit()
+        QThreadPool.globalInstance().start(worker)
+        return True
+
+    def _on_fingerprints_finished(self, report: object) -> None:
+        signals = self._fingerprint_signals
+        self._fingerprint_signals = None
+        self._fingerprint_worker = None
+        self._fingerprint_cancel = None
+        if signals is not None:
+            signals.deleteLater()
+        self.fingerprints_finished.emit(report)
+        self.busy_changed.emit()
+
+    def _on_fingerprints_failed(self, message: str) -> None:
+        signals = self._fingerprint_signals
+        self._fingerprint_signals = None
+        self._fingerprint_worker = None
+        self._fingerprint_cancel = None
+        if signals is not None:
+            signals.deleteLater()
+        self.fingerprints_failed.emit(message)
+        self.busy_changed.emit()
+
+    def cancel_fingerprints(self) -> None:
+        if self._fingerprint_cancel is not None:
+            self._fingerprint_cancel.set()
+
     def shutdown(self, timeout_ms: int = 1500) -> None:
-        """Cancel metadata work, drop queued thumbnails and wait briefly.
+        """Cancel metadata/fingerprint work, drop queued thumbnails and wait briefly.
 
         Running SQLite work is allowed a bounded amount of time to finish so
         window teardown does not cut a transaction short. Queued thumbnail
@@ -237,8 +351,13 @@ class TaskCenter(QObject):
         """
         self._shutting_down = True
         self.cancel_metadata()
+        self.cancel_fingerprints()
         self._prefetch_pool.clear()
-        if self._scan_worker is not None or self._metadata_worker is not None:
+        if (
+            self._scan_worker is not None
+            or self._metadata_worker is not None
+            or self._fingerprint_worker is not None
+        ):
             QThreadPool.globalInstance().waitForDone(timeout_ms)
         self._prefetch_pool.waitForDone(timeout_ms)
 

@@ -18,9 +18,9 @@ from media_library.database import (
 def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
     database = Database(tmp_path / "data" / "library.db")
 
-    assert database.initialize() == 12
+    assert database.initialize() == 18
     assert database.path.is_file()
-    assert database.initialize() == 12
+    assert database.initialize() == 18
 
     with closing(database.connect()) as connection:
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -40,6 +40,12 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             (10, "metadata_cache"),
             (11, "playback_positions"),
             (12, "ratings_hierarchy_filters_search_cache"),
+            (13, "maintenance_fingerprints_scan_rules"),
+            (14, "virtual_collections"),
+            (15, "playback_completion"),
+            (16, "reading_positions"),
+            (17, "game_actions"),
+            (18, "fingerprint_freshness"),
         ]
         tables = {
             row[0]
@@ -66,6 +72,14 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             "saved_filters",
             "online_metadata_cache",
             "library_search",
+            "library_item_fingerprints",
+            "maintenance_history",
+            "root_scan_rules",
+            "collections",
+            "collection_items",
+            "playback_completion",
+            "reading_positions",
+            "game_actions",
         } <= tables
 
 
@@ -132,7 +146,7 @@ def test_v9_tag_kind_migration_preserves_item_and_bookmark_tag_links(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 12
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 18
         assert [
             tuple(row)
             for row in connection.execute(
@@ -182,7 +196,779 @@ def test_failed_migration_rolls_back(tmp_path: Path) -> None:
     raw.close()
 
 
+def _seed_root_and_item(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        INSERT INTO library_roots (
+            id, category, volume_serial, volume_label, relative_path,
+            last_known_path, is_default, created_at
+        ) VALUES (1, 'games', 'serial', 'label', '游戏', 'C:/library/游戏', 1, 'now')
+        """
+    )
+    connection.execute(
+        """
+        INSERT INTO library_items (
+            id, root_id, relative_path, name, title, category, kind,
+            size_bytes, modified_ns, indexed_at
+        ) VALUES (
+            1, 1, 'Old Game', 'Old Game', 'Old Game', 'games', 'folder',
+            123, 456, 'now'
+        )
+        """
+    )
+
+
+def test_v13_migration_preserves_v12_data_and_adds_missing_at(tmp_path: Path) -> None:
+    connection = sqlite3.connect(tmp_path / "library.db")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        apply_migrations(connection, MIGRATIONS[:12])
+        assert Database.schema_version(connection) == 12
+        _seed_root_and_item(connection)
+        connection.execute(
+            "UPDATE library_items SET favorite = 1, rating = 4, title = '自定义标题' WHERE id = 1"
+        )
+        connection.execute(
+            """
+            INSERT INTO tags (id, name, name_key, kind, color, created_at, updated_at)
+            VALUES (1, 'Favorite', 'favorite', 'highlights', '#5ad5c6', 'now', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+            VALUES (1, 1, 'manual', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO playback_sessions (item_id, started_at, ended_at, duration_seconds)
+            VALUES (1, '2026-12-14T10:00:00+00:00', '2026-12-14T10:00:10+00:00', 10.0)
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO item_metadata_fields (item_id, field, origin, value, updated_at)
+            VALUES (1, 'description', 'manual', 'kept across v13', 'now')
+            """
+        )
+        connection.commit()
+
+        apply_migrations(connection, MIGRATIONS)
+
+        assert Database.schema_version(connection) == 18
+        assert (
+            connection.execute("SELECT name FROM schema_migrations WHERE version = 13").fetchone()[
+                0
+            ]
+            == "maintenance_fingerprints_scan_rules"
+        )
+        item = connection.execute("SELECT * FROM library_items WHERE id = 1").fetchone()
+        assert item["root_id"] == 1
+        assert (item["relative_path"], item["name"], item["title"]) == (
+            "Old Game",
+            "Old Game",
+            "自定义标题",
+        )
+        assert (item["category"], item["kind"], item["size_bytes"], item["modified_ns"]) == (
+            "games",
+            "folder",
+            123,
+            456,
+        )
+        assert (item["is_missing"], item["indexed_at"], item["favorite"], item["rating"]) == (
+            0,
+            "now",
+            1,
+            4,
+        )
+        assert item["missing_at"] is None
+        assert connection.execute("SELECT COUNT(*) FROM library_roots").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM tags").fetchone()[0] == 1
+        assert [
+            tuple(row)
+            for row in connection.execute(
+                "SELECT item_id, tag_id, origin FROM item_tags"
+            ).fetchall()
+        ] == [(1, 1, "manual")]
+        assert connection.execute("SELECT COUNT(*) FROM playback_sessions").fetchone()[0] == 1
+        assert (
+            connection.execute(
+                "SELECT value FROM item_metadata_fields WHERE item_id = 1 AND field = 'description'"
+            ).fetchone()["value"]
+            == "kept across v13"
+        )
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+def test_v13_new_tables_and_fingerprint_value_index_exist(tmp_path: Path) -> None:
+    database = Database(tmp_path / "library.db")
+    assert database.initialize() == 18
+
+    with closing(database.connect()) as connection:
+        tables = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert {
+            "library_item_fingerprints",
+            "maintenance_history",
+            "root_scan_rules",
+        } <= tables
+        index = connection.execute(
+            "SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?",
+            ("idx_item_fingerprints_value",),
+        ).fetchone()
+        assert index is not None
+        assert index["tbl_name"] == "library_item_fingerprints"
+        assert [
+            row["name"]
+            for row in connection.execute("PRAGMA index_info(idx_item_fingerprints_value)")
+        ] == ["value"]
+        assert "missing_at" in {
+            row["name"] for row in connection.execute("PRAGMA table_info(library_items)")
+        }
+
+
+def test_v13_missing_at_defaults_to_null_and_accepts_a_timestamp(tmp_path: Path) -> None:
+    database = Database(tmp_path / "library.db")
+    database.initialize()
+
+    with closing(database.connect()) as connection:
+        _seed_root_and_item(connection)
+        connection.commit()
+        assert (
+            connection.execute("SELECT missing_at FROM library_items WHERE id = 1").fetchone()[
+                "missing_at"
+            ]
+            is None
+        )
+
+        connection.execute(
+            "UPDATE library_items SET missing_at = '2026-12-17T00:00:00+00:00' WHERE id = 1"
+        )
+        connection.commit()
+        assert (
+            connection.execute("SELECT missing_at FROM library_items WHERE id = 1").fetchone()[
+                "missing_at"
+            ]
+            == "2026-12-17T00:00:00+00:00"
+        )
+
+
+def test_v13_new_tables_enforce_relations_and_history_kinds(tmp_path: Path) -> None:
+    database = Database(tmp_path / "library.db")
+    database.initialize()
+
+    with closing(database.connect()) as connection:
+        _seed_root_and_item(connection)
+        connection.execute(
+            """
+            INSERT INTO library_item_fingerprints
+                (item_id, algo, value, file_count, total_bytes, computed_at)
+            VALUES (1, 'file-v1', 'fingerprint', 1, 10, 'now')
+            """
+        )
+        connection.execute(
+            "INSERT INTO root_scan_rules (root_id, rules_json, updated_at) VALUES (1, '{}', 'now')"
+        )
+        connection.execute(
+            """
+            INSERT INTO maintenance_history
+                (kind, target_id, before_json, after_json, created_at)
+            VALUES ('item_relink', 1, '{}', '{}', 'now')
+            """
+        )
+        connection.commit()
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO maintenance_history
+                    (kind, target_id, before_json, after_json, created_at)
+                VALUES ('unknown', 1, '{}', '{}', 'now')
+                """
+            )
+        connection.rollback()
+
+        connection.execute("DELETE FROM library_items WHERE id = 1")
+        connection.commit()
+        assert (
+            connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 0
+        )
+        assert connection.execute("SELECT COUNT(*) FROM root_scan_rules").fetchone()[0] == 1
+        connection.execute("DELETE FROM library_roots WHERE id = 1")
+        connection.commit()
+        assert connection.execute("SELECT COUNT(*) FROM root_scan_rules").fetchone()[0] == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_repeated_initialize_is_idempotent(tmp_path: Path) -> None:
+    database = Database(tmp_path / "library.db")
+    assert database.initialize() == 18
+    with closing(database.connect()) as connection:
+        _seed_root_and_item(connection)
+        connection.execute(
+            """
+            INSERT INTO library_item_fingerprints
+                (item_id, algo, value, file_count, total_bytes, computed_at)
+            VALUES (1, 'file-v1', 'fingerprint', 1, 10, 'now')
+            """
+        )
+        connection.execute(
+            "INSERT INTO root_scan_rules (root_id, rules_json, updated_at) VALUES (1, '{}', 'now')"
+        )
+        connection.commit()
+
+    assert database.initialize() == 18
+    assert database.initialize() == 18
+
+    with closing(database.connect()) as connection:
+        assert Database.schema_version(connection) == 18
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM library_roots").fetchone()[0] == 1
+        assert (
+            connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
+        )
+        assert connection.execute("SELECT COUNT(*) FROM root_scan_rules").fetchone()[0] == 1
+        assert (
+            connection.execute("SELECT missing_at FROM library_items WHERE id = 1").fetchone()[
+                "missing_at"
+            ]
+            is None
+        )
+
+        apply_migrations(connection, MIGRATIONS)
+        apply_migrations(connection, MIGRATIONS)
+
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
+        assert (
+            connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
+        )
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_v14_migration_preserves_v13_data_and_adds_collection_tables(tmp_path: Path) -> None:
+    connection = sqlite3.connect(tmp_path / "library.db")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        apply_migrations(connection, MIGRATIONS[:13])
+        assert Database.schema_version(connection) == 13
+        _seed_root_and_item(connection)
+        connection.execute(
+            """
+            UPDATE library_items
+            SET favorite = 1, rating = 3, missing_at = '2026-12-16T00:00:00+00:00'
+            WHERE id = 1
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO library_item_fingerprints
+                (item_id, algo, value, file_count, total_bytes, computed_at)
+            VALUES (1, 'file-v1', 'fingerprint', 1, 10, 'now')
+            """
+        )
+        connection.execute(
+            "INSERT INTO root_scan_rules (root_id, rules_json, updated_at) VALUES (1, '{}', 'now')"
+        )
+        connection.execute(
+            """
+            INSERT INTO maintenance_history
+                (kind, target_id, before_json, after_json, created_at)
+            VALUES ('root_relocate', 1, '{}', '{}', 'now')
+            """
+        )
+        connection.commit()
+
+        apply_migrations(connection, MIGRATIONS)
+
+        assert Database.schema_version(connection) == 18
+        version_row = connection.execute(
+            "SELECT name FROM schema_migrations WHERE version = 14"
+        ).fetchone()
+        assert version_row[0] == "virtual_collections"
+        item = connection.execute("SELECT * FROM library_items WHERE id = 1").fetchone()
+        assert (item["relative_path"], item["name"], item["title"]) == (
+            "Old Game",
+            "Old Game",
+            "Old Game",
+        )
+        assert (item["favorite"], item["rating"], item["missing_at"]) == (
+            1,
+            3,
+            "2026-12-16T00:00:00+00:00",
+        )
+        assert connection.execute("SELECT COUNT(*) FROM library_roots").fetchone()[0] == 1
+        assert (
+            connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
+        )
+        assert connection.execute("SELECT COUNT(*) FROM root_scan_rules").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM maintenance_history").fetchone()[0] == 1
+        for table in ("collections", "collection_items"):
+            assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+        apply_migrations(connection, MIGRATIONS)
+        apply_migrations(connection, MIGRATIONS)
+        assert Database.schema_version(connection) == 18
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+def test_v14_collection_tables_enforce_defaults_constraints_and_foreign_keys(
+    tmp_path: Path,
+) -> None:
+    database = Database(tmp_path / "library.db")
+    assert database.initialize() == 18
+
+    with closing(database.connect()) as connection:
+        _seed_root_and_item(connection)
+        connection.execute(
+            """
+            INSERT INTO library_items
+                (id, root_id, relative_path, name, title, category, kind, indexed_at)
+            VALUES (2, 1, 'Second Game', 'Second Game', 'Second Game', 'games', 'folder', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO collections
+                (id, name, description, cover_item_id, rating, created_at, updated_at)
+            VALUES (1, 'Favorites', 'picked', 1, 4, 'now', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO collection_items (collection_id, item_id, added_at, sort_order)
+            VALUES (1, 1, 'now', 0), (1, 2, 'now', 1)
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO collections (id, name, created_at, updated_at)
+            VALUES (2, 'Defaults', 'now', 'now')
+            """
+        )
+        connection.commit()
+        defaults = connection.execute("SELECT * FROM collections WHERE id = 2").fetchone()
+        assert (defaults["description"], defaults["cover_item_id"], defaults["rating"]) == (
+            "",
+            None,
+            0,
+        )
+
+        for bad_rating in (-1, 6):
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(
+                    """
+                    INSERT INTO collections (name, rating, created_at, updated_at)
+                    VALUES ('Bad', ?, 'now', 'now')
+                    """,
+                    (bad_rating,),
+                )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO collections (name, rating, created_at, updated_at)
+                VALUES ('No rating', NULL, 'now', 'now')
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO collections (name, cover_item_id, created_at, updated_at)
+                VALUES ('Bad cover', 999, 'now', 'now')
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO collection_items (collection_id, item_id, added_at, sort_order)
+                VALUES (999, 1, 'now', 0)
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO collection_items (collection_id, item_id, added_at, sort_order)
+                VALUES (1, 999, 'now', 0)
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO collection_items (collection_id, item_id, added_at, sort_order)
+                VALUES (1, 1, 'now', 2)
+                """
+            )
+        connection.rollback()
+
+        connection.execute("UPDATE collections SET cover_item_id = 1 WHERE id = 1")
+        connection.commit()
+        connection.execute("DELETE FROM library_items WHERE id = 1")
+        connection.commit()
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM collection_items WHERE item_id = 1"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM collection_items WHERE collection_id = 1"
+            ).fetchone()[0]
+            == 1
+        )
+        collection = connection.execute("SELECT * FROM collections WHERE id = 1").fetchone()
+        assert collection["cover_item_id"] is None
+        assert collection["name"] == "Favorites"
+        assert (
+            connection.execute("SELECT COUNT(*) FROM library_items WHERE id = 2").fetchone()[0] == 1
+        )
+
+        connection.execute("DELETE FROM collections WHERE id = 1")
+        connection.commit()
+        assert (
+            connection.execute("SELECT COUNT(*) FROM collections WHERE id = 1").fetchone()[0] == 0
+        )
+        assert connection.execute("SELECT COUNT(*) FROM collection_items").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_v15_migration_preserves_v14_data_and_adds_playback_completion(tmp_path: Path) -> None:
+    connection = sqlite3.connect(tmp_path / "library.db")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        apply_migrations(connection, MIGRATIONS[:14])
+        assert Database.schema_version(connection) == 14
+        _seed_root_and_item(connection)
+        connection.execute(
+            """
+            INSERT INTO playback_positions
+                (item_id, media_relative_path, position_seconds, duration_seconds, updated_at)
+            VALUES (1, 'Old Game/ep1.mp4', 12.5, 100.0, '2026-12-16T00:00:00+00:00')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO collections (id, name, created_at, updated_at)
+            VALUES (1, 'Keep', 'now', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO collection_items (collection_id, item_id, added_at, sort_order)
+            VALUES (1, 1, 'now', 0)
+            """
+        )
+        connection.commit()
+
+        apply_migrations(connection, MIGRATIONS)
+
+        assert Database.schema_version(connection) == 18
+        version_row = connection.execute(
+            "SELECT name FROM schema_migrations WHERE version = 15"
+        ).fetchone()
+        assert version_row[0] == "playback_completion"
+        position = connection.execute(
+            "SELECT * FROM playback_positions WHERE item_id = 1"
+        ).fetchone()
+        assert (
+            position["media_relative_path"],
+            position["position_seconds"],
+            position["duration_seconds"],
+        ) == ("Old Game/ep1.mp4", 12.5, 100.0)
+        assert connection.execute("SELECT COUNT(*) FROM collections").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM collection_items").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM playback_completion").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+        apply_migrations(connection, MIGRATIONS)
+        apply_migrations(connection, MIGRATIONS)
+        assert Database.schema_version(connection) == 18
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+    finally:
+        connection.close()
+
+
+def test_v15_playback_completion_enforces_keys_and_cascades(tmp_path: Path) -> None:
+    database = Database(tmp_path / "library.db")
+    assert database.initialize() == 18
+
+    with closing(database.connect()) as connection:
+        _seed_root_and_item(connection)
+        connection.execute(
+            """
+            INSERT INTO playback_completion (item_id, completed_at, updated_at)
+            VALUES (1, '2026-12-17T00:00:00+00:00', '2026-12-17T00:00:00+00:00')
+            """
+        )
+        connection.commit()
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO playback_completion (item_id, completed_at, updated_at)
+                VALUES (1, 'later', 'later')
+                """
+            )
+        connection.rollback()
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO playback_completion (item_id, completed_at, updated_at)
+                VALUES (999, 'now', 'now')
+                """
+            )
+        connection.rollback()
+        for sql in (
+            """
+            INSERT INTO playback_completion (item_id, completed_at, updated_at)
+            VALUES (1, NULL, 'now')
+            ON CONFLICT(item_id) DO UPDATE SET completed_at = excluded.completed_at
+            """,
+            """
+            INSERT INTO playback_completion (item_id, completed_at, updated_at)
+            VALUES (1, 'now', NULL)
+            ON CONFLICT(item_id) DO UPDATE SET updated_at = excluded.updated_at
+            """,
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(sql)
+            connection.rollback()
+
+        connection.execute("DELETE FROM library_items WHERE id = 1")
+        connection.commit()
+        assert connection.execute("SELECT COUNT(*) FROM playback_completion").fetchone()[0] == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_v16_migration_preserves_v15_data_and_adds_reading_positions(tmp_path: Path) -> None:
+    connection = sqlite3.connect(tmp_path / "library.db")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        apply_migrations(connection, MIGRATIONS[:15])
+        assert Database.schema_version(connection) == 15
+        _seed_root_and_item(connection)
+        connection.execute(
+            """
+            INSERT INTO playback_completion (item_id, completed_at, updated_at)
+            VALUES (1, '2026-12-17T00:00:00+00:00', '2026-12-17T00:00:00+00:00')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO playback_positions
+                (item_id, media_relative_path, position_seconds, duration_seconds, updated_at)
+            VALUES (1, 'Old Game/ep1.mp4', 12.5, 100.0, '2026-12-16T00:00:00+00:00')
+            """
+        )
+        connection.commit()
+
+        apply_migrations(connection, MIGRATIONS)
+
+        assert Database.schema_version(connection) == 18
+        version_row = connection.execute(
+            "SELECT name FROM schema_migrations WHERE version = 16"
+        ).fetchone()
+        assert version_row[0] == "reading_positions"
+        assert connection.execute("SELECT COUNT(*) FROM reading_positions").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM playback_completion").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM playback_positions").fetchone()[0] == 1
+        columns = {
+            row["name"]: row for row in connection.execute("PRAGMA table_info(reading_positions)")
+        }
+        assert list(columns) == ["path_key", "locator", "percent", "updated_at"]
+        assert columns["path_key"]["pk"] == 1
+        assert columns["path_key"]["notnull"] == 0
+        assert columns["locator"]["notnull"] == 1
+        assert columns["percent"]["notnull"] == 1
+        assert columns["percent"]["dflt_value"] == "0"
+        assert columns["updated_at"]["notnull"] == 1
+        index = connection.execute(
+            """
+            SELECT tbl_name FROM sqlite_master
+            WHERE type = 'index' AND name = 'idx_reading_positions_updated_at'
+            """
+        ).fetchone()
+        assert index is not None and index["tbl_name"] == "reading_positions"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+        apply_migrations(connection, MIGRATIONS)
+        apply_migrations(connection, MIGRATIONS)
+        assert Database.schema_version(connection) == 18
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_v16_reading_positions_enforce_primary_key_not_null_and_percent_range(
+    tmp_path: Path,
+) -> None:
+    database = Database(tmp_path / "library.db")
+    assert database.initialize() == 18
+
+    with closing(database.connect()) as connection:
+        connection.execute(
+            """
+            INSERT INTO reading_positions (path_key, locator, updated_at)
+            VALUES ('c:/books/novel.txt', '{"char": 10}', '2026-12-17T00:00:00+00:00')
+            """
+        )
+        connection.commit()
+        row = connection.execute("SELECT * FROM reading_positions").fetchone()
+        assert (row["path_key"], row["locator"], row["percent"], row["updated_at"]) == (
+            "c:/books/novel.txt",
+            '{"char": 10}',
+            0.0,
+            "2026-12-17T00:00:00+00:00",
+        )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reading_positions (path_key, locator, updated_at)
+                VALUES ('c:/books/novel.txt', 'duplicate', 'now')
+                """
+            )
+        connection.rollback()
+
+        for sql in (
+            """
+            INSERT INTO reading_positions (path_key, locator, percent, updated_at)
+            VALUES ('p1', 'x', -0.1, 'now')
+            """,
+            """
+            INSERT INTO reading_positions (path_key, locator, percent, updated_at)
+            VALUES ('p2', 'x', 100.1, 'now')
+            """,
+            """
+            INSERT INTO reading_positions (path_key, locator, percent, updated_at)
+            VALUES ('p3', NULL, 0, 'now')
+            """,
+            """
+            INSERT INTO reading_positions (path_key, locator, percent, updated_at)
+            VALUES ('p4', 'x', 0, NULL)
+            """,
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(sql)
+            connection.rollback()
+
+        connection.execute(
+            """
+            INSERT INTO reading_positions (path_key, locator, percent, updated_at)
+            VALUES ('p5', 'x', 100, 'now'), ('p6', 'y', 0, 'now')
+            """
+        )
+        connection.commit()
+        assert connection.execute("SELECT COUNT(*) FROM reading_positions").fetchone()[0] == 3
+
+
 def test_all_migrations_have_unique_increasing_versions() -> None:
     versions = [migration.version for migration in MIGRATIONS]
     assert versions == sorted(set(versions))
     assert versions[0] == 1
+    assert versions == list(range(1, len(MIGRATIONS) + 1))
+
+
+def test_v18_migration_preserves_v17_data_and_adds_fingerprint_freshness_columns(
+    tmp_path: Path,
+) -> None:
+    connection = sqlite3.connect(tmp_path / "library.db")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        apply_migrations(connection, MIGRATIONS[:17])
+        assert Database.schema_version(connection) == 17
+        _seed_root_and_item(connection)
+        connection.execute("UPDATE library_items SET favorite = 1, rating = 4 WHERE id = 1")
+        connection.execute(
+            """
+            INSERT INTO tags (id, name, name_key, kind, color, created_at, updated_at)
+            VALUES (1, 'Keep', 'keep', 'highlights', '#5ad5c6', 'now', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+            VALUES (1, 1, 'manual', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO library_item_fingerprints
+                (item_id, algo, value, file_count, total_bytes, computed_at)
+            VALUES (1, 'tree-v1', 'fingerprint', 3, 10, 'now')
+            """
+        )
+        connection.execute(
+            "INSERT INTO game_actions (item_id, name, executable_relative_path, "
+            "is_default, created_at, updated_at) VALUES (1, 'Play', 'Game.exe', 1, 'now', 'now')"
+        )
+        connection.commit()
+
+        apply_migrations(connection, MIGRATIONS)
+
+        assert Database.schema_version(connection) == 18
+        version_row = connection.execute(
+            "SELECT name FROM schema_migrations WHERE version = 18"
+        ).fetchone()
+        assert version_row["name"] == "fingerprint_freshness"
+        item = connection.execute("SELECT * FROM library_items WHERE id = 1").fetchone()
+        assert (item["name"], item["favorite"], item["rating"]) == ("Old Game", 1, 4)
+        assert connection.execute("SELECT COUNT(*) FROM tags").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM item_tags").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM game_actions").fetchone()[0] == 1
+        fingerprint = connection.execute(
+            "SELECT * FROM library_item_fingerprints WHERE item_id = 1"
+        ).fetchone()
+        assert (
+            fingerprint["algo"],
+            fingerprint["value"],
+            fingerprint["file_count"],
+            fingerprint["total_bytes"],
+            fingerprint["computed_at"],
+        ) == ("tree-v1", "fingerprint", 3, 10, "now")
+        assert fingerprint["source_size_bytes"] is None
+        assert fingerprint["source_modified_ns"] is None
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(library_item_fingerprints)")
+        }
+        assert {"source_size_bytes", "source_modified_ns"} <= columns
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+        apply_migrations(connection, MIGRATIONS)
+        apply_migrations(connection, MIGRATIONS)
+        assert Database.schema_version(connection) == 18
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert (
+            connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
+        )
+        fingerprint = connection.execute(
+            "SELECT * FROM library_item_fingerprints WHERE item_id = 1"
+        ).fetchone()
+        assert fingerprint["source_size_bytes"] is None
+        assert fingerprint["source_modified_ns"] is None
+    finally:
+        connection.close()

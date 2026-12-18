@@ -9,13 +9,17 @@ of the window so existing behaviour and tests are unchanged.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QProgressBar,
     QScrollArea,
     QSizePolicy,
@@ -47,14 +51,80 @@ from .endfield_widgets import (
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView
 from .widgets import LanguageComboBox
 
+if TYPE_CHECKING:
+    from PySide6.QtCore import QItemSelection, QModelIndex
+
+    from .library_view import LibraryCardDelegate, LibraryListModel
+
 ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
 NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS, INBOX_CATEGORY)
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
+# Reserved heading width (covers the longest localized category title at the
+# page-title font). Keeping it fixed stops the telemetry band from moving when
+# the category changes.
+HEADER_TITLE_WIDTH = 288
+# Fixed heading height matches the telemetry band's preferred height, so the
+# header row height cannot vary with the title's font fallback either.
+HEADER_TITLE_HEIGHT = 82
 
 
 class MainWindowChromeMixin:
     """Builds the painted Endfield shell; mixed into ``MainWindow``."""
+
+    if TYPE_CHECKING:
+        # MainWindow always supplies these attributes and callbacks; declaring
+        # them here only for the type checker keeps this construction mixin
+        # independent of window orchestration at runtime.
+        _current_category: str
+        _nav_buttons: dict[str, ChamferButton]
+        _model: LibraryListModel
+        _delegate: LibraryCardDelegate
+        _detail_field_widgets: dict[str, QWidget]
+        _detail_key_labels: dict[str, QLabel]
+        _detail_values: dict[str, QLabel]
+
+        def setCentralWidget(self, widget: QWidget) -> None: ...
+        def _open_settings(self) -> None: ...
+        def _on_category_clicked(self, category: str) -> None: ...
+        def _on_search_changed(self, text: str) -> None: ...
+        def _open_roots_dialog(self) -> None: ...
+        def _open_maintenance_dialog(self) -> None: ...
+        def _open_import_preview_dialog(self) -> None: ...
+        def _open_collections_dialog(self) -> None: ...
+        def _open_continue_watching_dialog(self) -> None: ...
+        def _open_reader_dialog(self) -> None: ...
+        def _open_move_history(self) -> None: ...
+        def _start_scan(self) -> None: ...
+        def _open_metadata_batch_dialog(self) -> None: ...
+        def _open_metadata_health_dialog(self) -> None: ...
+        def _fetch_new_metadata(self) -> None: ...
+        def _fetch_all_metadata(self) -> None: ...
+        def _retry_failed_metadata(self) -> None: ...
+        def _open_tag_filter_dialog(self) -> None: ...
+        def _open_bulk_tags_dialog(self) -> None: ...
+        def _open_tag_manager(self) -> None: ...
+        def _open_new_bookmark_dialog(self) -> None: ...
+        def _delete_selected_bookmarks(self) -> None: ...
+        def _show_saved_filters_menu(self) -> None: ...
+        def _on_favorites_only_toggled(self, checked: bool) -> None: ...
+        def _on_sort_changed(self, *_args: object) -> None: ...
+        def _clear_tag_filter(self) -> None: ...
+        def _on_current_changed(self, current: QModelIndex, previous: QModelIndex) -> None: ...
+        def _on_selection_changed(
+            self, selected: QItemSelection, deselected: QItemSelection
+        ) -> None: ...
+        def _on_item_double_clicked(self, index: QModelIndex) -> None: ...
+        def _open_bookmark_edit_dialog(self) -> None: ...
+        def _open_item_tags_dialog(self) -> None: ...
+        def _open_metadata_dialog(self) -> None: ...
+        def _refetch_current_metadata(self) -> None: ...
+        def _open_current_media(self) -> None: ...
+        def _toggle_favorite(self) -> None: ...
+        def _toggle_completion(self) -> None: ...
+        def _choose_game_executable_clicked(self) -> None: ...
+        def _open_game_actions(self) -> None: ...
+        def _open_game_history(self) -> None: ...
 
     # ------------------------------------------------------------------ small factories
     def _new_button(self, parent: QWidget, object_name: str = "secondaryButton", *, handler=None):
@@ -64,6 +134,20 @@ class MainWindowChromeMixin:
         if handler is not None:
             button.clicked.connect(handler)
         return button
+
+    def _new_tool_action(self, parent: QWidget, handler) -> QAction:
+        """Create a toolbar-menu action that triggers one of the window handlers."""
+        action = QAction(parent)
+        action.triggered.connect(lambda _checked=False, callback=handler: callback())
+        return action
+
+    def _show_tools_menu(self) -> None:
+        """Open the compact tools menu directly below its toolbar button."""
+        if not self._tools_button.isEnabled():
+            return
+        self._tools_menu.popup(
+            self._tools_button.mapToGlobal(self._tools_button.rect().bottomLeft())
+        )
 
     # ------------------------------------------------------------------ top level
     def _build_ui(self) -> None:
@@ -159,30 +243,40 @@ class MainWindowChromeMixin:
     def _build_content(self, parent: QWidget) -> QWidget:
         content = TechBackdrop(parent)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(32, 22, 32, 22)
+        layout.setContentsMargins(32, 20, 32, 20)
         layout.setSpacing(0)
 
         self._signal_bar = SignalBar(content)
         layout.addWidget(self._signal_bar)
-        layout.addSpacing(12)
+        layout.addSpacing(10)
 
         # Header: eyebrow + title on the left, telemetry strip on the right.
         header = QHBoxLayout()
         header.setSpacing(18)
-        heading = QVBoxLayout()
+        self._title_column = QWidget(content)
+        self._title_column.setObjectName("titleColumn")
+        self._title_column.setFixedWidth(HEADER_TITLE_WIDTH)
+        self._title_column.setFixedHeight(HEADER_TITLE_HEIGHT)
+        heading = QVBoxLayout(self._title_column)
+        heading.setContentsMargins(0, 0, 0, 0)
         heading.setSpacing(1)
-        self._eyebrow = QLabel(content)
+        self._eyebrow = QLabel(self._title_column)
         self._eyebrow.setObjectName("eyebrow")
-        self._page_title = AccentTitle(content)
+        self._page_title = AccentTitle(self._title_column)
         self._page_title.setObjectName("pageTitle")
+        self._page_title.setMaximumWidth(HEADER_TITLE_WIDTH)
         heading.addWidget(self._eyebrow)
         heading.addWidget(self._page_title)
-        header.addLayout(heading, 0)
+        header.addWidget(self._title_column, 0)
         self._telemetry_bar = TelemetryBar(content)
+        # The remaining header width is always allocated to the telemetry bar;
+        # its geometry therefore depends on the window, never on the title.
         header.addWidget(self._telemetry_bar, 1)
         layout.addLayout(header)
-        layout.addSpacing(12)
+        layout.addSpacing(10)
 
+        # Compact toolbar: elastic search, the one frequent action (continue
+        # watching), the tools menu, and the single primary action (scan).
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
         self._search_input = SearchLineEdit(content)
@@ -191,15 +285,17 @@ class MainWindowChromeMixin:
         self._search_input.setMaxLength(160)
         self._search_input.textChanged.connect(self._on_search_changed)
         toolbar.addWidget(self._search_input, 1)
-        self._manage_button = self._new_button(content, handler=self._open_roots_dialog)
-        toolbar.addWidget(self._manage_button)
-        self._move_history_button = self._new_button(content, handler=self._open_move_history)
-        self._move_history_button.hide()
-        toolbar.addWidget(self._move_history_button)
+        self._continue_watching_button = self._new_button(
+            content, handler=self._open_continue_watching_dialog
+        )
+        toolbar.addWidget(self._continue_watching_button)
+        self._tools_button = self._new_button(content, handler=self._show_tools_menu)
+        toolbar.addWidget(self._tools_button)
+        self._build_tools_menu(content)
         self._scan_button = self._new_button(content, "primaryButton", handler=self._start_scan)
         toolbar.addWidget(self._scan_button)
         layout.addLayout(toolbar)
-        layout.addSpacing(10)
+        layout.addSpacing(8)
 
         self._library_controls = self._build_view_controls(content)
         layout.addWidget(self._library_controls)
@@ -247,7 +343,7 @@ class MainWindowChromeMixin:
         layout.addLayout(info_row)
         layout.addSpacing(8)
 
-        self._metadata_progress_panel = ToneFrame(content)
+        self._metadata_progress_panel = ToneFrame(content, alert=True)
         self._metadata_progress_panel.setObjectName("metadataProgressPanel")
         progress_layout = QHBoxLayout(self._metadata_progress_panel)
         progress_layout.setContentsMargins(16, 8, 12, 8)
@@ -273,6 +369,34 @@ class MainWindowChromeMixin:
         body.addWidget(self._build_detail_panel(content))
         layout.addLayout(body, 1)
         return content
+
+    def _build_tools_menu(self, parent: QWidget) -> None:
+        """One menu for the secondary tools that used to crowd the toolbar."""
+        menu = QMenu(parent)
+        menu.setObjectName("toolsMenu")
+        menu.setToolTipsVisible(True)
+        self._manage_action = self._new_tool_action(parent, self._open_roots_dialog)
+        self._maintenance_action = self._new_tool_action(parent, self._open_maintenance_dialog)
+        self._import_preview_action = self._new_tool_action(
+            parent, self._open_import_preview_dialog
+        )
+        self._collections_action = self._new_tool_action(parent, self._open_collections_dialog)
+        self._reader_action = self._new_tool_action(parent, self._open_reader_dialog)
+        self._move_history_action = self._new_tool_action(parent, self._open_move_history)
+        # The move history entry keeps its old behaviour: it is shown only
+        # while the inbox ("to sort") category is open.
+        self._move_history_action.setVisible(False)
+        self._tool_actions: tuple[QAction, ...] = (
+            self._manage_action,
+            self._maintenance_action,
+            self._import_preview_action,
+            self._collections_action,
+            self._reader_action,
+            self._move_history_action,
+        )
+        for action in self._tool_actions:
+            menu.addAction(action)
+        self._tools_menu = menu
 
     # ------------------------------------------------------------------ toolbar / controls
     def _build_metadata_actions_bar(self, parent: QWidget) -> QFrame:
@@ -558,6 +682,11 @@ class MainWindowChromeMixin:
         self._favorite_button.setCheckable(True)
         action_row.addWidget(self._play_button, 1)
         action_row.addWidget(self._favorite_button, 0)
+        self._completion_button = self._new_button(
+            detail_page, "miniButton", handler=self._toggle_completion
+        )
+        self._completion_button.hide()
+        action_row.addWidget(self._completion_button, 0)
         detail_layout.addLayout(action_row)
         detail_layout.addSpacing(12)
 
@@ -616,6 +745,12 @@ class MainWindowChromeMixin:
             "miniButton",
             handler=self._choose_game_executable_clicked,
         )
+        self._game_actions_button = self._new_button(
+            self._detail_field_widgets["executable"],
+            "miniButton",
+            handler=self._open_game_actions,
+        )
+        self._game_actions_button.hide()
         self._game_history_button = self._new_button(
             self._detail_field_widgets["game_activity"],
             "miniButton",
@@ -623,6 +758,7 @@ class MainWindowChromeMixin:
         )
         for field, button in (
             ("executable", self._choose_exe_button),
+            ("executable", self._game_actions_button),
             ("game_activity", self._game_history_button),
         ):
             field_layouts[field].addWidget(button, 0, Qt.AlignmentFlag.AlignTop)

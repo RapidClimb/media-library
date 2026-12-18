@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -23,6 +23,7 @@ from ..i18n import Translator
 from ..library import FOLDER_CATEGORIES, LibraryError, LibraryService
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
+from .paint_kit import widget_token
 from .widgets import LanguageComboBox
 
 logger = logging.getLogger(__name__)
@@ -164,7 +165,7 @@ class RootsDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, root.id)
             item.setToolTip(path_text)
             if not root.online:
-                item.setForeground(QBrush(QColor("#d8b37a")))
+                item.setForeground(QBrush(widget_token(self, "ink2")))
             self._roots_list.addItem(item)
             if root.id == select_root_id:
                 row_to_select = index

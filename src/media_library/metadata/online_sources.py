@@ -99,10 +99,14 @@ class OnlineMetadataProvider:
 
     provider_id = ""
     display_name = ""
-    configured = True
     online_lookup_enabled = True
     identify_only = False
     min_interval_seconds = 0.9
+
+    @property
+    def configured(self) -> bool:
+        """Providers without credentials are configured unless they say otherwise."""
+        return True
 
     def __init__(
         self,
@@ -411,9 +415,8 @@ class SteamProvider(OnlineMetadataProvider):
             developers = [str(value) for value in (data.get("developers") or []) if value]
             publishers = [str(value) for value in (data.get("publishers") or []) if value]
             creator = " / ".join(dict.fromkeys(developers or publishers)) or None
-            release = (
-                data.get("release_date") if isinstance(data.get("release_date"), Mapping) else {}
-            )
+            raw_release = data.get("release_date")
+            release: Mapping[str, object] = raw_release if isinstance(raw_release, Mapping) else {}
             description = _strip_html(data.get("about_the_game")) or _strip_html(
                 data.get("short_description")
             )
@@ -667,7 +670,7 @@ class TmdbProvider(OnlineMetadataProvider):
         return api_key, access_token
 
     @property
-    def configured(self) -> bool:  # type: ignore[override]
+    def configured(self) -> bool:
         api_key, access_token = self._credentials()
         return bool(api_key or access_token)
 
@@ -744,18 +747,29 @@ def online_registry(
     """Registry used by the application: local DLsite id + opt-in online search."""
     from .providers import DlsiteProvider, MetadataProviderRegistry, PlaceholderProvider
 
-    common = {
-        "settings_supplier": settings_supplier,
-        "http_request": http_request,
-        "cache_store": cache_store,
-    }
     return MetadataProviderRegistry(
         [
             DlsiteProvider(),
-            SteamProvider(**common),
-            BangumiProvider(**common),
-            VndbProvider(**common),
-            TmdbProvider(**common),
+            SteamProvider(
+                settings_supplier=settings_supplier,
+                http_request=http_request,
+                cache_store=cache_store,
+            ),
+            BangumiProvider(
+                settings_supplier=settings_supplier,
+                http_request=http_request,
+                cache_store=cache_store,
+            ),
+            VndbProvider(
+                settings_supplier=settings_supplier,
+                http_request=http_request,
+                cache_store=cache_store,
+            ),
+            TmdbProvider(
+                settings_supplier=settings_supplier,
+                http_request=http_request,
+                cache_store=cache_store,
+            ),
             PlaceholderProvider("igdb", "IGDB"),
         ]
     )

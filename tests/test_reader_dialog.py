@@ -1,0 +1,818 @@
+"""Offscreen UI tests for the reader dialog, saved positions, and toolbar entry."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from PIL import Image
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QFileDialog
+
+from media_library.app import bootstrap
+from media_library.i18n import load_catalogs
+from media_library.reader import (
+    ReadingPositions,
+    text_locator,
+)
+from media_library.ui import reader_dialog
+from media_library.ui.main_window import MainWindow
+from media_library.ui.reader_dialog import ReaderDialog
+
+# --------------------------------------------------------------------- helpers
+
+
+def _context(tmp_path: Path, name: str = "home"):
+    return bootstrap(tmp_path / name, console_log=False)
+
+
+def _write_txt(path: Path, lines: int = 300, *, encoding: str = "utf-8-sig") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "\n".join(f"第 {index:03d} 行：这是一段用于滚动测试的正文。" for index in range(lines))
+    path.write_bytes(text.encode(encoding))
+    return path
+
+
+def _image_bytes(color: tuple[int, int, int], size: tuple[int, int] = (800, 1200)) -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", size, color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _write_cbz(path: Path, pages: dict[str, bytes] | None = None) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = pages or {
+        "page1.png": _image_bytes((200, 30, 30)),
+        "page2.png": _image_bytes((30, 200, 30)),
+        "page10.png": _image_bytes((30, 30, 200)),
+    }
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, payload in data.items():
+            archive.writestr(name, payload)
+    return path
+
+
+_EPUB_PARAGRAPHS = 40
+
+_CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+"""
+
+
+def _write_epub(path: Path, *, title: str = "合成之书") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    opf = f"""<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>{title}</dc:title>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+</package>
+"""
+    chapter1 = (
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>第一章</h1>"
+        + "".join(f"<p>第一章第 {n} 段内容。</p>" for n in range(1, _EPUB_PARAGRAPHS))
+        + "</body></html>"
+    )
+    chapter2 = (
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>第二章</h1>"
+        + "".join(f"<p>第二章第 {n} 段内容。</p>" for n in range(1, _EPUB_PARAGRAPHS))
+        + "</body></html>"
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr("META-INF/container.xml", _CONTAINER)
+        archive.writestr("OEBPS/content.opf", opf)
+        archive.writestr("OEBPS/chapter1.xhtml", chapter1)
+        archive.writestr("OEBPS/chapter2.xhtml", chapter2)
+    return path
+
+
+def _show(dialog: ReaderDialog, qapp, *, width: int = 1040, height: int = 780) -> ReaderDialog:
+    dialog.resize(width, height)
+    dialog.show()
+    qapp.processEvents()
+    qapp.processEvents()
+    return dialog
+
+
+def _dispose(dialog: ReaderDialog, qapp) -> None:
+    dialog.close()
+    dialog.deleteLater()
+    qapp.processEvents()
+
+
+def _saved(context, path: Path):
+    return ReadingPositions(context.database).get(path)
+
+
+def _saved_locator(context, path: Path) -> dict:
+    position = _saved(context, path)
+    assert position is not None
+    data = json.loads(position.locator)
+    assert isinstance(data, dict)
+    return data
+
+
+# --------------------------------------------------------------------- TXT
+
+
+def test_txt_dialog_shows_title_text_and_restores_scroll_position(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    path = _write_txt(tmp_path / "长篇.txt")
+    expected_text = path.read_text(encoding="utf-8-sig")
+
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._title_label.text() == "长篇"
+        assert dialog.windowTitle() == "长篇 · 阅读器"
+        assert dialog._stack.currentWidget() is dialog._text_page
+        assert dialog._text_edit.isReadOnly() is True
+        assert dialog._text_edit.toPlainText() == expected_text
+        assert dialog._text_controls.isVisible() is True
+        # A single-chapter TXT hides chapter navigation but keeps font controls.
+        assert dialog._chapter_prev_button.isVisible() is False
+        assert dialog._chapter_counter_label.isVisible() is False
+        assert dialog._chapter_next_button.isVisible() is False
+        assert dialog._font_smaller_button.isVisible() is True
+        assert dialog._font_larger_button.isVisible() is True
+        assert dialog._comic_controls.isVisible() is False
+        assert dialog.error is None
+
+        bar = dialog._text_edit.verticalScrollBar()
+        assert bar.maximum() > 120
+        bar.setValue(120)
+        qapp.processEvents()
+        top_char = dialog._text_edit.cursorForPosition(QPoint(0, 0)).position()
+        assert top_char > 0
+
+        dialog.close()
+        qapp.processEvents()
+        saved = _saved(context, path)
+        assert saved is not None
+        locator = json.loads(saved.locator)
+        assert locator == {"kind": "text", "chapter": 0, "char": top_char}
+        assert saved.percent == pytest.approx(top_char / len(expected_text) * 100.0, abs=0.01)
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    restored = _show(ReaderDialog(context, path), qapp)
+    try:
+        bar = restored._text_edit.verticalScrollBar()
+        assert bar.value() > 0
+        assert bar.value() == restored._text_edit.document().findBlock(top_char).blockNumber()
+        assert restored._text_edit.toPlainText() == expected_text
+        assert restored._pending_text_char is None
+    finally:
+        _dispose(restored, qapp)
+
+
+def test_text_dialog_ignores_malformed_locator_and_clamps_values(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    path = _write_txt(tmp_path / "书.txt", lines=120)
+    store = ReadingPositions(context.database)
+
+    store.save(path, "not json at all", 10.0)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.error is None
+        assert dialog._text_edit.toPlainText().startswith("第 000 行")
+        assert dialog._text_edit.verticalScrollBar().value() == 0
+    finally:
+        _dispose(dialog, qapp)
+
+    store.save(path, text_locator(9, 999999), 99.0)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.error is None
+        assert dialog.chapter_index == 0
+        # Offsets past the end are clamped to the document end.
+        text = dialog._text_edit.toPlainText()
+        last_block = dialog._text_edit.document().findBlock(len(text)).blockNumber()
+        bar = dialog._text_edit.verticalScrollBar()
+        assert bar.maximum() > 0
+        assert bar.value() == min(last_block, bar.maximum())
+        assert bar.value() > 0
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_font_size_buttons_change_font_and_clamp(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    path = _write_txt(tmp_path / "字体.txt", lines=30)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        edit = dialog._text_edit
+        assert edit.font().pixelSize() == ReaderDialog.DEFAULT_FONT_SIZE
+        assert dialog._font_smaller_button.isEnabled() is True
+        assert dialog._font_larger_button.isEnabled() is True
+        assert dialog._font_smaller_button.toolTip() == "缩小字号"
+        assert dialog._font_larger_button.toolTip() == "增大字号"
+
+        dialog._font_larger_button.click()
+        qapp.processEvents()
+        assert edit.font().pixelSize() == ReaderDialog.DEFAULT_FONT_SIZE + ReaderDialog.FONT_STEP
+        dialog._font_smaller_button.click()
+        qapp.processEvents()
+        assert edit.font().pixelSize() == ReaderDialog.DEFAULT_FONT_SIZE
+
+        while dialog._font_larger_button.isEnabled():
+            dialog._font_larger_button.click()
+            qapp.processEvents()
+        assert edit.font().pixelSize() == ReaderDialog.MAX_FONT_SIZE
+        assert dialog._font_larger_button.isEnabled() is False
+        dialog._change_font(10)
+        assert edit.font().pixelSize() == ReaderDialog.MAX_FONT_SIZE
+
+        while dialog._font_smaller_button.isEnabled():
+            dialog._font_smaller_button.click()
+            qapp.processEvents()
+        assert edit.font().pixelSize() == ReaderDialog.MIN_FONT_SIZE
+        assert dialog._font_smaller_button.isEnabled() is False
+        dialog._change_font(-10)
+        assert edit.font().pixelSize() == ReaderDialog.MIN_FONT_SIZE
+        # The dialog text stays intact after resizing fonts.
+        assert edit.toPlainText().startswith("第 000 行")
+    finally:
+        _dispose(dialog, qapp)
+
+
+# --------------------------------------------------------------------- EPUB
+
+
+def test_epub_dialog_shows_chapters_switches_and_remembers_position(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    path = _write_epub(tmp_path / "合成之书.epub")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._title_label.text() == "合成之书"
+        assert dialog.windowTitle() == "合成之书 · 阅读器"
+        assert dialog.chapter_index == 0
+        assert dialog._stack.currentWidget() is dialog._text_page
+        assert dialog._chapter_prev_button.isVisible() is True
+        assert dialog._chapter_next_button.isVisible() is True
+        assert dialog._chapter_counter_label.text() == "第 1 / 2 章"
+        assert dialog._chapter_title_label.text() == "第一章"
+        assert dialog._chapter_title_label.isVisible() is True
+        assert "第一章第 1 段内容。" in dialog._text_edit.toPlainText()
+        assert "第二章" not in dialog._text_edit.toPlainText()
+        assert dialog._chapter_prev_button.isEnabled() is False
+        assert dialog._chapter_next_button.isEnabled() is True
+
+        dialog._chapter_next_button.click()
+        qapp.processEvents()
+        assert dialog.chapter_index == 1
+        assert dialog._chapter_counter_label.text() == "第 2 / 2 章"
+        assert dialog._chapter_title_label.text() == "第二章"
+        assert "第二章第 1 段内容。" in dialog._text_edit.toPlainText()
+        assert "第一章" not in dialog._text_edit.toPlainText()
+        assert dialog._chapter_prev_button.isEnabled() is True
+        assert dialog._chapter_next_button.isEnabled() is False
+        assert dialog._text_edit.verticalScrollBar().value() == 0
+
+        # At the last chapter, next is a no-op.
+        dialog._chapter_next_button.click()
+        qapp.processEvents()
+        assert dialog.chapter_index == 1
+        locator = _saved_locator(context, path)
+        assert locator == {"kind": "text", "chapter": 1, "char": 0}
+
+        # Scroll inside the second chapter; closing must save that chapter and offset.
+        bar = dialog._text_edit.verticalScrollBar()
+        assert bar.maximum() > 3
+        bar.setValue(3)
+        qapp.processEvents()
+        top_char = dialog._text_edit.cursorForPosition(QPoint(0, 0)).position()
+        dialog.close()
+        qapp.processEvents()
+        saved = _saved(context, path)
+        assert saved is not None
+        assert json.loads(saved.locator) == {"kind": "text", "chapter": 1, "char": top_char}
+        first_len = len(
+            "第一章"
+            + "\n\n"
+            + "\n\n".join(f"第一章第 {n} 段内容。" for n in range(1, _EPUB_PARAGRAPHS))
+        )
+        second_len = len(
+            "第二章"
+            + "\n\n"
+            + "\n\n".join(f"第二章第 {n} 段内容。" for n in range(1, _EPUB_PARAGRAPHS))
+        )
+        assert saved.percent == pytest.approx(
+            (first_len + top_char) / (first_len + second_len) * 100
+        )
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    restored = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert restored.chapter_index == 1
+        assert restored._chapter_title_label.text() == "第二章"
+        assert restored._chapter_counter_label.text() == "第 2 / 2 章"
+        bar = restored._text_edit.verticalScrollBar()
+        assert bar.value() == restored._text_edit.document().findBlock(top_char).blockNumber()
+        assert bar.value() > 0
+
+        restored._chapter_prev_button.click()
+        qapp.processEvents()
+        assert restored.chapter_index == 0
+        assert restored._chapter_prev_button.isEnabled() is False
+        assert _saved_locator(context, restored.path) == {"kind": "text", "chapter": 0, "char": 0}
+        restored._chapter_prev_button.click()
+        qapp.processEvents()
+        assert restored.chapter_index == 0
+        assert restored._text_edit.toPlainText().startswith("第一章")
+        assert restored._text_edit.verticalScrollBar().value() == 0
+    finally:
+        _dispose(restored, qapp)
+
+
+def test_epub_dialog_clamps_out_of_range_saved_chapter(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    path = _write_epub(tmp_path / "range.epub")
+    ReadingPositions(context.database).save(path, text_locator(99, 10), 100.0)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.error is None
+        assert dialog.chapter_index == 1
+        assert dialog._chapter_title_label.text() == "第二章"
+        assert dialog._chapter_next_button.isEnabled() is False
+    finally:
+        _dispose(dialog, qapp)
+
+
+# --------------------------------------------------------------------- CBZ
+
+
+def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    path = _write_cbz(tmp_path / "漫画.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._title_label.text() == "漫画"
+        assert dialog.windowTitle() == "漫画 · 阅读器"
+        assert dialog._stack.currentWidget() is dialog._comic_page
+        assert dialog._comic_controls.isVisible() is True
+        assert dialog._comic_hint_label.text() == "← / → 翻页 · Esc 关闭"
+        assert dialog._text_controls.isVisible() is False
+        # Natural sorting: page1, page2, page10.
+        assert list(dialog.content.pages) == ["page1.png", "page2.png", "page10.png"]
+        assert dialog.page_index == 0
+        assert dialog._page_counter_label.text() == "1 / 3"
+        assert dialog._prev_page_button.isEnabled() is False
+        assert dialog._next_page_button.isEnabled() is True
+        assert dialog._page_load_error is None
+        pixmap = dialog._page_label.pixmap()
+        assert pixmap is not None and not pixmap.isNull()
+        # The page is scaled to fit the view while keeping its 2:3 aspect ratio.
+        assert pixmap.width() <= dialog._page_label.width()
+        assert pixmap.height() <= dialog._page_label.height()
+        assert pixmap.width() / pixmap.height() == pytest.approx(800 / 1200, abs=0.01)
+        assert dialog._page_pixmap.width() == 800
+
+        # Right arrow / PageDown go forward and persist after each turn.
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert dialog.page_index == 1
+        assert dialog._page_counter_label.text() == "2 / 3"
+        assert dialog._prev_page_button.isEnabled() is True
+        assert _saved_locator(context, path) == {"kind": "comic", "index": 1}
+        assert _saved(context, path).percent == pytest.approx(200 / 3)
+
+        dialog._next_page_button.click()
+        qapp.processEvents()
+        assert dialog.page_index == 2
+        assert dialog._page_counter_label.text() == "3 / 3"
+        assert dialog._next_page_button.isEnabled() is False
+        assert _saved_locator(context, path) == {"kind": "comic", "index": 2}
+        assert _saved(context, path).percent == pytest.approx(100.0)
+
+        # Past the final page nothing changes.
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        dialog._go_page(1)
+        assert dialog.page_index == 2
+        assert dialog._page_counter_label.text() == "3 / 3"
+
+        QTest.keyClick(dialog, Qt.Key.Key_Left)
+        qapp.processEvents()
+        assert dialog.page_index == 1
+        assert dialog._page_counter_label.text() == "2 / 3"
+        QTest.keyClick(dialog, Qt.Key.Key_Home)
+        qapp.processEvents()
+        assert dialog.page_index == 0
+        QTest.keyClick(dialog, Qt.Key.Key_Left)
+        qapp.processEvents()
+        assert dialog.page_index == 0
+        assert dialog._prev_page_button.isEnabled() is False
+        QTest.keyClick(dialog, Qt.Key.Key_End)
+        qapp.processEvents()
+        assert dialog.page_index == 2
+
+        # Resizing rescales from the original pixmap to the new view.
+        before = dialog._page_label.pixmap().size()
+        dialog.resize(1280, 960)
+        qapp.processEvents()
+        after = dialog._page_label.pixmap().size()
+        assert after.width() >= before.width()
+        assert after.width() <= dialog._page_label.width()
+        assert after.height() <= dialog._page_label.height()
+
+        dialog._go_page_to(1)
+        qapp.processEvents()
+        dialog.close()
+        qapp.processEvents()
+        assert _saved_locator(context, path) == {"kind": "comic", "index": 1}
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    restored = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert restored.page_index == 1
+        assert restored._page_counter_label.text() == "2 / 3"
+        assert restored._page_label.pixmap() is not None
+        assert restored._page_load_error is None
+    finally:
+        _dispose(restored, qapp)
+
+
+def test_comic_bad_page_shows_error_state_but_navigation_continues(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    path = _write_cbz(
+        tmp_path / "坏页.cbz",
+        {
+            "1.png": _image_bytes((200, 30, 30)),
+            "2.png": b"this is not an image",
+            "3.png": _image_bytes((30, 30, 200)),
+        },
+    )
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.page_index == 0
+        assert dialog._page_load_error is None
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert dialog.page_index == 1
+        assert dialog._page_load_error is not None
+        assert dialog._page_pixmap is None
+        assert dialog._page_label.text() == "无法显示这一页：2.png"
+        assert dialog._page_label.pixmap().isNull()
+        assert dialog._next_page_button.isEnabled() is True
+        assert dialog._prev_page_button.isEnabled() is True
+        assert _saved_locator(context, path) == {"kind": "comic", "index": 1}
+
+        dialog._next_page_button.click()
+        qapp.processEvents()
+        assert dialog.page_index == 2
+        assert dialog._page_load_error is None
+        assert dialog._page_label.text() == ""
+        assert dialog._page_label.pixmap().isNull() is False
+
+        dialog._prev_page_button.click()
+        qapp.processEvents()
+        assert dialog.page_index == 1
+        assert dialog._page_label.text() == "无法显示这一页：2.png"
+    finally:
+        _dispose(dialog, qapp)
+
+
+# --------------------------------------------------------------------- errors / empty
+
+
+def test_bad_files_and_empty_text_show_friendly_state_without_crashing(
+    qapp, tmp_path: Path
+) -> None:
+    context = _context(tmp_path)
+
+    empty_txt = _write_txt(tmp_path / "空书.txt", lines=0)
+    dialog = _show(ReaderDialog(context, empty_txt), qapp)
+    try:
+        assert dialog.error is None
+        assert dialog.content is not None and dialog.content.is_empty is True
+        assert dialog._stack.currentWidget() is dialog._message_label
+        assert dialog._message_label.text() == "这本书没有可显示的内容。"
+        assert dialog._text_controls.isVisible() is False
+        assert dialog._comic_controls.isVisible() is False
+        assert dialog._title_label.text() == "空书"
+        dialog.close()
+        qapp.processEvents()
+        assert _saved(context, empty_txt) is None
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    bad_epub = tmp_path / "坏书.epub"
+    bad_epub.write_bytes(b"this is not a zip archive")
+    dialog = _show(ReaderDialog(context, bad_epub), qapp)
+    try:
+        assert dialog.error is not None
+        assert dialog.content is None
+        assert dialog._stack.currentWidget() is dialog._message_label
+        assert dialog._message_label.text().startswith("无法打开这本书：")
+        assert dialog._text_controls.isVisible() is False
+        assert dialog._comic_controls.isVisible() is False
+        assert dialog._title_label.text() == "坏书"
+        dialog.close()
+        qapp.processEvents()
+        assert _saved(context, bad_epub) is None
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    bad_cbz = tmp_path / "坏漫画.cbz"
+    bad_cbz.write_bytes(b"not a zip")
+    dialog = _show(ReaderDialog(context, bad_cbz), qapp)
+    try:
+        assert dialog.error is not None
+        assert dialog._message_label.text().startswith("无法打开这本书：")
+        assert dialog._stack.currentWidget() is dialog._message_label
+    finally:
+        _dispose(dialog, qapp)
+
+    missing = tmp_path / "不存在.txt"
+    dialog = _show(ReaderDialog(context, missing), qapp)
+    try:
+        assert dialog.error is not None
+        assert "无法打开这本书" in dialog._message_label.text()
+    finally:
+        _dispose(dialog, qapp)
+
+    unsupported = tmp_path / "document.pdf"
+    unsupported.write_bytes(b"%PDF-1.4")
+    dialog = _show(ReaderDialog(context, unsupported), qapp)
+    try:
+        assert dialog.error is not None
+        assert dialog._message_label.text().startswith("无法打开这本书：")
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_dialog_still_works_when_reading_position_storage_fails(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    context = _context(tmp_path)
+    path = _write_txt(tmp_path / "故障.txt", lines=120)
+
+    def broken_get(*_args, **_kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(reader_dialog.ReadingPositions, "get", broken_get)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    assert dialog.error is None
+    assert dialog._text_edit.toPlainText().startswith("第 000 行")
+
+    def broken_save(*_args, **_kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(dialog._positions, "save", broken_save)
+    # Scrolling and closing must not raise even though saving always fails.
+    dialog._text_edit.verticalScrollBar().setValue(20)
+    dialog.close()
+    qapp.processEvents()
+    assert dialog.isVisible() is False
+    dialog.deleteLater()
+    qapp.processEvents()
+
+    # The same tolerance applies while turning comic pages.
+    cbz = _write_cbz(tmp_path / "故障漫画.cbz")
+    comic = _show(ReaderDialog(context, cbz), qapp)
+    try:
+        monkeypatch.setattr(comic._positions, "save", broken_save)
+        comic._next_page_button.click()
+        qapp.processEvents()
+        assert comic.page_index == 1
+        comic.close()
+        qapp.processEvents()
+        assert comic.isVisible() is False
+    finally:
+        comic.deleteLater()
+        qapp.processEvents()
+
+
+# --------------------------------------------------------------------- i18n
+
+
+def test_reader_dialog_and_toolbar_strings_are_localized(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "en-home")
+    context.translator.set_language("en")
+    path = _write_cbz(tmp_path / "comic.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.windowTitle() == "comic · Reader"
+        assert dialog._title_label.text() == "comic"
+        assert dialog._close_button.text() == "Close"
+        assert dialog._prev_page_button.text() == "Previous page"
+        assert dialog._next_page_button.text() == "Next page"
+        assert dialog._comic_hint_label.text() == "← / → turn pages · Esc closes"
+        assert dialog._page_counter_label.text() == "1 / 3"
+
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert dialog.page_index == 2
+        assert dialog._page_counter_label.text() == "3 / 3"
+    finally:
+        _dispose(dialog, qapp)
+
+    en_txt = _write_txt(tmp_path / "en.txt", lines=10)
+    dialog = _show(ReaderDialog(context, en_txt), qapp)
+    try:
+        assert dialog._font_smaller_button.toolTip() == "Smaller text"
+        assert dialog._font_larger_button.toolTip() == "Larger text"
+        assert dialog._font_smaller_button.accessibleName() == "Smaller text"
+        assert dialog.windowTitle() == "en · Reader"
+    finally:
+        _dispose(dialog, qapp)
+
+    empty = _write_txt(tmp_path / "empty.txt", lines=0)
+    dialog = _show(ReaderDialog(context, empty), qapp)
+    try:
+        assert dialog._message_label.text() == "This book has no readable content."
+        assert dialog._close_button.text() == "Close"
+    finally:
+        _dispose(dialog, qapp)
+
+    bad = tmp_path / "bad.en.epub"
+    bad.write_bytes(b"not an epub")
+    dialog = _show(ReaderDialog(context, bad), qapp)
+    try:
+        assert dialog._message_label.text().startswith("Could not open this book:")
+    finally:
+        _dispose(dialog, qapp)
+
+    zh_context = _context(tmp_path, "zh-home")
+    zh_path = _write_cbz(tmp_path / "zh.cbz")
+    dialog = _show(ReaderDialog(zh_context, zh_path), qapp)
+    try:
+        assert dialog.windowTitle() == "zh · 阅读器"
+        assert dialog._prev_page_button.text() == "上一页"
+        assert dialog._next_page_button.text() == "下一页"
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_reader_translation_keys_exist_in_both_catalogs() -> None:
+    catalogs = load_catalogs()
+    zh = catalogs["zh_CN"]
+    en = catalogs["en"]
+    reader_keys = {key for key in zh if key.startswith("reader.")}
+    expected = {
+        "reader.button",
+        "reader.button_tooltip",
+        "reader.dialog_title",
+        "reader.filter.books",
+        "reader.filter.all",
+        "reader.badge",
+        "reader.window_title",
+        "reader.close",
+        "reader.prev_page",
+        "reader.next_page",
+        "reader.page_counter",
+        "reader.page_error",
+        "reader.chapter_prev",
+        "reader.chapter_next",
+        "reader.chapter_counter",
+        "reader.font_smaller",
+        "reader.font_larger",
+        "reader.text_accessible",
+        "reader.page_accessible",
+        "reader.hint",
+        "reader.error_title",
+        "reader.error_message",
+        "reader.empty",
+    }
+    assert expected <= reader_keys
+    assert reader_keys == {key for key in en if key.startswith("reader.")}
+    assert all(zh[key].strip() and en[key].strip() for key in expected)
+
+
+# --------------------------------------------------------------------- main window entry
+
+
+@pytest.fixture
+def reader_window(qapp, tmp_path: Path, wait_for_scan):
+    context = bootstrap(tmp_path / "window-home", console_log=False)
+    window = MainWindow(context)
+    window.show()
+    qapp.processEvents()
+    assert wait_for_scan(window) is True
+    yield window, context
+    window.close()
+    window.deleteLater()
+    qapp.processEvents()
+
+
+def test_main_window_reader_button_picks_file_and_opens_reader_dialog(
+    qapp, tmp_path: Path, monkeypatch, reader_window
+) -> None:
+    import media_library.ui.main_window as main_window_module
+
+    window, context = reader_window
+    book = _write_txt(tmp_path / "书架" / "入口.txt", lines=5)
+    calls: list[object] = []
+
+    class FakeReaderDialog:
+        def __init__(self, context_arg, path_arg, parent_arg) -> None:
+            calls.append((context_arg is context, Path(path_arg), parent_arg is window))
+
+        def exec(self) -> int:
+            calls.append("exec")
+            return int(QDialog.DialogCode.Accepted)
+
+    picker_calls: list[tuple] = []
+
+    def fake_picker(*args, **kwargs):
+        picker_calls.append((args, kwargs))
+        return (str(book), "")
+
+    monkeypatch.setattr(main_window_module, "ReaderDialog", FakeReaderDialog)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", fake_picker)
+
+    assert window._reader_action.text() == "阅读器…"
+    assert "TXT" in window._reader_action.toolTip()
+    assert "CBR/RAR" in window._reader_action.toolTip()
+    assert window._reader_action.isEnabled() is True
+
+    window._reader_action.trigger()
+    qapp.processEvents()
+    assert calls == [(True, book, True), "exec"]
+    assert len(picker_calls) == 1
+    args, _kwargs = picker_calls[0]
+    assert args[0] is window
+    assert args[1] == "打开电子书或漫画"
+    assert args[2] == str(context.paths.home)
+    assert args[3] == "电子书与漫画 (*.txt *.epub *.cbz *.zip);;所有文件 (*)"
+    assert window._reader_last_dir == str(book.parent)
+
+    # Cancelling the file dialog must not construct a reader dialog.
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
+    window._reader_action.trigger()
+    qapp.processEvents()
+    assert calls == [(True, book, True), "exec"]
+
+    # The next open starts in the directory of the last chosen book.
+    second_picker_calls: list[tuple] = []
+
+    def fake_picker_second(*args, **kwargs):
+        second_picker_calls.append((args, kwargs))
+        return ("", "")
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", fake_picker_second)
+    window._reader_action.trigger()
+    qapp.processEvents()
+    assert second_picker_calls[0][0][2] == str(book.parent)
+
+
+def test_main_window_reader_button_retranslates_with_language(
+    qapp, monkeypatch, reader_window
+) -> None:
+    import media_library.ui.main_window as main_window_module
+
+    window, _context = reader_window
+    picks: list[tuple] = []
+
+    def fake_picker(*args, **kwargs):
+        picks.append(args)
+        return ("", "")
+
+    class UnusedReaderDialog:
+        def __init__(self, *args, **kwargs) -> None:
+            raise AssertionError("must not be constructed when the picker is cancelled")
+
+    monkeypatch.setattr(main_window_module, "ReaderDialog", UnusedReaderDialog)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", fake_picker)
+
+    assert window.set_language("en") is True
+    qapp.processEvents()
+    assert window._reader_action.text() == "Reader…"
+    assert window._reader_action.toolTip().startswith("Open TXT, EPUB, or CBZ/ZIP comics")
+
+    window._reader_action.trigger()
+    qapp.processEvents()
+    assert picks[-1][1] == "Open a book or comic"
+    assert picks[-1][3] == "Books & comics (*.txt *.epub *.cbz *.zip);;All files (*)"
+
+    assert window.set_language("zh_CN") is True
+    qapp.processEvents()
+    assert window._reader_action.text() == "阅读器…"
+    window._reader_action.trigger()
+    qapp.processEvents()
+    assert picks[-1][1] == "打开电子书或漫画"

@@ -15,6 +15,7 @@ from . import __version__
 from .backup import BackupService
 from .bookmarks import BookmarkService
 from .database import Database
+from .fingerprint_index import FingerprintIndex
 from .games import GameService
 from .i18n import Translator
 from .inbox import InboxService
@@ -24,6 +25,7 @@ from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, onli
 from .moving import MoveService
 from .online_cache import OnlineSearchCache
 from .paths import AppPaths
+from .playback.completion import PlaybackCompletion
 from .playback.history import PlaybackHistory
 from .playback.positions import PlaybackPositions
 from .settings import AppSettings, SettingsStore
@@ -47,6 +49,7 @@ class AppContext:
     library: LibraryService
     history: PlaybackHistory
     playback_positions: PlaybackPositions
+    playback_completion: PlaybackCompletion
     backup_service: BackupService
     thumbnails: ThumbnailCache
     games: GameService
@@ -57,8 +60,10 @@ class AppContext:
     tags: TagService
     bookmarks: BookmarkService
     schema_version: int
+    fingerprints: FingerprintIndex
     dlsite_sync: DlsiteMetadataSync | None = None
     online_cache: OnlineSearchCache | None = None
+    pre_migration_backup: Path | None = None
 
 
 def bootstrap(
@@ -74,15 +79,23 @@ def bootstrap(
     configure_logging(paths.logs_dir, console=console_log)
     logger = logging.getLogger(LOGGER_NAME)
     database = Database(paths.database_path)
+    backup_service = BackupService(database, paths)
+    # Protect an existing catalog before this version changes its schema. The
+    # snapshot is verified first; if it cannot be written, startup stops and
+    # the database is left at its previous schema.
+    pre_migration_backup = backup_service.backup_before_migration()
+    if pre_migration_backup is not None:
+        logger.info("Pre-migration backup ready: %s", pre_migration_backup)
     schema_version = database.initialize()
     settings_store = SettingsStore(paths.settings_path)
     settings = settings_store.load()
     translator = Translator(settings.language)
     library = LibraryService(database, paths, resolver=volume_resolver)
     library.ensure_default_library()
+    fingerprints = FingerprintIndex(database, library=library, resolver=library.resolver)
     history = PlaybackHistory(database)
     playback_positions = PlaybackPositions(database)
-    backup_service = BackupService(database, paths)
+    playback_completion = PlaybackCompletion(database)
     thumbnails = ThumbnailCache(paths.thumbs_dir)
     games = GameService(database)
     metadata = MetadataService(database)
@@ -130,6 +143,7 @@ def bootstrap(
         library=library,
         history=history,
         playback_positions=playback_positions,
+        playback_completion=playback_completion,
         backup_service=backup_service,
         thumbnails=thumbnails,
         games=games,
@@ -140,8 +154,10 @@ def bootstrap(
         tags=tags,
         bookmarks=bookmarks,
         schema_version=schema_version,
+        fingerprints=fingerprints,
         dlsite_sync=dlsite_sync,
         online_cache=online_cache,
+        pre_migration_backup=pre_migration_backup,
     )
 
 

@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (
 
 from .endfield import token_color
 from .endfield_widgets import CommandRail
+from .paint_kit import LABEL_WIDTH, UI_BASE_WIDTH, widget_theme
 from .paint_kit import ui_font as _font
-from .paint_kit import widget_theme
 
 # objectName -> (pixel size, weight)
 _LABEL_FONTS: dict[str, tuple[int, int]] = {
@@ -129,16 +129,24 @@ _MUTED = {
     "imageCounter",
 }
 
+# Uppercase Latin labels (eyebrows, section tags, field keys) use the wider
+# 125% Saira width axis; Chinese fallback glyphs are unaffected.
+_WIDE_LABELS = {
+    "brandTagline",
+    "sectionLabel",
+    "eyebrow",
+    "metadataGroupLabel",
+    "footerHeading",
+    "detailKey",
+    "settingsVersionLabel",
+    "sidebarStage",
+}
+
 _TONE_COLOR = {
     "ink": "ink",
     "muted": "ink2",
-    "danger": "danger",
-    "accent": "signal",
+    "attention": "ink",
 }
-
-
-def _theme_for_root(root: QWidget) -> str | None:
-    return widget_theme(root)
 
 
 def _color(theme: str | None, key: str) -> QColor:
@@ -176,14 +184,21 @@ def _apply_label_palette(label: QLabel, theme: str | None) -> None:
 
 
 def set_text_tone(label: QLabel, tone: str) -> None:
-    """Set a semantic label tone (ink / muted / danger / accent) without QSS."""
+    """Set a semantic label tone (ink / muted / attention) without QSS.
+
+    ``attention`` deliberately renders as ink: the accent colour is a fill
+    only and red is reserved for destructive actions. Status wording carries
+    the meaning; the text stays readable on both themes.
+    """
+    if tone not in _TONE_COLOR:
+        raise ValueError(f"Unknown text tone: {tone!r}")
     label.setProperty("endfieldTone", tone)
-    _apply_label_palette(label, _theme_for_root(label))
+    _apply_label_palette(label, widget_theme(label))
 
 
 def polish_endfield(root: QWidget) -> None:
     """Apply Endfield fonts, label tones and widget palettes to a widget tree."""
-    theme = _theme_for_root(root)
+    theme = widget_theme(root)
 
     for label in root.findChildren(QLabel):
         if label.objectName() in {"availabilityBadge", "stateBadge"}:
@@ -193,7 +208,13 @@ def polish_endfield(root: QWidget) -> None:
             continue
         size_weight = _LABEL_FONTS.get(label.objectName())
         if size_weight is not None:
-            label.setFont(_font(size_weight[0], size_weight[1]))
+            label.setFont(
+                _font(
+                    size_weight[0],
+                    size_weight[1],
+                    width=LABEL_WIDTH if label.objectName() in _WIDE_LABELS else UI_BASE_WIDTH,
+                )
+            )
         else:
             label.setFont(_font(13, 400))
         _apply_label_palette(label, theme)

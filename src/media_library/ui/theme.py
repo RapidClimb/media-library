@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from .branding import make_app_icon
 from .endfield import endfield_card_palette, token_color
 from .endfield_style import EndfieldStyle, endfield_palette
+from .paint_kit import configure_font
 
 THEMES: tuple[str, ...] = ("default", "dark")
 _active_theme = "default"
@@ -47,6 +48,7 @@ def apply_app_style(app: QApplication, theme: str | None = None) -> None:
     font = QFont()
     font.setFamilies(["Saira", "Segoe UI", "Microsoft YaHei UI"])
     font.setPointSize(10)
+    configure_font(font)
     app.setFont(font)
     app.setWindowIcon(make_app_icon())
 

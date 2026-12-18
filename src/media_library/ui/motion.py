@@ -1,0 +1,104 @@
+"""Small mechanical motion helpers and the reduced-motion policy.
+
+Motion is limited to direct responses to a user action or a state change:
+short wipes, a selected-row shift and similar transitions. Nothing loops for
+decoration. When Windows asks for reduced motion (SPI_GETCLIENTAREAANIMATION)
+or ``MEDIA_LIBRARY_REDUCE_MOTION`` is set to 1/true/yes, every animation is
+skipped and widgets jump straight to the final state.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import sys
+
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QVariantAnimation
+
+ROW_MS = 200
+WIPE_MS = 280
+EXIT_RATIO = 0.66
+
+_SPI_GETCLIENTAREAANIMATION = 0x1042
+
+
+def _env_reduce_motion() -> bool | None:
+    raw = os.environ.get("MEDIA_LIBRARY_REDUCE_MOTION", "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
+def reduce_motion_requested() -> bool:
+    """Return True when animations should be disabled.
+
+    An explicit environment override exists for tests and for users who want
+    to force motion off. Otherwise the Windows client-area animation setting
+    is consulted; non-Windows platforms and API failures keep animations on.
+    """
+    override = _env_reduce_motion()
+    if override is not None:
+        return override
+    if sys.platform != "win32":
+        return False
+    try:
+        from ctypes import wintypes
+
+        enabled = wintypes.BOOL()
+        ok = ctypes.windll.user32.SystemParametersInfoW(
+            _SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0
+        )
+    except (AttributeError, OSError, ValueError):
+        return False
+    return bool(ok) and not bool(enabled.value)
+
+
+def animations_enabled() -> bool:
+    """Shorthand for ``not reduce_motion_requested()``."""
+    return not reduce_motion_requested()
+
+
+def _bezier_curve(control1: tuple[float, float], control2: tuple[float, float]) -> QEasingCurve:
+    curve = QEasingCurve(QEasingCurve.Type.BezierSpline)
+    curve.addCubicBezierSegment(QPointF(*control1), QPointF(*control2), QPointF(1.0, 1.0))
+    return curve
+
+
+def mech_curve() -> QEasingCurve:
+    """Starts slow, stops hard: wipes, fills, tabs and every exit."""
+    return _bezier_curve((0.7, 0.0), (0.2, 1.0))
+
+
+def exit_duration(duration_ms: int) -> int:
+    """An exit lasts roughly two thirds of its entrance."""
+    return max(100, int(round(duration_ms * EXIT_RATIO)))
+
+
+def make_animation(
+    parent: QObject,
+    *,
+    start: float = 0.0,
+    end: float = 1.0,
+    duration_ms: int,
+    curve: QEasingCurve | None = None,
+) -> QVariantAnimation:
+    animation = QVariantAnimation(parent)
+    animation.setStartValue(float(start))
+    animation.setEndValue(float(end))
+    animation.setDuration(max(0, int(duration_ms)))
+    animation.setEasingCurve(curve if curve is not None else mech_curve())
+    return animation
+
+
+__all__ = [
+    "EXIT_RATIO",
+    "ROW_MS",
+    "WIPE_MS",
+    "animations_enabled",
+    "exit_duration",
+    "make_animation",
+    "mech_curve",
+    "reduce_motion_requested",
+]

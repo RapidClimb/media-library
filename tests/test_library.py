@@ -4,6 +4,7 @@ import re
 import shutil
 import sys
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,7 @@ def _make_service(tmp_path: Path, resolver_class):
     paths = AppPaths.for_home(home)
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 12
+    assert database.initialize() == 18
     resolver = resolver_class({"VOL1": volume, "LOCAL1": tmp_path})
     return LibraryService(database, paths, resolver), resolver, volume, paths, database
 
@@ -236,6 +237,52 @@ def test_removed_entry_is_kept_as_missing_then_restored(tmp_path: Path, resolver
     restored = next(item for item in service.list_items("games") if item.id == game_b.id)
     assert restored.is_missing is False
     assert restored.availability == "available"
+
+
+def test_scan_sets_preserves_and_clears_missing_at(tmp_path: Path, resolver_class) -> None:
+    service, resolver, volume, _paths, _database = _make_service(tmp_path, resolver_class)
+    (volume / "games" / "Game A").mkdir(parents=True)
+    (volume / "games" / "Game B").mkdir(parents=True)
+    root = service.add_root("games", volume / "games")
+    service.scan()
+    game_a = next(item for item in service.list_items("games") if item.name == "Game A")
+    game_b = next(item for item in service.list_items("games") if item.name == "Game B")
+    assert game_a.missing_at is None
+    assert game_b.missing_at is None
+
+    # A newly missing entry gets a UTC timestamp.
+    shutil.rmtree(volume / "games" / "Game A")
+    service.scan(root_ids=[root.id])
+    missing = next(item for item in service.list_items("games") if item.id == game_a.id)
+    assert missing.is_missing is True
+    assert missing.availability == "missing"
+    assert missing.missing_at is not None
+    first_missing_at = missing.missing_at
+    assert datetime.fromisoformat(first_missing_at).utcoffset() is not None
+
+    # Still missing on a later scan: the original timestamp is preserved.
+    service.scan(root_ids=[root.id])
+    again = next(item for item in service.list_items("games") if item.id == game_a.id)
+    assert again.is_missing is True
+    assert again.missing_at == first_missing_at
+
+    # An offline root leaves every item untouched: the missing timestamp is
+    # preserved and available items are not newly stamped as missing.
+    resolver.remove("VOL1")
+    assert service.scan().offline_count == 1
+    offline = {item.name: item for item in service.list_items("games")}
+    assert {item.availability for item in offline.values()} == {"offline"}
+    assert offline["Game A"].missing_at == first_missing_at
+    assert offline["Game B"].missing_at is None
+
+    # The matching entry re-appears: same item id, missing_at cleared.
+    resolver.register("VOL1", volume)
+    (volume / "games" / "Game A").mkdir()
+    service.scan(root_ids=[root.id])
+    restored = next(item for item in service.list_items("games") if item.id == game_a.id)
+    assert restored.is_missing is False
+    assert restored.availability == "available"
+    assert restored.missing_at is None
 
 
 def test_add_remove_root_never_touches_media(tmp_path: Path, resolver_class) -> None:

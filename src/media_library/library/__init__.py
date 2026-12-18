@@ -11,9 +11,16 @@ from .models import (
     ScanReport,
     VolumeIdentity,
     is_ignored_name,
+    item_is_missing,
+    missing_item_predicate,
 )
 from .service import LibraryService
-from .volumes import VolumeResolver, WindowsVolumeResolver
+from .volumes import (
+    RootFolderResolution,
+    VolumeResolver,
+    WindowsVolumeResolver,
+    resolve_root_folder,
+)
 
 __all__ = [
     "CATEGORY_FOLDER_NAMES",
@@ -28,5 +35,9 @@ __all__ = [
     "VolumeIdentity",
     "VolumeResolver",
     "WindowsVolumeResolver",
+    "RootFolderResolution",
+    "item_is_missing",
     "is_ignored_name",
+    "missing_item_predicate",
+    "resolve_root_folder",
 ]

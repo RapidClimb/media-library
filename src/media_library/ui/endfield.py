@@ -1,19 +1,23 @@
 """Endfield-flavoured industrial UI tokens.
 
 Design rules (inspired by clean industrial sci-fi, not using any game assets):
-off-white paper / ink, one acid-yellow signal used as a fill, thin rules and
-real numbers. Both light and dark are complete themes.
+warm archive paper / ink, one acid-yellow signal used as a fill, thin rules
+and real numbers. Both light and dark are complete themes. This is the
+standard variant's "archive" branch: yellow / warm / standard / contours /
+compact / calm.
 """
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 END_LIGHT: dict[str, str] = {
-    "paper": "#F4F4F2",
-    "panel": "#FFFFFF",
+    "paper": "#F3F1EA",
+    "panel": "#FFFEFA",
     "ink": "#161616",
     "ink2": "#5C5C5C",
-    "rule": "#D9D9D6",
-    "chip": "#E4E4E0",
+    "rule": "#DCD8CC",
+    "chip": "#E7E3D8",
     "signal": "#FFFA00",
     "on_signal": "#161616",
     "trace": "#161616",
@@ -23,18 +27,15 @@ END_LIGHT: dict[str, str] = {
     "command_muted": "#A3A3A3",
     "command_line": "#353535",
     "command_hover": "#2A2A2A",
-    "tri_a": "#FF00F0",
-    "tri_b": "#FFFA00",
-    "tri_c": "#00FFA2",
 }
 
 END_DARK: dict[str, str] = {
-    "paper": "#191919",
-    "panel": "#222222",
+    "paper": "#1B1A17",
+    "panel": "#24221E",
     "ink": "#EDEDED",
     "ink2": "#A3A3A3",
-    "rule": "#353535",
-    "chip": "#2E2E2E",
+    "rule": "#38352F",
+    "chip": "#302D28",
     "signal": "#FFFA00",
     "on_signal": "#161616",
     "trace": "#FFFA00",
@@ -44,27 +45,32 @@ END_DARK: dict[str, str] = {
     "command_muted": "#A3A3A3",
     "command_line": "#353535",
     "command_hover": "#242424",
-    "tri_a": "#FF00F0",
-    "tri_b": "#FFFA00",
-    "tri_c": "#00FFA2",
 }
 
 
 def endfield_tokens(theme: str | None = None) -> dict[str, str]:
+    """Return the active token table (read-only; callers must not mutate it).
+
+    The module-level tables are returned directly because ``token_color`` and
+    ``widget_token`` read them on hot painting paths; copying the dict on every
+    call was unnecessary allocation.
+    """
     if theme not in {"default", "dark"}:
         from .theme import active_theme
 
         theme = active_theme()
     name = "dark" if theme == "dark" else "default"
-    return dict(END_DARK if name == "dark" else END_LIGHT)
+    return END_DARK if name == "dark" else END_LIGHT
 
 
 def token_color(key: str, theme: str | None = None) -> str:
     return endfield_tokens(theme).get(key, "#161616")
 
 
-def endfield_card_palette(theme: str | None = None) -> dict[str, str]:
-    t = endfield_tokens(theme)
+@lru_cache(maxsize=4)
+def _card_palette_for(theme_name: str) -> dict[str, str]:
+    """Build one read-only card palette per theme (shared by the delegate)."""
+    t = endfield_tokens(theme_name)
     return {
         "card_bg": t["panel"],
         "card_border": t["rule"],
@@ -83,3 +89,11 @@ def endfield_card_palette(theme: str | None = None) -> dict[str, str]:
         "cover_bg": t["chip"],
         "cover_ink": t["ink2"],
     }
+
+
+def endfield_card_palette(theme: str | None = None) -> dict[str, str]:
+    if theme not in {"default", "dark"}:
+        from .theme import active_theme
+
+        theme = active_theme()
+    return _card_palette_for("dark" if theme == "dark" else "default")

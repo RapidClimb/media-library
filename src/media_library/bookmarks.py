@@ -179,12 +179,14 @@ class BookmarkService:
         try:
             with Image.open(source) as image:
                 image.verify()
-            with Image.open(source) as image:
-                image = image.convert("RGBA")
-                image.thumbnail((BOOKMARK_ICON_SIZE, BOOKMARK_ICON_SIZE), Image.Resampling.LANCZOS)
+            with Image.open(source) as source_image:
+                converted = source_image.convert("RGBA")
+                converted.thumbnail(
+                    (BOOKMARK_ICON_SIZE, BOOKMARK_ICON_SIZE), Image.Resampling.LANCZOS
+                )
                 filename = f"{uuid.uuid4().hex}.png"
                 target = self._icon_directory() / filename
-                image.save(target, "PNG")
+                converted.save(target, "PNG")
         except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
             raise BookmarkError(
                 "图标必须是可读取的图片文件。", code="bookmark.error.icon_invalid"

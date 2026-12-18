@@ -48,7 +48,35 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window._search_input.isEnabled()
     assert window._search_input.placeholderText() == "搜索馆藏标题或文件名…"
     assert window._scan_button.text() == "扫描媒体库"
-    assert window._manage_button.text() == "管理目录"
+    # The toolbar is search + continue watching + tools menu + scan; the other
+    # tools live as actions in the tools menu.
+    assert window._tools_button.text() == "工具 ▾"
+    assert window._tools_button.accessibleName() == "工具"
+    assert window._manage_action.text() == "管理目录"
+    assert window._maintenance_action.text() == "馆藏体检…"
+    assert window._maintenance_action.isEnabled()
+    assert window._import_preview_action.text() == "导入预览…"
+    assert window._import_preview_action.isEnabled()
+    assert window._collections_action.text() == "合集…"
+    assert window._collections_action.isEnabled()
+    assert window._reader_action.text() == "阅读器…"
+    assert [action.text() for action in window._tools_menu.actions()] == [
+        "管理目录",
+        "馆藏体检…",
+        "导入预览…",
+        "合集…",
+        "阅读器…",
+        "整理记录",
+    ]
+    for removed in (
+        "_manage_button",
+        "_maintenance_button",
+        "_import_preview_button",
+        "_collections_button",
+        "_reader_button",
+        "_move_history_button",
+    ):
+        assert not hasattr(window, removed)
     assert window._results_label.text() == "共 0 个条目"
     assert window._stack.currentWidget() is window._empty_state
     assert window._empty_title.text() == "媒体库还是空的"
@@ -72,7 +100,17 @@ def test_language_switch_retranslates_and_persists(
     assert window.findChild(QLabel, "eyebrow").text() == (f"// MEDIA LIBRARY | v{__version__}")
     assert window._settings_button.text() == "Settings"
     assert window._scan_button.text() == "Scan library"
-    assert window._manage_button.text() == "Manage folders"
+    assert window._tools_button.text() == "Tools ▾"
+    assert window._tools_button.accessibleName() == "Tools"
+    assert window._manage_action.text() == "Manage folders"
+    assert window._maintenance_action.text() == "Collection health…"
+    assert window._import_preview_action.text() == "Import preview…"
+    assert window._import_preview_action.toolTip().startswith(
+        "Preview how a source folder would be imported"
+    )
+    assert window._collections_action.text() == "Collections…"
+    assert window._reader_action.text() == "Reader…"
+    assert window._move_history_action.text() == "Move history"
     assert window._search_input.placeholderText() == "Search titles or file names…"
     assert window._search_input.accessibleName() == "Search library"
     assert window._results_label.text() == "Items: 0"
@@ -95,7 +133,7 @@ def test_settings_dialog_changes_language_and_theme_live(
         dialog.show()
         qapp.processEvents()
         assert dialog.windowTitle() == "设置"
-        assert dialog._page_title.text() == "界面与网络"
+        assert dialog._page_title.text() == "界面"
         assert dialog._language_combo.currentData() == "zh_CN"
         assert dialog._theme_buttons["default"].isChecked() is True
         assert dialog._theme_buttons["dark"].isChecked() is False
@@ -105,10 +143,10 @@ def test_settings_dialog_changes_language_and_theme_live(
         qapp.processEvents()
         assert window._translator.language == "en"
         assert dialog.windowTitle() == "Settings"
-        assert dialog._page_title.text() == "Interface & network"
+        assert dialog._page_title.text() == "Interface"
         assert dialog._theme_buttons["dark"].text() == "Dark mode"
         assert window.findChild(QLabel, "pageTitle").text() == "All titles"
-        assert dialog._page_title.text() == "Interface & network"
+        assert dialog._page_title.text() == "Interface"
 
         dialog._theme_buttons["dark"].click()
         qapp.processEvents()
@@ -116,18 +154,19 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert window._settings.theme == "dark"
         assert window._context.settings.theme == "dark"
         assert window.styleSheet() == ""
-        assert qapp.palette().window().color().name().upper() == "#191919"
+        assert qapp.palette().window().color().name().upper() == "#1B1A17"
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
-            "schema_version": 6,
+            "schema_version": 8,
             "language": "en",
             "theme": "dark",
             "proxy_mode": "system",
             "proxy_url": "",
             "metadata_cache_ttl_days": 30,
             "watch_folders": False,
-            "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb"],
+            "auto_build_fingerprints": True,
+            "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb", "dlsite"],
             "view_state": {
                 "category": "all",
                 "tags": [],
@@ -141,6 +180,7 @@ def test_settings_dialog_changes_language_and_theme_live(
                 "voice_actors": "",
                 "availability": "all",
                 "sort": "default",
+                "completion": "all",
             },
         }
 
@@ -149,7 +189,7 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert active_theme() == "default"
         assert window._settings.theme == "default"
         assert window.styleSheet() == ""
-        assert qapp.palette().window().color().name().upper() == "#F4F4F2"
+        assert qapp.palette().window().color().name().upper() == "#F3F1EA"
         assert dialog._theme_buttons["default"].isChecked() is True
 
         window._nav_buttons["voice"].click()
@@ -358,7 +398,7 @@ def test_settings_about_version_summary_and_guide_dialog(
         qapp.processEvents()
         assert f"版本 v{__version__}" in dialog._about_version_label.text()
         assert "GPL-3.0-only" in dialog._about_version_label.text()
-        assert "数据库 schema v12" in dialog._about_summary_label.text()
+        assert "数据库 schema v18" in dialog._about_summary_label.text()
         assert dialog._guide_button.text() == "打开软件功能与使用指南"
         assert dialog.findChild(QScrollArea, "settingsScroll") is not None
 
@@ -441,11 +481,11 @@ def test_settings_online_sources_switch_and_tmdb_key(
         dialog._on_save_sources_clicked()
         qapp.processEvents()
 
-        assert window._settings.online_metadata_sources == ("bangumi", "vndb", "tmdb")
+        assert window._settings.online_metadata_sources == ("bangumi", "vndb", "tmdb", "dlsite")
         assert window._context.settings.tmdb_api_key == "saved-key"
         assert dialog._sources_status_label.text() == "来源设置已保存并立即生效。"
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
-        assert saved["online_metadata_sources"] == ["bangumi", "vndb", "tmdb"]
+        assert saved["online_metadata_sources"] == ["bangumi", "vndb", "tmdb", "dlsite"]
         assert "tmdb_api_key" not in saved
         assert (
             window._context.settings_store.credential_store.get(TMDB_CREDENTIAL_NAME) == "saved-key"
@@ -580,3 +620,57 @@ def test_settings_cache_statistics_failure_is_handled_in_the_ui(
             qapp.processEvents()
         context.dlsite_sync = original_sync
         context.online_cache = original_cache
+
+
+def test_tools_menu_maintenance_action_opens_the_collection_health_dialog(
+    qapp, window: MainWindow, monkeypatch
+) -> None:
+    import media_library.ui.main_window as main_window_module
+
+    calls: list[object] = []
+
+    class FakeMaintenanceDialog:
+        def __init__(self, context_arg, parent) -> None:
+            calls.append((context_arg is window._context, parent is window))
+
+        def exec(self) -> int:
+            calls.append("exec")
+            return 0
+
+    monkeypatch.setattr(main_window_module, "MaintenanceDialog", FakeMaintenanceDialog)
+    window._maintenance_action.trigger()
+    qapp.processEvents()
+    assert calls == [(True, True), "exec"]
+
+
+def test_tools_menu_import_preview_action_opens_the_dialog_and_refreshes_after_close(
+    qapp, window: MainWindow, monkeypatch
+) -> None:
+    import media_library.ui.main_window as main_window_module
+
+    folder = window._paths.home / "imported-games"
+    game = folder / "New Game"
+    game.mkdir(parents=True)
+    (game / "Game.exe").write_bytes(b"x")
+    calls: list[object] = []
+
+    class FakeImportPreviewDialog:
+        def __init__(self, context_arg, parent) -> None:
+            calls.append((context_arg is window._context, parent is window))
+            self._context = context_arg
+
+        def exec(self) -> int:
+            calls.append("exec")
+            # A real import inside the dialog must be visible once it closes.
+            root = self._context.library.add_root("games", folder)
+            self._context.library.scan(root_ids=[root.id])
+            return 0
+
+    monkeypatch.setattr(main_window_module, "ImportPreviewDialog", FakeImportPreviewDialog)
+    window._import_preview_action.trigger()
+    qapp.processEvents()
+
+    assert calls == [(True, True), "exec"]
+    names = [window._model.item(row).name for row in range(window._model.rowCount())]
+    assert "New Game" in names
+    assert window._results_label.text() == "共 1 个条目"

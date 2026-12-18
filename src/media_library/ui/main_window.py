@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QPixmap
+from PySide6.QtGui import (
+    QCloseEvent,
+    QDesktopServices,
+    QGuiApplication,
+    QKeySequence,
+    QPixmap,
+    QShortcut,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -25,15 +33,20 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..bookmarks import Bookmark, BookmarkError
 from ..filters import FilterError, LibraryFilterState, SavedFilterService
+from ..fingerprint_index import FingerprintRefreshReport
 from ..games import (
+    DEFAULT_TRACKING_MODE,
     GameError,
     GameProcessSession,
     LaunchTarget,
+    count_processes_by_name,
+    count_processes_in_directory,
     is_game_launch_candidate,
     launch_game_process,
+    list_processes,
 )
 from ..inbox import INBOX_CATEGORY
-from ..library import FOLDER_CATEGORIES, LibraryError, LibraryItem, ScanReport
+from ..library import FOLDER_CATEGORIES, LibraryError, LibraryItem, LibraryStats, ScanReport
 from ..media_files import (
     TRACKED_CATEGORIES,
     discover_media_files,
@@ -45,17 +58,22 @@ from ..metadata import (
     DlsiteSyncReport,
     EffectiveMetadata,
 )
+from ..settings import DLSITE_SOURCE_ID
 from ..tagging import TAG_KINDS, ItemTag
 from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import make_app_icon
+from .collections_dialog import CollectionsDialog
+from .continue_watching_dialog import ContinueWatchingDialog
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
 from .endfield_widgets import ChamferButton
 from .formatting import format_clock, format_local_time, format_size
+from .game_actions_dialog import GameActionsDialog
 from .game_history_dialog import GameHistoryDialog
 from .image_viewer import ImageViewerDialog
+from .import_preview_dialog import ImportPreviewDialog
 from .library_view import LibraryCardDelegate, LibraryListModel
 from .main_window_chrome import (
     ALL_VIEW,
@@ -64,6 +82,7 @@ from .main_window_chrome import (
     NAV_ENTRIES,
     MainWindowChromeMixin,
 )
+from .maintenance_dialog import MaintenanceDialog
 from .metadata_batch_dialog import MetadataBatchDialog
 from .metadata_controller import MetadataController
 from .metadata_dialog import MetadataDialog
@@ -71,6 +90,7 @@ from .metadata_health_dialog import MetadataHealthDialog
 from .move_dialog import MoveDialog
 from .move_history_dialog import MoveHistoryDialog
 from .player_dialog import PlayerDialog
+from .reader_dialog import ReaderDialog
 from .roots_dialog import RootsDialog
 from .settings_controller import SettingsController
 from .settings_dialog import SettingsDialog
@@ -83,6 +103,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Short bilingual labels that have no locale key yet (the locale JSON files are
+# not part of the P3 layout change). The Lead can move these to the catalogues
+# later without touching the layout.
+_TOOLS_LABELS: dict[str, str] = {"zh_CN": "工具", "en": "Tools"}
+
 
 @dataclass(slots=True)
 class _ActiveGame:
@@ -92,6 +117,11 @@ class _ActiveGame:
     started_monotonic: float
     executable_relative_path: str | None
     process: GameProcessSession
+    tracking_mode: str = DEFAULT_TRACKING_MODE
+    action_id: int | None = None
+    action_name: str | None = None
+    executable_name: str = ""
+    tracking_directory: str | None = None
 
     def elapsed(self) -> float:
         return max(0.0, time.monotonic() - self.started_monotonic)
@@ -114,6 +144,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._inbox = context.inbox
         self._tags = context.tags
         self._bookmarks = context.bookmarks
+        self._fingerprints = context.fingerprints
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None
@@ -122,6 +153,10 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._pending_rescan = False
         self._scan_error: str | None = None
         self._last_scan_report: ScanReport | None = None
+        self._fingerprint_progress: tuple[int, int] | None = None
+        self._last_fingerprint_report: FingerprintRefreshReport | None = None
+        self._fingerprint_error: str | None = None
+        self._auto_fingerprint_rerun = False
         self._dlsite_sync: DlsiteMetadataSync | None = getattr(context, "dlsite_sync", None)
         self._task_center = TaskCenter(self)
         self._watcher = LibraryWatcher(self)
@@ -146,8 +181,10 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._artists_query = ""
         self._voice_actors_query = ""
         self._availability_filter = "all"
+        self._completion_filter = "all"
+        self._reader_last_dir: str | None = None
         self._saved_filters: list = []
-        self._catalog_stats = None
+        self._catalog_stats: LibraryStats | None = None
         self._category_counts: dict[str, int] | None = None
         self._stats_dirty = True
         self._active_games: dict[int, _ActiveGame] = {}
@@ -160,7 +197,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.setPalette(endfield_palette(self._settings.theme))
-        self.setMinimumSize(1120, 800)
+        self.setMinimumSize(1120, 680)
         self.resize(1380, 860)
         self._build_ui()
         self._restore_view_state()
@@ -169,6 +206,10 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._settings_ctl.theme_changed.connect(self._apply_theme)
         self._task_center.scan_finished.connect(self._on_scan_finished)
         self._task_center.scan_failed.connect(self._on_scan_failed)
+        self._task_center.fingerprints_started.connect(self._on_fingerprints_started)
+        self._task_center.fingerprints_progress.connect(self._on_fingerprints_progress)
+        self._task_center.fingerprints_finished.connect(self._on_fingerprints_finished)
+        self._task_center.fingerprints_failed.connect(self._on_fingerprints_failed)
         self._metadata_ctl.item_updated.connect(self._on_metadata_item_updated)
         self._metadata_ctl.progress_changed.connect(self._on_metadata_progress_changed)
         self._metadata_ctl.state_changed.connect(self._on_metadata_state_changed)
@@ -179,6 +220,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._game_timer.timeout.connect(self._poll_games)
         self._translator.language_changed.connect(self._retranslate_ui)
         self._retranslate_ui()
+        self._install_shortcuts()
         self._sync_library_watcher(force=True)
         self._center_on_screen()
         QTimer.singleShot(0, self._start_scan)
@@ -204,6 +246,29 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         return self._task_center.metadata_worker
 
     # ------------------------------------------------------------------ settings
+    def _install_shortcuts(self) -> None:
+        """Register window-local keyboard shortcuts for the main view."""
+        self._shortcuts: list[QShortcut] = []
+
+        def add(sequence: str, handler) -> None:
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(lambda _sequence=None, callback=handler: callback())
+            self._shortcuts.append(shortcut)
+
+        add("Ctrl+F", self._focus_search)
+        add("F5", self._start_scan)
+        add("Ctrl+,", self._open_settings)
+        for index, category in enumerate(NAV_ENTRIES, start=1):
+            add(
+                f"Ctrl+{index}",
+                lambda _checked=False, value=category: self._on_category_clicked(value),
+            )
+
+    def _focus_search(self) -> None:
+        self._search_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self._search_input.selectAll()
+
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self._context, self)
         exec_and_release(dialog)
@@ -254,6 +319,18 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._sync_library_watcher(force=True)
         return True
 
+    def set_auto_build_fingerprints(self, enabled: bool) -> bool:
+        """Persist the automatic fingerprint preference and apply it immediately."""
+        if not self._settings_ctl.set_auto_build_fingerprints(enabled):
+            self._show_settings_error()
+            return False
+        if not enabled:
+            self._auto_fingerprint_rerun = False
+            self._task_center.cancel_fingerprints()
+        elif not self._scanning:
+            self._maybe_start_auto_fingerprints()
+        return True
+
     def set_online_metadata_sources(
         self, enabled_sources: list[str] | tuple[str, ...], tmdb_api_key: str
     ) -> bool:
@@ -261,7 +338,21 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if not self._settings_ctl.set_online_metadata_sources(enabled_sources, tmdb_api_key):
             self._show_settings_error()
             return False
+        self._apply_dlsite_online_source_setting()
         return True
+
+    def _dlsite_online_enabled(self) -> bool:
+        """True while the DLsite switch allows online metadata fetching."""
+        return DLSITE_SOURCE_ID in self._settings.online_metadata_sources
+
+    def _apply_dlsite_online_source_setting(self) -> None:
+        """Apply a saved DLsite switch: refresh buttons and stop an in-flight sync."""
+        if not self._dlsite_online_enabled() and self._metadata_ctl.active:
+            # Cooperative cancel: the worker stops at the next item boundary. The
+            # HTTP request already in flight may finish, but no further target is
+            # started and a late answer is not applied.
+            self._metadata_ctl.cancel()
+        self._update_metadata_action_buttons()
 
     # ------------------------------------------------------------------ view state / filters
     def _restore_view_state(self) -> None:
@@ -278,6 +369,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._artists_query = state.artists
         self._voice_actors_query = state.voice_actors
         self._availability_filter = state.availability
+        self._completion_filter = state.completion
         self._sort_key = state.sort
         self._saved_filters = self._filter_service.list_filters()
         self._nav_buttons[self._current_category].setChecked(True)
@@ -291,6 +383,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             or self._artists_query
             or self._voice_actors_query
             or self._availability_filter != "all"
+            or self._completion_filter != "all"
         )
 
     def _advanced_filter_count(self) -> int:
@@ -302,6 +395,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 bool(self._artists_query),
                 bool(self._voice_actors_query),
                 self._availability_filter != "all",
+                self._completion_filter != "all",
             )
         )
 
@@ -318,6 +412,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             artists=self._artists_query,
             voice_actors=self._voice_actors_query,
             availability=self._availability_filter,
+            completion=self._completion_filter,
             sort=self._sort_key,
         )
 
@@ -340,6 +435,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._artists_query = state.artists
         self._voice_actors_query = state.voice_actors
         self._availability_filter = state.availability
+        self._completion_filter = state.completion
         self._sort_key = state.sort
         self._nav_buttons[self._current_category].setChecked(True)
         self._retranslate_ui()
@@ -434,9 +530,24 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._settings_button.setAccessibleName(t("settings.open_button"))
         self._search_input.setPlaceholderText(t("library.search.placeholder"))
         self._search_input.setAccessibleName(t("library.search.accessible"))
-        self._manage_button.setText(t("library.roots.button"))
-        self._move_history_button.setText(t("inbox.history.button"))
-        self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
+        tools_label = _TOOLS_LABELS.get(self._translator.language, _TOOLS_LABELS["zh_CN"])
+        self._tools_button.setText(f"{tools_label} ▾")
+        self._tools_button.setAccessibleName(tools_label)
+        self._tools_button.setToolTip(tools_label)
+        self._manage_action.setText(t("library.roots.button"))
+        self._maintenance_action.setText(t("maintenance.button"))
+        self._maintenance_action.setToolTip(t("maintenance.button_tooltip"))
+        self._import_preview_action.setText(t("import_preview.button"))
+        self._import_preview_action.setToolTip(t("import_preview.button_tooltip"))
+        self._collections_action.setText(t("collections.button"))
+        self._collections_action.setToolTip(t("collections.button_tooltip"))
+        self._reader_action.setText(t("reader.button"))
+        self._reader_action.setToolTip(t("reader.button_tooltip"))
+        self._move_history_action.setText(t("inbox.history.button"))
+        self._move_history_action.setVisible(self._current_category == INBOX_CATEGORY)
+        self._continue_watching_button.setText(t("continue.watching.button"))
+        self._continue_watching_button.setAccessibleName(t("continue.watching.button"))
+        self._continue_watching_button.setToolTip(t("continue.watching.button_tooltip"))
         self._tag_manager_button.setText(t("tag.manage.button"))
         self._bulk_tags_button.setToolTip(t("tag.bulk.tooltip"))
         self._new_bookmark_button.setText(t("bookmark.button.new"))
@@ -493,7 +604,9 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             t("library.scan.scanning") if self._scanning else t("library.scan.button")
         )
         self._scan_button.setEnabled(not self._scanning)
-        self._manage_button.setEnabled(not self._scanning)
+        self._tools_button.setEnabled(not self._scanning)
+        for action in self._tool_actions:
+            action.setEnabled(not self._scanning)
 
     def _scan_status_text(self) -> str:
         t = self._t
@@ -531,6 +644,21 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                     summary_key,
                     updated=ctl.updated,
                     failed=ctl.failed,
+                )
+            )
+        if self._task_center.fingerprint_active:
+            done, total = self._fingerprint_progress or (0, 0)
+            parts.append(t("library.scan.fingerprints_progress", done=done, total=total))
+        elif self._fingerprint_error is not None:
+            parts.append(t("library.scan.fingerprints_failed"))
+        elif self._last_fingerprint_report is not None and (
+            self._last_fingerprint_report.succeeded or self._last_fingerprint_report.failed
+        ):
+            parts.append(
+                t(
+                    "library.scan.fingerprints_done",
+                    succeeded=self._last_fingerprint_report.succeeded,
+                    failed=self._last_fingerprint_report.failed,
                 )
             )
         return t("library.scan.prefix") + " · ".join(parts)
@@ -581,6 +709,8 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if self._pending_rescan:
             self._pending_rescan = False
             self._start_scan()
+            return
+        self._maybe_start_auto_fingerprints()
 
     def _on_scan_failed(self, message: str) -> None:
         self._scanning = False
@@ -593,6 +723,52 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if self._pending_rescan:
             self._pending_rescan = False
             self._start_scan()
+
+    # ------------------------------------------------------------------ automatic fingerprints
+    def _maybe_start_auto_fingerprints(self) -> None:
+        """Start a background fingerprint refresh after catalog data changed."""
+        if not self._settings.auto_build_fingerprints:
+            self._auto_fingerprint_rerun = False
+            return
+        if not self._task_center.start_fingerprints(self._fingerprints):
+            # Usually another fingerprint job is still running; retry once it ends.
+            self._auto_fingerprint_rerun = True
+            return
+        self._auto_fingerprint_rerun = False
+
+    def _on_fingerprints_started(self) -> None:
+        self._fingerprint_progress = (0, 0)
+        self._fingerprint_error = None
+        self._last_fingerprint_report = None
+        self._scan_status_label.setText(self._scan_status_text())
+
+    def _on_fingerprints_progress(self, done: int, total: int) -> None:
+        self._fingerprint_progress = (int(done), int(total))
+        self._scan_status_label.setText(self._scan_status_text())
+
+    def _on_fingerprints_finished(self, report: object) -> None:
+        self._fingerprint_progress = None
+        if isinstance(report, FingerprintRefreshReport):
+            self._last_fingerprint_report = report
+            self._fingerprint_error = None
+        else:
+            self._last_fingerprint_report = None
+            self._fingerprint_error = "Unexpected fingerprint result"
+            logger.warning("Unexpected automatic fingerprint refresh result: %r", report)
+        self._scan_status_label.setText(self._scan_status_text())
+        if self._auto_fingerprint_rerun and self._settings.auto_build_fingerprints:
+            self._auto_fingerprint_rerun = False
+            self._maybe_start_auto_fingerprints()
+
+    def _on_fingerprints_failed(self, message: str) -> None:
+        self._fingerprint_progress = None
+        self._fingerprint_error = message or "Fingerprint refresh failed"
+        self._last_fingerprint_report = None
+        logger.warning("Automatic fingerprint refresh failed: %s", message)
+        self._scan_status_label.setText(self._scan_status_text())
+        if self._auto_fingerprint_rerun and self._settings.auto_build_fingerprints:
+            self._auto_fingerprint_rerun = False
+            self._maybe_start_auto_fingerprints()
 
     # ------------------------------------------------------------------ DLsite metadata actions
     def _update_metadata_action_buttons(self) -> None:
@@ -614,7 +790,10 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             self._retry_failed_metadata_button.hide()
             self._update_refetch_button()
             return
-        if sync is None:
+        if sync is None or not self._dlsite_online_enabled():
+            # "Sync is not configured" and "the user switched DLsite online
+            # fetching off" share the same quiet state; local RJ recognition
+            # lives in the metadata dialog and is deliberately unaffected.
             self._fetch_new_metadata_button.hide()
             self._fetch_all_metadata_button.hide()
             self._retry_failed_metadata_button.hide()
@@ -652,7 +831,12 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         sync = self._dlsite_sync
         ctl = self._metadata_ctl
         eligible = False
-        if item is not None and sync is not None and self._is_library_view():
+        if (
+            item is not None
+            and sync is not None
+            and self._dlsite_online_enabled()
+            and self._is_library_view()
+        ):
             try:
                 eligible = ctl.target_for_item(item.id) is not None
             except Exception:
@@ -665,13 +849,13 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
 
     def _fetch_new_metadata(self) -> None:
         ctl = self._metadata_ctl
-        if ctl.sync is None or ctl.active:
+        if not self._dlsite_online_enabled() or ctl.sync is None or ctl.active:
             return
         ctl.start_new()
 
     def _fetch_all_metadata(self) -> None:
         ctl = self._metadata_ctl
-        if ctl.sync is None or ctl.active:
+        if not self._dlsite_online_enabled() or ctl.sync is None or ctl.active:
             return
         try:
             targets = ctl.all_targets()
@@ -694,7 +878,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
     def _refetch_current_metadata(self) -> None:
         ctl = self._metadata_ctl
         item = self._current_item
-        if ctl.sync is None or item is None or ctl.active:
+        if not self._dlsite_online_enabled() or ctl.sync is None or item is None or ctl.active:
             return
         try:
             target = ctl.target_for_item(item.id)
@@ -706,7 +890,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
 
     def _retry_failed_metadata(self) -> None:
         ctl = self._metadata_ctl
-        if ctl.sync is None or ctl.active:
+        if not self._dlsite_online_enabled() or ctl.sync is None or ctl.active:
             return
         try:
             ctl.retry_pending()
@@ -776,6 +960,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if category not in NAV_ENTRIES:
             return
         self._current_category = category
+        self._nav_buttons[category].setChecked(True)
         self._retranslate_ui()
         self._persist_view_state()
 
@@ -824,6 +1009,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             "artists": self._artists_query,
             "voice_actors": self._voice_actors_query,
             "availability": self._availability_filter,
+            "completion": self._completion_filter,
         }
 
     def _advanced_summary(self) -> str:
@@ -848,6 +1034,13 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 t(
                     "filter.summary.availability",
                     value=t(f"filter.availability.{self._availability_filter}"),
+                )
+            )
+        if self._completion_filter != "all":
+            parts.append(
+                t(
+                    "filter.summary.completion",
+                    value=t(f"filter.completion.{self._completion_filter}"),
                 )
             )
         return " · ".join(parts)
@@ -976,6 +1169,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._artists_query = ""
         self._voice_actors_query = ""
         self._availability_filter = "all"
+        self._completion_filter = "all"
 
     def _open_tag_manager(self) -> None:
         dialog = TagManagerDialog(self._context, self)
@@ -1002,6 +1196,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 self._artists_query = dialog.artists
                 self._voice_actors_query = dialog.voice_actors
                 self._availability_filter = dialog.availability
+                self._completion_filter = dialog.completion
             self._after_tag_change()
 
     def _open_bulk_tags_dialog(self) -> None:
@@ -1211,6 +1406,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 artists=self._artists_query,
                 voice_actors=self._voice_actors_query,
                 availability=self._availability_filter,
+                completion=self._completion_filter,
             )
             self._bookmark_map = {}
         self._current_item = None
@@ -1549,6 +1745,20 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         bookmark: Bookmark | None,
     ) -> None:
         t = self._t
+        show_completion = not is_inbox and not is_bookmark and item.category in TRACKED_CATEGORIES
+        self._completion_button.setVisible(show_completion)
+        if show_completion:
+            completed = self._context.playback_completion.is_completed(item.id)
+            self._completion_button.setText(
+                t("library.completion.unmark" if completed else "library.completion.mark")
+            )
+            self._completion_button.setToolTip(
+                t(
+                    "library.completion.unmark_tooltip"
+                    if completed
+                    else "library.completion.mark_tooltip"
+                )
+            )
         if is_inbox:
             self._favorite_button.hide()
         else:
@@ -1604,14 +1814,18 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             if stats.last_played_at
             else t("library.detail.never_played")
         )
+        lines = [
+            t("library.detail.last_played", value=last_played),
+            t("library.detail.total_played", value=format_clock(stats.total_seconds)),
+        ]
+        completion = self._context.playback_completion.get(item.id)
+        if completion is not None:
+            lines.append(
+                t("library.detail.completed", time=format_local_time(completion.completed_at))
+            )
         self._set_detail_value(
             "activity",
-            "\n".join(
-                (
-                    t("library.detail.last_played", value=last_played),
-                    t("library.detail.total_played", value=format_clock(stats.total_seconds)),
-                )
-            ),
+            "\n".join(lines),
             True,
         )
 
@@ -1625,10 +1839,13 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._detail_field_widgets["game_activity"].setVisible(is_game)
         if not is_game:
             self._choose_exe_button.hide()
+            self._game_actions_button.hide()
             self._game_history_button.hide()
             self._set_detail_value("executable", "")
             self._set_detail_value("game_activity", "")
             return
+        self._game_actions_button.setText(t("game.actions.button"))
+        self._game_actions_button.setToolTip(t("game.actions.tooltip"))
         if show_executable:
             target = self._games.target_for_item(item) if item.availability == "available" else None
             if item.kind == "folder":
@@ -1641,12 +1858,16 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 self._choose_exe_button.setText(
                     t("game.choose.change" if target is not None else "game.choose.button")
                 )
+                self._game_actions_button.setVisible(True)
+                self._game_actions_button.setEnabled(item.availability == "available")
             else:
                 self._set_detail_value("executable", item.name)
                 self._choose_exe_button.setVisible(False)
+                self._game_actions_button.setVisible(False)
         else:
             self._set_detail_value("executable", "")
             self._choose_exe_button.setVisible(False)
+            self._game_actions_button.setVisible(False)
         self._set_detail_value("game_activity", self._game_activity_text(item))
         stats = self._games.stats(item.id)
         self._game_history_button.setVisible(True)
@@ -1859,6 +2080,14 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if self._current_item is not None:
             self._choose_game_executable(self._current_item)
 
+    def _open_game_actions(self) -> None:
+        item = self._current_item
+        if item is None or item.category != "games" or item.kind != "folder":
+            return
+        dialog = GameActionsDialog(self._games, item, self._translator, self)
+        exec_and_release(dialog)
+        self._reload_items(preserve_selection=True)
+
     def _choose_game_executable(self, item: LibraryItem) -> LaunchTarget | None:
         t = self._t
         if item.category != "games" or item.kind != "folder" or item.availability != "available":
@@ -1894,7 +2123,11 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 QMessageBox.warning(self, t("game.launch.failed_title"), t("game.choose.invalid"))
             return
         try:
-            process = launch_game_process(target.path)
+            process = launch_game_process(
+                target.path,
+                arguments=target.arguments,
+                cwd=target.working_directory,
+            )
         except Exception as exc:
             logger.exception("Could not launch game %s", target.path)
             QMessageBox.warning(
@@ -1910,6 +2143,14 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             started_monotonic=time.monotonic(),
             executable_relative_path=target.relative_path,
             process=process,
+            tracking_mode=target.tracking_mode,
+            action_id=target.action_id,
+            action_name=target.action_name or None,
+            executable_name=target.path.name,
+            # "directory" tracking watches the executable's own folder; the
+            # working directory is only the launched process's cwd and may be
+            # a subfolder that does not contain the executable.
+            tracking_directory=str(target.path.parent),
         )
         self._active_games[item.id] = active
         logger.info(
@@ -1966,6 +2207,19 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             exit_code,
         )
 
+    def _tracked_process_count(self, active: _ActiveGame) -> int:
+        """Alive process count for one active game, per its action's tracking mode."""
+        mode = active.tracking_mode
+        if mode == "original_process":
+            return 0 if active.process.exit_code() is not None else 1
+        if mode == "directory":
+            processes = list_processes()
+            return count_processes_in_directory(active.tracking_directory or "", processes)
+        if mode == "process_name":
+            processes = list_processes()
+            return count_processes_by_name(active.executable_name, processes)
+        return active.process.active_process_count()
+
     def _poll_games(self) -> None:
         if not self._active_games:
             self._game_timer.stop()
@@ -1976,9 +2230,9 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         finished = False
         for active in list(self._active_games.values()):
             try:
-                remaining = active.process.active_process_count()
+                remaining = self._tracked_process_count(active)
             except Exception:
-                logger.exception("Could not query process tree for game '%s'", active.title)
+                logger.exception("Could not query tracked processes for game '%s'", active.title)
                 remaining = 0
             if remaining <= 0:
                 self._finish_game_session(active, now_monotonic=now_monotonic, now_utc=now_utc)
@@ -2071,7 +2325,105 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         exec_and_release(dialog)
         self._reload_items(preserve_selection=True)
 
+    def _toggle_completion(self) -> None:
+        """Manually mark the selected playback item finished or unfinished."""
+        item = self._current_item
+        if item is None or item.category not in TRACKED_CATEGORIES:
+            return
+        completion = self._context.playback_completion
+        try:
+            if completion.is_completed(item.id):
+                completion.clear_completed(item.id)
+            else:
+                completion.mark_completed(item.id)
+        except Exception:
+            logger.exception("Could not change playback completion for item %s", item.id)
+            return
+        self._reload_items(preserve_selection=True)
+
+    # ------------------------------------------------------------------ continue watching
+    def _open_continue_watching_dialog(self) -> None:
+        dialog = ContinueWatchingDialog(self._context, self)
+        exec_and_release(dialog)
+        if dialog.selected_item_id is not None:
+            self.open_item_by_id(dialog.selected_item_id)
+
+    def open_item_by_id(self, item_id: int) -> bool:
+        """Reveal an item in the library, clearing filters that would hide it."""
+        try:
+            items = self._library.list_items(None)
+        except Exception:
+            logger.exception("Could not look up library item %s", item_id)
+            return False
+        item = next((candidate for candidate in items if candidate.id == int(item_id)), None)
+        if item is None:
+            return False
+        self._current_category = item.category
+        if item.category in self._nav_buttons:
+            self._nav_buttons[item.category].setChecked(True)
+        self._selected_tag_ids = []
+        self._favorites_only = False
+        self._reset_advanced_filters()
+        self._search_input.blockSignals(True)
+        self._search_input.clear()
+        self._search_input.blockSignals(False)
+        # Preserve-selection reload keeps this item selected after the reset.
+        self._current_item = item
+        self._retranslate_ui()
+        self._persist_view_state()
+        return self._current_item is not None and self._current_item.id == item.id
+
+    # ------------------------------------------------------------------ reader
+    def _open_reader_dialog(self) -> None:
+        t = self._t
+        filters = f"{t('reader.filter.books')};;{t('reader.filter.all')}"
+        selected, _selected_filter = QFileDialog.getOpenFileName(
+            self,
+            t("reader.dialog_title"),
+            self._reader_last_dir or str(self._paths.home),
+            filters,
+        )
+        if not selected:
+            return
+        self._open_reader_path(selected)
+
+    def _open_reader_path(self, path: str | Path) -> None:
+        self._reader_last_dir = str(Path(path).parent)
+        dialog = ReaderDialog(self._context, Path(path), self)
+        exec_and_release(dialog)
+
     # ------------------------------------------------------------------ folders dialog
+    def _open_import_preview_dialog(self) -> None:
+        if self._scanning:
+            return
+        dialog = ImportPreviewDialog(self._context, self)
+        exec_and_release(dialog)
+        self._stats_dirty = True
+        self._reload_items(preserve_selection=True)
+        self._sync_library_watcher(force=True)
+        if not self._scanning:
+            self._maybe_start_auto_fingerprints()
+
+    def _open_maintenance_dialog(self) -> None:
+        if self._scanning:
+            return
+        dialog = MaintenanceDialog(self._context, self)
+        exec_and_release(dialog)
+        self._stats_dirty = True
+        self._reload_items(preserve_selection=True)
+        self._sync_library_watcher(force=True)
+        if not self._scanning:
+            self._maybe_start_auto_fingerprints()
+
+    def _open_collections_dialog(self) -> None:
+        if self._scanning:
+            return
+        dialog = CollectionsDialog(self._context, self)
+        exec_and_release(dialog)
+        self._stats_dirty = True
+        self._reload_items(preserve_selection=True)
+        self._sync_library_watcher(force=True)
+
     def _open_roots_dialog(self) -> None:
         if self._scanning:
             return
@@ -2083,16 +2435,35 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
 
     # ------------------------------------------------------------------ geometry
     def _center_on_screen(self) -> None:
-        screen = self.screen() or QGuiApplication.primaryScreen()
+        # Before the first show the window is not assigned to a real screen;
+        # the primary screen's work area is the available area in that case.
+        screen = (self.screen() if self.isVisible() else None) or QGuiApplication.primaryScreen()
         if screen is None:
             return
         available = screen.availableGeometry()
-        target_width = min(self.width(), available.width())
-        target_height = min(self.height(), available.height())
-        self.resize(
-            max(self.minimumWidth(), target_width),
-            max(self.minimumHeight(), target_height),
-        )
+        if not available.isValid() or available.width() <= 0 or available.height() <= 0:
+            return
+        # Never grow past the screen's available area; the lowered minimum
+        # height (680) is what lets the window fit a 768 px logical screen.
+        # Leave room for the native frame as well (it is not part of width()).
+        frame = self.frameGeometry()
+        usable_width = max(1, available.width() - max(0, frame.width() - self.width()))
+        usable_height = max(1, available.height() - max(0, frame.height() - self.height()))
+        target_width = max(self.minimumWidth(), min(self.width(), usable_width))
+        target_height = max(self.minimumHeight(), min(self.height(), usable_height))
+        self.resize(target_width, target_height)
         frame = self.frameGeometry()
         frame.moveCenter(available.center())
-        self.move(frame.topLeft())
+        x = max(available.left(), min(frame.left(), available.right() - frame.width() + 1))
+        y = max(available.top(), min(frame.top(), available.bottom() - frame.height() + 1))
+        self.move(x, y)
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        # Before the first show the native frame did not exist yet, so the
+        # constructor's clamp could not account for its margins. Re-centre
+        # once with the real frame and screen; later shows keep the user's
+        # window size and position.
+        if not getattr(self, "_screen_centered_on_show", False):
+            self._screen_centered_on_show = True
+            self._center_on_screen()

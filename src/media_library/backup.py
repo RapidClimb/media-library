@@ -33,7 +33,12 @@ _EXPORT_TABLES = (
     "bookmarks",
     "bookmark_tags",
     "game_targets",
+    "game_actions",
     "playback_positions",
+    "playback_completion",
+    "collections",
+    "collection_items",
+    "reading_positions",
 )
 
 
@@ -85,28 +90,125 @@ class BackupService:
             destination = Path(destination)
             if destination.exists():
                 raise BackupError(f"Backup destination already exists: {destination}")
+        connection = self.database.connect()
+        try:
+            self._write_verified_snapshot(connection, destination)
+        finally:
+            connection.close()
+        logger.info("Database backup created: %s", destination)
+        return destination
+
+    def backup_before_migration(self) -> Path | None:
+        """Snapshot an existing database before pending schema migrations run.
+
+        Must be called *before* ``Database.connect()`` / ``Database.initialize()``
+        applies migrations: the raw connection opened here never migrates, so
+        the snapshot keeps the last pre-upgrade schema. Returns the backup path,
+        or ``None`` when there is nothing to protect (no database yet, an empty
+        database, or one that is already at the latest schema). A newer-than-
+        supported schema is left alone so ``apply_migrations`` can reject it.
+
+        Raises :class:`BackupError` when a backup is needed but cannot be
+        written or verified. Callers must not migrate in that case.
+        """
+        database_path = Path(self.database.path)
+        try:
+            if not database_path.is_file() or database_path.stat().st_size == 0:
+                return None
+        except OSError as exc:
+            raise BackupError(
+                f"Could not inspect the database before migration: {exc}. "
+                "The database was not migrated."
+            ) from exc
+        latest = max(migration.version for migration in MIGRATIONS)
+        connection: sqlite3.Connection | None = None
+        try:
+            # Deliberately not Database.connect(): that would migrate first and
+            # the pre-migration state would be lost.
+            connection = sqlite3.connect(str(database_path), timeout=5.0)
+            tables = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            if "schema_migrations" not in tables:
+                return None
+            versions = {
+                int(row[0])
+                for row in connection.execute("SELECT version FROM schema_migrations").fetchall()
+            }
+            if not versions:
+                return None
+            current = max(versions)
+            if current >= latest:
+                return None
+            self.backups_dir.mkdir(parents=True, exist_ok=True)
+            destination = _unique_path(
+                self.backups_dir,
+                f"library-pre-migration-v{current}-to-v{latest}-{_timestamp()}",
+                ".db",
+            )
+            self._write_verified_snapshot(connection, destination, expected_version=current)
+        except BackupError as exc:
+            raise BackupError(
+                f"Could not create the pre-migration backup; the database was not migrated. {exc}"
+            ) from exc
+        except (OSError, sqlite3.Error) as exc:
+            raise BackupError(
+                f"Could not create the pre-migration backup; the database was not migrated. {exc}"
+            ) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+        logger.info(
+            "Pre-migration backup created (schema v%s -> v%s): %s", current, latest, destination
+        )
+        return destination
+
+    def _write_verified_snapshot(
+        self,
+        connection: sqlite3.Connection,
+        destination: Path,
+        *,
+        expected_version: int | None = None,
+    ) -> None:
+        """Write ``VACUUM INTO`` through a temporary file, verify, then replace."""
         temporary = destination.with_name(
             f".{destination.name}.{os.getpid()}.{threading.get_ident()}.tmp"
         )
         temporary.unlink(missing_ok=True)
         try:
-            connection = self.database.connect()
-            try:
-                connection.execute("VACUUM INTO ?", (str(temporary),))
-            finally:
-                connection.close()
+            connection.execute("VACUUM INTO ?", (str(temporary),))
             self._validate_database(temporary)
+            if expected_version is not None:
+                snapshot_version = BackupService._schema_version(temporary)
+                if snapshot_version != expected_version:
+                    raise BackupError(
+                        "The pre-migration backup has schema "
+                        f"v{snapshot_version} instead of v{expected_version}"
+                    )
             os.replace(temporary, destination)
         except Exception as exc:
-            temporary.unlink(missing_ok=True)
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
             if isinstance(exc, BackupError):
                 raise
             raise BackupError(f"Could not create database backup: {exc}") from exc
-        logger.info("Database backup created: %s", destination)
-        return destination
+
+    @staticmethod
+    def _schema_version(path: Path) -> int:
+        connection = sqlite3.connect(str(path))
+        try:
+            row = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+            return int(row[0]) if row and row[0] is not None else 0
+        finally:
+            connection.close()
 
     def export_metadata(self, destination: Path | None = None) -> Path:
-        """Write metadata, tags, bookmarks, targets, and positions to JSON."""
+        """Write metadata, tags, bookmarks, collections, and playback/reading state to JSON."""
         self.exports_dir.mkdir(parents=True, exist_ok=True)
         if destination is None:
             destination = _unique_path(self.exports_dir, f"metadata-{_timestamp()}", ".json")

@@ -33,6 +33,27 @@ def is_ignored_name(name: str) -> bool:
     return Path(name).suffix.casefold() in IGNORED_SIDECAR_EXTENSIONS
 
 
+def item_is_missing(is_missing: object, missing_at: object) -> bool:
+    """Return whether either persisted missing marker says an item is missing.
+
+    Scans, relinks and undo keep ``library_items.is_missing`` and
+    ``missing_at`` in sync, but a restored or hand-edited catalog can disagree.
+    Every reader therefore treats an item as missing when *either* marker is
+    set; writers must continue to update both columns together.
+    """
+    return bool(is_missing) or missing_at is not None
+
+
+def missing_item_predicate(alias: str | None = None) -> str:
+    """Return the SQL predicate matching :func:`item_is_missing`.
+
+    ``alias`` is a trusted identifier chosen in source (for example ``"li"``),
+    never a value supplied by a user or read from the catalog.
+    """
+    prefix = f"{alias}." if alias else ""
+    return f"({prefix}is_missing = 1 OR {prefix}missing_at IS NOT NULL)"
+
+
 @dataclass(frozen=True, slots=True)
 class VolumeIdentity:
     serial: str
@@ -76,6 +97,7 @@ class LibraryItem:
     icon_path: str | None = None
     cover_path: str | None = None
     rating: int = 0
+    missing_at: str | None = None
 
     @property
     def effective_title(self) -> str:

@@ -11,17 +11,30 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QEvent,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
+    QEnterEvent,
+    QFont,
     QFontMetrics,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
 )
 from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QSizePolicy, QWidget
 
+from .motion import WIPE_MS, animations_enabled, exit_duration, make_animation, mech_curve
 from .paint_kit import (
+    button_font,
     button_text,
     draw_corner_brackets,
     draw_focus_keyline,
@@ -60,10 +73,19 @@ class ChamferButton(QPushButton):
 
     _NAV = {"navButton", "settingsSidebarButton", "settingsNavButton"}
     _CHOICE = {"themeChoiceButton"}
+    _WIPE = {"primary", "secondary", "mini"}
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._nav_count = ""
+        # 0 is the resting face, 1 is the full signal face. The animation is a
+        # child of the button so it can never outlive the widget.
+        self._wipe_progress = 0.0
+        self._wipe_animation = make_animation(
+            self, start=0.0, end=1.0, duration_ms=WIPE_MS, curve=mech_curve()
+        )
+        self._wipe_animation.valueChanged.connect(self._on_wipe_value)
+        self._wipe_animation.finished.connect(self._on_wipe_finished)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -80,13 +102,10 @@ class ChamferButton(QPushButton):
             return "mini"
         return "secondary"
 
-    def _measure_font(self):
-        kind = self._kind()
-        if kind in {"nav", "choice"}:
-            return _font(13, 700)
-        if kind == "mini":
-            return _font(11, 600)
-        return _font(13, 700)
+    def _measure_font(self, text: str = ""):
+        if self._kind() == "mini":
+            return button_font(text, size=11, weight=600)
+        return button_font(text, size=13, weight=700)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         kind = self._kind()
@@ -95,7 +114,7 @@ class ChamferButton(QPushButton):
         if kind == "choice":
             return QSize(200, 52)
         text = button_text(self.text())
-        width = text_width(text, self._measure_font()) + 34
+        width = text_width(text, self._measure_font(text)) + 34
         width = max(width, 58)
         if kind == "primary":
             return QSize(width + 4, 38)
@@ -114,13 +133,100 @@ class ChamferButton(QPushButton):
     def nav_count(self) -> str:
         return self._nav_count
 
-    def enterEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
-        self.update()
+    # ------------------------------------------------------------------ motion
+    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802 - Qt override
+        self._animate_wipe(1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
-        self.update()
+        self._animate_wipe(0.0)
         super().leaveEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        super().mousePressEvent(event)
+        self.update()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        super().mouseReleaseEvent(event)
+        self.update()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self._wipe_animation.stop()
+            self._wipe_progress = 0.0
+            self.update()
+            # A button re-enabled under the pointer should show its hover
+            # wipe face again rather than waiting for a fresh enterEvent.
+            if self.isEnabled() and self.underMouse():
+                self._animate_wipe(1.0)
+
+    def _settle_toggled_face(self) -> None:
+        """Stop a running wipe once a checkable button toggles."""
+        if self.isCheckable() and self._kind() in self._WIPE:
+            self._wipe_animation.stop()
+            self._wipe_progress = 1.0 if self.underMouse() else 0.0
+            self.update()
+
+    def checkStateSet(self) -> None:  # noqa: N802 - Qt override
+        super().checkStateSet()
+        self._settle_toggled_face()
+
+    def nextCheckState(self) -> None:  # noqa: N802 - Qt override
+        # QAbstractButton toggles user clicks / Space through nextCheckState,
+        # not checkStateSet; settle the wipe here as well.
+        super().nextCheckState()
+        self._settle_toggled_face()
+
+    def _on_wipe_value(self, value: float) -> None:
+        self._wipe_progress = min(1.0, max(0.0, float(value)))
+        self.update()
+
+    def _on_wipe_finished(self) -> None:
+        self._wipe_progress = float(self._wipe_animation.endValue())
+        self.update()
+
+    def _animate_wipe(self, target: float) -> None:
+        """Move the wipe towards *target*, or jump there when motion is off."""
+        animation = self._wipe_animation
+        kind = self._kind()
+        if kind not in self._WIPE:
+            animation.stop()
+            self.update()
+            return
+        if not self.isEnabled():
+            animation.stop()
+            self._wipe_progress = 0.0
+            self.update()
+            return
+        target = min(1.0, max(0.0, float(target)))
+        if self.isChecked():
+            # Checked buttons stay a solid yellow block; never wipe into it.
+            animation.stop()
+            self._wipe_progress = target
+            self.update()
+            return
+        if (
+            animation.state() == QAbstractAnimation.State.Running
+            and float(animation.endValue()) == target
+        ):
+            return
+        if not animations_enabled():
+            animation.stop()
+            self._wipe_progress = target
+            self.update()
+            return
+        if self._wipe_progress == target:
+            animation.stop()
+            self.update()
+            return
+        duration = WIPE_MS if target > self._wipe_progress else exit_duration(WIPE_MS)
+        animation.stop()
+        animation.setStartValue(self._wipe_progress)
+        animation.setEndValue(target)
+        animation.setDuration(duration)
+        animation.start()
+        self.update()
 
     # ------------------------------------------------------------------ painting
     def _colors(
@@ -163,13 +269,29 @@ class ChamferButton(QPushButton):
         kind = self._kind()
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         checked = self.isChecked()
+        focused = self.hasFocus()
         if kind == "nav":
             self._paint_nav(
                 painter,
                 rect,
                 hovered=self.underMouse(),
                 checked=checked,
-                focused=self.hasFocus(),
+                focused=focused,
+            )
+            painter.end()
+            return
+
+        text = button_text(self.text())
+        if kind in self._WIPE:
+            self._paint_wipe_face(
+                painter,
+                rect,
+                kind=kind,
+                text=text,
+                enabled=self.isEnabled(),
+                pressed=self.isDown(),
+                checked=checked,
+                focused=focused,
             )
             painter.end()
             return
@@ -186,7 +308,6 @@ class ChamferButton(QPushButton):
         painter.setPen(QPen(border, 1.0))
         painter.drawPath(path)
 
-        text = button_text(self.text())
         if kind == "choice":
             self._paint_choice(painter, rect, text, foreground, checked)
         else:
@@ -194,9 +315,114 @@ class ChamferButton(QPushButton):
             painter.setFont(font)
             painter.setPen(foreground)
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
-        if self.hasFocus():
+        if focused:
             draw_focus_keyline(painter, rect, cut=cut, color=foreground)
         painter.end()
+
+    @staticmethod
+    def _paint_button_layer(
+        painter: QPainter,
+        rect: QRectF,
+        text: str,
+        font: QFont,
+        colors: tuple[QColor, QColor, QColor, float],
+        *,
+        focused: bool,
+    ) -> None:
+        background, foreground, border, cut = colors
+        path = _cut_path(rect, cut)
+        painter.fillPath(path, background)
+        painter.setPen(QPen(border, 1.0))
+        painter.drawPath(path)
+        painter.setFont(font)
+        painter.setPen(foreground)
+        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
+        if focused:
+            draw_focus_keyline(painter, rect, cut=cut, color=foreground)
+
+    def _paint_wipe_face(
+        self,
+        painter: QPainter,
+        rect: QRectF,
+        *,
+        kind: str,
+        text: str,
+        enabled: bool,
+        pressed: bool,
+        checked: bool,
+        focused: bool,
+    ) -> None:
+        font = button_font(text, size=13, weight=800 if kind == "primary" else 700)
+
+        def colors(*, hovered: bool = False, is_pressed: bool = False, is_checked: bool = False):
+            return self._colors(
+                kind=kind,
+                hovered=hovered,
+                pressed=is_pressed,
+                checked=is_checked,
+                enabled=enabled,
+            )
+
+        if not enabled:
+            self._paint_button_layer(painter, rect, text, font, colors(), focused=focused)
+            return
+        if checked:
+            layer = colors(is_checked=True)
+            self._paint_button_layer(painter, rect, text, font, layer, focused=focused)
+            return
+        if pressed:
+            layer = colors(is_pressed=True)
+            self._paint_button_layer(painter, rect, text, font, layer, focused=focused)
+            return
+
+        rest = colors()
+        progress = min(1.0, max(0.0, self._wipe_progress))
+        if progress <= 0.0:
+            self._paint_button_layer(painter, rect, text, font, rest, focused=focused)
+            return
+        hover = colors(hovered=True)
+        if progress >= 1.0:
+            self._paint_button_layer(painter, rect, text, font, hover, focused=focused)
+            return
+
+        # Mid-wipe: the rest face stays on the right, the hover face is clipped
+        # to the left share. Each side paints its own text colour, so the label
+        # never lands as pale paper on the yellow wipe.
+        rest_background, rest_foreground, rest_border, rest_cut = rest
+        hover_background, hover_foreground, hover_border, hover_cut = hover
+        cut = rest_cut + (hover_cut - rest_cut) * progress
+        edge = rect.left() + rect.width() * progress
+        painter.save()
+        painter.setClipRect(
+            QRectF(edge, rect.top() - 1.0, rect.right() - edge + 1.0, rect.height() + 2.0)
+        )
+        self._paint_button_layer(
+            painter,
+            rect,
+            text,
+            font,
+            (rest_background, rest_foreground, rest_border, cut),
+            focused=focused,
+        )
+        painter.restore()
+        painter.save()
+        painter.setClipRect(
+            QRectF(
+                rect.left() - 1.0,
+                rect.top() - 1.0,
+                edge - rect.left() + 2.0,
+                rect.height() + 2.0,
+            )
+        )
+        self._paint_button_layer(
+            painter,
+            rect,
+            text,
+            font,
+            (hover_background, hover_foreground, hover_border, cut),
+            focused=focused,
+        )
+        painter.restore()
 
     @staticmethod
     def _paint_choice(
@@ -206,7 +432,7 @@ class ChamferButton(QPushButton):
         foreground: QColor,
         checked: bool,
     ) -> None:
-        font = _font(14, 700)
+        font = button_font(text, size=14, weight=700)
         painter.setFont(font)
         painter.setPen(foreground)
         text_rect = QRectF(rect.left() + 18, rect.top(), rect.width() - 46, rect.height())
@@ -262,14 +488,17 @@ class ChamferButton(QPushButton):
         raw = self.text().strip()
         code = ""
         label = raw
-        if self.objectName() == "navButton":
+        if self.objectName() in {"navButton", "settingsNavButton"}:
+            # Numbered catalogue rows: "01 界面" paints the number as the code
+            # column and the text after it as the label (the settings nav
+            # reuses the same painted row as the main library navigation).
             parts = raw.split(None, 1)
             if len(parts) == 2 and parts[0].isdigit():
                 code, label = parts[0], parts[1]
+            elif self.objectName() == "settingsNavButton":
+                code = "UI"
         elif self.objectName() == "settingsSidebarButton":
             code = "CFG"
-        elif self.objectName() == "settingsNavButton":
-            code = "UI"
         label = label.replace("&&", "&")
 
         left = rect.left() + 14
@@ -292,7 +521,7 @@ class ChamferButton(QPushButton):
         )
         label_left = left + code_width + 4
         label_right = rect.right() - 12 - (badge_width + 8 if count else 0)
-        label_font = _font(13, 800 if checked else 600)
+        label_font = button_font(label, size=13, weight=800 if checked else 600)
         painter.setFont(label_font)
         painter.setPen(foreground)
         label_rect = QRectF(
@@ -319,45 +548,63 @@ class ChamferButton(QPushButton):
 
 
 class SignalBar(QWidget):
-    """The top signal rule: a sliced yellow block over a thin paper rule."""
+    """The three-colour signal rule at the top of the content page.
+
+    The acid accent is reserved for fills that mark the current place or a
+    number that needs attention; this 3 px rule is the only decoration the
+    page header gets. It uses the same magenta / yellow / mint triplet as the
+    proposal (the tokens live here, not in the shared palette).
+    """
+
+    COLORS: tuple[str, ...] = ("#FF00F0", "#FFFA00", "#00FFA2")
+    HEIGHT = 3
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("signalBar")
-        self.setFixedHeight(8)
+        self.setFixedHeight(self.HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        signal = QColor(_widget_token(self, "signal"))
-        block = QPainterPath()
-        block.moveTo(0, 0)
-        block.lineTo(118, 0)
-        block.lineTo(124, 5)
-        block.lineTo(0, 5)
-        block.closeSubpath()
-        painter.fillPath(block, signal)
-        rule = QColor(_widget_token(self, "rule"))
-        painter.setPen(QPen(rule, 1.0))
-        painter.drawLine(QPointF(0, h - 1), QPointF(w, h - 1))
-        ink = QColor(_widget_token(self, "ink"))
-        ink.setAlpha(150)
-        painter.fillRect(QRectF(132, 1, 10, 2), ink)
-        painter.fillRect(QRectF(146, 1, 4, 2), ink)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        width, height = self.width(), self.height()
+        if width <= 0 or height <= 0:
+            painter.end()
+            return
+        count = len(self.COLORS)
+        for index, color in enumerate(self.COLORS):
+            left = round(width * index / count)
+            right = round(width * (index + 1) / count)
+            if right > left:
+                painter.fillRect(left, 0, right - left, height, QColor(color))
         painter.end()
 
 
 class TelemetryBar(QWidget):
-    """A dark instrument strip that reads out whole-library totals."""
+    """Mixed-size whole-library readouts printed straight on the page paper.
+
+    The first cell (items) is the hero number; the remaining totals share a
+    smaller scale. There is no instrument-panel fill: the strip is transparent
+    over the paper backdrop, separates its cells with hairlines and gives the
+    one number that needs attention (missing > 0) a yellow cut-corner block.
+    """
+
+    LABEL_SIZE = 10
+    FIRST_VALUE_SIZE = 40
+    VALUE_SIZE = 26
+    MIN_VALUE_SIZE = 12
+    MISSING_INDEX = 3  # data order: items, available, offline, missing, size
+    MIN_HEIGHT = 70
+    PREFERRED_HEIGHT = 82
+    _LABEL_BAND = 15.0
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("telemetryBar")
         self._cells: list[tuple[str, str]] = []
-        self.setMinimumHeight(70)
+        self.setMinimumHeight(self.MIN_HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_cells(self, cells: Sequence[tuple[str, str]]) -> None:
@@ -368,7 +615,7 @@ class TelemetryBar(QWidget):
         return tuple(self._cells)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(520, 70)
+        return QSize(520, self.PREFERRED_HEIGHT)
 
     @staticmethod
     def _is_zero(value: str) -> bool:
@@ -381,60 +628,66 @@ class TelemetryBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         w, h = float(self.width()), float(self.height())
-        painter.fillRect(self.rect(), QColor(_widget_token(self, "command")))
-        # signal tab on the left edge
-        painter.fillRect(QRectF(0, 0, 5, h), _widget_token(self, "signal"))
-        # restrained diagonal hatch on the right edge
-        hatch = QColor(_widget_token(self, "command_line"))
-        hatch.setAlpha(180)
-        painter.save()
-        painter.setClipRect(QRectF(w - 30, 0, 30, h))
-        painter.setPen(QPen(hatch, 1.0))
-        for x in range(0, 70, 8):
-            painter.drawLine(QPointF(w - 30 + x, h), QPointF(w + x, 0))
-        painter.restore()
-
         cells = self._cells
         if not cells:
             painter.end()
             return
-        left, right = 24.0, w - 40.0
+        ink = QColor(_widget_token(self, "ink"))
+        muted = QColor(_widget_token(self, "ink2"))
+        rule = QColor(_widget_token(self, "rule"))
+        signal = QColor(_widget_token(self, "signal"))
+        on_signal = QColor(_widget_token(self, "on_signal"))
+        left, right = 0.0, w
         cell_width = max(1.0, (right - left) / len(cells))
-        label_font = _font(10, 600)
+        label_font = _font(self.LABEL_SIZE, 600)
+        value_height = max(1.0, h - self._LABEL_BAND - 2.0)
         for index, (label, value) in enumerate(cells):
             x = left + index * cell_width
             if index > 0:
-                painter.setPen(QPen(QColor(_widget_token(self, "command_line")), 1.0))
-                painter.drawLine(QPointF(x, 15), QPointF(x, h - 15))
-            text_left = x + (16 if index > 0 else 0)
-            available = cell_width - (16 if index > 0 else 0) - 8
+                painter.setPen(QPen(rule, 1.0))
+                painter.drawLine(QPointF(x, 6), QPointF(x, h - 6))
+            text_left = x + (14 if index > 0 else 0)
+            available = max(1.0, cell_width - (14 if index > 0 else 0) - 10)
             painter.setFont(label_font)
-            painter.setPen(QColor(_widget_token(self, "command_muted")))
+            painter.setPen(muted)
             painter.drawText(
-                QRectF(text_left, 14, available, 14),
+                QRectF(text_left, 0, available, self._LABEL_BAND),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                 elide(label, label_font, available),
             )
             # Long localized page titles can squeeze the strip at the minimum
-            # window width. Step the numeric read-out down until the value
-            # fits, so totals such as "17.3 MB" are never elided.
-            value_size = 22
+            # window width. Step the numeric read-out down until the value and
+            # its line height fit, so totals such as "17.3 MB" are never elided.
+            value_size = self.FIRST_VALUE_SIZE if index == 0 else self.VALUE_SIZE
             value_font = _font(value_size, 800)
-            while value_size > 13 and QFontMetrics(value_font).horizontalAdvance(value) > available:
+            while value_size > self.MIN_VALUE_SIZE and (
+                text_width(value, value_font) > available
+                or QFontMetrics(value_font).height() > value_height
+            ):
                 value_size -= 1
                 value_font = _font(value_size, 800)
-            painter.setFont(value_font)
-            if index == 0:
-                value_color = _widget_token(self, "signal")
-            elif self._is_zero(value):
-                value_color = _widget_token(self, "command_muted")
+            drawn_value = elide(value, value_font, available)
+            value_w = text_width(drawn_value, value_font)
+            attention = index == self.MISSING_INDEX and not self._is_zero(value)
+            if attention:
+                block = QRectF(
+                    max(x, text_left - 6.0),
+                    h - 2.0 - QFontMetrics(value_font).height(),
+                    min(cell_width, value_w + 12.0),
+                    QFontMetrics(value_font).height() + 1.0,
+                )
+                painter.fillPath(_cut_path(block, 5.0), signal)
+                value_color = on_signal
+            elif index in (2, 4) and self._is_zero(value):  # offline / size at zero
+                value_color = muted
             else:
-                value_color = _widget_token(self, "command_text")
+                value_color = ink
+            painter.setFont(value_font)
             painter.setPen(value_color)
             painter.drawText(
-                QRectF(text_left, 29, available, 30),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                elide(value, value_font, available),
+                QRectF(text_left, self._LABEL_BAND, available, value_height),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom),
+                drawn_value,
             )
         painter.end()
 
@@ -459,7 +712,19 @@ class Hairline(QWidget):
 
 
 class ToneFrame(QFrame):
-    """A cut-corner notice/banner surface with a signal tab on the left."""
+    """A cut-corner chip/banner surface.
+
+    Only an ``alert`` frame carries the signal-yellow tab at the left edge;
+    ordinary tool strips get the neutral chip fill and rule outline so they do
+    not read as warnings.
+    """
+
+    def __init__(self, parent: QWidget | None = None, *, alert: bool = False) -> None:
+        super().__init__(parent)
+        self._alert = alert
+
+    def is_alert(self) -> bool:
+        return self._alert
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         del event
@@ -468,13 +733,14 @@ class ToneFrame(QFrame):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = _cut_path(rect, 8.0)
         painter.fillPath(path, QColor(_widget_token(self, "chip")))
-        painter.save()
-        painter.setClipPath(path)
-        painter.fillRect(
-            QRectF(rect.left(), rect.top(), 4, rect.height()),
-            QColor(_widget_token(self, "signal")),
-        )
-        painter.restore()
+        if self._alert:
+            painter.save()
+            painter.setClipPath(path)
+            painter.fillRect(
+                QRectF(rect.left(), rect.top(), 4, rect.height()),
+                QColor(_widget_token(self, "signal")),
+            )
+            painter.restore()
         painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
         painter.drawPath(path)
         painter.end()
@@ -806,20 +1072,18 @@ class RailNote(QFrame):
 
 
 class AccentTitle(QLabel):
-    """A label with the signature yellow block at its left edge."""
+    """A plain page-title label (kept as a distinct type for object names).
+
+    The decorative yellow block that used to sit at the left edge was removed
+    with the P3 accent reduction: signal yellow is a fill for current/attention
+    states, not an ornament beside headings.
+    """
 
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         if isinstance(text, QWidget) and parent is None:
             parent = text
             text = ""
         super().__init__(text, parent)
-        self.setIndent(18)
-
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
-        painter = QPainter(self)
-        painter.fillRect(2, 3, 8, max(0, self.height() - 6), QColor(_widget_token(self, "signal")))
-        painter.end()
-        super().paintEvent(event)
 
 
 class BadgeLabel(QLabel):
@@ -923,5 +1187,5 @@ class VideoSurface(QWidget):
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0d0d0d"))
+        painter.fillRect(self.rect(), _widget_token(self, "command"))
         painter.end()

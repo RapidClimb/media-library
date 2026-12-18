@@ -327,3 +327,38 @@ def test_menu_and_combo_popup_items_use_base_style_size(qapp):
         combo.close()
         combo.deleteLater()
         qapp.processEvents()
+
+
+def test_message_box_standard_buttons_show_their_whole_label(qapp):
+    """QMessageBox uses plain QPushButtons sized by EndfieldStyle.
+
+    The painted push-button font is ui_font(13, ...) and the label keeps a
+    12 px horizontal margin.  Sizing from the application's 10 pt font alone
+    left Yes/No/OK buttons at ~25-35 px, so their labels elided to an
+    unreadable ellipsis.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    from media_library.ui.paint_kit import button_text, text_width, ui_font
+
+    box = QMessageBox(
+        QMessageBox.Icon.Question,
+        "导出脱敏诊断包",
+        "将生成诊断包，是否导出？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+    )
+    box.show()
+    qapp.processEvents()
+    try:
+        buttons = box.buttons()
+        assert len(buttons) == 2
+        painted = ui_font(13, 600)
+        for button in buttons:
+            label = button_text(button.text())
+            assert label in {"Yes", "No"}
+            assert text_width(label, painted) <= button.width() - 12
+            assert button.height() >= 34
+    finally:
+        box.close()
+        box.deleteLater()
+        qapp.processEvents()

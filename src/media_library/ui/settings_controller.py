@@ -120,6 +120,18 @@ class SettingsController(QObject):
         logger.info("Folder watcher enabled=%s", enabled)
         return True
 
+    def set_auto_build_fingerprints(self, enabled: bool) -> bool:
+        """Persist whether scans should start the background fingerprint refresh."""
+        if not isinstance(enabled, bool):
+            raise ValueError("auto_build_fingerprints must be a boolean")
+        if enabled == self._settings.auto_build_fingerprints:
+            return True
+        candidate = replace(self._settings, auto_build_fingerprints=enabled)
+        if not self._save(candidate, "error.save_auto_fingerprints"):
+            return False
+        logger.info("Automatic fingerprint building enabled=%s", enabled)
+        return True
+
     def set_view_state(self, view_state: LibraryFilterState) -> bool:
         """Persist filter/sort/view state silently; failures keep the UI usable."""
         if not isinstance(view_state, LibraryFilterState):

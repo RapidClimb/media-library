@@ -1,8 +1,28 @@
 # 更新日志与历史版本记录
 
-本文件归档 Media Library 公开前 README 中的详细版本记录、阶段说明与开发笔记，覆盖到 v1.16.0。项目当前介绍见 [README](../README.md)。
+本文件归档 Media Library 公开前 README 中的详细版本记录、阶段说明与开发笔记，覆盖到 v1.16.5。项目当前介绍见 [README](../README.md)。
 
 > 以下内容按当时的版本状态编写；“计划 / 尚未实现 / 未公开”等表述只反映当时情况。当前行为以 [README](../README.md)、应用内使用指南与最新 Release 为准。
+
+### 馆藏体检、导入预览、虚拟合集与阅读体验（v1.16.5）
+
+- **馆藏体检与缺失重定位**：新增「馆藏体检…」对话框（`src/media_library/maintenance.py`、`ui/maintenance_dialog.py`）。根目录状态区分「在线 / 卷未连接 / 路径缺失」：卷未连接按正常离线处理；卷在线但根目录不在原相对路径时，可确认后重新定位根目录，更新根记录并重新扫描，条目 ID 保留。新增两种指纹：`file-v1` 对 ≤192 KiB 的文件取全文、更大文件取首 / 中 / 尾各 64 KiB，使用 BLAKE2b-256；`tree-v1` 对排序后的（相对路径、文件大小）清单取摘要，不读文件内容，二者都不跟随符号链接 / reparse point。扫描结束后默认在后台自动建立 / 更新指纹索引（可在「设置 → 存储与备份」关闭）：只计算尚无指纹、算法过旧，或条目大小 / 修改时间自上次指纹后变化的在线条目；进度显示在扫描状态行、可取消、可中断后继续。schema v18 为指纹记录新增 `source_size_bytes` / `source_modified_ns` 快照，旧记录升级后首次扫描会后台重算一次。体检对话框仍提供「建立/更新指纹索引」手动入口与待建统计（含快照过期）；离线根与缺失条目跳过，单个条目失败不阻塞扫描。扫描现在写入 / 清除 `library_items.missing_at`。对缺失条目可按指纹查找候选：仅限同分类，同一根优先，之后是其他根；候选必须指纹完全一致才列出，全部展示由用户选择。确认归位后旧条目保留 ID 与标签 / 评分 / 收藏 / 元数据 / 播放与游戏记录，路径等字段更新为候选的值，候选行被删除并重建全文索引；候选已有用户数据（含仅被用作合集封面）时拒绝自动合并。根重定位与条目归位都写入 `maintenance_history`，可在「维护历史」中确认撤销；归位、重定位和撤销只改数据库字段，不移动、改名或删除磁盘文件。
+- **导入预览**：新增「导入预览…」与 `src/media_library/import_preview.py`。选择来源文件夹、目标分类与容器深度（游戏分类）后只读分析：列出根目录建议（新增 / 已存在）与候选条目（新增 / 已存在 / 需要选择主程序 / 无主程序），识别 Unity、Ren'Py、RPG Maker MV/MZ、Electron、Unreal、RPG Maker XP/VX/Ace、GameMaker 等引擎标记并给出建议主程序；辅助 exe（`unins*`、崩溃处理器等）会被过滤，压缩包只标注、不自动解压。预览与取消零写入；确认导入后才添加 / 复用所选根并重新扫描。按现有扫描语义，所选根的直属条目都会入库（不只是预览候选）；不会写入主程序选择（`game_targets`）或 `root_scan_rules`。
+- **虚拟合集与汇总**：schema v14 新增 `collections` 与 `collection_items`，一个条目可同时属于多个合集。新增「合集…」对话框（`collections.py`、`ui/collections_dialog.py`）：新建、改名、描述、0–5 评分、删除合集（只解除成员关系，不删除条目）；添加条目（可搜索、可多选）、移出、设置 / 清除封面（只能从成员中选取，移出封面成员时清空）；详情汇总成员数、观看次数 / 时长、游戏次数 / 时长、已看完数（服务层另提供总大小与最近活动时间）。暂无持久化成员排序 UI。
+- **继续观看、完播与完成度筛选**：schema v15 新增 `playback_completion`。播放器在进度达到 95% 或引擎报告播放结束时把条目标记为「已看完」（粘性，可手动清除 / 标记未看完）；未看完且有有效位置的内容出现在新增的「继续观看…」列表，按最近观看时间排序。详情新增「标记已看完 / 标记未看完」；筛选条新增「完成状态：全部 / 已看完 / 未看完」并持久化，可与标签、搜索等条件组合。
+- **图片浏览增强**：图片查看器支持 5%–800% 缩放（按钮、Ctrl+= / Ctrl+-、Ctrl+滚轮）、放大后拖动平移、适应窗口（Ctrl+0）/ 100%（Ctrl+1）、F11 或双击全屏、全屏时 Esc 退出（窗口模式 Esc 仍关闭）；相邻图片 LRU 预加载、方向键 / Home / End / PageUp / PageDown 导航，损坏图片显示错误状态且不影响继续翻页。
+- **音频播放模式与 LRC 歌词**：音频播放器新增顺序、随机、单曲循环三种播放模式；到结尾自动下一首 / 重播当前曲目 / 停止，与 A-B 循环兼容，视频播放行为保持不变。新增同名 `.lrc` 歌词解析与面板：按时间同步高亮当前句、点击歌词跳转、切换文件时重新加载、无歌词时显示空状态。LRC 支持多时间戳、厘秒 / 毫秒 / 整秒时间及 UTF-8（含 BOM）/ GB18030 文本。
+- **TXT / EPUB / CBZ 阅读器**：schema v16 新增 `reading_positions`。新增「阅读器…」（`reader.py`、`ui/reader_dialog.py`）：TXT 自动识别编码（UTF-8 BOM / GB18030 / UTF-16）；EPUB 按 OPF spine 读取章节并提取正文；CBZ / ZIP 漫画按自然顺序显示图片、可翻页。文本可调整字号并按章节 / 滚动位置保存进度，漫画按页保存进度；重新打开同一文件恢复上次位置，出错时给出友好提示。不支持 CBR / RAR 与 DRM 加密 EPUB，也尚未提供最近阅读列表 UI 或从馆藏条目直接打开。
+- **GameAction 多启动动作与跟踪方式**：schema v17 新增 `game_actions`，把既有 `game_targets` 迁移为每个游戏的默认动作，并保留 `game_targets` 作为默认动作的兼容镜像。游戏详情新增「启动配置…」：一个游戏可保存多个启动动作（名称、游戏文件夹内的 exe、启动参数、工作目录、是否默认）；主「启动游戏」按钮使用默认动作。新增 4 种跟踪方式：`process_tree`（Job Object 跟踪原始进程 + 子进程，默认）、`original_process`（仅原始进程）、`directory`（按可执行文件所在目录及其子目录内的进程）、`process_name`（按 exe 文件名统计系统内同名进程）；进程枚举使用 Toolhelp32，启动参数按 Windows 命令行引号规则拆分。非默认动作暂无单独的直接启动按钮，需先「设为默认」。
+- **修复：对话框标准按钮文字被截断为「…」**：自绘样式为 `QMessageBox` 等标准 `QPushButton` 计算宽度时只用了默认 10pt 字体，而实际按 13pt 绘制并保留横向边距，导致 Yes / No / OK 等按钮文字省略。现改为按实际绘制字体测量并保留 24px 横向边距；所有标准对话框按钮可完整显示，并新增回归测试。
+- **升级更安全：迁移前自动备份**：`bootstrap()` 在应用待处理迁移前调用 `BackupService.backup_before_migration()`：用 `VACUUM INTO` 在 `data/backups/` 写入 `library-pre-migration-v<旧>-to-v<新>-<时间>.db`，校验完整性与旧 schema 版本后才迁移；备份无法写入或校验失败时抛出 `BackupError` 并中止启动，数据库保持旧 schema。全新数据库、空数据库或已是最新 schema 时不创建快照。
+- **数据库 / 设置**：schema v12 → **v18**（迁移 v13 `maintenance_fingerprints_scan_rules`、v14 `virtual_collections`、v15 `playback_completion`、v16 `reading_positions`、v17 `game_actions`、v18 `fingerprint_freshness`）；启动时自动备份并迁移现有数据库。设置 schema **v6 → v8**（v7：`auto_build_fingerprints` 默认 `true`；v8：`online_metadata_sources` 末尾加入 `dlsite`，默认开启、旧 schema<8 配置自动补上）：开启时扫描结束后自动在后台建立 / 更新指纹索引，可在设置页「存储与备份」关闭；关闭或取消不影响体检对话框的手动入口。自检新增 `schema_at_least_18`（必需）与信息项 `auto_build_fingerprints`。
+- **技术债清理**：统一「缺失」判定为 `library.models.item_is_missing()` / `missing_item_predicate()`（`is_missing = 1 OR missing_at IS NOT NULL`），目录列表 / 可用性筛选 / 统计 / 续播 / 合集 / 指纹路径 / 重定位候选 / 体检待建统计共用同一规则；根目录解析收敛为 `library.volumes.resolve_root_folder()` 一份实现供目录服务、体检与指纹索引使用；维护与导入预览对话框重复的构造与消息辅助抽到 `ui/dialog_base.py::ToolDialog`（取消 / 关闭守卫仍按各自流程保留）；新增 `tests/test_missing_state.py`、`tests/test_root_resolution.py`。全仓 mypy（`--ignore-missing-imports src/media_library`，当时 95 个源文件）通过。
+- **界面质感、语义与可访问性（终末地风味 P0/P1）**：采用 `archive` 变体（`yellow / warm / standard / contours / compact / calm`）——暖纸 `#F3F1EA`、板 `#FFFEFA`、线 `#DCD8CC`、chip `#E7E3D8`，暗色为 `#1B1A17 / #24221E / #38352F / #302D28`；保留现有品牌 logo、图标与 Saira/OFL 许可。修正语义：状态文字只用 `ink` / `muted` / `attention`（`attention` 为墨色，不再用黄字或红字；红色 token 保留给删除操作），输入框/滑块焦点线、下拉焦点底边与列表焦点括号改用 `trace` token（浅色墨、深色黄）；播放器进度条移除琥珀色第二强调色与圆角，改为 token 色 + 直角把手；根目录离线行与标签管理分组色不再硬编码。字体：`ui_font` 启用 Saira 可变字体 `wdth` 112（字段/数值）与 125（大写标签）+ `tnum` 等宽数字，应用默认字体同样配置。动效：新增 `ui/motion.py`，`ChamferButton` hover/按下黄色从左擦入（mech 280ms，退出约 185ms；半程分区绘制保证文字对比度），馆藏卡片选中时标题带左侧落下 4px trace 条并右移 6px（200ms），尊重 Windows「减少动态效果」与 `MEDIA_LIBRARY_REDUCE_MOTION`（跳过动画直接到终态）；不做循环/弹跳/缩放动画。焦点与键盘：普通按钮、工具按钮、滑块补充可见 keyline，选中/未选中的卡片都显示焦点括号（修正深色主题下选中行与卡片焦点不可见），新增 `Ctrl+F` 搜索、`F5` 扫描、`Ctrl+,` 设置、`Ctrl+1..8` 切换分类快捷键并同步导航高亮。性能与精简：`endfield_tokens()` 不再每次拷贝字典、`ui_font()` / `card_palette` 缓存、卡片封面 LRU QPixmap 缓存避免动画每帧重复解码缩放、选中动画只重绘受影响行；移除未使用的 `tri_*` token 与未用 motion 常量，合并重复 helper；修正播放器工具按钮选中时浅色图标压在黄底上的低对比度。新增 `test_ui_typography.py`、`test_ui_motion.py`、`test_style_focus.py`、`test_tone_semantics.py`、`test_ui_palette_cleanup.py`、`test_library_view_polish.py`、`test_ui_shortcuts.py`。
+- **P3 视觉方向（主窗口 / 设置页 / 响应式）**：主窗口工具栏由搜索 + 7 个按钮收紧为搜索（弹性）+ 继续观看 + `工具 ▾` 菜单（管理目录 / 馆藏体检 / 导入预览 / 合集 / 阅读器 / 整理记录）+ 扫描主按钮，1120×800 下搜索框宽度由约 112px 增至约 516px；页眉 `TelemetryBar` 由深色仪器条改为纸面混合字号读数带（首格 40px、其余 26px、等宽数字、细线分隔；缺失值 >0 时用黄底墨字），`SignalBar` 改为 3px 品红/黄/薄荷绿三色条，`AccentTitle` 去掉装饰黄条，`ToneFrame` 默认中性、仅 `alert=True`（元数据进度面板）显示黄条。设置页从单滚动 6 张切角卡片改为深色左栏 5 项真实目录（界面 / 元数据与网络 / 在线来源 / 存储与备份 / 关于）+ 右侧一次一组、细线分区去卡片化（保留 `settingsScroll` 与全部设置控件/保存回滚逻辑）。主窗口最小尺寸 1120×680，`_center_on_screen`/`showEvent` 夹取可用屏幕；主对话框与设置页最小尺寸下调并在 `dialog_base.fit_dialog_to_screen` 中按可用屏幕夹取居中。
+- **修正中文按钮字体**：`paint_kit.button_font` 让含 CJK 的按钮标签使用 regular 500（纯拉丁保持较重字重）——13px 微软雅黑 UI 只有 Regular/Bold，粗体会使「管理目录」等密集字笔画粘连；`ChamferButton`（普通/primary/mini/choice/nav）与 `EndfieldStyle` 的 QPushButton 尺寸/绘制共用该字体。新增 `tests/test_ui_p3.py`（12 个 offscreen 控件测试）并同步工具栏/设置页相关旧测试。
+- **页眉读数带锚定 + DLsite 在线来源开关**：页眉标题列固定 `288×82px`（容纳最长本地化分类标题），读数带几何位置在切换全部 8 个分类及切换中英文时保持不变（1120×800 与 1120×680 实测），新增 `tests/test_ui_header_stability.py`。设置「在线来源」加入 DLsite 复选框（默认开启；旧 schema<8 配置自动补上 dlsite；schema 8 保存后关闭状态保持）：取消仅关闭 DLsite **在线取数**——主窗口「获取新媒体 / 全量获取 / 重试失败 / 重新获取」隐藏且入口拒绝启动，在途同步则协作式取消（应用前检查点丢弃迟到结果）；本地 RJ 编号识别、`DlsiteProvider` 与元数据对话框不受影响。新增 `tests/test_online_sources_dlsite.py`（28 tests）。
+- **验证（2026-12-18 同一次本地全量运行）**：`pytest -q -W error -p no:cacheprovider` → **754 passed, 3 skipped**；`ruff check .` 与 `ruff format --check .` 通过（196 files）；`mypy --ignore-missing-imports src/media_library` → Success（96 files）。v1.16.5 的验证与发布记录见 `docs/PACKAGING.md`。
 
 ### 稳定性与发布工程（v1.16.0）
 
@@ -33,20 +53,23 @@
 
 ![软件功能与使用指南](screenshots/guide.png)
 
-## 当前功能概览（v1.15.0）
+## 当前功能概览（v1.16.5）
 
 - **馆藏与媒体**：Windows 媒体库，管理游戏、番剧、视频、图片、音声与网站书签；顶层目录扫描、卷标识与离线 / 缺失状态、搜索、收藏、安全移动（待整理）、游戏启动计时、内嵌 libmpv 播放与续播、图片查看。
+- **馆藏体检与导入预览**：区分卷未连接与根路径缺失，可重新定位根目录；扫描后默认在后台自动建立 / 更新文件 / 目录指纹（可在设置关闭，按大小 / 修改时间判定过期），为缺失条目查找同分类的指纹候选，确认后归位并可撤销。导入预览先只读分析来源文件夹的根建议、候选条目、引擎标记与建议主程序，确认后才写入。
+- **虚拟合集**：条目可同时加入多个合集；合集支持描述、评分、封面、成员管理，以及观看 / 游戏时长与完播数汇总，不移动文件。
+- **播放与阅读增强**：「继续观看…」与 95% / 播完的完播判定、完成状态筛选与手动标记；图片缩放 / 平移 / 全屏 / 预加载；音频顺序 / 随机 / 单曲循环与 LRC 同步歌词；TXT / EPUB / CBZ（ZIP）阅读器与进度记忆；游戏多启动动作、启动参数 / 工作目录与 4 种进程跟踪方式。
 - **元数据**：DLsite 手动触发的元数据获取；Steam / Bangumi / VNDB / 可选 TMDB 按名称在线查询；单条「元数据…」与多选「批量匹配元数据…」都只返回候选，**必须手动确认才绑定**。支持画师 / 声优、封面缓存、资料体检、7 天在线候选缓存。**设置 → 在线元数据来源** 可启用 / 停用各来源并填写 TMDB API Key / Read Access Token（v1.16.0 起保存在 Windows 凭据管理器，环境变量可覆盖；不写入日志、不进入仓库）。
 - **整理**：单父标签树与别名、合并 / 删除规则、标签联合筛选（父标签含后代）、0–5 星媒体评分、FTS5 全文搜索、高级组合筛选、排序、已保存筛选方案、视图状态持久化。
 - **其他**：数据库备份 / 元数据 JSON 导出 / 恢复；`--self-check` 诊断；中英双语；两套主题；Windows 安装器 / 便携包构建脚本。
-- **尚未实现 / 明确延后**：媒体维护（重复检测、缺失文件重联、批量重命名 / 移动）、通用自定义字段、插件 / 外部服务同步、自动更新、代码签名、macOS / Linux 支持。
+- **尚未实现 / 明确延后**：重复检测、批量重命名 / 移动、通用自定义字段、插件 / 外部服务同步、自动更新、代码签名、macOS / Linux 支持；阅读器不支持 CBR / RAR 与 DRM 加密 EPUB，「最近阅读」列表 UI 尚未实现；导入预览中的主程序选择尚未写入 `game_targets`，`root_scan_rules` 仍未使用。数据库迁移前会自动创建并校验快照备份。
 - **说明**：下文按版本追加的历史记录保留了每个阶段的原始说明；其中“尚未 / 未开始 / 未配置 / 占位”等表述只代表**当时版本**。当前行为以本节、v1.14 起的版本说明与「设置 → 版本概要与使用指南」为准。
 
 ## 技术栈
 
 - Python 3.12+（本机开发环境为 Python 3.14.6）
 - PySide6（Qt Widgets）
-- SQLite（schema v12：馆藏目录配置、顶层条目索引、播放 / 游戏会话、元数据与来源绑定、整理记录、标签树/别名与条目关联、网站书签与收藏、DLsite 元数据标签、元数据/在线候选缓存、保存的筛选方案、媒体评分、FTS5 全文索引）；配置 schema v6（v1.16.0 起）
+- SQLite（schema v18：馆藏目录配置、顶层条目索引、播放 / 游戏会话、播放位置与完播状态、阅读位置、元数据与来源绑定、整理记录、标签树/别名与条目关联、网站书签与收藏、DLsite 元数据标签、元数据/在线候选缓存、保存的筛选方案、媒体评分、FTS5 全文索引、缺失时间与指纹索引（含大小 / 修改时间快照）/ 维护历史 / 根扫描规则、虚拟合集与成员、游戏启动动作）；配置 schema v8
 - Git；GitHub 仓库：<https://github.com/RapidClimb/media-library>（GPL-3.0-only）
 - 播放内核：libmpv + python-mpv（阶段 2 已验证内嵌视频、音声、暂停、跳转与外挂 SRT/ASS 字幕）
 - 图片解码：Pillow（程序内查看，自动处理 EXIF 方向）

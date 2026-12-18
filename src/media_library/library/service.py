@@ -26,8 +26,10 @@ from .models import (
     RootScanResult,
     ScanReport,
     is_ignored_name,
+    item_is_missing,
+    missing_item_predicate,
 )
-from .volumes import VolumeResolver, WindowsVolumeResolver
+from .volumes import VolumeResolver, WindowsVolumeResolver, resolve_root_folder
 
 logger = logging.getLogger(__name__)
 SEED_META_KEY = "default_library_seeded"
@@ -41,6 +43,13 @@ LIBRARY_SORTS = (
     "rating_desc",
     "rating_asc",
 )
+
+
+def _require_lastrowid(cursor: sqlite3.Cursor, message: str) -> int:
+    """Return the id of a freshly inserted row (INSERT always sets it on success)."""
+    if cursor.lastrowid is None:  # pragma: no cover - defensive
+        raise LibraryError(message)
+    return int(cursor.lastrowid)
 
 
 def _utc_now() -> str:
@@ -148,7 +157,7 @@ class LibraryService:
                 created_at,
             ),
         )
-        return int(cursor.lastrowid)
+        return _require_lastrowid(cursor, "Could not create the library root.")
 
     # ------------------------------------------------------------------ root management
     def add_root(self, category: str, folder: Path | str) -> RootRecord:
@@ -200,23 +209,12 @@ class LibraryService:
         return roots
 
     def _resolve_root(self, row: sqlite3.Row) -> Path | None:
-        last_known = Path(row["last_known_path"])
-        serial = str(row["volume_serial"] or "")
-        if serial:
-            try:
-                mounted = self.resolver.locate(serial, last_known)
-            except OSError:
-                mounted = None
-            if mounted is None:
-                return None
-            relative = str(row["relative_path"] or "")
-            candidate = Path(mounted) / Path(relative) if relative else Path(mounted)
-        else:
-            candidate = last_known
-        try:
-            return candidate if candidate.is_dir() else None
-        except OSError:
-            return None
+        return resolve_root_folder(
+            self.resolver,
+            volume_serial=str(row["volume_serial"] or ""),
+            relative_path=str(row["relative_path"] or ""),
+            last_known_path=str(row["last_known_path"]),
+        ).path
 
     def _root_from_row(self, row: sqlite3.Row) -> RootRecord:
         resolved = self._resolve_root(row)
@@ -307,8 +305,16 @@ class LibraryService:
                     connection.execute(
                         "DELETE FROM library_items WHERE id = ?", (int(old_row["id"]),)
                     )
+            # Every item starts this scan as missing; a matching entry below
+            # clears both flags. COALESCE keeps the timestamp of an item that
+            # was already missing on an earlier scan.
             connection.execute(
-                "UPDATE library_items SET is_missing = 1 WHERE root_id = ?", (root_id,)
+                """
+                UPDATE library_items
+                SET is_missing = 1, missing_at = COALESCE(missing_at, ?)
+                WHERE root_id = ?
+                """,
+                (now, root_id),
             )
             indexed = 0
             for entry in entries:
@@ -334,7 +340,8 @@ class LibraryService:
                         """
                         UPDATE library_items SET
                             relative_path = ?, name = ?, title = ?, category = ?, kind = ?,
-                            size_bytes = ?, modified_ns = ?, is_missing = 0, indexed_at = ?
+                            size_bytes = ?, modified_ns = ?, is_missing = 0, missing_at = NULL,
+                            indexed_at = ?
                         WHERE id = ?
                         """,
                         (
@@ -369,10 +376,13 @@ class LibraryService:
                             now,
                         ),
                     )
-                    new_item_ids.append(int(cursor.lastrowid))
+                    new_item_ids.append(
+                        _require_lastrowid(cursor, "Could not index the library item.")
+                    )
                 indexed += 1
             missing_row = connection.execute(
-                "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND is_missing = 1",
+                "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND "
+                + missing_item_predicate(),
                 (root_id,),
             ).fetchone()
             missing_count = int(missing_row["count"]) if missing_row else 0
@@ -432,8 +442,14 @@ class LibraryService:
         artists: str = "",
         voice_actors: str = "",
         availability: str = "all",
+        completion: str = "all",
     ) -> list[LibraryItem]:
-        """Return catalog items filtered by category, text, tags and metadata."""
+        """Return catalog items filtered by category, text, tags and metadata.
+
+        ``completion`` filters on the playback finished state stored in
+        ``playback_completion``: ``all``, ``finished`` (watched to the end or
+        marked manually), or ``unfinished`` (never finished).
+        """
         if category == "bookmarks":
             return []
         if category in (None, "all"):
@@ -454,6 +470,8 @@ class LibraryService:
             raise LibraryError("Rating filter must be an integer from 0 to 5")
         if availability not in ("all", "available", "offline", "missing"):
             raise LibraryError(f"Unknown availability filter: {availability}")
+        if completion not in ("all", "finished", "unfinished"):
+            raise LibraryError(f"Unknown completion filter: {completion}")
         selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
         roots = {root.id: root for root in self.list_roots()}
         clauses: list[str] = []
@@ -556,6 +574,16 @@ class LibraryService:
         if year_to is not None:
             clauses.append(f"CAST(substr({release_expr}, 1, 4) AS INTEGER) <= ?")
             parameters.append(int(year_to))
+        if completion == "finished":
+            clauses.append(
+                "EXISTS (SELECT 1 FROM playback_completion "
+                "WHERE playback_completion.item_id = library_items.id)"
+            )
+        elif completion == "unfinished":
+            clauses.append(
+                "NOT EXISTS (SELECT 1 FROM playback_completion "
+                "WHERE playback_completion.item_id = library_items.id)"
+            )
         sql = """
             SELECT library_items.*,
                    COALESCE(manual_title.value, provider_title.value) AS metadata_title,
@@ -577,19 +605,18 @@ class LibraryService:
             rows = connection.execute(sql, parameters).fetchall()
         items: list[LibraryItem] = []
         for row in rows:
-            root = roots.get(int(row["root_id"]))
-            if root is None:
+            root_record = roots.get(int(row["root_id"]))
+            if root_record is None:
                 continue
-            online = root.online
-            item_availability = (
-                "offline" if not online else ("missing" if row["is_missing"] else "available")
-            )
+            online = root_record.online
+            missing = item_is_missing(row["is_missing"], row["missing_at"])
+            item_availability = "offline" if not online else ("missing" if missing else "available")
             if availability != "all" and item_availability != availability:
                 continue
             base_root = (
-                root.resolved_root
-                if online and root.resolved_root is not None
-                else Path(root.last_known_path)
+                root_record.resolved_root
+                if online and root_record.resolved_root is not None
+                else Path(root_record.last_known_path)
             )
             full_path = base_root / str(row["relative_path"])
             cover_path: str | None = None
@@ -612,7 +639,7 @@ class LibraryService:
                     size_bytes=row["size_bytes"],
                     modified_ns=row["modified_ns"],
                     indexed_at=str(row["indexed_at"]),
-                    is_missing=bool(row["is_missing"]),
+                    is_missing=missing,
                     availability=item_availability,
                     root_path=str(base_root),
                     full_path=str(full_path),
@@ -620,6 +647,7 @@ class LibraryService:
                     is_favorite=bool(row["favorite"]),
                     cover_path=cover_path,
                     rating=int(row["rating"]),
+                    missing_at=row["missing_at"],
                 )
             )
 
@@ -695,17 +723,19 @@ class LibraryService:
         """Aggregate whole-library totals without materialising every item.
 
         Availability mirrors :meth:`list_items`: an item is offline while its
-        root volume is unavailable, otherwise it is missing when its last scan
-        flagged it as removed. Bookmark and inbox entries are not included.
+        root volume is unavailable, otherwise it is missing when either missing
+        marker says it was removed. Bookmark and inbox entries are not included.
         """
         roots = {root.id: root for root in self.list_roots()}
         with self._connection() as connection:
             rows = connection.execute(
-                """
-                SELECT root_id, is_missing, favorite,
+                f"""
+                SELECT root_id, favorite,
+                       CASE WHEN {missing_item_predicate()} THEN 1 ELSE 0 END
+                           AS effective_missing,
                        COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS size
                 FROM library_items
-                GROUP BY root_id, is_missing, favorite
+                GROUP BY root_id, effective_missing, favorite
                 """
             ).fetchall()
         total = available = offline = missing = favorites = size_bytes = 0
@@ -720,7 +750,7 @@ class LibraryService:
                 favorites += count
             if not root.online:
                 offline += count
-            elif row["is_missing"]:
+            elif row["effective_missing"]:
                 missing += count
             else:
                 available += count

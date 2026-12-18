@@ -16,13 +16,18 @@ from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from .json_store import write_json_atomic
 
 logger = logging.getLogger(__name__)
-SETTINGS_SCHEMA_VERSION = 6
+SETTINGS_SCHEMA_VERSION = 8
 TMDB_CREDENTIAL_NAME = "tmdb-api-key"
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
 PROXY_MODES: tuple[str, ...] = ("system", "none", "custom")
 DEFAULT_CACHE_TTL_DAYS = 30
-ONLINE_METADATA_SOURCE_IDS: tuple[str, ...] = ("steam", "bangumi", "vndb", "tmdb")
+# "dlsite" is appended last: the older sources keep their order and the DLsite
+# switch only controls online metadata fetching, never local RJ recognition.
+ONLINE_METADATA_SOURCE_IDS: tuple[str, ...] = ("steam", "bangumi", "vndb", "tmdb", "dlsite")
+DLSITE_SOURCE_ID = "dlsite"
+# Schema 8 added the "dlsite" source. Older files without it default it on.
+_FIRST_SCHEMA_WITH_DLSITE_SOURCE = 8
 MAX_API_KEY_LENGTH = 512
 
 
@@ -84,6 +89,7 @@ class AppSettings:
     view_state: LibraryFilterState = field(default_factory=LibraryFilterState)
     online_metadata_sources: tuple[str, ...] = ONLINE_METADATA_SOURCE_IDS
     tmdb_api_key: str = ""
+    auto_build_fingerprints: bool = True
 
 
 class SettingsStore:
@@ -118,8 +124,14 @@ class SettingsStore:
             logger.warning("Stored TMDB credential is invalid; ignoring it")
             return ""
 
-    def _load_and_migrate_api_key(self, raw: dict) -> str:
-        """Return the TMDB credential, moving any legacy plaintext value out of config."""
+    def _load_and_migrate_api_key(self, raw: dict, *, online_sources: tuple[str, ...]) -> str:
+        """Return the TMDB credential, moving any legacy plaintext value out of config.
+
+        When this rewrite happens the payload is re-saved at the current schema
+        version, so the already migrated online sources must be written too;
+        otherwise a legacy list lacking ``dlsite`` would be read as an explicit
+        opt-out on the next start.
+        """
         field_present = "tmdb_api_key" in raw
         plaintext = raw.get("tmdb_api_key", "")
         migrated_value = ""
@@ -143,6 +155,7 @@ class SettingsStore:
             candidate = dict(raw)
             candidate.pop("tmdb_api_key", None)
             candidate["schema_version"] = SETTINGS_SCHEMA_VERSION
+            candidate["online_metadata_sources"] = list(online_sources)
             try:
                 write_json_atomic(self.path, candidate)
             except OSError:
@@ -198,16 +211,32 @@ class SettingsStore:
         if not isinstance(watch_folders, bool):
             logger.warning("Invalid watch_folders setting; using False")
             watch_folders = False
+        raw_schema = raw.get("schema_version", 0)
+        if isinstance(raw_schema, bool) or not isinstance(raw_schema, int) or raw_schema < 0:
+            logger.warning("Invalid schema_version in settings; treating it as a legacy file")
+            raw_schema = 0
+        legacy_sources = raw_schema < _FIRST_SCHEMA_WITH_DLSITE_SOURCE
         raw_sources = raw.get("online_metadata_sources", ONLINE_METADATA_SOURCE_IDS)
+        online_sources: tuple[str, ...]
         if isinstance(raw_sources, (list, tuple)):
             requested_sources = {item for item in raw_sources if isinstance(item, str)}
+            if legacy_sources:
+                # Files written before schema 8 could not contain the new DLsite
+                # switch; default it on once, exactly like a fresh install.
+                requested_sources.add(DLSITE_SOURCE_ID)
             online_sources = tuple(
                 source for source in ONLINE_METADATA_SOURCE_IDS if source in requested_sources
             )
         else:
             logger.warning("Invalid online_metadata_sources setting; enabling all sources")
             online_sources = ONLINE_METADATA_SOURCE_IDS
-        tmdb_api_key = self._load_and_migrate_api_key(raw)
+        tmdb_api_key = self._load_and_migrate_api_key(raw, online_sources=online_sources)
+        auto_build_fingerprints = raw.get("auto_build_fingerprints", True)
+        if not isinstance(auto_build_fingerprints, bool):
+            logger.warning(
+                "Invalid auto_build_fingerprints setting; building fingerprints by default"
+            )
+            auto_build_fingerprints = True
         return AppSettings(
             language=language,
             theme=theme,
@@ -218,6 +247,7 @@ class SettingsStore:
             view_state=LibraryFilterState.from_dict(raw.get("view_state", {})),
             online_metadata_sources=online_sources,
             tmdb_api_key=tmdb_api_key,
+            auto_build_fingerprints=auto_build_fingerprints,
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -238,6 +268,8 @@ class SettingsStore:
             raise ValueError("Metadata cache TTL must be between 1 and 3650 days")
         if not isinstance(settings.watch_folders, bool):
             raise ValueError("watch_folders must be a boolean")
+        if not isinstance(settings.auto_build_fingerprints, bool):
+            raise ValueError("auto_build_fingerprints must be a boolean")
         if not isinstance(settings.view_state, LibraryFilterState):
             raise ValueError("view_state must be a LibraryFilterState")
         online_sources = normalize_online_metadata_sources(settings.online_metadata_sources)
@@ -250,6 +282,7 @@ class SettingsStore:
             "proxy_url": proxy_url,
             "metadata_cache_ttl_days": settings.metadata_cache_ttl_days,
             "watch_folders": settings.watch_folders,
+            "auto_build_fingerprints": settings.auto_build_fingerprints,
             "view_state": settings.view_state.to_dict(),
             "online_metadata_sources": list(online_sources),
         }

@@ -48,8 +48,8 @@ class ThumbnailCache:
             return target
         temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            with Image.open(source) as image:
-                image = ImageOps.exif_transpose(image).convert("RGB")
+            with Image.open(source) as source_image:
+                image = ImageOps.exif_transpose(source_image).convert("RGB")
                 image.thumbnail(
                     (max(1, max_width), max(1, max_height)),
                     Image.Resampling.LANCZOS,

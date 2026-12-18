@@ -317,7 +317,7 @@ class MoveDialog(QDialog):
         self._move_button.setEnabled(True)
 
     def _set_status(self, text: str, *, tone: str = "ok") -> None:
-        set_text_tone(self._status_label, "danger" if tone == "error" else "ink")
+        set_text_tone(self._status_label, "attention" if tone == "error" else "ink")
         self._status_label.setText(text)
 
     def _set_busy(self, busy: bool) -> None:

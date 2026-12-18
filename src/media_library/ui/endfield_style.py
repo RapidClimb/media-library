@@ -26,8 +26,10 @@ from PySide6.QtWidgets import (
 
 from .endfield import endfield_tokens, token_color
 from .paint_kit import (
+    button_font,
     button_text,
     draw_corner_brackets,
+    draw_focus_keyline,
     elide,
     text_width,
     widget_theme,
@@ -99,8 +101,20 @@ class EndfieldStyle(QProxyStyle):
     ) -> QSize:
         ct = QStyle.ContentsType
         if contents_type == ct.CT_PushButton:
+            # _draw_push_button paints with ui_font(13, ...) and keeps a
+            # 12 px horizontal text margin.  Sizing from the widget's default
+            # 10 pt font plus 8 px made ordinary QPushButton instances (notably
+            # QMessageBox's standard Yes/No/OK buttons) too narrow, so their
+            # labels were elided to an unreadable ellipsis.
+            opt = QStyleOptionButton(option)
+            label = button_text(opt.text)
+            if label:
+                primary = widget is not None and widget.objectName() == "primaryButton"
+                painted_font = button_font(label, size=13, weight=800 if primary else 600)
+                size.setWidth(max(size.width() + 8, text_width(label, painted_font) + 24))
+            else:
+                size.setWidth(size.width() + 8)
             size.setHeight(max(size.height(), 34))
-            size.setWidth(size.width() + 8)
         elif contents_type == ct.CT_LineEdit:
             size.setHeight(max(size.height(), 36))
         elif contents_type == ct.CT_ComboBox:
@@ -181,11 +195,14 @@ class EndfieldStyle(QProxyStyle):
             return
         if element == pe.PE_FrameFocusRect:
             # Endfield focus is a set of four registration brackets rather
-            # than the legacy dotted rectangle.
+            # than the legacy dotted rectangle. On a selected row the fill is
+            # signal yellow, so the brackets use the ink-on-signal colour
+            # instead of trace (which equals signal in the dark theme).
+            selected = self._state(option, QStyle.StateFlag.State_Selected)
             draw_corner_brackets(
                 painter,
                 QRectF(option.rect).adjusted(1.5, 1.5, -1.5, -1.5),
-                color=QColor(_tok(widget, "ink")),
+                color=QColor(_tok(widget, "on_signal" if selected else "trace")),
             )
             return
         if element == pe.PE_PanelButtonTool:
@@ -215,10 +232,11 @@ class EndfieldStyle(QProxyStyle):
         painter.setPen(QPen(QColor(_tok(widget, "ink") if active else _tok(widget, "rule")), 1.0))
         painter.drawRect(rect)
         if enabled and focused:
-            # a signal underline marks the active field without a stylesheet
+            # A trace underline marks the active field: ink on light paper,
+            # yellow in the dark theme. Signal is never used as a line.
             painter.fillRect(
                 QRectF(rect.left() + 1, rect.bottom() - 3, rect.width() - 2, 3),
-                QColor(_tok(widget, "signal")),
+                QColor(_tok(widget, "trace")),
             )
         painter.restore()
 
@@ -367,7 +385,7 @@ class EndfieldStyle(QProxyStyle):
                 elide(text, font, max(0.0, rect.right() - x - 2)),
             )
         if self._state(option, QStyle.StateFlag.State_HasFocus):
-            painter.setPen(QPen(QColor(_tok(widget, "ink")), 2.0))
+            painter.setPen(QPen(QColor(_tok(widget, "trace")), 2.0))
             painter.drawLine(
                 QPointF(rect.left() + 1, rect.bottom() - 0.5),
                 QPointF(rect.right() - 1, rect.bottom() - 0.5),
@@ -441,15 +459,19 @@ class EndfieldStyle(QProxyStyle):
         painter.fillPath(path, QColor(bg))
         painter.setPen(QPen(QColor(border), 1.0))
         painter.drawPath(path)
-        font = _font(13, 800 if primary else 600)
+        label = button_text(opt.text)
+        font = button_font(label, size=13, weight=800 if primary else 600)
         painter.setFont(font)
         painter.setPen(QColor(fg))
-        label = button_text(opt.text)
         painter.drawText(
             rect,
             int(Qt.AlignmentFlag.AlignCenter),
             elide(label, font, max(0.0, rect.width() - 12)),
         )
+        if self._state(option, state.State_HasFocus):
+            # Reuse the painted foreground so the keyline stays legible on
+            # every fill: chip, ink (primary/pressed) and signal (hover/checked).
+            draw_focus_keyline(painter, rect, cut=7.0, color=QColor(fg))
         painter.restore()
 
     def _draw_progress(
@@ -541,7 +563,7 @@ class EndfieldStyle(QProxyStyle):
             )
             painter.fillRect(
                 QRectF(groove.left(), cy - 2, handle_rect.center().x() - groove.left(), 4),
-                QColor(_tok(widget, "signal")),
+                QColor(_tok(widget, "trace")),
             )
             painter.fillRect(
                 QRectF(handle_rect.center().x() - 3, groove.center().y() - 8, 6, 16),
@@ -556,11 +578,20 @@ class EndfieldStyle(QProxyStyle):
                 QRectF(
                     cx - 2, handle_rect.center().y(), 4, groove.bottom() - handle_rect.center().y()
                 ),
-                QColor(_tok(widget, "signal")),
+                QColor(_tok(widget, "trace")),
             )
             painter.fillRect(
                 QRectF(groove.center().x() - 8, handle_rect.center().y() - 3, 16, 6),
                 QColor(_tok(widget, "ink")),
+            )
+        if self._state(option, QStyle.StateFlag.State_HasFocus):
+            # Sliders have no cut silhouette of their own; a trace keyline
+            # around the widget keeps keyboard focus visible in both themes.
+            draw_focus_keyline(
+                painter,
+                QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                cut=7.0,
+                color=QColor(_tok(widget, "trace")),
             )
         painter.restore()
 
@@ -587,6 +618,13 @@ class EndfieldStyle(QProxyStyle):
             )
         )
         painter.drawRect(rect)
+        if enabled and focused:
+            # Same trace underline as an input field; hover alone keeps only
+            # the ink border it always had.
+            painter.fillRect(
+                QRectF(rect.left() + 1, rect.bottom() - 3, rect.width() - 2, 3),
+                QColor(_tok(widget, "trace")),
+            )
         if rect.width() > 90:
             painter.setPen(QPen(QColor(_tok(widget, "rule")), 1.0))
             painter.drawLine(
@@ -638,10 +676,24 @@ class EndfieldStyle(QProxyStyle):
         opt = QStyleOptionToolButton(option)
         state = QStyle.StateFlag
         rect = QRectF(opt.rect).adjusted(1, 1, -1, -1)
+        active = self._state(option, state.State_On) or self._state(option, state.State_Sunken)
         painter.save()
-        if self._state(option, state.State_On) or self._state(option, state.State_Sunken):
-            painter.fillRect(rect, QColor(_tok(widget, "signal")))
-        elif self._state(option, state.State_MouseOver):
+        if active or self._state(option, state.State_MouseOver):
             painter.fillRect(rect, QColor(_tok(widget, "chip")))
         self.baseStyle().drawControl(QStyle.ControlElement.CE_ToolButtonLabel, opt, painter, widget)
+        if active:
+            # A checked tool button keeps its original icon/text colours (the
+            # player icons are dark-theme ink). A chip fill plus a trace bar
+            # marks the active state without putting light icons on yellow.
+            painter.fillRect(
+                QRectF(rect.left() + 6.0, rect.bottom() - 2.0, max(0.0, rect.width() - 12.0), 2.0),
+                QColor(_tok(widget, "trace")),
+            )
+        if self._state(option, state.State_HasFocus):
+            draw_focus_keyline(
+                painter,
+                QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                cut=7.0,
+                color=QColor(_tok(widget, "trace")),
+            )
         painter.restore()

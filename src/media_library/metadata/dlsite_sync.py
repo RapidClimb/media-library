@@ -425,6 +425,14 @@ class DlsiteMetadataSync:
                 if on_progress is not None:
                     on_progress(processed, total)
                 continue
+            if cancel_event is not None and cancel_event.is_set():
+                # The request was already in flight when the user switched
+                # DLsite online fetching off; discard its answer, start no
+                # further target, and stop the queue.
+                stop_reason = "cancelled"
+                skipped.extend(item.item_id for item in items[index:])
+                logger.info("DLsite metadata lookup cancelled before apply: %s", target.rj_code)
+                break
             try:
                 self._apply_work(target.item_id, work, cancel_event=cancel_event)
             except DlsiteRateLimited as exc:

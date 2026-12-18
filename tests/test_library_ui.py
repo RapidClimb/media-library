@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,16 @@ from media_library.ui.roots_dialog import RootsDialog
 def _write(path: Path, size: int = 8) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"x" * size)
+
+
+def _wait_for_background_fingerprints(qapp, window: MainWindow, timeout: float = 5.0) -> None:
+    """Let the automatic post-scan fingerprint job finish before checking status text."""
+    deadline = time.monotonic() + timeout
+    while window._task_center.fingerprint_active and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    qapp.processEvents()
+    assert window._task_center.fingerprint_active is False
 
 
 @pytest.fixture
@@ -315,6 +326,7 @@ def test_offline_scan_preserves_items_and_marks_them_in_ui(offline_window) -> No
     win._scan_button.click()
     qapp.processEvents()
     assert wait_for_scan(win) is True
+    _wait_for_background_fingerprints(qapp, win)
     assert win._scan_status_label.text() == "扫描：已索引 0 个条目 · 5 个目录离线"
     offline_items = win._model.items()
     assert [item.id for item in offline_items] == online_ids

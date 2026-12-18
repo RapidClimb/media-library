@@ -69,7 +69,7 @@ def test_inbox_navigation_details_search_and_empty_state(
         assert empty_win._empty_title.text() == "待整理文件夹是空的"
         assert str(empty_context.paths.inbox_dir) in empty_win._empty_description.text()
         assert empty_win._empty_roots.isHidden() is True
-        assert empty_win._move_history_button.isHidden() is False
+        assert empty_win._move_history_action.isVisible() is True
         assert empty_win._search_input.isEnabled() is True
     finally:
         empty_win.close()
@@ -102,7 +102,7 @@ def test_inbox_navigation_details_search_and_empty_state(
         ]
         assert all(item.category == "inbox" for item in win._model.items())
         assert all(item.id < 0 for item in win._model.items())
-        assert win._move_history_button.isHidden() is False
+        assert win._move_history_action.isVisible() is True
 
         _select_inbox(win, qapp, "Games Pack")
         assert win._detail_title.text() == "Games Pack"
@@ -132,7 +132,7 @@ def test_inbox_navigation_details_search_and_empty_state(
 
         win._nav_buttons["videos"].click()
         qapp.processEvents()
-        assert win._move_history_button.isHidden() is True
+        assert win._move_history_action.isVisible() is False
         row = next(
             index
             for index, entry in enumerate(win._model.items())
@@ -311,7 +311,7 @@ def test_move_history_empty_state_and_button_wiring(qapp, inbox_window, monkeypa
             return 0
 
     monkeypatch.setattr(main_window_module, "MoveHistoryDialog", FakeHistoryDialog)
-    win._move_history_button.click()
+    win._move_history_action.trigger()
     qapp.processEvents()
     assert calls[0] == (True, True)
     assert "exec" in calls

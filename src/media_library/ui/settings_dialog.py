@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -36,9 +36,10 @@ from ..settings import (
     normalize_api_key,
     normalize_proxy_url,
 )
+from .dialog_base import fit_dialog_to_screen
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
-from .endfield_widgets import AccentTitle, CommandRail, CornerPanel
+from .endfield_widgets import AccentTitle, CommandRail, Hairline
 from .endfield_widgets import ChamferButton as QPushButton
 from .guide_dialog import GuideDialog
 from .widgets import LanguageComboBox
@@ -48,6 +49,28 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from ..app import AppContext
     from .main_window import MainWindow
+
+# Catalogue of the settings page: the sidebar lists these five sections and
+# exactly one group of fields is shown on the right at a time. The short
+# labels have no locale key yet (locale JSON is outside the P3 scope), so the
+# two supported languages are kept here; the Lead can move them to the
+# catalogues later. Eyebrows are fixed English running heads, like the other
+# ``//`` labels in the app.
+_SECTION_ORDER: tuple[str, ...] = ("interface", "network", "sources", "storage", "about")
+_SECTION_LABELS: dict[str, dict[str, str]] = {
+    "interface": {"zh_CN": "界面", "en": "Interface"},
+    "network": {"zh_CN": "元数据与网络", "en": "Metadata & network"},
+    "sources": {"zh_CN": "在线来源", "en": "Online sources"},
+    "storage": {"zh_CN": "存储与备份", "en": "Storage & backups"},
+    "about": {"zh_CN": "关于", "en": "About"},
+}
+_SECTION_EYEBROWS: dict[str, str] = {
+    "interface": "// 01  INTERFACE",
+    "network": "// 02  NETWORK & METADATA",
+    "sources": "// 03  SOURCES",
+    "storage": "// 04  STORAGE & BACKUP",
+    "about": "// 05  ABOUT",
+}
 
 
 class SettingsDialog(QDialog):
@@ -62,15 +85,21 @@ class SettingsDialog(QDialog):
         self._t = context.translator.tr
         self._closed = False
         self._theme_buttons: dict[str, QPushButton] = {}
+        self._nav_buttons: dict[str, QPushButton] = {}
+        self._section_frames: dict[str, QWidget] = {}
+        self._section_eyebrows: dict[str, QLabel] = {}
+        self._current_section = "interface"
         self._sources_status_key = ""
         self.setObjectName("settingsDialog")
         self.setModal(True)
-        self.setMinimumSize(860, 720)
-        self.resize(940, 860)
+        self.setMinimumSize(860, 640)
+        self.resize(1000, 820)
         self._build_ui()
         polish_endfield(self)
         self._retranslate()
         self._sync_controls()
+        self._show_section("interface")
+        fit_dialog_to_screen(self)
         context.translator.language_changed.connect(self._on_external_language)
         self.finished.connect(self._detach_translator)
 
@@ -91,17 +120,17 @@ class SettingsDialog(QDialog):
 
     def _new_section(
         self, parent: QWidget, title_attr: str, hint_attr: str | None
-    ) -> tuple[QFrame, QVBoxLayout]:
-        card, layout = self._make_card(parent)
-        title = self._new_label(card, "settingsSectionTitle")
+    ) -> tuple[QWidget, QVBoxLayout]:
+        section, layout = self._make_section(parent)
+        title = self._new_label(section, "settingsSectionTitle")
         layout.addWidget(title)
         setattr(self, title_attr, title)
         if hint_attr is not None:
-            hint = self._new_label(card, "settingsHint")
+            hint = self._new_label(section, "settingsHint")
             hint.setWordWrap(True)
             layout.addWidget(hint)
             setattr(self, hint_attr, hint)
-        return card, layout
+        return section, layout
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -122,16 +151,25 @@ class SettingsDialog(QDialog):
         sidebar.setFixedWidth(188)
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(18, 22, 16, 20)
-        sidebar_layout.setSpacing(8)
+        sidebar_layout.setSpacing(6)
         self._sidebar_title = self._new_label(sidebar, "settingsSidebarTitle")
         sidebar_layout.addWidget(self._sidebar_title)
         sidebar_layout.addSpacing(14)
-        self._nav_interface_button = QPushButton(sidebar)
-        self._nav_interface_button.setObjectName("settingsNavButton")
-        self._nav_interface_button.setCheckable(True)
-        self._nav_interface_button.setChecked(True)
-        self._nav_interface_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        sidebar_layout.addWidget(self._nav_interface_button)
+        self._nav_group = QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+        for key in _SECTION_ORDER:
+            button = QPushButton(sidebar)
+            button.setObjectName("settingsNavButton")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda checked=False, value=key: self._show_section(value))
+            self._nav_group.addButton(button)
+            self._nav_buttons[key] = button
+            sidebar_layout.addWidget(button)
+            sidebar_layout.addSpacing(2)
+        # The original single "interface" entry remains as an alias for tests
+        # and callers that still reach for it.
+        self._nav_interface_button = self._nav_buttons["interface"]
         sidebar_layout.addStretch(1)
         self._version_label = self._new_label(sidebar, "settingsVersionLabel")
         sidebar_layout.addWidget(self._version_label)
@@ -139,9 +177,10 @@ class SettingsDialog(QDialog):
 
     def _build_scroll(self, root: QWidget) -> QScrollArea:
         content = QWidget(root)
+        content.setObjectName("settingsContent")
         layout = QVBoxLayout(content)
         layout.setContentsMargins(32, 26, 32, 26)
-        layout.setSpacing(12)
+        layout.setSpacing(0)
 
         header = QHBoxLayout()
         header.setSpacing(12)
@@ -153,16 +192,30 @@ class SettingsDialog(QDialog):
         layout.addLayout(header)
         self._intro_label = self._new_label(content, "settingsIntro")
         self._intro_label.setWordWrap(True)
+        layout.addSpacing(4)
         layout.addWidget(self._intro_label)
-        layout.addSpacing(6)
+        layout.addSpacing(10)
+        layout.addWidget(Hairline(content))
+        layout.addSpacing(16)
 
-        layout.addWidget(self._build_language_card(content))
-        layout.addWidget(self._build_theme_card(content))
-        layout.addWidget(self._build_network_card(content))
-        layout.addWidget(self._build_online_sources_card(content))
-        layout.addWidget(self._build_storage_card(content))
-        layout.addWidget(self._build_about_card(content))
+        # One group of sections per catalogue entry; only the selected group
+        # is visible, so the scroll area stays short and each page reads as a
+        # flat list of fields separated by hairlines (no cut-corner cards).
+        groups = (
+            ("interface", (self._build_language_card, self._build_theme_card)),
+            ("network", (self._build_network_card,)),
+            ("sources", (self._build_online_sources_card,)),
+            ("storage", (self._build_storage_card,)),
+            ("about", (self._build_about_card,)),
+        )
+        for key, builders in groups:
+            frame = self._new_section_group(content, key, builders)
+            self._section_frames[key] = frame
+            layout.addWidget(frame)
 
+        layout.addSpacing(14)
+        layout.addWidget(Hairline(content))
+        layout.addSpacing(10)
         self._footer_hint = self._new_label(content, "settingsHint")
         self._footer_hint.setWordWrap(True)
         layout.addWidget(self._footer_hint)
@@ -174,9 +227,52 @@ class SettingsDialog(QDialog):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(content)
+        self._scroll = scroll
         return scroll
 
-    def _build_language_card(self, content: QWidget) -> QFrame:
+    def _new_section_group(self, parent: QWidget, key: str, builders) -> QWidget:
+        """One catalogue group: running head eyebrow plus flat sections."""
+        frame = QWidget(parent)
+        frame.setObjectName("settingsGroup")
+        frame.setProperty("sectionKey", key)
+        group_layout = QVBoxLayout(frame)
+        group_layout.setContentsMargins(0, 0, 0, 0)
+        group_layout.setSpacing(0)
+        eyebrow = self._new_label(frame, "eyebrow", text=_SECTION_EYEBROWS[key])
+        group_layout.addWidget(eyebrow)
+        self._section_eyebrows[key] = eyebrow
+        group_layout.addSpacing(6)
+        for index, builder in enumerate(builders):
+            if index:
+                group_layout.addSpacing(18)
+                group_layout.addWidget(Hairline(frame))
+                group_layout.addSpacing(18)
+            group_layout.addWidget(builder(frame))
+        return frame
+
+    def _show_section(self, section: str) -> None:
+        """Show exactly one catalogue group and scroll it to the top."""
+        if section not in self._section_frames:
+            return
+        self._current_section = section
+        for key, frame in self._section_frames.items():
+            frame.setVisible(key == section)
+        button = self._nav_buttons.get(section)
+        if button is not None and not button.isChecked():
+            button.setChecked(True)
+        self._page_title.setText(self._section_label(section))
+        # The old intro sentence is specific to the interface options.
+        self._intro_label.setVisible(section == "interface")
+        scroll = getattr(self, "_scroll", None)
+        if scroll is not None:
+            scroll.verticalScrollBar().setValue(0)
+
+    def _section_label(self, section: str) -> str:
+        labels = _SECTION_LABELS.get(section, {})
+        language = self._context.translator.language
+        return labels.get(language) or labels.get("zh_CN") or section
+
+    def _build_language_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_language_title", "_language_hint")
         self._language_combo = LanguageComboBox(card)
         self._language_combo.setObjectName("languageCombo")
@@ -189,7 +285,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._language_combo, 0, Qt.AlignmentFlag.AlignLeft)
         return card
 
-    def _build_theme_card(self, content: QWidget) -> QFrame:
+    def _build_theme_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_theme_title", "_theme_hint")
         layout.addSpacing(4)
         theme_row = QHBoxLayout()
@@ -210,7 +306,7 @@ class SettingsDialog(QDialog):
         layout.addLayout(theme_row)
         return card
 
-    def _build_network_card(self, content: QWidget) -> QFrame:
+    def _build_network_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_network_title", "_network_hint")
         layout.addSpacing(4)
 
@@ -285,7 +381,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._watch_checkbox)
         return card
 
-    def _build_online_sources_card(self, content: QWidget) -> QFrame:
+    def _build_online_sources_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_sources_title", "_sources_hint")
         layout.addSpacing(2)
         source_row = QHBoxLayout()
@@ -337,8 +433,12 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._sources_note_label)
         return card
 
-    def _build_storage_card(self, content: QWidget) -> QFrame:
+    def _build_storage_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_storage_title", "_storage_hint")
+        self._auto_fingerprints_checkbox = QCheckBox(card)
+        self._auto_fingerprints_checkbox.setObjectName("settingsCheck")
+        self._auto_fingerprints_checkbox.toggled.connect(self._on_auto_fingerprints_toggled)
+        layout.addWidget(self._auto_fingerprints_checkbox)
         actions = QHBoxLayout()
         actions.setSpacing(10)
         self._backup_button = self._new_button(card, "secondaryButton", self._on_backup_clicked)
@@ -360,7 +460,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._storage_status_label)
         return card
 
-    def _build_about_card(self, content: QWidget) -> QFrame:
+    def _build_about_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_about_title", None)
         self._about_version_label = self._new_label(card, "aboutVersionLabel")
         layout.addWidget(self._about_version_label)
@@ -379,13 +479,14 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._about_guide_hint)
         return card
 
-    def _make_card(self, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
-        card = CornerPanel(parent, cut=12.0)
-        card.setObjectName("settingsCard")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(18, 14, 18, 16)
-        card_layout.setSpacing(5)
-        return card, card_layout
+    def _make_section(self, parent: QWidget) -> tuple[QWidget, QVBoxLayout]:
+        """A square, flat settings section (no cut-corner card, no fill)."""
+        section = QWidget(parent)
+        section.setObjectName("settingsSection")
+        section_layout = QVBoxLayout(section)
+        section_layout.setContentsMargins(0, 0, 0, 0)
+        section_layout.setSpacing(6)
+        return section, section_layout
 
     # ------------------------------------------------------------------ state / events
     def _sync_controls(self) -> None:
@@ -409,6 +510,9 @@ class SettingsDialog(QDialog):
         self._watch_checkbox.blockSignals(True)
         self._watch_checkbox.setChecked(self._context.settings.watch_folders)
         self._watch_checkbox.blockSignals(False)
+        self._auto_fingerprints_checkbox.blockSignals(True)
+        self._auto_fingerprints_checkbox.setChecked(self._context.settings.auto_build_fingerprints)
+        self._auto_fingerprints_checkbox.blockSignals(False)
         enabled_sources = set(self._context.settings.online_metadata_sources)
         for source, checkbox in self._source_checkboxes.items():
             checkbox.blockSignals(True)
@@ -602,6 +706,12 @@ class SettingsDialog(QDialog):
         if not self._host.set_watch_folders(checked):
             self._sync_controls()
 
+    def _on_auto_fingerprints_toggled(self, checked: bool) -> None:
+        if checked == self._context.settings.auto_build_fingerprints:
+            return
+        if not self._host.set_auto_build_fingerprints(checked):
+            self._sync_controls()
+
     def _set_storage_status(self, text: str) -> None:
         self._storage_status_label.setText(text)
         self._storage_status_label.show()
@@ -712,9 +822,13 @@ class SettingsDialog(QDialog):
         t = self._t
         self.setWindowTitle(t("settings.title"))
         self._sidebar_title.setText(t("settings.title"))
-        self._nav_interface_button.setText(t("settings.nav.interface"))
+        for index, key in enumerate(_SECTION_ORDER, start=1):
+            label = self._section_label(key)
+            button = self._nav_buttons[key]
+            button.setText(f"{index:02d} {label}")
+            button.setAccessibleName(label)
         self._version_label.setText(f"v{__version__}")
-        self._page_title.setText(t("settings.page.title"))
+        self._page_title.setText(self._section_label(self._current_section))
         self._close_button.setText(t("settings.close"))
         self._intro_label.setText(t("settings.intro"))
         self._language_title.setText(t("settings.language.title"))
@@ -742,6 +856,8 @@ class SettingsDialog(QDialog):
         self._clear_online_cache_button.setText(t("settings.cache.online_clear"))
         self._watch_checkbox.setText(t("settings.watch.label"))
         self._watch_checkbox.setToolTip(t("settings.watch.hint"))
+        self._auto_fingerprints_checkbox.setText(t("settings.auto_fingerprints.label"))
+        self._auto_fingerprints_checkbox.setToolTip(t("settings.auto_fingerprints.hint"))
         if not self._network_status_label.text():
             self._network_status_label.setText(t("settings.network.env_note"))
         self._refresh_cache_label()
@@ -779,6 +895,10 @@ class SettingsDialog(QDialog):
         self._guide_button.setText(t("settings.about.guide_button"))
         self._about_guide_hint.setText(t("settings.about.guide_hint"))
         self._footer_hint.setText(t("settings.footer_hint"))
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        fit_dialog_to_screen(self)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         self._detach_translator()

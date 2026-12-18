@@ -112,7 +112,7 @@ $LASTEXITCODE
 Get-Content "D:\temp\media-library-selfcheck\data\self-check.json"
 ```
 
-Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\self-check.json`，并用退出码 0 / 1 表示成功 / 失败。开发模式也可 `.\.venv\Scripts\python.exe -m media_library --self-check`。报告包含：版本、是否 frozen、home、schema、是否 ≥ v8、中英文翻译是否加载、默认根数量、libmpv 目录、mpv 版本、标签 / 书签数量；任何一步异常写入 `error` 与 `traceback`。`selfcheck.py` 是后续诊断命令的稳定入口。
+Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\self-check.json`，并用退出码 0 / 1 表示成功 / 失败。开发模式也可 `.\.venv\Scripts\python.exe -m media_library --self-check`。报告包含：版本、是否 frozen、home、schema、各阶段 `schema_at_least_*` 断言（当前必需 ≥ v17）、中英文翻译是否加载、默认根数量、libmpv 目录、mpv 版本、标签 / 书签数量；任何一步异常写入 `error` 与 `traceback`。`selfcheck.py` 是后续诊断命令的稳定入口。
 
 ## 验收命令与实例
 
@@ -155,7 +155,7 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 
 - 未签名、无自动更新、无多用户共享安装（每用户安装）；不附带旧版 Python / Anaconda 环境，只依赖 PyInstaller 收集结果。
 - 如新增依赖 / Qt 插件 / 数据文件：更新 `packaging\media_library.spec` 的 `hiddenimports` / `datas`（或添加 `collect_data_files`），重新跑自检与窗口验收。`entry.py` 只调用 `media_library.app.main`，应用启动逻辑仍集中在 `app.py`。
-- 如新增数据库迁移：更新 `selfcheck.py` 的最低 schema 断言与测试；不要改 `AppId`，否则升级会变成新程序。版本只需改 `pyproject.toml` 与 `__init__.py` 的 `__version__`，构建脚本自动读取并命名产物；安装器文件版本也使用该版本（`{#AppVersion}.0`）。
+- 如新增数据库迁移：更新 `selfcheck.py` 的最低 schema 断言与测试；不要改 `AppId`，否则升级会变成新程序。版本只需改 `src/media_library/__init__.py` 的 `__version__`（`pyproject.toml` 动态读取），构建脚本自动读取并命名产物；安装器文件版本也使用该版本（`{#AppVersion}.0`）。
 - 安装器会在 `dist\MediaLibrary\.media-library-install` 写受管标记；不要删除或重命名它，否则升级时安装器会拒绝覆盖该目录，同时也不会自动清理旧 app 文件。
 - 发布前请复核 `THIRD_PARTY.md` 中 libmpv 的 LGPL 版本 / 许可文本与替换库方式；本阶段只携带现有 `LICENSE.LGPL` / `build-details.md`，不构成法律意见。
 - 安装器只测试本机隔离目录；未在第二台干净电脑 / 无 Python 环境验证。正式分发前建议在干净的 Windows 虚拟机测试。
@@ -400,3 +400,16 @@ Windows 的 windowed EXE 不显示 stdout；结果写到当前 home 的 `data\se
 - **便携验收**：`.local\packaging-verify\portable-v1160` 解压后 `app\MediaLibrary.exe --self-check` 生成报告：app_version `1.16.0`、frozen `true`、ok `true`、schema `12`、settings_schema `6`、libmpv_loaded `true`、translations_complete `true`、translation_key_count `751`（`.local\verification\v1160_portable_selfcheck.log`）。`.local\packaging-verify\portable-v1160-gui` 离屏 GUI smoke：进程存活且 Responding=`True`，日志 `Media Library 1.16.0 initialized | schema=v12`、5 roots、0 entries、0 errors；离屏窗口无原生主窗口可正常 CloseMainWindow，验证后强制结束进程（`.local\verification\v1160_portable_gui_smoke.log`）。
 - **隔离安装 / 升级 / 卸载**：临时身份变体 `.local\verify-variant\MediaLibrary-Setup-1.16.0.exe`（编译日志 `.local\verification\v1160_installer_variant_compile.log`）在 `.local\install-verify-v1160` 完成安装 → 自检（`1.16.0`、`ok=True`、`settings_schema=6`）→ 重装 / 升级（保留 data 与分类 sentinel）→ 静默卸载（保留用户数据与分类目录）PASS（`.local\verification\v1160_install_verify_variant.log`）。安装器 / 快捷方式定义未改动，本轮未重复 v1.15.3 的快捷方式专项变体；真实安装目录 / 真实媒体 / 真实桌面快捷方式未触碰。
 - **发布状态**：已发布。release commit `6af0bb0`，annotated tag `v1.16.0`，GitHub Release <https://github.com/RapidClimb/media-library/releases/tag/v1.16.0>；CI 与校验和以 GitHub 为准。
+
+## v1.16.5 本地验证摘要（2026-12-18，待发布）
+
+- **版本 / schema**：**1.16.5**；`src/media_library/__init__.py` 的 `__version__` 为唯一版本来源，`pyproject.toml` 保持动态版本。数据库 schema **v12 → v18**（迁移 v13 `maintenance_fingerprints_scan_rules`、v14 `virtual_collections`、v15 `playback_completion`、v16 `reading_positions`、v17 `game_actions`、v18 `fingerprint_freshness`；启动时先在 `data/backups/` 自动创建并校验 `library-pre-migration-v<旧>-to-v<新>-<时间>.db` 快照再迁移，备份失败则中止启动且不迁移；已有数据保留）；设置 schema **v6 → v8**（v7：`auto_build_fingerprints` 默认 `true`，旧配置缺省开启；v8：`online_metadata_sources` 末尾加入 `dlsite`，旧 schema<8 自动补上、默认开启）。版本、CHANGELOG 小节、`docs/releases/v1.16.5.md` 由 `tests/test_version.py` 与 `scripts/check_release.py` 校验。
+- **变更**：新增馆藏体检（根状态 / 根重定位、`file-v1` / `tree-v1` 指纹扫描后自动后台建立 / 更新、按大小 / 修改时间快照判定过期、设置开关与状态行进度、缺失条目的同分类指纹候选归位 / 撤销）、迁移前自动备份、导入预览（只读分析，确认后添加 / 复用根并扫描）、虚拟合集与统计、继续观看 / 完播状态 / 完成度筛选、图片查看器增强、音频播放模式与 LRC 歌词、TXT / EPUB / CBZ（ZIP）阅读器与阅读位置、GameAction 多启动动作与 4 种跟踪方式；修复 `QMessageBox` 等标准按钮文字被截断为「…」；清理技术债（统一缺失判定、共享根目录解析、全仓 mypy 通过、抽出 `ToolDialog` 公共对话框基类）；UI P0/P1（archive 暖纸变体、保留品牌 logo、语义色/对比度修复、Saira 宽度轴与等宽数字、按钮擦入与卡片选中动效并尊重减少动态效果、焦点可见性与快捷键、播放器/根目录/标签管理杂色清理）与性能精简（token/font 缓存、封面 LRU、局部重绘）；P3 视觉（工具栏收紧为搜索 + 继续观看 + 工具菜单 + 扫描、1120×800 搜索框 112→516px、纸面混合字号读数带、3px 三色条、去装饰黄条、设置页五项目录/细线分区去卡片化、1120×680 最小高度与对话屏幕适配）；中文按钮字体修复（CJK 按钮标签用 regular 500，避免 13px 雅黑粗体笔画粘连）；P3 收尾（页眉标题列固定 288×82px 使读数带切分类/中英文不位移；设置在线来源新增 DLsite 开关——默认开启，取消只停在线取数并协作取消在途任务，不影响本地 RJ 编号识别；设置 schema 8）。详见 `docs/CHANGELOG.md` 与 `docs/releases/v1.16.5.md`。
+- **测试与静态检查（本地）**：Python 3.14.6（项目 `.venv`）下 `pytest -q -W error -p no:cacheprovider` → **754 passed, 3 skipped**；`ruff check .` 与 `ruff format --check .` 通过（196 files）；`mypy --ignore-missing-imports src/media_library` → Success（96 source files）。
+- **构建 / 本地测试包（2026-12-18，`-AllowDirty`，未发布）**：`scripts/release.ps1 -AllowDirty` 完成全量测试、PyInstaller 构建、便携 zip 与 Inno Setup 安装器，产物与 `dist/SHA256SUMS.txt` 一致：
+  - `dist/installer/MediaLibrary-Setup-1.16.5.exe` — 86,460,471 B，SHA-256 `5ed8015955a574628e8f257f20f21e044a6d20b25154112c4c23ad7e773c039b`
+  - `dist/MediaLibrary-1.16.5-portable.zip` — 118,117,494 B，SHA-256 `7d34647c1c142b7886413ad5e43b75ddb9c34e993ea695ca4b4138a465b3eda8`
+  - 这些都是**未提交脏工作树的本地测试构建**，仅用于用户测试；未 commit / tag / push / 上传或发布。构建不可复现，重新构建会改变哈希；正式发布时应以 GitHub Release 的 `SHA256SUMS.txt` 为准。
+  - 便携包解压到 `.local/ui-work/portable-v1165` 后 `app\MediaLibrary.exe --self-check` 退出码 0：`ok true`、`app_version 1.16.5`、`frozen true`、`schema 18`、`settings_schema 8`、`translations_complete true`、`translation_key_count 1104`、`libmpv_loaded true`（mpv 1.0.8）、`database_integrity_ok true`、`auto_build_fingerprints true`。
+  - 离屏 GUI smoke（`QT_QPA_PLATFORM=offscreen`）：打包 exe 进程存活 8 秒；日志记录初始化 1.16.5 / schema v18、5 roots、0 entries、0 errors，扫描与指纹刷新完成（0 considered），随后按 PID 强制结束。本轮未重跑安装 / 升级 / 卸载专项，也未经真实桌面人工验收。
+- **发布状态**：尚未发布（无 v1.16.5 tag / GitHub Release）。

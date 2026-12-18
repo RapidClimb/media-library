@@ -41,9 +41,13 @@ class MetadataProvider(Protocol):
 
     provider_id: str
     display_name: str
-    configured: bool
     online_lookup_enabled: bool
     identify_only: bool
+
+    @property
+    def configured(self) -> bool:
+        """False for reserved interfaces without credentials or API access."""
+        ...
 
     def find_candidates(self, query: MetadataQuery) -> list[MetadataCandidate]: ...
 

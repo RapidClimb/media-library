@@ -8,13 +8,16 @@ volume control, a collapsible playlist and a small playback-record footer.
 from __future__ import annotations
 
 import logging
+import random
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QCursor, QKeyEvent, QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -28,11 +31,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..media_files import MediaFile
+from ..media_files import AUDIO_EXTENSIONS, MediaFile
+from ..playback.completion import is_completed_position
 from ..playback.engine import MpvEngine
 from ..playback.history import PlaybackSessionTracker
+from ..playback.lrc import LyricsTimeline, find_lrc_file, read_lrc
 from ..playback.positions import RESUME_NEAR_END_SECONDS, is_resumable
 from ..playback.runtime import PlaybackError
+from .endfield import token_color
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
 from .endfield_widgets import BadgeLabel, VideoSurface
@@ -62,6 +68,7 @@ class PlayerDialog(QDialog):
     VOLUME_STEP = 5
     FULLSCREEN_HIDE_MS = 2600
     PLAYBACK_SPEEDS = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
+    AUDIO_PLAY_MODES = ("sequential", "shuffle", "repeat_one")
     LOOP_MIN_DURATION_SECONDS = 0.5
 
     def __init__(
@@ -78,6 +85,7 @@ class PlayerDialog(QDialog):
         self._t = context.translator.tr
         self._history = context.history
         self._positions = getattr(context, "playback_positions", None)
+        self._completion = getattr(context, "playback_completion", None)
         self._tracker = PlaybackSessionTracker(self._history, item.id)
 
         self._engine: MpvEngine | None = None
@@ -97,6 +105,13 @@ class PlayerDialog(QDialog):
         self._playlist_before_fullscreen = True
         self._controls_hovered = False
         self._icon_cache: dict[tuple[str, int, str], object] = {}
+        self._audio_playlist = self._is_audio_playlist(item.category, self._files)
+        self._play_mode = "sequential" if self._audio_playlist else "off"
+        self._shuffle_remaining: list[int] | None = None
+        self._shuffle_rng = random.Random()
+        self._ended_handled = False
+        self._lyrics = LyricsTimeline()
+        self._active_lyric_index = -1
 
         self.setObjectName("playerDialog")
         self.setWindowTitle(self._t("player.window_title", title=item.effective_title))
@@ -142,6 +157,21 @@ class PlayerDialog(QDialog):
     def current_index(self) -> int:
         return self._current_index
 
+    @property
+    def play_mode(self) -> str:
+        return self._play_mode
+
+    @staticmethod
+    def _is_audio_playlist(category: str, files: Sequence[MediaFile]) -> bool:
+        """Audio-only playlists get play modes and LRC lyrics; videos do not."""
+        if not files:
+            return False
+        if category == "voice":
+            return True
+        return all(
+            Path(media.path).suffix.lower().lstrip(".") in AUDIO_EXTENSIONS for media in files
+        )
+
     # ------------------------------------------------------------------ UI construction
     def _icon(self, name: str, size: int, color: str):
         key = (name, size, color)
@@ -154,7 +184,7 @@ class PlayerDialog(QDialog):
     def _set_icon_button(self, button: QToolButton, icon_name: str, label: str) -> None:
         primary = button.objectName() == "playPauseButton"
         size = 26 if primary else 20
-        color = "#f4f4f4" if primary else "#d6d6d6"
+        color = token_color("ink", "dark") if primary else token_color("ink2", "dark")
         button.setIcon(self._icon(icon_name, size, color))
         button.setText(label)
         button.setToolTip(label)
@@ -341,6 +371,10 @@ class PlayerDialog(QDialog):
         self._track_list.blockSignals(False)
         self._track_list.currentRowChanged.connect(self._on_track_row_changed)
         layout.addWidget(self._track_list, 1)
+        self._side_layout = layout
+        self._lyrics_panel = self._build_lyrics_panel(panel)
+        layout.addWidget(self._lyrics_panel, 1)
+        layout.setStretchFactor(self._lyrics_panel, 0)
         layout.addWidget(self._build_playback_options(panel))
 
         footer = QFrame(panel)
@@ -356,6 +390,34 @@ class PlayerDialog(QDialog):
         self._total_value = self._add_stat_row(footer, footer_layout, "player.session.total")
         self._last_value = self._add_stat_row(footer, footer_layout, "player.session.last")
         layout.addWidget(footer)
+        return panel
+
+    def _build_lyrics_panel(self, parent: QWidget) -> QFrame:
+        t = self._t
+        panel = QFrame(parent)
+        panel.setObjectName("lyricsPanel")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(14, 8, 14, 9)
+        layout.setSpacing(6)
+        heading = QLabel(t("player.lyrics.heading"), panel)
+        heading.setObjectName("footerHeading")
+        layout.addWidget(heading)
+        self._lyrics_empty = QLabel(t("player.lyrics.empty"), panel)
+        self._lyrics_empty.setObjectName("playlistContext")
+        self._lyrics_empty.setWordWrap(True)
+        self._lyrics_empty.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(self._lyrics_empty)
+        self._lyrics_list = QListWidget(panel)
+        self._lyrics_list.setObjectName("lyricsList")
+        self._lyrics_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self._lyrics_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._lyrics_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._lyrics_list.setWordWrap(True)
+        self._lyrics_list.setMinimumHeight(72)
+        self._lyrics_list.itemClicked.connect(self._on_lyric_clicked)
+        layout.addWidget(self._lyrics_list, 1)
+        self._lyrics_list.hide()
+        panel.setVisible(self._audio_playlist)
         return panel
 
     def _build_playback_options(self, parent: QWidget) -> QFrame:
@@ -402,6 +464,21 @@ class PlayerDialog(QDialog):
         speed_row.addWidget(self._speed_button)
         speed_row.addStretch(1)
         layout.addLayout(speed_row)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(8)
+        self._mode_label = QLabel(t("player.play_mode"), panel)
+        self._mode_label.setObjectName("optionLabel")
+        self._play_mode_button = QPushButton(t("player.mode.sequential"), panel)
+        self._play_mode_button.setObjectName("playerOptionButton")
+        self._play_mode_button.clicked.connect(self._cycle_play_mode)
+        mode_row.addWidget(self._mode_label)
+        mode_row.addWidget(self._play_mode_button)
+        mode_row.addStretch(1)
+        layout.addLayout(mode_row)
+        self._mode_label.setVisible(self._audio_playlist)
+        self._play_mode_button.setVisible(self._audio_playlist)
+        self._refresh_play_mode_button()
 
         loop_row = QHBoxLayout()
         loop_row.setSpacing(6)
@@ -522,6 +599,44 @@ class PlayerDialog(QDialog):
             except Exception:
                 logger.exception("Could not set playback speed %.2f", speed)
         self._speed_button.setText(self._t("player.speed_button", speed=f"{speed:g}"))
+
+    def _refresh_play_mode_button(self) -> None:
+        if not hasattr(self, "_play_mode_button"):
+            return
+        if self._play_mode in self.AUDIO_PLAY_MODES:
+            text = self._t(f"player.mode.{self._play_mode}")
+            tip = self._t("player.play_mode_tip", mode=text)
+        else:
+            text = ""
+            tip = ""
+        self._play_mode_button.setText(text)
+        self._play_mode_button.setToolTip(tip)
+        self._play_mode_button.setAccessibleName(tip or text)
+
+    def _cycle_play_mode(self) -> None:
+        if not self._audio_playlist:
+            return
+        order = self.AUDIO_PLAY_MODES
+        current = self._play_mode if self._play_mode in order else order[-1]
+        self._set_play_mode(order[(order.index(current) + 1) % len(order)])
+
+    def _set_play_mode(self, mode: str) -> None:
+        if not self._audio_playlist or mode not in self.AUDIO_PLAY_MODES:
+            return
+        self._play_mode = mode
+        if mode == "shuffle":
+            self._reset_shuffle_plan(
+                exclude=self._current_index if self._current_index >= 0 else None
+            )
+        else:
+            self._shuffle_remaining = None
+        self._refresh_play_mode_button()
+        logger.info("Player play mode set to %s", mode)
+
+    def _reset_shuffle_plan(self, exclude: int | None = None) -> None:
+        remaining = [index for index in range(len(self._files)) if index != exclude]
+        self._shuffle_rng.shuffle(remaining)
+        self._shuffle_remaining = remaining
 
     def _set_loop_status_empty(self) -> None:
         self._loop_status_label.setText(self._t("player.ab_empty"))
@@ -739,17 +854,26 @@ class PlayerDialog(QDialog):
         self._error_message = None
         self._track_duration = None
         self._seeking = False
+        self._ended_handled = False
         self._current_index = index
         self._set_track_row(index)
+        if self._play_mode == "shuffle":
+            if self._shuffle_remaining is None:
+                self._reset_shuffle_plan(exclude=index)
+            elif index in self._shuffle_remaining:
+                self._shuffle_remaining.remove(index)
         media = self._files[index]
+        self._set_lyrics(())  # never leave the previous track's lyrics behind
         try:
             self._engine.load(media.path, timeout=10.0)
         except Exception as exc:
             logger.exception("Player could not load %s", media.path)
             self._error_message = str(exc)
+            self._ended_handled = True
             self._refresh_ui()
             return
         self._reset_ab_loop()
+        self._load_lyrics_for(media.path)
         self._tracker.start()
         self._session_value.setText("00:00")
         loaded_duration = self._engine.duration
@@ -890,12 +1014,103 @@ class PlayerDialog(QDialog):
         if self._current_index >= 0:
             self._play_track(self._current_index, allow_resume=False)
 
+    def _advance_after_end(self) -> None:
+        """Auto-advance after a natural EOF according to the audio play mode.
+
+        ``off`` (video/anime) keeps the previous behaviour. Sequential stops
+        after the last file instead of wrapping. Shuffle walks a shuffled plan
+        without repeats and stops once every file has been played. Repeat-one
+        reloads the current file. An active A-B loop keeps libmpv inside the
+        current file, so a natural EOF never advances while that loop runs.
+        """
+        if not self._audio_playlist or self._play_mode not in self.AUDIO_PLAY_MODES:
+            return
+        if self._error_message is not None:
+            return
+        if not 0 <= self._current_index < len(self._files):
+            return
+        if self._play_mode == "repeat_one":
+            self._play_track(self._current_index, allow_resume=False)
+            return
+        if self._play_mode == "shuffle":
+            if self._shuffle_remaining is None:
+                self._reset_shuffle_plan(exclude=self._current_index)
+            while self._shuffle_remaining:
+                target = self._shuffle_remaining.pop(0)
+                if 0 <= target < len(self._files) and target != self._current_index:
+                    self._play_track(target)
+                    return
+            return
+        target = self._current_index + 1
+        if target < len(self._files):
+            self._play_track(target)
+
     def _play_adjacent(self, delta: int) -> None:
         if self._current_index < 0:
             return
         target = self._current_index + delta
         if 0 <= target < len(self._files):
             self._play_track(target)
+
+    # ------------------------------------------------------------------ lyrics
+    def _load_lyrics_for(self, media_path: Path) -> None:
+        if not self._audio_playlist:
+            return
+        sidecar = find_lrc_file(media_path)
+        if sidecar is None:
+            self._set_lyrics(())
+            return
+        lines = read_lrc(sidecar)
+        logger.info("Loaded %d lyric lines from %s", len(lines), sidecar.name)
+        self._set_lyrics(lines)
+
+    def _set_lyrics(self, lines: Sequence[tuple[float, str]] = ()) -> None:
+        if not self._audio_playlist:
+            return
+        self._lyrics = LyricsTimeline(lines)
+        self._lyrics_list.blockSignals(True)
+        self._lyrics_list.clear()
+        for seconds, text in self._lyrics.lines:
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, float(seconds))
+            item.setToolTip(format_clock(seconds))
+            self._lyrics_list.addItem(item)
+        self._lyrics_list.blockSignals(False)
+        has_lyrics = bool(len(self._lyrics))
+        self._active_lyric_index = -1
+        self._lyrics_list.setCurrentRow(-1)
+        self._lyrics_list.setVisible(has_lyrics)
+        self._lyrics_empty.setVisible(not has_lyrics)
+        self._side_layout.setStretchFactor(self._lyrics_panel, 1 if has_lyrics else 0)
+
+    def _on_lyric_clicked(self, item: QListWidgetItem) -> None:
+        raw_seconds = item.data(Qt.ItemDataRole.UserRole)
+        if raw_seconds is None:
+            return
+        try:
+            seconds = float(raw_seconds)
+        except (TypeError, ValueError):
+            return
+        self._seek_to(seconds)
+
+    def _sync_lyrics(self, state: str, position: float | None) -> None:
+        if not len(self._lyrics) or state not in {"playing", "paused"}:
+            self._highlight_lyric(-1)
+            return
+        self._highlight_lyric(self._lyrics.active_index(position))
+
+    def _highlight_lyric(self, index: int) -> None:
+        if index == self._active_lyric_index:
+            return
+        self._active_lyric_index = index
+        if index < 0 or index >= self._lyrics_list.count():
+            self._lyrics_list.setCurrentRow(-1)
+            self._lyrics_list.clearSelection()
+            return
+        self._lyrics_list.setCurrentRow(index)
+        item = self._lyrics_list.item(index)
+        if item is not None:
+            self._lyrics_list.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
 
     # ------------------------------------------------------------------ volume
     def _update_volume_button(self) -> None:
@@ -1033,6 +1248,15 @@ class PlayerDialog(QDialog):
         except Exception:
             logger.exception("Could not clear playback position for item %s", self._item.id)
 
+    def _mark_completed(self) -> None:
+        completion = self._completion
+        if completion is None:
+            return
+        try:
+            completion.mark_completed(self._item.id)
+        except Exception:
+            logger.exception("Could not mark playback item %s as completed", self._item.id)
+
     def _save_position(self) -> None:
         positions = self._positions
         engine = self._engine
@@ -1047,11 +1271,24 @@ class PlayerDialog(QDialog):
         duration = engine.duration or self._track_duration
         position = engine.time_pos
         try:
-            if engine.ended or position is None or duration is None or duration <= 0:
+            if engine.ended:
+                positions.clear(self._item.id)
+                self._mark_completed()
+                return
+            if position is None or duration is None or duration <= 0:
                 positions.clear(self._item.id)
                 return
-            if position >= duration - RESUME_NEAR_END_SECONDS:
+            # Finishing clears the resume point and remembers completion. The
+            # legacy near-end window (last 3s) only applies to media longer
+            # than that window; for shorter media it would cover the whole
+            # duration. Short media finish at >= 95% or when the engine ends.
+            near_end = (
+                duration > RESUME_NEAR_END_SECONDS
+                and position >= duration - RESUME_NEAR_END_SECONDS
+            )
+            if near_end or is_completed_position(position, duration):
                 positions.clear(self._item.id)
+                self._mark_completed()
                 return
             positions.save(
                 self._item.id,
@@ -1078,8 +1315,14 @@ class PlayerDialog(QDialog):
         engine = self._engine
         if engine is None:
             return
-        if self._tracker.active and engine.ended:
-            self._finish_session()
+        if engine.ended:
+            if self._tracker.active:
+                self._finish_session()
+            if not self._ended_handled:
+                self._ended_handled = True
+                self._advance_after_end()
+        else:
+            self._ended_handled = False
         duration = engine.duration
         if duration is not None and duration > 0:
             self._track_duration = duration
@@ -1162,6 +1405,7 @@ class PlayerDialog(QDialog):
         next_ok = has_current and self._current_index < len(self._files) - 1
         self._prev_button.setEnabled(previous_ok)
         self._next_button.setEnabled(next_ok)
+        self._sync_lyrics(state, pos if state in {"playing", "paused"} else None)
 
     # ------------------------------------------------------------------ lifecycle
     def _shutdown(self) -> None:

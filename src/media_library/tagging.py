@@ -150,7 +150,13 @@ def validate_tag_alias(alias: str) -> str:
     return cleaned
 
 
-_UNSET = object()
+class _Unset:
+    """Type of the sentinel used for omitted keyword arguments."""
+
+    __slots__ = ()
+
+
+_UNSET = _Unset()
 
 
 def _kind_rank(kind: str) -> int:
@@ -388,7 +394,7 @@ class TagService:
         name: str | None = None,
         kind: str | None = None,
         color: str | None = None,
-        parent_id: object = _UNSET,
+        parent_id: int | None | _Unset = _UNSET,
     ) -> Tag:
         current = self.get_tag(tag_id)
         cleaned_name = validate_tag_name(name) if name is not None else current.name
@@ -428,7 +434,7 @@ class TagService:
                             code="tag.error.kind_in_use",
                         )
                 parent_value = current.parent_id
-                if parent_id is not _UNSET:
+                if not isinstance(parent_id, _Unset):
                     parent_value = self._validate_parent(
                         connection,
                         current.id,

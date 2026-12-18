@@ -31,6 +31,7 @@ from ..tagging import (
     order_tag_tree,
 )
 from .dialog_utils import exec_and_release
+from .endfield import token_color
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .tag_common import (
@@ -39,6 +40,7 @@ from .tag_common import (
     make_color_icon,
     tag_error_text,
 )
+from .theme import active_theme
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -181,7 +183,7 @@ class TagEditorDialog(QDialog):
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
         self._error_label.setWordWrap(True)
-        set_text_tone(self._error_label, "danger")
+        set_text_tone(self._error_label, "attention")
         layout.addWidget(self._error_label)
         layout.addStretch(1)
 
@@ -374,7 +376,7 @@ class MergeTagDialog(QDialog):
         layout.addSpacing(8)
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
-        set_text_tone(self._error_label, "danger")
+        set_text_tone(self._error_label, "attention")
         self._error_label.setWordWrap(True)
         layout.addWidget(self._error_label)
         layout.addStretch(1)
@@ -553,7 +555,7 @@ class TagManagerDialog(QDialog):
                 font = header.font()
                 font.setBold(True)
                 header.setFont(font)
-                header.setForeground(QColor("#8fb5ca"))
+                header.setForeground(QColor(token_color("ink2", active_theme())))
                 self._list.addItem(header)
                 for tag, depth in order_tag_tree(tags):
                     if tag.bookmark_count:
@@ -624,7 +626,7 @@ class TagManagerDialog(QDialog):
             self._on_edit()
 
     def _set_status(self, text: str, *, error: bool = False) -> None:
-        set_text_tone(self._status_label, "danger" if error else "ink")
+        set_text_tone(self._status_label, "attention" if error else "ink")
         self._status_label.setText(text)
 
     def _on_new(self) -> None:

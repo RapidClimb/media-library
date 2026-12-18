@@ -460,6 +460,168 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=13,
+        name="maintenance_fingerprints_scan_rules",
+        statements=(
+            "ALTER TABLE library_items ADD COLUMN missing_at TEXT",
+            """
+            CREATE TABLE library_item_fingerprints (
+                item_id INTEGER PRIMARY KEY REFERENCES library_items(id) ON DELETE CASCADE,
+                algo TEXT NOT NULL,
+                value TEXT NOT NULL,
+                file_count INTEGER,
+                total_bytes INTEGER,
+                computed_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_item_fingerprints_value
+            ON library_item_fingerprints(value)
+            """,
+            """
+            CREATE TABLE maintenance_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL CHECK (kind IN ('item_relink', 'root_relocate')),
+                target_id INTEGER NOT NULL,
+                before_json TEXT NOT NULL,
+                after_json TEXT NOT NULL,
+                evidence_json TEXT,
+                created_at TEXT NOT NULL,
+                undone_at TEXT
+            )
+            """,
+            """
+            CREATE TABLE root_scan_rules (
+                root_id INTEGER PRIMARY KEY REFERENCES library_roots(id) ON DELETE CASCADE,
+                rules_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+        ),
+    ),
+    Migration(
+        version=14,
+        name="virtual_collections",
+        statements=(
+            """
+            CREATE TABLE collections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                cover_item_id INTEGER REFERENCES library_items(id) ON DELETE SET NULL,
+                rating INTEGER NOT NULL DEFAULT 0 CHECK(rating BETWEEN 0 AND 5),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE collection_items (
+                collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                item_id INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+                added_at TEXT NOT NULL,
+                sort_order INTEGER NOT NULL,
+                PRIMARY KEY (collection_id, item_id)
+            )
+            """,
+            """
+            CREATE INDEX idx_collection_items_item
+            ON collection_items(item_id)
+            """,
+            """
+            CREATE INDEX idx_collections_cover_item
+            ON collections(cover_item_id)
+            """,
+        ),
+    ),
+    Migration(
+        version=15,
+        name="playback_completion",
+        statements=(
+            """
+            CREATE TABLE playback_completion (
+                item_id INTEGER PRIMARY KEY REFERENCES library_items(id) ON DELETE CASCADE,
+                completed_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_playback_completion_completed_at
+            ON playback_completion(completed_at)
+            """,
+        ),
+    ),
+    Migration(
+        version=16,
+        name="reading_positions",
+        statements=(
+            """
+            CREATE TABLE reading_positions (
+                path_key TEXT PRIMARY KEY,
+                locator TEXT NOT NULL,
+                percent REAL NOT NULL DEFAULT 0
+                    CHECK(percent >= 0 AND percent <= 100),
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_reading_positions_updated_at
+            ON reading_positions(updated_at)
+            """,
+        ),
+    ),
+    Migration(
+        version=17,
+        name="game_actions",
+        statements=(
+            """
+            CREATE TABLE game_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                executable_relative_path TEXT NOT NULL,
+                arguments TEXT NOT NULL DEFAULT '',
+                working_directory TEXT NOT NULL DEFAULT '',
+                tracking_mode TEXT NOT NULL DEFAULT 'process_tree'
+                    CHECK(tracking_mode IN (
+                        'process_tree', 'original_process', 'directory', 'process_name'
+                    )),
+                is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1)),
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE INDEX idx_game_actions_item
+            ON game_actions(item_id, sort_order, id)
+            """,
+            """
+            CREATE UNIQUE INDEX idx_game_actions_one_default
+            ON game_actions(item_id) WHERE is_default = 1
+            """,
+            # Keep the legacy game_targets table as a compatibility mirror of each item's
+            # default action; existing rows become the first (default) action.
+            """
+            INSERT INTO game_actions (
+                item_id, name, executable_relative_path, arguments, working_directory,
+                tracking_mode, is_default, sort_order, created_at, updated_at
+            )
+            SELECT item_id, 'Default', executable_relative_path, '', '',
+                   'process_tree', 1, 0, updated_at, updated_at
+            FROM game_targets
+            """,
+        ),
+    ),
+    Migration(
+        version=18,
+        name="fingerprint_freshness",
+        statements=(
+            "ALTER TABLE library_item_fingerprints ADD COLUMN source_size_bytes INTEGER",
+            "ALTER TABLE library_item_fingerprints ADD COLUMN source_modified_ns INTEGER",
+        ),
+    ),
 )
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -30,14 +31,15 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw == {
-        "schema_version": 6,
+        "schema_version": 8,
         "language": "en",
         "theme": "default",
         "proxy_mode": "system",
         "proxy_url": "",
         "metadata_cache_ttl_days": 30,
         "watch_folders": False,
-        "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb"],
+        "auto_build_fingerprints": True,
+        "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb", "dlsite"],
         "view_state": {
             "category": "all",
             "tags": [],
@@ -51,6 +53,7 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
             "voice_actors": "",
             "availability": "all",
             "sort": "default",
+            "completion": "all",
         },
     }
     assert not path.with_name("config.json.tmp").exists()
@@ -180,7 +183,7 @@ def test_view_state_round_trips_and_v3_config_loads_defaults(tmp_path: Path) -> 
     )
     store.save(AppSettings(language="en", view_state=state))
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 6
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 8
     assert raw["view_state"]["tags"] == [3, 1]
     assert store.load().view_state == state
 
@@ -223,12 +226,13 @@ def test_online_metadata_sources_and_tmdb_key_round_trip(tmp_path: Path) -> None
         encoding="utf-8",
     )
     loaded = store.load()
-    assert loaded.online_metadata_sources == ("steam",)
+    # No schema_version means a legacy file, so the new DLsite source defaults on.
+    assert loaded.online_metadata_sources == ("steam", "dlsite")
     assert loaded.tmdb_api_key == ""
     assert "tmdb_api_key" not in json.loads(path.read_text(encoding="utf-8"))
     path.write_text('{"online_metadata_sources": "steam"}', encoding="utf-8")
     loaded = store.load()
-    assert loaded.online_metadata_sources == ("steam", "bangumi", "vndb", "tmdb")
+    assert loaded.online_metadata_sources == ("steam", "bangumi", "vndb", "tmdb", "dlsite")
     assert loaded.tmdb_api_key == ""
 
 
@@ -253,12 +257,17 @@ def test_legacy_plaintext_tmdb_key_is_migrated_out_of_config(tmp_path: Path) -> 
 
     assert loaded.tmdb_api_key == "legacy-plaintext-key"
     assert loaded.language == "en" and loaded.theme == "dark"
+    assert loaded.online_metadata_sources == ("tmdb", "dlsite")
     assert memory.get(TMDB_CREDENTIAL_NAME) == "legacy-plaintext-key"
     raw_text = path.read_text(encoding="utf-8")
     assert "legacy-plaintext-key" not in raw_text
     raw = json.loads(raw_text)
     assert "tmdb_api_key" not in raw
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 6
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 8
+    # The credential rewrite must persist the migrated sources list, otherwise
+    # the next load would read the missing "dlsite" as an explicit opt-out.
+    assert raw["online_metadata_sources"] == ["tmdb", "dlsite"]
+    assert store.load().online_metadata_sources == ("tmdb", "dlsite")
 
     # Removing the file must not lose the credential; it now comes from the store.
     path.unlink()
@@ -297,5 +306,86 @@ def test_legacy_settings_default_to_all_online_sources(tmp_path: Path) -> None:
     path.write_text('{"schema_version": 4, "language": "en"}', encoding="utf-8")
     loaded = SettingsStore(path).load()
     assert loaded.language == "en"
-    assert loaded.online_metadata_sources == ("steam", "bangumi", "vndb", "tmdb")
+    assert loaded.online_metadata_sources == ("steam", "bangumi", "vndb", "tmdb", "dlsite")
     assert loaded.tmdb_api_key == ""
+
+
+def test_auto_build_fingerprints_defaults_to_true_and_round_trips(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    store = SettingsStore(path)
+    assert AppSettings().auto_build_fingerprints is True
+    assert store.load().auto_build_fingerprints is True
+
+    store.save(AppSettings(auto_build_fingerprints=False))
+    assert store.load().auto_build_fingerprints is False
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 8
+    assert raw["auto_build_fingerprints"] is False
+    store.save(AppSettings(auto_build_fingerprints=True))
+    assert store.load().auto_build_fingerprints is True
+    assert json.loads(path.read_text(encoding="utf-8"))["auto_build_fingerprints"] is True
+
+    # Legacy files have no key and non-boolean values fall back to the default.
+    path.write_text('{"schema_version": 6, "language": "en"}', encoding="utf-8")
+    assert store.load().auto_build_fingerprints is True
+    for invalid in ('"yes"', "0", "1", "null", "[]"):
+        path.write_text('{"auto_build_fingerprints": ' + invalid + "}", encoding="utf-8")
+        assert store.load().auto_build_fingerprints is True
+
+    with pytest.raises(ValueError, match="auto_build_fingerprints must be a boolean"):
+        store.save(AppSettings(auto_build_fingerprints="yes"))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="auto_build_fingerprints must be a boolean"):
+        store.save(AppSettings(auto_build_fingerprints=1))  # type: ignore[arg-type]
+
+
+def _controller_context(path: Path):
+    store = SettingsStore(path)
+    context = SimpleNamespace(settings_store=store, settings=AppSettings())
+    return context, store
+
+
+def test_settings_controller_saves_auto_build_fingerprints(tmp_path: Path) -> None:
+    from media_library.ui.settings_controller import SettingsController
+
+    path = tmp_path / "config.json"
+    context, store = _controller_context(path)
+    controller = SettingsController(context)
+    assert controller.settings.auto_build_fingerprints is True
+
+    assert controller.set_auto_build_fingerprints(False) is True
+    assert controller.settings.auto_build_fingerprints is False
+    assert context.settings.auto_build_fingerprints is False
+    assert store.load().auto_build_fingerprints is False
+    assert json.loads(path.read_text(encoding="utf-8"))["auto_build_fingerprints"] is False
+    assert controller.last_error_key is None
+
+    # The same value is an accepted no-op.
+    assert controller.set_auto_build_fingerprints(False) is True
+    assert controller.set_auto_build_fingerprints(True) is True
+    assert controller.settings.auto_build_fingerprints is True
+    assert store.load().auto_build_fingerprints is True
+
+    for invalid in (1, 0, "yes", None):
+        with pytest.raises(ValueError, match="auto_build_fingerprints must be a boolean"):
+            controller.set_auto_build_fingerprints(invalid)  # type: ignore[arg-type]
+    assert controller.settings.auto_build_fingerprints is True
+
+
+def test_settings_controller_keeps_auto_build_fingerprints_on_save_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from media_library.ui.settings_controller import SettingsController
+
+    path = tmp_path / "config.json"
+    context, store = _controller_context(path)
+    controller = SettingsController(context)
+
+    def fail_save(_settings):
+        raise OSError("read only")
+
+    monkeypatch.setattr(store, "save", fail_save)
+    assert controller.set_auto_build_fingerprints(False) is False
+    assert controller.last_error_key == "error.save_auto_fingerprints"
+    assert controller.settings.auto_build_fingerprints is True
+    assert context.settings.auto_build_fingerprints is True
+    assert not path.exists()

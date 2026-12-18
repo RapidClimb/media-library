@@ -22,6 +22,7 @@ FILTER_SORTS: tuple[str, ...] = (
     "rating_asc",
 )
 FILTER_AVAILABILITY: tuple[str, ...] = ("all", "available", "offline", "missing")
+FILTER_COMPLETION: tuple[str, ...] = ("all", "finished", "unfinished")
 FILTER_CATEGORIES: tuple[str, ...] = (
     "all",
     "games",
@@ -84,6 +85,7 @@ class LibraryFilterState:
     voice_actors: str = ""
     availability: str = "all"
     sort: str = "default"
+    completion: str = "all"
 
     @property
     def advanced_active(self) -> bool:
@@ -95,6 +97,7 @@ class LibraryFilterState:
             or self.artists
             or self.voice_actors
             or self.availability != "all"
+            or self.completion != "all"
         )
 
     @property
@@ -115,6 +118,7 @@ class LibraryFilterState:
             "voice_actors": self.voice_actors,
             "availability": self.availability,
             "sort": self.sort,
+            "completion": self.completion,
         }
 
     @classmethod
@@ -155,6 +159,9 @@ class LibraryFilterState:
         sort = raw.get("sort", "default")
         if sort not in FILTER_SORTS:
             sort = "default"
+        completion = raw.get("completion", "all")
+        if completion not in FILTER_COMPLETION:
+            completion = "all"
         category = raw.get("category", "all")
         if category not in FILTER_CATEGORIES:
             category = "all"
@@ -171,6 +178,7 @@ class LibraryFilterState:
             voice_actors=_clean_text(raw.get("voice_actors")),
             availability=availability,
             sort=sort,
+            completion=completion,
         )
 
 
@@ -249,7 +257,10 @@ class SavedFilterService:
                     """,
                     (cleaned, cleaned.casefold(), payload, now, now),
                 )
-                saved_id = int(cursor.lastrowid)
+                lastrowid = cursor.lastrowid
+                if lastrowid is None:  # pragma: no cover - SQLite sets it after INSERT
+                    raise FilterError("无法读取新筛选方案的编号。", code="filter.error.save_failed")
+                saved_id = int(lastrowid)
             else:
                 saved_id = int(filter_id)
                 cursor = connection.execute(

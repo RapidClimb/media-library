@@ -7,6 +7,7 @@ import logging
 import string
 import sys
 from ctypes import wintypes
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -105,3 +106,54 @@ class WindowsVolumeResolver:
             if volume is not None and volume[0] == serial:
                 return Path(root)
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class RootFolderResolution:
+    """Current on-disk folder of one catalog root, or why there is none.
+
+    ``volume_mounted`` is ``False`` only when the root stores a volume serial
+    and :meth:`VolumeResolver.locate` could not find that volume. In that case
+    ``path`` is always ``None``. Legacy roots without a serial use their
+    ``last_known_path`` and are reported as mounted (or path-missing) based on
+    that directory check, matching the behaviour the catalog has always had.
+    """
+
+    path: Path | None
+    volume_mounted: bool
+
+
+def resolve_root_folder(
+    resolver: VolumeResolver,
+    *,
+    volume_serial: str,
+    relative_path: str,
+    last_known_path: str,
+) -> RootFolderResolution:
+    """Resolve a stored root to its current folder using one shared rule.
+
+    A root with a stored serial is usable only while that serial is mounted and
+    the registered relative folder exists below it; there is deliberately no
+    fallback to ``last_known_path`` (it could point at an unrelated location on
+    a reconnected or renamed drive). Roots without a serial keep the legacy
+    last-known-path rule. ``OSError`` while locating the volume or checking the
+    folder is treated as unavailable; this helper never raises for an
+    unresolvable root.
+    """
+    last_known = Path(last_known_path)
+    serial = str(volume_serial or "")
+    if serial:
+        try:
+            mounted = resolver.locate(serial, last_known)
+        except OSError:
+            mounted = None
+        if mounted is None:
+            return RootFolderResolution(path=None, volume_mounted=False)
+        candidate = Path(mounted) / Path(relative_path) if relative_path else Path(mounted)
+    else:
+        candidate = last_known
+    try:
+        resolved = candidate if candidate.is_dir() else None
+    except OSError:
+        resolved = None
+    return RootFolderResolution(path=resolved, volume_mounted=True)

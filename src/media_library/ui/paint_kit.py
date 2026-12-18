@@ -7,7 +7,9 @@ widgets, the proxy style and the library delegate one source of truth.
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from functools import lru_cache
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
@@ -16,15 +18,70 @@ from PySide6.QtWidgets import QWidget
 from .endfield import token_color
 
 UI_FAMILIES = ["Saira", "Segoe UI", "Microsoft YaHei UI"]
+UI_BASE_WIDTH = 112.0
+LABEL_WIDTH = 125.0
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 
-def ui_font(pixel_size: int, weight: int = 600) -> QFont:
-    """Return the bundled UI font stack at an exact pixel size."""
+def configure_font(font: QFont, *, width: float = UI_BASE_WIDTH, tabular: bool = True) -> QFont:
+    """Apply the Saira variable width axis and tabular figures when supported.
+
+    Saira is bundled as a variable font (wght 100-900, wdth 50-125). The UI
+    uses ``wdth`` 112 for fields/values and 125 for uppercase labels; digits
+    use tabular figures so counts and dates align while they change. Older
+    Qt versions without variable-axis support fall back to a fixed stretch;
+    non-Saira fallback glyphs (CJK) are unaffected by the width axis.
+    """
+    tag = getattr(QFont, "Tag", None)
+    if tag is not None and hasattr(font, "setVariableAxis"):
+        font.setVariableAxis(tag("wdth"), float(width))
+    else:  # pragma: no cover - older Qt without variable-axis support
+        font.setStretch(int(round(width)))
+    if tabular and tag is not None and hasattr(font, "setFeature"):
+        font.setFeature(tag("tnum"), 1)
+    return font
+
+
+@lru_cache(maxsize=128)
+def ui_font(
+    pixel_size: int,
+    weight: int = 600,
+    *,
+    width: float = UI_BASE_WIDTH,
+    tabular: bool = True,
+) -> QFont:
+    """Return the bundled UI font stack at an exact pixel size.
+
+    Results are immutable by convention and cached: the delegate and custom
+    painters ask for the same handful of fonts on every repaint.
+    """
     font = QFont()
     font.setFamilies(UI_FAMILIES)
     font.setPixelSize(pixel_size)
     font.setWeight(QFont.Weight(weight))
-    return font
+    return configure_font(font, width=width, tabular=tabular)
+
+
+def contains_cjk(text: str) -> bool:
+    """Return True when *text* contains CJK ideographs."""
+    return bool(_CJK_RE.search(text))
+
+
+def button_font(
+    text: str,
+    *,
+    size: int = 13,
+    weight: int = 700,
+    cjk_weight: int = 500,
+) -> QFont:
+    """Font for a push-button label.
+
+    Microsoft YaHei UI only offers Regular and Bold faces on Windows, and the
+    13px Bold face crowds/merges strokes in dense Chinese characters (for
+    example 管 in 管理目录). Latin-only button labels keep the heavier Saira
+    weight; labels containing CJK use the regular 500 weight for legibility.
+    """
+    return ui_font(size, cjk_weight if contains_cjk(text) else weight)
 
 
 def widget_theme(widget: QWidget | None) -> str:

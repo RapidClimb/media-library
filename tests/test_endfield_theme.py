@@ -14,8 +14,8 @@ from media_library.ui.theme import card_palette
 def test_endfield_palettes_have_single_signal_and_paper_tokens() -> None:
     light = endfield_tokens("default")
     dark = endfield_tokens("dark")
-    assert light["paper"] == "#F4F4F2"
-    assert dark["paper"] == "#191919"
+    assert light["paper"] == "#F3F1EA"
+    assert dark["paper"] == "#1B1A17"
     assert light["signal"] == dark["signal"] == "#FFFA00"
     assert light["trace"] == "#161616" and dark["trace"] == "#FFFA00"
     assert light["on_signal"] == dark["on_signal"] == "#161616"
@@ -28,10 +28,10 @@ def test_card_palette_and_styles_use_endfield_tokens(qapp) -> None:
     assert light["selected_bg"] == "#FFFA00"
     assert light["title_selected"] == "#161616"
     assert dark["selected_bg"] == "#FFFA00"
-    assert dark["card_bg"] == "#222222"
+    assert dark["card_bg"] == "#24221E"
     assert isinstance(qapp.style(), EndfieldStyle)
-    assert endfield_palette("default").window().color().name().upper() == "#F4F4F2"
-    assert endfield_palette("dark").window().color().name().upper() == "#191919"
+    assert endfield_palette("default").window().color().name().upper() == "#F3F1EA"
+    assert endfield_palette("dark").window().color().name().upper() == "#1B1A17"
 
 
 def test_saira_font_and_license_are_bundled() -> None:

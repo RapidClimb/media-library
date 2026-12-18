@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from media_library.app import bootstrap
+from media_library.fingerprint_index import FingerprintRefreshReport
 from media_library.metadata import (
     DlsiteCancelled,
     DlsiteFetchError,
@@ -242,3 +243,170 @@ def test_task_center_rejects_second_metadata_job_and_controller_can_cancel(
     assert finished and getattr(finished[-1], "stop_reason", None) == "cancelled"
     assert center.metadata_active is False
     assert context.metadata.effective(target.item_id).link is None
+
+
+def _wait_fingerprint_idle(qapp, center: TaskCenter, timeout: float = 6.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if not center.fingerprint_active:
+            qapp.processEvents()
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_task_center_runs_fingerprint_refresh_in_background(qapp, tmp_path: Path) -> None:
+    from media_library.tasks.center import _FingerprintSignals
+
+    context = bootstrap(tmp_path / "fingerprint-home", console_log=False)
+    _write(context.paths.home / "游戏" / "Alpha.bin", b"alpha")
+    _write(context.paths.home / "游戏" / "Beta" / "inside.bin", b"beta")
+    context.library.scan()
+    center = TaskCenter()
+    started: list[bool] = []
+    progress: list[tuple[int, int]] = []
+    finished: list[object] = []
+    busy: list[bool] = []
+    center.fingerprints_started.connect(lambda: started.append(True))
+    center.fingerprints_progress.connect(lambda done, total: progress.append((done, total)))
+    center.fingerprints_finished.connect(finished.append)
+    center.busy_changed.connect(lambda: busy.append(True))
+    try:
+        assert center.fingerprint_active is False
+        assert center.start_fingerprints(context.fingerprints) is True
+        assert center.fingerprint_active is True
+        # A second job is refused while the first one is still active.
+        assert center.start_fingerprints(context.fingerprints) is False
+        assert started == [True]
+        assert busy
+
+        assert _wait_fingerprint_idle(qapp, center) is True
+        qapp.processEvents()
+        assert center.fingerprint_active is False
+        assert len(finished) == 1
+        report = finished[0]
+        assert isinstance(report, FingerprintRefreshReport)
+        assert (report.total, report.candidates, report.succeeded, report.failed) == (2, 2, 2, 0)
+        assert report.skipped == 0 and report.cancelled is False
+        assert progress and progress[0] == (0, 2) and progress[-1] == (2, 2)
+        assert center.findChildren(_FingerprintSignals) == []
+        items = context.library.list_items("games")
+        assert len(items) == 2
+        assert all(context.fingerprints.get_fingerprint(item.id) is not None for item in items)
+
+        # Another job can start once the previous one released its state.
+        assert center.start_fingerprints(context.fingerprints) is True
+        assert _wait_fingerprint_idle(qapp, center) is True
+        qapp.processEvents()
+        assert len(finished) == 2
+        second = finished[1]
+        assert isinstance(second, FingerprintRefreshReport)
+        assert second.candidates == 0 and second.skipped == 2
+        assert center.findChildren(_FingerprintSignals) == []
+    finally:
+        center.shutdown()
+
+
+class _BlockingFingerprintIndex:
+    """Fake index that only finishes when the worker's cancel callback fires."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+        self.started = threading.Event()
+        self.cancelled = threading.Event()
+        self.returned = threading.Event()
+        self.calls: list[dict] = []
+
+    def refresh_missing_fingerprints(self, *, progress=None, cancel=None):
+        self.calls.append({"progress": progress, "cancel": cancel})
+        self.started.set()
+        while cancel is not None and not cancel():
+            time.sleep(0.005)
+        self.cancelled.set()
+        if self.fail:
+            self.returned.set()
+            raise RuntimeError("fingerprint storage unavailable")
+        if progress is not None:
+            progress(0, 1)
+        self.returned.set()
+        return FingerprintRefreshReport(
+            total=1, candidates=1, succeeded=0, failed=0, skipped=1, cancelled=True
+        )
+
+
+def test_task_center_cancels_fingerprint_job(qapp, tmp_path: Path) -> None:
+    context = bootstrap(tmp_path / "fingerprint-cancel-home", console_log=False)
+    fake = _BlockingFingerprintIndex()
+    center = TaskCenter()
+    finished: list[object] = []
+    busy: list[bool] = []
+    center.fingerprints_finished.connect(finished.append)
+    center.busy_changed.connect(lambda: busy.append(True))
+    try:
+        assert center.start_fingerprints(fake) is True  # type: ignore[arg-type]
+        assert fake.started.wait(3.0) is True
+        assert center.fingerprint_active is True
+        assert fake.calls and callable(fake.calls[0]["progress"])
+        assert callable(fake.calls[0]["cancel"])
+        center.cancel_fingerprints()
+        assert _wait_fingerprint_idle(qapp, center) is True
+        qapp.processEvents()
+        assert fake.cancelled.is_set() and fake.returned.is_set()
+        assert center.fingerprint_active is False
+        assert len(finished) == 1
+        report = finished[0]
+        assert isinstance(report, FingerprintRefreshReport)
+        assert report.cancelled is True
+        # start and finish both announce a busy-state change
+        assert len(busy) >= 2
+        assert center.start_fingerprints(context.fingerprints) is True
+        assert _wait_fingerprint_idle(qapp, center) is True
+        qapp.processEvents()
+        assert len(finished) == 2
+    finally:
+        center.shutdown()
+
+
+def test_task_center_fingerprint_failure_is_reported_and_pool_is_drained(
+    qapp, tmp_path: Path
+) -> None:
+    context = bootstrap(tmp_path / "fingerprint-fail-home", console_log=False)
+    fake = _BlockingFingerprintIndex(fail=True)
+    center = TaskCenter()
+    failed: list[str] = []
+    finished: list[object] = []
+    center.fingerprints_failed.connect(failed.append)
+    center.fingerprints_finished.connect(finished.append)
+    try:
+        assert center.start_fingerprints(fake) is True  # type: ignore[arg-type]
+        assert fake.started.wait(3.0) is True
+        center.cancel_fingerprints()
+        assert _wait_fingerprint_idle(qapp, center) is True
+        qapp.processEvents()
+        assert failed == ["fingerprint storage unavailable"]
+        assert finished == []
+        assert center.fingerprint_active is False
+        assert center.start_fingerprints(context.fingerprints) is True
+        assert _wait_fingerprint_idle(qapp, center) is True
+        qapp.processEvents()
+        assert len(finished) == 1
+    finally:
+        center.shutdown()
+
+
+def test_task_center_shutdown_cancels_and_waits_for_fingerprint_job(qapp, tmp_path: Path) -> None:
+    context = bootstrap(tmp_path / "fingerprint-shutdown-home", console_log=False)
+    fake = _BlockingFingerprintIndex()
+    center = TaskCenter()
+    finished: list[object] = []
+    center.fingerprints_finished.connect(finished.append)
+    assert center.start_fingerprints(fake) is True  # type: ignore[arg-type]
+    assert fake.started.wait(3.0) is True
+    center.shutdown(timeout_ms=3000)
+    assert fake.cancelled.is_set() is True
+    assert fake.returned.is_set() is True
+    assert _wait_fingerprint_idle(qapp, center) is True
+    qapp.processEvents()
+    assert len(finished) == 1
+    assert center.start_fingerprints(context.fingerprints) is False
