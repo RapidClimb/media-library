@@ -633,14 +633,14 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         ctl = self._metadata_ctl
         if self._scanning:
             return t("library.scan.scanning")
-        if self._mixed_scanning:
-            return t("library.scan.mixed_scanning")
         if self._scan_error is not None:
             return t("library.scan.failed", detail=self._scan_error)
-        if self._mixed_scan_error is not None:
-            return t("library.scan.mixed_failed", detail=self._mixed_scan_error)
         report = self._last_scan_report
         if report is None:
+            if self._mixed_scanning:
+                return t("library.scan.mixed_scanning")
+            if self._mixed_scan_error is not None:
+                return t("library.scan.mixed_failed", detail=self._mixed_scan_error)
             return ""
         if not report.roots:
             return t("library.scan.no_roots")
@@ -685,6 +685,10 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                     failed=self._last_fingerprint_report.failed,
                 )
             )
+        if self._mixed_scanning:
+            parts.append(t("library.scan.mixed_scanning"))
+        elif self._mixed_scan_error is not None:
+            parts.append(t("library.scan.mixed_failed", detail=self._mixed_scan_error))
         if self._last_mixed_report is not None and self._last_mixed_report.changed:
             parts.append(
                 t(

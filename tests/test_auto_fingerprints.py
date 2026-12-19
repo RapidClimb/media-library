@@ -114,6 +114,12 @@ def test_scan_finishes_into_background_fingerprint_refresh_by_default(
         text = window._scan_status_label.text()
         assert "指纹已更新 2 项，失败 0 项" in text
         assert "正在建立指纹" not in text
+        window._mixed_scanning = True
+        window._scan_status_label.setText(window._scan_status_text())
+        mixed_text = window._scan_status_label.text()
+        assert "指纹已更新 2 项，失败 0 项" in mixed_text
+        assert "正在刷新混合合集…" in mixed_text
+        window._mixed_scanning = False
     finally:
         _close_window(qapp, window)
 
