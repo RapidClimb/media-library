@@ -8,10 +8,10 @@ import logging
 import os
 import shutil
 import uuid
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 from .database import Database
 from .library import FOLDER_CATEGORIES
@@ -160,14 +160,6 @@ class MoveService:
     def __init__(self, database: Database, inbox_dir: Path | str) -> None:
         self.database = database
         self.inbox_dir = Path(inbox_dir)
-
-    @contextmanager
-    def _connection(self):
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
 
     def _validate_source(self, source: Path) -> Path:
         try:
@@ -359,7 +351,7 @@ class MoveService:
         started_at: str,
         finished_at: str,
     ) -> int:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             cursor = connection.execute(
                 """
                 INSERT INTO move_history (
@@ -385,11 +377,11 @@ class MoveService:
                 ),
             )
             connection.commit()
-            return int(cursor.lastrowid)
+            return int(cast(int, cursor.lastrowid))
 
     def recent_history(self, limit: int = 100) -> list[MoveRecord]:
         safe_limit = max(1, min(int(limit), 500))
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 """
                 SELECT id, source_path, destination_path, original_name, final_name,

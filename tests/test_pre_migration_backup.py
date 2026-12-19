@@ -104,13 +104,16 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == (
             PREVIOUS
         )
-    # The old snapshot must not contain the columns introduced by the new migration.
+    # The old snapshot must not contain the v19 tables introduced by the new migration.
     with closing(sqlite3.connect(str(backup))) as connection:
-        columns = {
-            str(row[1])
-            for row in connection.execute("PRAGMA table_info(library_item_fingerprints)").fetchall()
+        tables = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
         }
-    assert "source_size_bytes" not in columns
+    assert "mixed_collections" not in tables
+    assert "disk_usage_snapshots" not in tables
 
     # Now the real migration runs and keeps every row.
     assert Database(path).initialize() == LATEST
@@ -120,6 +123,13 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         assert (
             connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
         )
+        tables = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert {"mixed_collections", "mixed_nodes", "disk_usage_snapshots"} <= tables
     # Nothing is pending anymore: no second backup.
     assert service.backup_before_migration() is None
 

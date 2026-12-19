@@ -775,7 +775,7 @@ class ImportPreviewDialog(ToolDialog):
             return
         new_roots = sum(1 for root in chosen if not root.existing)
         existing_roots = len(chosen) - new_roots
-        root_list = "\n".join(f"· {root.path}" for root in chosen)
+        root_list = "\n".join(f" / {root.path}" for root in chosen)
         candidates = sum(root.candidate_count for root in chosen)
         if not self._confirm(
             t("import_preview.confirm.title"),

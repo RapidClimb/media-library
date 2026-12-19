@@ -55,7 +55,7 @@ def test_toolbar_width_and_readout_stay_stable_at_minimum_height(qapp, window) -
     qapp.processEvents()
     expected = window._telemetry_bar.geometry()
     assert expected.width() > 300
-    for category in ("games", "bookmarks", "inbox", "all"):
+    for category in ("games", "bookmarks", "mixed", "all"):
         window._on_category_clicked(category)
         qapp.processEvents()
         assert window._telemetry_bar.geometry() == expected

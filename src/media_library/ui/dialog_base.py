@@ -70,7 +70,17 @@ def fit_dialog_to_screen(
     return True
 
 
-class ToolDialog(QDialog):
+class CenteredDialog(QDialog):
+    """QDialog with the shared parent-centering helper."""
+
+    def _center_on_parent(self, parent: QWidget | None) -> None:
+        if parent is not None:
+            geometry = self.frameGeometry()
+            geometry.moveCenter(parent.frameGeometry().center())
+            self.move(geometry.topLeft())
+
+
+class ToolDialog(CenteredDialog):
     """Common widget/text helpers; cancellation semantics stay in subclasses.
 
     The maintenance and import-preview dialogs share construction and message
@@ -129,9 +139,3 @@ class ToolDialog(QDialog):
 
     def _alive(self) -> bool:
         return isValid(self)
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

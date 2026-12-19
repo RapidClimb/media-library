@@ -336,7 +336,7 @@ class MaintenanceDialog(ToolDialog):
         for index, entry in enumerate(self._missing_items):
             title = entry.effective_title or entry.name
             if title != entry.name:
-                title = f"{title} · {entry.name}"
+                title = f"{title} / {entry.name}"
             missing_at = (
                 format_local_time(entry.missing_at)
                 if entry.missing_at is not None

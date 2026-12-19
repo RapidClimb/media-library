@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPolygonF,
 )
 from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QSizePolicy, QWidget
 
@@ -39,6 +40,7 @@ from .paint_kit import (
     draw_corner_brackets,
     draw_focus_keyline,
     elide,
+    elide_middle,
     text_width,
 )
 from .paint_kit import (
@@ -55,6 +57,7 @@ __all__ = [
     "CornerPanel",
     "CoverLabel",
     "EmptyCanvas",
+    "ElidedLabel",
     "Hairline",
     "RailNote",
     "SearchLineEdit",
@@ -1089,6 +1092,7 @@ class AccentTitle(QLabel):
 class BadgeLabel(QLabel):
     """Small painted status badge (replaces QSS dynamic-property rules)."""
 
+    _FLAG_STATES = {"offline", "missing", "error"}
     _ALERT_STATES = {
         "offline",
         "missing",
@@ -1100,7 +1104,8 @@ class BadgeLabel(QLabel):
     }
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(max(40, text_width(self.text(), self.font()) + 22), 24)
+        extra = 14 if str(self.property("state") or "") in self._FLAG_STATES else 0
+        return QSize(max(40, text_width(self.text(), self.font()) + 22 + extra), 24)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
@@ -1111,7 +1116,8 @@ class BadgeLabel(QLabel):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0, 0, -0.5, -1)
         state = str(self.property("state") or "")
-        if state in self._ALERT_STATES:
+        flagged = state in self._FLAG_STATES
+        if flagged:
             background, foreground = _widget_token(self, "signal"), _widget_token(self, "on_signal")
         else:
             background, foreground = _widget_token(self, "chip"), _widget_token(self, "ink2")
@@ -1121,7 +1127,26 @@ class BadgeLabel(QLabel):
         painter.drawPath(path)
         painter.setFont(self.font())
         painter.setPen(foreground)
-        painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.text())
+        text_rect = self.rect()
+        if flagged:
+            # Yellow flag only for true attention states; the flag shape means
+            # the status is not conveyed by colour alone.
+            left = rect.left() + 9.0
+            top = rect.top() + 6.0
+            painter.drawLine(QPointF(left, top), QPointF(left, rect.bottom() - 5.0))
+            painter.setBrush(foreground)
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        QPointF(left, top),
+                        QPointF(left + 9.0, top + 2.5),
+                        QPointF(left, top + 5.0),
+                    ]
+                )
+            )
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            text_rect = self.rect().adjusted(13, 0, 0, 0)
+        painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignCenter), self.text())
         painter.end()
 
 
@@ -1148,6 +1173,56 @@ class CoverLabel(QLabel):
         painter.drawRect(rect)
         painter.end()
         super().paintEvent(event)
+
+
+class ElidedLabel(QLabel):
+    """Single-line label that middle-elides long paths without widening layouts.
+
+    ``text()`` still returns the full source string, while the painted label
+    uses the available width. Set the full value as tooltip or accessible name
+    by the caller when the complete value should remain discoverable.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        mode: Qt.TextElideMode = Qt.TextElideMode.ElideMiddle,
+    ) -> None:
+        super().__init__(parent)
+        self._full_text = ""
+        self._elide_mode = mode
+        self.setWordWrap(False)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+        self._full_text = str(text)
+        self._apply_elision()
+
+    def text(self) -> str:
+        return self._full_text
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().minimumSizeHint()
+        return QSize(0, hint.height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._apply_elision()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._apply_elision()
+
+    def _apply_elision(self) -> None:
+        width = max(0.0, float(self.contentsRect().width()))
+        if self._elide_mode == Qt.TextElideMode.ElideMiddle:
+            shown = elide_middle(self._full_text, self.font(), width)
+        else:
+            shown = elide(self._full_text, self.font(), width)
+        QLabel.setText(self, shown)
 
 
 class ThemedFrame(QFrame):

@@ -5,11 +5,21 @@ from __future__ import annotations
 import os
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QAbstractAnimation, QEvent, QRect, QSize, QVariantAnimation
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QEvent,
+    QPoint,
+    QPointF,
+    QRect,
+    QSize,
+    Qt,
+    QVariantAnimation,
+)
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
 from media_library.library import LibraryItem
@@ -359,20 +369,50 @@ def test_selected_card_paint_follows_progress_and_palette(qapp, theme: str) -> N
         assert _diff_pixels(halfway, landed) > 0
         assert _diff_pixels(resting, landed) > 0
 
-        trace = QColor(palette["title_selected"])
-        background = QColor(palette["selected_bg"])
-        # Trace strip: x in [6, 10), title band y in [122, 190). It grows down.
-        assert halfway.pixelColor(8, 140) == trace
-        assert halfway.pixelColor(8, 160) == background
-        assert landed.pixelColor(8, 160) == trace
-        # The selected placeholder cover keeps its ink ground from the palette.
-        assert landed.pixelColor(20, 60) == QColor(palette["title_selected"])
-        # Untouched card ground is the selected background token, not a hex literal.
-        assert resting.pixelColor(8, 160) == background
+        band = QColor(palette["selected_bg"])
+        paper = QColor(palette["card_bg"])
+        # The selected title band is a signal rectangle that grows downward;
+        # the surrounding card ground stays paper. Ink is used as its text
+        # colour, not as the band fill (and signal never becomes a text colour).
+        assert halfway.pixelColor(10, 140) == band
+        assert halfway.pixelColor(10, 160) == paper
+        assert landed.pixelColor(10, 160) == band
+        assert landed.pixelColor(10, 140) == band
+        # The placeholder cover does not invert into ink; selection is carried
+        # by the signal title band and trace border alone.
+        assert landed.pixelColor(20, 60) == QColor(palette["cover_bg"])
+        # At zero progress the selected card has not painted its title band yet.
+        assert resting.pixelColor(10, 160) == paper
     finally:
         widget.close()
         widget.deleteLater()
         qapp.processEvents()
+
+
+@pytest.mark.parametrize("theme", ["default", "dark"])
+def test_badges_use_ink_labels_and_signal_when_selected(
+    qapp, grid, theme: str, tmp_path: Path
+) -> None:
+    view, model, delegate = grid
+    set_active_theme(theme)
+    palette = card_palette(theme)
+    cover_path = tmp_path / "cover.png"
+    image = QImage(80, 60, QImage.Format.Format_RGB32)
+    image.fill(QColor("#336699"))
+    assert image.save(str(cover_path))
+    item = replace(_item(1, "Alpha Quest"), cover_path=str(cover_path), badges=("专题",))
+    model.set_items([item])
+    delegate.thumbnails = None
+    index = model.index(0, 0)
+    normal = _render_card(delegate, view, index)
+    selected = _render_card(delegate, view, index, selected=True)
+    # Badges are ink labels with light text by default. Selection turns only
+    # their fills signal with ink text. Real cover art is not covered by a
+    # duplicate category caption; the standard meta line already carries it.
+    assert normal.pixelColor(16, 15) == QColor(palette["title_selected"])
+    assert selected.pixelColor(16, 15) == QColor(palette["selected_bg"])
+    assert normal.pixelColor(16, 94) == QColor("#336699")
+    assert selected.pixelColor(16, 94) == QColor("#336699")
 
 
 def test_cover_pixmap_cache_avoids_repeated_decode_until_source_changes(
@@ -407,3 +447,39 @@ def test_cover_pixmap_cache_avoids_repeated_decode_until_source_changes(
     third = delegate._cover_pixmap(str(source), QSize(40, 30))
     assert len(calls) == 2
     assert not third.isNull()
+
+
+def test_mouse_wheel_uses_slow_pixel_step(qapp) -> None:
+    model = LibraryListModel()
+    model.set_items([_item(index + 1, f"Item {index + 1}") for index in range(80)])
+    view = LibraryGridView()
+    view.setModel(model)
+    view.setViewMode(LibraryGridView.ViewMode.IconMode)
+    view.setFlow(LibraryGridView.Flow.LeftToRight)
+    view.setWrapping(True)
+    view.setResizeMode(LibraryGridView.ResizeMode.Adjust)
+    view.setVerticalScrollMode(LibraryGridView.ScrollMode.ScrollPerPixel)
+    view.setGridSize(QSize(CELL_WIDTH, CELL_HEIGHT))
+    view.resize(700, 360)
+    view.show()
+    qapp.processEvents()
+    try:
+        bar = view.verticalScrollBar()
+        assert bar.maximum() > library_view.WHEEL_SCROLL_STEP
+        bar.setValue(0)
+        event = QWheelEvent(
+            QPointF(20, 20),
+            QPointF(20, 20),
+            QPoint(0, 0),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        view.wheelEvent(event)
+        assert bar.value() == library_view.WHEEL_SCROLL_STEP
+    finally:
+        view.close()
+        view.deleteLater()
+        qapp.processEvents()

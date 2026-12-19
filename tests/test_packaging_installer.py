@@ -19,6 +19,8 @@ def test_installer_defaults_to_first_non_system_fixed_drive() -> None:
     assert "UsePreviousAppDir=yes" in text
     assert "function GetDriveTypeW(RootPathName: String): UINT;" in text
     assert "GetDriveTypeW(DriveRoot) = DRIVE_FIXED" in text
+    assert 'Name: "{app}\\混合合集"; Flags: uninsneveruninstall' in text
+    assert 'Name: "{app}\\待整理"; Flags: uninsneveruninstall' in text
     assert "DriveLetter <> SystemDrive" in text
     # Single-drive machines keep the previous per-user fallback.
     assert "Result := ExpandConstant('{localappdata}\\Programs\\MediaLibrary');" in text

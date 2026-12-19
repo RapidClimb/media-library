@@ -76,7 +76,10 @@ def test_grid_selection_search_and_category_navigation(qapp, populated) -> None:
     assert win._detail_status.text() == "可用"
     assert win._detail_values["category"].text() == "游戏"
     assert win._detail_values["meta"].text() == "文件夹"
-    assert win._detail_values["location"].text() == str(home / "游戏" / "Alpha Quest")
+    assert win._detail_values["location"].text() == ""
+    assert win._detail_field_widgets["location"].isHidden() is True
+    assert win._detail_values["root"].toolTip() == str(home / "游戏" / "Alpha Quest")
+    assert win._open_folder_button.isHidden() is False
     assert win._detail_values["root"].text() == str(home / "游戏")
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", win._detail_values["indexed"].text())
 
@@ -91,8 +94,9 @@ def test_grid_selection_search_and_category_navigation(qapp, populated) -> None:
     assert [item.title for item in win._model.items()] == ["Beta Racer"]
     assert win._detail_title.text() == "Beta Racer"
     assert win._detail_status.text() == "可用"
-    assert win._detail_values["meta"].text() == "EXE 文件 · 24 B"
-    assert win._detail_values["location"].text() == str(home / "游戏" / "Beta Racer.exe")
+    assert win._detail_values["meta"].text() == "EXE 文件 / 24 B"
+    assert win._detail_values["root"].toolTip() == str(home / "游戏" / "Beta Racer.exe")
+    assert win._detail_values["location"].text() == ""
 
     win._search_input.setText("no such title")
     qapp.processEvents()
@@ -154,7 +158,7 @@ def test_language_switch_preserves_selection_and_updates_details(qapp, populated
     assert win._detail_cover.text() == "GAMES"
     assert win._detail_status.text() == "Available"
     assert win._detail_values["category"].text() == "Games"
-    assert win._detail_values["meta"].text() == "EXE file · 24 B"
+    assert win._detail_values["meta"].text() == "EXE file / 24 B"
     assert win._delegate.folder_label == "Folder"
 
 
@@ -218,14 +222,13 @@ def test_detail_actions_and_playback_activity(qapp, populated) -> None:
 
     win._nav_buttons["images"].click()
     qapp.processEvents()
-    assert win._current_item.title == "My Image"
-    assert win._play_button.isHidden() is False
-    assert win._play_button.text() == "查看图片"
-    assert win._play_button.isEnabled() is True
-    assert win._detail_field_widgets["activity"].isHidden() is True
+    assert win._stack.currentWidget() is win._image_page
+    assert win._current_item is None
+    assert win._image_page.card_count == 1
 
 
 def test_open_media_dispatches_to_player_or_viewer(qapp, populated, monkeypatch) -> None:
+    import media_library.ui.features.images.image_page as image_page_module
     import media_library.ui.main_window as main_window_module
 
     win, _context, home = populated
@@ -240,15 +243,22 @@ def test_open_media_dispatches_to_player_or_viewer(qapp, populated, monkeypatch)
             return 0
 
     class FakeImageViewerDialog:
-        def __init__(self, context, item, files, parent) -> None:
-            calls.append(("viewer", item.title, [media.path for media in files], parent is win))
+        def __init__(self, context, item, files, parent=None, *, title=None) -> None:
+            calls.append(
+                (
+                    "viewer",
+                    title or (item.effective_title if item is not None else ""),
+                    [media.path for media in files],
+                    parent is win._image_page,
+                )
+            )
 
         def exec(self) -> int:
             calls.append(("viewer.exec",))
             return 0
 
     monkeypatch.setattr(main_window_module, "PlayerDialog", FakePlayerDialog)
-    monkeypatch.setattr(main_window_module, "ImageViewerDialog", FakeImageViewerDialog)
+    monkeypatch.setattr(image_page_module, "ImageViewerDialog", FakeImageViewerDialog)
 
     win._nav_buttons["voice"].click()
     qapp.processEvents()
@@ -261,7 +271,8 @@ def test_open_media_dispatches_to_player_or_viewer(qapp, populated, monkeypatch)
 
     win._nav_buttons["images"].click()
     qapp.processEvents()
-    win._open_current_media()
+    image_key = next(iter(win._image_page._grid_row_keys))
+    win._image_page._activate_card(image_key)
     assert calls[-1] == ("viewer.exec",)
     viewer_call = next(call for call in calls if call[0] == "viewer")
     assert viewer_call[1] == "My Image"
@@ -327,7 +338,7 @@ def test_offline_scan_preserves_items_and_marks_them_in_ui(offline_window) -> No
     qapp.processEvents()
     assert wait_for_scan(win) is True
     _wait_for_background_fingerprints(qapp, win)
-    assert win._scan_status_label.text() == "扫描：已索引 0 个条目 · 5 个目录离线"
+    assert win._scan_status_label.text() == "扫描：已索引 0 个条目 / 5 个目录离线"
     offline_items = win._model.items()
     assert [item.id for item in offline_items] == online_ids
     assert {item.availability for item in offline_items} == {"offline"}
@@ -335,7 +346,8 @@ def test_offline_scan_preserves_items_and_marks_them_in_ui(offline_window) -> No
     assert win._detail_title.text() == "Offline Game"
     assert win._detail_status.text() == "离线"
     assert win._detail_status.property("state") == "offline"
-    assert win._detail_values["location"].text() == str(home / "游戏" / "Offline Game")
+    assert win._detail_values["location"].text() == ""
+    assert win._detail_values["root"].toolTip() == str(home / "游戏" / "Offline Game")
     assert win._current_item.availability == "offline"
     assert context.library.counts_by_category()["all"] == 2
 

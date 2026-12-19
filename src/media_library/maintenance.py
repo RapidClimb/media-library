@@ -13,8 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -246,19 +245,10 @@ class MaintenanceService:
             )
         return self._resolver
 
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        """Yield a short-lived connection and always close it (important on Windows)."""
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     # ------------------------------------------------------------------ root health
     def list_root_health(self) -> list[RootHealth]:
         """Return the accessibility state of every configured library root."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
         health = [self._health_from_row(row) for row in rows]
         health.sort(key=lambda entry: (CATEGORY_ORDER.get(entry.category, 99), entry.root_id))
@@ -387,7 +377,7 @@ class MaintenanceService:
         label = str(identity.label or "")
         relative = str(identity.relative_path or "")
 
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 row = connection.execute(
@@ -475,7 +465,7 @@ class MaintenanceService:
         each by name and id.
         """
         item_id = _coerce_item_id(missing_item_id)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             source = connection.execute(
                 "SELECT * FROM library_items WHERE id = ?", (item_id,)
             ).fetchone()
@@ -583,7 +573,7 @@ class MaintenanceService:
         if item_key == candidate_key:
             raise MaintenanceError("An item cannot be relinked to itself.")
         # Phase 1 (no write lock): validate and re-fingerprint the candidate file.
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             state = self._load_relink_state(connection, item_key, candidate_key)
         expected = (
             str(state.candidate_fingerprint["algo"]),
@@ -602,7 +592,7 @@ class MaintenanceService:
             )
 
         # Phase 2: re-validate under the write lock and change rows atomically.
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 state = self._load_relink_state(connection, item_key, candidate_key)
@@ -863,7 +853,7 @@ class MaintenanceService:
         if limit is not None:
             sql += " LIMIT ?"
             parameters.append(limit)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 rows = connection.execute(sql, parameters).fetchall()
             except sqlite3.Error as exc:
@@ -899,7 +889,7 @@ class MaintenanceService:
             raise MaintenanceError("The maintenance history record does not exist.") from exc
         kind = ""
         target_id = 0
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 record = connection.execute(

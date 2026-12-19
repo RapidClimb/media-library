@@ -209,7 +209,7 @@ def test_dialog_opens_empty_with_safety_hints(qapp, env, open_dialog) -> None:
         assert widget.isEnabled() is False
 
     texts = [label.text() for label in dialog.findChildren(QLabel)]
-    assert any("同一 item 可以加入多个合集" in text for text in texts)
+    assert any("一个条目可以加入多个合集" in text for text in texts)
     assert any("不会删除任何馆藏条目或磁盘文件" in text for text in texts)
 
 
@@ -290,7 +290,7 @@ def test_create_then_rename_describe_and_rate(qapp, env, open_dialog) -> None:
     assert "0 个条目" in entry_text
     assert "评分 0/5" in entry_text
     assert dialog._new_name_edit.text() == ""
-    assert dialog._detail_heading_label.text() == "合集详情 · RPG 精选"
+    assert dialog._detail_heading_label.text() == "合集详情 / RPG 精选"
     assert dialog._name_edit.text() == "RPG 精选"
     assert dialog._description_edit.toPlainText() == ""
     assert dialog._rating_spin.value() == 0
@@ -314,7 +314,7 @@ def test_create_then_rename_describe_and_rate(qapp, env, open_dialog) -> None:
     entry_text = dialog._collections_list.item(0).text()
     assert entry_text.splitlines()[0] == "RPG 经典"
     assert "评分 4/5" in entry_text
-    assert dialog._detail_heading_label.text() == "合集详情 · RPG 经典"
+    assert dialog._detail_heading_label.text() == "合集详情 / RPG 经典"
     assert dialog._name_edit.text() == "RPG 经典"
     assert dialog._description_edit.toPlainText() == "收集喜欢的长篇角色扮演游戏。"
     assert dialog._rating_spin.value() == 4
@@ -359,10 +359,10 @@ def test_add_multiple_items_and_put_the_same_item_into_a_second_collection(
     assert dialog._status_label.text() == "已添加 2 个条目。"
     alpha_lines = dialog._members_list.item(0).text().splitlines()
     assert alpha_lines[0] == "Alpha"
-    assert alpha_lines[1] == "游戏 · Alpha"
+    assert alpha_lines[1] == "游戏 / Alpha"
     assert dialog._collections_list.item(0).text().splitlines()[1].startswith("2 个条目")
     assert dialog._members_hint_label.text() == (
-        "「添加条目…」可一次勾选多个条目；已在当前合集中的条目不会重复列出。"
+        "「添加条目…」支持一次勾选多个条目；已在当前合集中的条目不会重复出现。"
     )
 
     # The picker for the same collection leaves out items that are already members.
@@ -501,7 +501,7 @@ def test_cover_is_chosen_from_members_and_can_be_cleared(qapp, env, open_dialog)
 
     assert env.service.get_collection(record.id).cover_item_id == ids["Beta"]
     assert dialog._cover_label.text() == "封面：Beta"
-    assert dialog._members_list.item(1).text().splitlines()[0] == "Beta · 封面"
+    assert dialog._members_list.item(1).text().splitlines()[0] == "Beta / 封面"
     assert "已设封面" in dialog._collections_list.item(0).text()
     assert dialog._status_label.text() == "已将「Beta」设为封面。"
     assert dialog._set_cover_button.isEnabled() is False  # Beta is already the cover
@@ -594,7 +594,7 @@ def test_item_picker_search_checkboxes_and_select_buttons(qapp, env) -> None:
         assert listed == {ids["Beta"], ids["Gamma"]}  # existing member Alpha is not offered
         assert picker.selected_item_ids() == []
         assert picker._add_button.isEnabled() is False
-        assert picker._count_label.text() == "已勾选 0 个 · 显示 2/2 个可选条目"
+        assert picker._count_label.text() == "已勾选 0 个 / 显示 2/2 个可选条目"
 
         beta_row = _picker_row(picker, ids["Beta"])
         picker._items_list.item(beta_row).setCheckState(Qt.CheckState.Checked)
@@ -603,7 +603,7 @@ def test_item_picker_search_checkboxes_and_select_buttons(qapp, env) -> None:
         assert picker._add_button.isEnabled() is True
         assert "已勾选 1 个" in picker._count_label.text()
         assert picker._message_label.text() == (
-            "同一 item 可以属于多个合集；这里只列出尚未加入当前合集的条目。"
+            "一个条目可以属于多个合集；这里只列出尚未加入当前合集的条目。"
         )
 
         # Search narrows the list; the check state of hidden rows is kept.
@@ -611,7 +611,7 @@ def test_item_picker_search_checkboxes_and_select_buttons(qapp, env) -> None:
         qapp.processEvents()
         assert picker._items_list.item(_picker_row(picker, ids["Beta"])).isHidden() is True
         assert picker._items_list.item(_picker_row(picker, ids["Gamma"])).isHidden() is False
-        assert picker._count_label.text() == "已勾选 1 个 · 显示 1/2 个可选条目"
+        assert picker._count_label.text() == "已勾选 1 个 / 显示 1/2 个可选条目"
         assert picker.selected_item_ids() == [ids["Beta"]]
 
         picker._select_all_button.click()
@@ -627,7 +627,7 @@ def test_item_picker_search_checkboxes_and_select_buttons(qapp, env) -> None:
         picker._search_edit.setText("zzz-no-such-item")
         qapp.processEvents()
         assert picker._message_label.text() == "没有匹配「zzz-no-such-item」的条目。"
-        assert picker._count_label.text() == "已勾选 0 个 · 显示 0/2 个可选条目"
+        assert picker._count_label.text() == "已勾选 0 个 / 显示 0/2 个可选条目"
 
         # Clearing the search brings everything back; only the ticked row is returned.
         picker._search_edit.setText("")
@@ -655,7 +655,7 @@ def test_item_picker_is_empty_when_every_item_is_already_a_member(qapp, env) -> 
         assert picker._message_label.text() == (
             "没有可添加的条目：馆藏为空，或所有条目都已在这个合集中。"
         )
-        assert picker._count_label.text() == "已勾选 0 个 · 显示 0/0 个可选条目"
+        assert picker._count_label.text() == "已勾选 0 个 / 显示 0/0 个可选条目"
         assert picker._add_button.isEnabled() is False
         assert picker._select_all_button.isEnabled() is False
         assert picker._select_none_button.isEnabled() is False
@@ -771,9 +771,9 @@ def test_main_window_collections_button_opens_dialog_and_refreshes_after_close(
 
 
 # ------------------------------------------------------------------ statistics
-_ZH_ZERO_STATS = "0 个成员 · 观看 0 次 / 00:00 · 游戏 0 次 / 00:00 · 已看完 0"
-_EN_ZERO_STATS = "0 member(s) · Watched 0 time(s) / 00:00 · Played 0 time(s) / 00:00 · Finished 0"
-_ZH_TWO_IDLE_STATS = "2 个成员 · 观看 0 次 / 00:00 · 游戏 0 次 / 00:00 · 已看完 0"
+_ZH_ZERO_STATS = "0 个成员 / 观看 0 次 / 00:00 / 游戏 0 次 / 00:00 / 已看完 0"
+_EN_ZERO_STATS = "0 member(s) / Watched 0 time(s) / 00:00 / Played 0 time(s) / 00:00 / Finished 0"
+_ZH_TWO_IDLE_STATS = "2 个成员 / 观看 0 次 / 00:00 / 游戏 0 次 / 00:00 / 已看完 0"
 
 
 def test_dialog_shows_stats_for_selected_collection_and_refreshes_after_changes(
@@ -804,7 +804,7 @@ def test_dialog_shows_stats_for_selected_collection_and_refreshes_after_changes(
     dialog._add_button.click()
     qapp.processEvents()
     assert dialog._stats_label.text() == (
-        "2 个成员 · 观看 3 次 / 03:23 · 游戏 2 次 / 1:07:03 · 已看完 1"
+        "2 个成员 / 观看 3 次 / 03:23 / 游戏 2 次 / 1:07:03 / 已看完 1"
     )
     stats = env.service.get_collection_stats(record.id)
     assert stats.member_count == 2
@@ -819,7 +819,7 @@ def test_dialog_shows_stats_for_selected_collection_and_refreshes_after_changes(
     dialog._refresh_button.click()
     qapp.processEvents()
     assert dialog._stats_label.text() == (
-        "3 个成员 · 观看 4 次 / 11:43 · 游戏 3 次 / 1:18:43 · 已看完 2"
+        "3 个成员 / 观看 4 次 / 11:43 / 游戏 3 次 / 1:18:43 / 已看完 2"
     )
 
     # Removing the selected members immediately recalculates the summary.
@@ -830,7 +830,7 @@ def test_dialog_shows_stats_for_selected_collection_and_refreshes_after_changes(
     qapp.processEvents()
     assert _member_ids(qapp, dialog) == [ids["Beta"]]
     assert dialog._stats_label.text() == (
-        "1 个成员 · 观看 1 次 / 01:23 · 游戏 1 次 / 1:02:03 · 已看完 0"
+        "1 个成员 / 观看 1 次 / 01:23 / 游戏 1 次 / 1:02:03 / 已看完 0"
     )
 
     # New sessions written while the dialog is open show up after Reload.
@@ -839,7 +839,7 @@ def test_dialog_shows_stats_for_selected_collection_and_refreshes_after_changes(
     dialog._refresh_button.click()
     qapp.processEvents()
     assert dialog._stats_label.text() == (
-        "1 个成员 · 观看 2 次 / 02:00 · 游戏 1 次 / 1:02:03 · 已看完 1"
+        "1 个成员 / 观看 2 次 / 02:00 / 游戏 1 次 / 1:02:03 / 已看完 1"
     )
 
     # Each collection has its own summary: the new empty one stays at zero.
@@ -856,7 +856,7 @@ def test_dialog_shows_stats_for_selected_collection_and_refreshes_after_changes(
     qapp.processEvents()
     assert dialog.current_collection_id == record.id
     assert dialog._stats_label.text() == (
-        "1 个成员 · 观看 2 次 / 02:00 · 游戏 1 次 / 1:02:03 · 已看完 1"
+        "1 个成员 / 观看 2 次 / 02:00 / 游戏 1 次 / 1:02:03 / 已看完 1"
     )
 
 
@@ -877,7 +877,7 @@ def test_dialog_shows_english_stats_and_refreshes(qapp, env, open_dialog) -> Non
     dialog._refresh_button.click()
     qapp.processEvents()
     assert dialog._stats_label.text() == (
-        "2 member(s) · Watched 1 time(s) / 02:05 · Played 1 time(s) / 1:01:01 · Finished 1"
+        "2 member(s) / Watched 1 time(s) / 02:05 / Played 1 time(s) / 1:01:01 / Finished 1"
     )
 
 

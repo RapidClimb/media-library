@@ -15,7 +15,7 @@ from PySide6.QtCore import (
     Qt,
     QVariantAnimation,
 )
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..library import LibraryItem
@@ -37,6 +37,7 @@ GRID_MIN_WIDTH = 214
 # width (not the viewport) keeps the column count stable when the scrollbar
 # appears or disappears.
 GRID_SCROLL_RESERVE = 18
+WHEEL_SCROLL_STEP = 56
 COVER_CACHE_LIMIT = 64
 _NO_PARENT = QModelIndex()
 
@@ -156,6 +157,22 @@ class LibraryGridView(QListView):
         super().resizeEvent(event)
         self._fit_columns()
 
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
+        """Use a steady, slower pixel step for mouse-wheel scrolling.
+
+        Qt's icon-mode default can skip a large part of a dense grid per notch.
+        High-resolution touchpads keep their native pixel deltas; classic wheel
+        notches use a bounded pixel step instead.
+        """
+        angle = event.angleDelta().y()
+        if angle and not event.pixelDelta().y():
+            bar = self.verticalScrollBar()
+            steps = angle / 120.0
+            bar.setValue(bar.value() - round(steps * WHEEL_SCROLL_STEP))
+            event.accept()
+            return
+        super().wheelEvent(event)
+
     def showEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
         self._fit_columns()
@@ -212,11 +229,10 @@ class LibraryListModel(QAbstractListModel):
 class LibraryCardDelegate(QStyledItemDelegate):
     """Paints the Endfield index card: full-bleed cover, title band, file no.
 
-    Placeholder covers invert to ink-on-yellow when selected, so the active
-    record is readable at a glance without relying on a thin outline alone.
-    The current record lands a trace strip on its left edge and steps its
-    title band right, while keyboard focus draws registration brackets on any
-    focused card.
+    The active record fills its title band with the single signal colour and
+    switches the band copy to ink. Selection is carried by that filled band
+    and a trace border rather than yellow text on an ink surface. Keyboard
+    focus draws registration brackets on any focused card.
     """
 
     def __init__(self, parent=None) -> None:
@@ -281,7 +297,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         card = QRectF(option.rect).adjusted(4, 4, -4, -4)
         if selected:
             background, border, border_width = (
-                palette["selected_bg"],
+                palette["card_bg"],
                 palette["selected_border"],
                 2.0,
             )
@@ -295,28 +311,25 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.drawPath(path)
 
         cover = QRectF(card.left() + 2, card.top() + 2, card.width() - 4, 114)
-        cover_caption = self._paint_cover(painter, item, cover, palette, selected, index.row())
-        if cover_caption:
-            self._paint_cover_caption(painter, cover_caption, cover, palette, selected)
+        self._paint_cover(painter, item, cover, palette, index.row())
         if item.availability != "available":
             self._paint_status_overlay(painter, item, cover, palette)
+        if item.badges:
+            self._paint_badges(painter, item, cover, palette, selected)
 
-        # The current record lands a 4px ink trace down the left of its yellow
-        # title band and steps the text band right. Both are driven by the same
-        # progress so the move settles together; the cut-corner path keeps the
-        # strip inside the card.
-        shift = 6.0 * progress if selected else 0.0
+        # The selected record uses a solid signal title band with ink text
+        # (and its existing numbering) instead of the old left trace strip.
+        shift = 0.0
         if selected:
-            trace_top = cover.bottom() + 2.0
-            trace_height = max(0.0, (card.bottom() - 2.0 - trace_top) * progress)
-            if trace_height > 0.0:
-                painter.save()
-                painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
-                painter.fillRect(
-                    QRectF(card.left() + 2.0, trace_top, 4.0, trace_height),
-                    QColor(palette["title_selected"]),
-                )
-                painter.restore()
+            band_top = cover.bottom() + 2.0
+            band_height = max(0.0, (card.bottom() - 2.0 - band_top) * progress)
+            painter.save()
+            painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
+            painter.fillRect(
+                QRectF(card.left() + 2.0, band_top, card.width() - 4.0, band_height),
+                QColor(palette["selected_bg"]),
+            )
+            painter.restore()
 
         title_font = _font(13, 800)
         painter.setFont(title_font)
@@ -342,17 +355,16 @@ class LibraryCardDelegate(QStyledItemDelegate):
 
         meta_font = _font(10, 600)
         painter.setFont(meta_font)
+        # Ink on the signal band: never grey or yellow text on a coloured fill.
         meta_color = QColor(palette["title_selected"] if selected else palette["meta_text"])
-        if selected:
-            meta_color.setAlpha(190)
         painter.setPen(meta_color)
-        category_label = self.category_labels.get(item.category, item.category)
         meta_rect = QRectF(
             card.left() + 11.0 + shift,
             title_rect.bottom() + 1,
             text_width_available,
             15,
         )
+        category_label = self.category_labels.get(item.category, item.category)
         left_text = f"No.{index.row() + 1:03d} / {category_label}"
         kind_label = self.folder_label if item.kind == "folder" else item.kind.upper()
         kind_font = _font(10, 600, width=125)
@@ -394,13 +406,12 @@ class LibraryCardDelegate(QStyledItemDelegate):
         item: LibraryItem,
         cover: QRectF,
         palette: dict[str, str],
-        selected: bool,
         row: int,
-    ) -> str | None:
-        """Paint the cover area; return a caption to overlay on real art."""
+    ) -> None:
+        """Paint the cover area: real art stays clean; placeholder gets a label."""
         painter.save()
         painter.setClipRect(cover)
-        placeholder_bg = QColor(palette["title_selected"] if selected else palette["cover_bg"])
+        placeholder_bg = QColor(palette["cover_bg"])
         painter.fillRect(cover, placeholder_bg)
         drew_art = False
 
@@ -426,21 +437,21 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 drew_art = True
         if drew_art:
             painter.restore()
-            return self.cover_labels.get(item.category, item.category.upper())
+            return
 
         # Placeholder: large file number as a drafting watermark, plus category.
         number_font = _font(34, 800)
         painter.setFont(number_font)
-        watermark = QColor(palette["selected_bg"] if selected else palette["cover_ink"])
-        watermark.setAlpha(58 if selected else 44)
+        watermark = QColor(palette["cover_ink"])
+        watermark.setAlpha(44)
         painter.setPen(watermark)
         painter.drawText(
             QRectF(cover.left() + 8, cover.top() + 6, cover.width() - 16, 44),
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop),
             f"{row + 1:03d}",
         )
-        hatch = QColor(palette["selected_bg"] if selected else palette["cover_ink"])
-        hatch.setAlpha(38 if selected else 34)
+        hatch = QColor(palette["cover_ink"])
+        hatch.setAlpha(34)
         painter.setPen(QPen(hatch, 1.0))
         painter.drawLine(
             QPointF(cover.left(), cover.bottom() - 24), QPointF(cover.left() + 28, cover.bottom())
@@ -450,7 +461,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         )
         cover_font = _font(14, 800, width=125)
         painter.setFont(cover_font)
-        painter.setPen(QColor(palette["selected_bg"] if selected else palette["cover_ink"]))
+        painter.setPen(QColor(palette["cover_ink"]))
         caption = self.cover_labels.get(item.category, item.category.upper())
         painter.drawText(
             QRectF(cover.left() + 14, cover.bottom() - 36, cover.width() - 28, 22),
@@ -458,7 +469,6 @@ class LibraryCardDelegate(QStyledItemDelegate):
             elide(f"// {caption}", cover_font, cover.width() - 28),
         )
         painter.restore()
-        return None
 
     def _cover_pixmap(self, cover_path: str, target: QSize) -> QPixmap:
         source = cover_path
@@ -499,29 +509,36 @@ class LibraryCardDelegate(QStyledItemDelegate):
             self._cover_cache.popitem(last=False)
         return result
 
-    @staticmethod
-    def _paint_cover_caption(
-        painter: QPainter,
-        caption: str,
+    def _paint_badges(
+        self,
+        painter,
+        item,
         cover: QRectF,
         palette: dict[str, str],
         selected: bool,
     ) -> None:
-        """A dark label block keeps the category readable over any artwork."""
-        font = _font(11, 700, width=125)
+        """Paint compact collection membership badges in the cover's top-left."""
+        font = _font(9, 700, width=125)
+        measure_font = font
         painter.save()
-        painter.setFont(font)
-        width = min(cover.width() - 20, measure_text(caption, font) + 22)
-        block = QRectF(cover.left() + 8, cover.bottom() - 28, width, 20)
-        background = QColor(palette["selected_bg"] if selected else palette["title_selected"])
-        background.setAlpha(235)
-        painter.fillRect(block, background)
-        painter.setPen(QColor(palette["title_selected"] if selected else palette["selected_bg"]))
-        painter.drawText(
-            block,
-            int(Qt.AlignmentFlag.AlignCenter),
-            elide(caption, font, block.width() - 8),
-        )
+        painter.setClipRect(cover)
+        x = cover.left() + 8.0
+        y = cover.top() + 8.0
+        for text in item.badges[:2]:
+            width = min(cover.width() - 16.0, measure_text(text, measure_font) + 14.0)
+            rect = QRectF(x, y, width, 18.0)
+            painter.fillRect(
+                rect,
+                QColor(palette["selected_bg"] if selected else palette["title_selected"]),
+            )
+            painter.setFont(font)
+            painter.setPen(QColor(palette["title_selected"] if selected else palette["label_text"]))
+            painter.drawText(
+                rect, int(Qt.AlignmentFlag.AlignCenter), elide(text, font, width - 6.0)
+            )
+            x += width + 5.0
+            if x >= cover.right() - 40.0:
+                break
         painter.restore()
 
     def _paint_status_overlay(

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..path_identity import extension_key
+
 FOLDER_CATEGORIES: tuple[str, ...] = ("games", "anime", "videos", "images", "voice")
 CATEGORY_ORDER: dict[str, int] = {
     category: index for index, category in enumerate(FOLDER_CATEGORIES)
@@ -30,7 +32,8 @@ def is_ignored_name(name: str) -> bool:
     """Hide dotfiles, folder metadata, and sidecar subtitles/lyrics from the catalog."""
     if name.startswith(".") or name.casefold() in IGNORED_NAMES:
         return True
-    return Path(name).suffix.casefold() in IGNORED_SIDECAR_EXTENSIONS
+    extension = extension_key(name)
+    return bool(extension) and f".{extension}" in IGNORED_SIDECAR_EXTENSIONS
 
 
 def item_is_missing(is_missing: object, missing_at: object) -> bool:
@@ -98,6 +101,7 @@ class LibraryItem:
     cover_path: str | None = None
     rating: int = 0
     missing_at: str | None = None
+    badges: tuple[str, ...] = ()
 
     @property
     def effective_title(self) -> str:

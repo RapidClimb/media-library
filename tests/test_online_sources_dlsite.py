@@ -342,7 +342,7 @@ def test_settings_dialog_dlsite_checkbox_saves_and_restores_switch(
         assert checkbox.text() == "DLsite"
         assert checkbox.accessibleName() == "DLsite"
         assert "按 RJ 编号在线获取作品信息" in checkbox.toolTip()
-        assert "只关闭在线取数" in checkbox.toolTip()
+        assert "关闭只停用在线获取" in checkbox.toolTip()
         assert "本地 RJ 编号识别" in checkbox.toolTip()
         assert "DLsite" in dialog._sources_hint.text()
 
@@ -363,8 +363,8 @@ def test_settings_dialog_dlsite_checkbox_saves_and_restores_switch(
         assert window._translator.language == "en"
         checkbox = dialog._source_checkboxes["dlsite"]
         assert checkbox.text() == "DLsite"
-        assert "Fetch work metadata online by RJ code" in checkbox.toolTip()
-        assert "local RJ code recognition keeps working" in checkbox.toolTip()
+        assert "Fetch work details online by RJ code" in checkbox.toolTip()
+        assert "does not affect local RJ code recognition" in checkbox.toolTip()
         assert "DLsite" in dialog._sources_hint.text()
         assert checkbox.isChecked() is False
 

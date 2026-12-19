@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -622,6 +623,88 @@ MIGRATIONS: tuple[Migration, ...] = (
             "ALTER TABLE library_item_fingerprints ADD COLUMN source_modified_ns INTEGER",
         ),
     ),
+    Migration(
+        version=19,
+        name="mixed_collections_and_disk_snapshots",
+        statements=(
+            """
+            CREATE TABLE mixed_collections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_kind TEXT NOT NULL CHECK(source_kind IN ('folder', 'loose_file')),
+                source_relpath TEXT NOT NULL,
+                source_key TEXT NOT NULL UNIQUE,
+                cover_node_id INTEGER REFERENCES mixed_nodes(id) ON DELETE SET NULL,
+                ordering_mode TEXT NOT NULL DEFAULT 'natural'
+                    CHECK(ordering_mode IN ('natural', 'manual')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE mixed_nodes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                collection_id INTEGER NOT NULL
+                    REFERENCES mixed_collections(id) ON DELETE CASCADE,
+                parent_id INTEGER REFERENCES mixed_nodes(id) ON DELETE CASCADE,
+                source_kind TEXT NOT NULL CHECK(source_kind IN ('managed', 'library')),
+                library_item_id INTEGER REFERENCES library_items(id) ON DELETE CASCADE,
+                relative_path TEXT NOT NULL DEFAULT '',
+                path_key TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                category TEXT NOT NULL
+                    CHECK(category IN ('images', 'videos', 'voice', 'games', 'mixed')),
+                kind TEXT NOT NULL,
+                size_bytes INTEGER,
+                modified_ns INTEGER,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                added_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE UNIQUE INDEX idx_mixed_nodes_managed_key
+            ON mixed_nodes(collection_id, path_key)
+            WHERE source_kind = 'managed'
+            """,
+            """
+            CREATE UNIQUE INDEX idx_mixed_nodes_library_item
+            ON mixed_nodes(library_item_id)
+            WHERE library_item_id IS NOT NULL
+            """,
+            """
+            CREATE INDEX idx_mixed_nodes_collection_parent
+            ON mixed_nodes(collection_id, parent_id, sort_order, id)
+            """,
+            """
+            CREATE INDEX idx_mixed_nodes_library
+            ON mixed_nodes(library_item_id)
+            """,
+            """
+            CREATE TABLE mixed_ignored_paths (
+                path_key TEXT PRIMARY KEY,
+                relative_path TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('folder', 'loose_file', 'member')),
+                ignored_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE disk_usage_snapshots (
+                volume_key TEXT PRIMARY KEY,
+                label TEXT NOT NULL DEFAULT '',
+                mount_path TEXT NOT NULL DEFAULT '',
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                used_bytes INTEGER NOT NULL DEFAULT 0,
+                free_bytes INTEGER NOT NULL DEFAULT 0,
+                managed_bytes INTEGER NOT NULL DEFAULT 0,
+                managed_root_count INTEGER NOT NULL DEFAULT 0,
+                media_percent REAL NOT NULL DEFAULT 0,
+                online INTEGER NOT NULL DEFAULT 0 CHECK(online IN (0, 1)),
+                captured_at TEXT NOT NULL
+            )
+            """,
+        ),
+    ),
 )
 
 
@@ -634,6 +717,15 @@ class Database:
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        """Yield a short-lived connection and always close it (important on Windows)."""
+        connection = self.connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     def connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)

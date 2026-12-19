@@ -1,7 +1,7 @@
 # 项目文件地图（2026-12-18）
 
 > 目的：让人或智能体快速找到「某个东西在哪个文件」。源码/测试/文档是仓库内容；`.local/`、`.venv/`、`dist/`、`build/`、缓存是本地目录，不提交。
-> 当前版本 **1.16.5**（`src/media_library/__init__.py`），数据库 schema **v18**，设置 schema **v8**。
+> 当前本地版本 **1.16.8**（`src/media_library/__init__.py`，尚未发布），数据库 schema **v19**，设置 schema **v8**。已发布版本仍为 v1.16.5。
 
 ## 顶层目录
 
@@ -37,6 +37,7 @@
 - `maintenance.py` — 馆藏体检、根重定位、候选归位/撤销；`import_preview.py` — 导入预览。
 - `collections.py`、`reader.py`、`games.py`、`bookmarks.py`、`inbox.py`、`moving.py`、`tagging.py`、`search_index.py`、`media_files.py`、`metadata_health.py`、`thumbnails.py`、`online_cache.py`。
   - 虚拟合集、TXT/EPUB/CBZ 阅读、GameAction/启动配置、书签、待整理移动、标签、FTS5 搜索、媒体文件辅助、元数据健康检查、缩略图缓存、在线候选缓存。
+- **1.16.8 新结构与只读领域**：`path_identity.py`（统一路径身份/自然排序/根内校验）；`filesystem.py`（共享目录项 stat/链接与重解析点判断）；`mixed/`（独立混合合集服务与扫描）；`images/`（图片根与相册只读目录）；`storage/`（`inventory`、`disk_usage`、`duplicates`）；`tasks/jobs.py`（统一后台作业调度、取消与单飞）。`inbox.py`/`moving.py` 后端与旧数据保留；原待整理 UI 以「未分类」一级分类恢复；混合隐藏规则收在 `LibraryService`。
 
 **元数据域 `metadata/`**
 
@@ -54,12 +55,13 @@
 
 - `center.py` — TaskCenter（扫描、指纹、元数据、整理等 worker 与取消）；`pending.py` — 待处理任务持久化；`watcher.py` — 目录监视。
 
-**界面 `ui/`（40 个 Python 文件）**
+**界面 `ui/`（53 个 Python 文件）**
 
 - 外壳/主题：`main_window.py`（状态/业务编排、快捷键、设置持久化、DLsite 开关门控）、`main_window_chrome.py`（侧栏/页眉/工具栏/工具菜单，`HEADER_TITLE_WIDTH/HEIGHT` 读数带锚定）、`theme.py`、`endfield.py`（archive 色板 token）、`endfield_polish.py`（语义 tone/标签字体）、`endfield_style.py`（自绘 QStyle）、`endfield_widgets.py`（ChamferButton/TelemetryBar/SignalBar/AccentTitle/ToneFrame 等）、`paint_kit.py`（字体/测量/基础绘制）、`motion.py`（动效与减少动态效果）。
 - 馆藏视图：`library_view.py`（网格卡片、选中动效、封面 LRU、token 画刷）、`formatting.py`。
-- 对话框：`dialog_base.py`（`ToolDialog`、屏幕适配 helper）、`dialog_utils.py`、`settings_dialog.py`（五项目录）、`maintenance_dialog.py`、`import_preview_dialog.py`、`metadata_dialog.py`、`metadata_batch_dialog.py`、`metadata_health_dialog.py`、`collections_dialog.py`、`continue_watching_dialog.py`、`move_dialog.py`、`move_history_dialog.py`、`tag_manager_dialog.py`、`tag_picker_dialog.py`、`game_actions_dialog.py`、`game_history_dialog.py`、`bookmark_dialog.py`、`reader_dialog.py`、`image_viewer.py`、`player_dialog.py`、`player_widgets.py`、`guide_dialog.py`、`roots_dialog.py`。
+- 对话框：`dialog_base.py`（`CenteredDialog`/`ToolDialog`、屏幕适配 helper）、`dialog_utils.py`、`settings_dialog.py`（五项目录）、`maintenance_dialog.py`、`import_preview_dialog.py`、`metadata_dialog.py`、`metadata_batch_dialog.py`、`metadata_health_dialog.py`、`collections_dialog.py`、`continue_watching_dialog.py`、`move_dialog.py`、`move_history_dialog.py`、`tag_manager_dialog.py`、`tag_picker_dialog.py`、`game_actions_dialog.py`、`game_history_dialog.py`、`bookmark_dialog.py`、`reader_dialog.py`、`image_viewer.py`、`player_dialog.py`、`player_widgets.py`、`guide_dialog.py`、`roots_dialog.py`。
 - `branding.py` — 品牌标记（logo 资产不随 UI 改版变动）。
+- 1.16.8 新增功能界面：`ui/features/images/`（图片根/相册）、`ui/features/mixed/`（混合合集页/管理对话框）、`ui/features/storage/`（内嵌 `disk_usage_panel.py`、`duplicates_dialog.py`）；`ui/features/common/card_page.py`（图片页/混合合集页共享卡片网格、空态、缩略图任务）。原 `move_dialog.py`、`move_history_dialog.py` 已恢复用于「未分类」。
 
 **静态资源**
 

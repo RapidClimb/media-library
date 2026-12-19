@@ -38,7 +38,7 @@ def _make_env(tmp_path: Path, resolver_class) -> SimpleNamespace:
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 18
+    assert database.initialize() == 19
     resolver = resolver_class({"VOL1": volume})
     library = LibraryService(database, paths, resolver)
     games = volume / "games"

@@ -38,6 +38,7 @@ from .endfield_widgets import (
     CommandRail,
     CornerPanel,
     CoverLabel,
+    ElidedLabel,
     EmptyCanvas,
     Hairline,
     RailNote,
@@ -49,6 +50,7 @@ from .endfield_widgets import (
     ToneFrame,
 )
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView
+from .paint_kit import SPACE_SCALE as S
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -58,7 +60,14 @@ if TYPE_CHECKING:
 
 ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
-NAV_ENTRIES: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS, INBOX_CATEGORY)
+MIXED_VIEW = "mixed"
+NAV_ENTRIES: tuple[str, ...] = (
+    ALL_VIEW,
+    *FOLDER_CATEGORIES,
+    BOOKMARKS,
+    MIXED_VIEW,
+    INBOX_CATEGORY,
+)
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
 # Reserved heading width (covers the longest localized category title at the
 # page-title font). Keeping it fixed stops the telemetry band from moving when
@@ -94,13 +103,14 @@ class MainWindowChromeMixin:
         def _open_collections_dialog(self) -> None: ...
         def _open_continue_watching_dialog(self) -> None: ...
         def _open_reader_dialog(self) -> None: ...
-        def _open_move_history(self) -> None: ...
+        def _open_duplicates(self) -> None: ...
         def _start_scan(self) -> None: ...
         def _open_metadata_batch_dialog(self) -> None: ...
         def _open_metadata_health_dialog(self) -> None: ...
         def _fetch_new_metadata(self) -> None: ...
         def _fetch_all_metadata(self) -> None: ...
         def _retry_failed_metadata(self) -> None: ...
+        def _toggle_detail_panel(self) -> None: ...
         def _open_tag_filter_dialog(self) -> None: ...
         def _open_bulk_tags_dialog(self) -> None: ...
         def _open_tag_manager(self) -> None: ...
@@ -125,6 +135,11 @@ class MainWindowChromeMixin:
         def _choose_game_executable_clicked(self) -> None: ...
         def _open_game_actions(self) -> None: ...
         def _open_game_history(self) -> None: ...
+        def _open_current_item_folder(self) -> None: ...
+        def _on_membership_link_activated(self, link: str) -> None: ...
+        def _show_detail_path_menu(self, position) -> None: ...
+        def _show_hidden_mixed_items(self) -> None: ...
+        def _open_move_history(self) -> None: ...
 
     # ------------------------------------------------------------------ small factories
     def _new_button(self, parent: QWidget, object_name: str = "secondaryButton", *, handler=None):
@@ -168,14 +183,14 @@ class MainWindowChromeMixin:
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(248)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(22, 24, 22, 18)
+        layout.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
         layout.setSpacing(0)
 
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(12)
+        brand_row.setSpacing(S["md"])
         brand_row.addWidget(BrandMark(sidebar), 0, Qt.AlignmentFlag.AlignTop)
         brand_text = QVBoxLayout()
-        brand_text.setSpacing(2)
+        brand_text.setSpacing(S["xs"])
         self._brand_title = QLabel(sidebar)
         self._brand_title.setObjectName("brandTitle")
         self._brand_tagline = QLabel(sidebar)
@@ -185,15 +200,15 @@ class MainWindowChromeMixin:
         brand_text.addWidget(self._brand_tagline)
         brand_row.addLayout(brand_text, 1)
         layout.addLayout(brand_row)
-        layout.addSpacing(16)
+        layout.addSpacing(S["lg"])
 
         layout.addWidget(Hairline(sidebar))
-        layout.addSpacing(14)
+        layout.addSpacing(S["lg"])
 
         self._section_label = QLabel(sidebar)
         self._section_label.setObjectName("sectionLabel")
         layout.addWidget(self._section_label)
-        layout.addSpacing(8)
+        layout.addSpacing(S["sm"])
 
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
@@ -208,16 +223,17 @@ class MainWindowChromeMixin:
             self._button_group.addButton(button)
             self._nav_buttons[category] = button
             layout.addWidget(button)
-            layout.addSpacing(2)
+            layout.addSpacing(S["xs"])
         self._nav_buttons[self._current_category].setChecked(True)
 
         layout.addStretch(1)
 
         note = RailNote(sidebar)
         note.setObjectName("sidebarNote")
+        self._sidebar_note = note
         note_layout = QVBoxLayout(note)
-        note_layout.setContentsMargins(16, 14, 14, 14)
-        note_layout.setSpacing(4)
+        note_layout.setContentsMargins(S["lg"], S["md"], S["md"], S["md"])
+        note_layout.setSpacing(S["xs"])
         self._note_title = QLabel(note)
         self._note_title.setObjectName("sidebarNoteTitle")
         self._note_body = QLabel(note)
@@ -226,13 +242,13 @@ class MainWindowChromeMixin:
         note_layout.addWidget(self._note_title)
         note_layout.addWidget(self._note_body)
         layout.addWidget(note)
-        layout.addSpacing(10)
+        layout.addSpacing(S["md"])
 
         self._settings_button = self._new_button(
             sidebar, "settingsSidebarButton", handler=self._open_settings
         )
         layout.addWidget(self._settings_button)
-        layout.addSpacing(5)
+        layout.addSpacing(S["xs"])
 
         self._sidebar_stage = QLabel(sidebar)
         self._sidebar_stage.setObjectName("sidebarStage")
@@ -243,16 +259,16 @@ class MainWindowChromeMixin:
     def _build_content(self, parent: QWidget) -> QWidget:
         content = TechBackdrop(parent)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(32, 20, 32, 20)
+        layout.setContentsMargins(S["xxl"], S["lg"], S["xxl"], S["lg"])
         layout.setSpacing(0)
 
         self._signal_bar = SignalBar(content)
         layout.addWidget(self._signal_bar)
-        layout.addSpacing(10)
+        layout.addSpacing(S["sm"])
 
         # Header: eyebrow + title on the left, telemetry strip on the right.
         header = QHBoxLayout()
-        header.setSpacing(18)
+        header.setSpacing(S["lg"])
         self._title_column = QWidget(content)
         self._title_column.setObjectName("titleColumn")
         self._title_column.setFixedWidth(HEADER_TITLE_WIDTH)
@@ -273,12 +289,12 @@ class MainWindowChromeMixin:
         # its geometry therefore depends on the window, never on the title.
         header.addWidget(self._telemetry_bar, 1)
         layout.addLayout(header)
-        layout.addSpacing(10)
+        layout.addSpacing(S["sm"])
 
         # Compact toolbar: elastic search, the one frequent action (continue
         # watching), the tools menu, and the single primary action (scan).
         toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
+        toolbar.setSpacing(S["sm"])
         self._search_input = SearchLineEdit(content)
         self._search_input.setObjectName("searchInput")
         self._search_input.setClearButtonEnabled(True)
@@ -295,28 +311,42 @@ class MainWindowChromeMixin:
         self._scan_button = self._new_button(content, "primaryButton", handler=self._start_scan)
         toolbar.addWidget(self._scan_button)
         layout.addLayout(toolbar)
-        layout.addSpacing(8)
+        layout.addSpacing(S["sm"])
 
         self._library_controls = self._build_view_controls(content)
         layout.addWidget(self._library_controls)
-        layout.addSpacing(8)
+        layout.addSpacing(S["sm"])
 
         # Metadata actions live on their own command strip so the search row
         # never gets crushed when four or five actions are visible.
         self._metadata_actions_bar = self._build_metadata_actions_bar(content)
         layout.addWidget(self._metadata_actions_bar)
-        layout.addSpacing(8)
+        layout.addSpacing(S["sm"])
 
         self._active_tag_filter_bar = self._build_tag_filter_bar(content)
         layout.addWidget(self._active_tag_filter_bar)
-        layout.addSpacing(8)
+        layout.addSpacing(S["sm"])
 
         layout.addWidget(Hairline(content))
-        layout.addSpacing(7)
+        layout.addSpacing(S["sm"])
         info_row = QHBoxLayout()
-        info_row.setSpacing(12)
+        info_row.setSpacing(S["md"])
         self._results_label = QLabel(content)
         self._results_label.setObjectName("resultsLabel")
+        self._hidden_mixed_button = self._new_button(
+            content, "miniButton", handler=self._show_hidden_mixed_items
+        )
+        self._hidden_mixed_button.setObjectName("hiddenMixedButton")
+        self._hidden_mixed_button.hide()
+        self._move_history_button = self._new_button(
+            content, "miniButton", handler=self._open_move_history
+        )
+        self._move_history_button.setObjectName("moveHistoryButton")
+        self._move_history_button.hide()
+        self._detail_toggle_button = self._new_button(
+            content, "miniButton", handler=self._toggle_detail_panel
+        )
+        self._detail_toggle_button.setObjectName("detailToggleButton")
         self._game_status_label = QLabel(content)
         self._game_status_label.setObjectName("gameStatus")
         self._game_status_label.setMinimumWidth(0)
@@ -337,11 +367,14 @@ class MainWindowChromeMixin:
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
         info_row.addWidget(self._results_label)
+        info_row.addWidget(self._hidden_mixed_button)
+        info_row.addWidget(self._move_history_button)
+        info_row.addWidget(self._detail_toggle_button)
         info_row.addStretch(1)
         info_row.addWidget(self._game_status_label)
         info_row.addWidget(self._scan_status_label)
         layout.addLayout(info_row)
-        layout.addSpacing(8)
+        layout.addSpacing(S["sm"])
 
         self._metadata_progress_panel = ToneFrame(content, alert=True)
         self._metadata_progress_panel.setObjectName("metadataProgressPanel")
@@ -361,12 +394,14 @@ class MainWindowChromeMixin:
         progress_layout.addWidget(self._metadata_progress)
         self._metadata_progress_panel.hide()
         layout.addWidget(self._metadata_progress_panel)
-        layout.addSpacing(8)
+        layout.addSpacing(S["sm"])
 
         body = QHBoxLayout()
-        body.setSpacing(18)
+        body.setSpacing(S["lg"])
         body.addLayout(self._build_library_stack(content), 1)
-        body.addWidget(self._build_detail_panel(content))
+        self._detail_panel = self._build_detail_panel(content)
+        self._detail_collapsed = False
+        body.addWidget(self._detail_panel)
         layout.addLayout(body, 1)
         return content
 
@@ -382,17 +417,14 @@ class MainWindowChromeMixin:
         )
         self._collections_action = self._new_tool_action(parent, self._open_collections_dialog)
         self._reader_action = self._new_tool_action(parent, self._open_reader_dialog)
-        self._move_history_action = self._new_tool_action(parent, self._open_move_history)
-        # The move history entry keeps its old behaviour: it is shown only
-        # while the inbox ("to sort") category is open.
-        self._move_history_action.setVisible(False)
+        self._duplicates_action = self._new_tool_action(parent, self._open_duplicates)
         self._tool_actions: tuple[QAction, ...] = (
             self._manage_action,
             self._maintenance_action,
             self._import_preview_action,
             self._collections_action,
             self._reader_action,
-            self._move_history_action,
+            self._duplicates_action,
         )
         for action in self._tool_actions:
             menu.addAction(action)
@@ -621,6 +653,11 @@ class MainWindowChromeMixin:
         self._detail_title.setWordWrap(True)
         self._detail_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         detail_layout.addWidget(self._detail_title)
+        self._detail_signal_bar = SignalBar(detail_page)
+        self._detail_signal_bar.setObjectName("detailSignalBar")
+        self._detail_signal_bar.setFixedHeight(3)
+        detail_layout.addSpacing(5)
+        detail_layout.addWidget(self._detail_signal_bar)
         detail_layout.addSpacing(8)
 
         self._rating_row_widget = QWidget(detail_page)
@@ -696,6 +733,7 @@ class MainWindowChromeMixin:
         specs = (
             ("category", "library.detail.category"),
             ("meta", "library.detail.meta"),
+            ("membership", "library.detail.membership"),
             ("location", "library.detail.location"),
             ("description", "bookmark.description"),
             ("root", "library.detail.root"),
@@ -717,10 +755,14 @@ class MainWindowChromeMixin:
             key_label.setProperty("translation_key", key)
             key_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             key_label.setFixedWidth(68)
-            value_label = QLabel(field_widget)
+            is_path = field in {"root", "location"}
+            value_label = ElidedLabel(field_widget) if is_path else QLabel(field_widget)
             value_label.setObjectName("detailValue")
-            value_label.setWordWrap(True)
-            value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            if is_path:
+                value_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+            else:
+                value_label.setWordWrap(True)
+                value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             field_layout.addWidget(key_label, 0, Qt.AlignmentFlag.AlignTop)
             field_layout.addWidget(value_label, 1)
             detail_layout.addWidget(field_widget)
@@ -738,6 +780,8 @@ class MainWindowChromeMixin:
             "description",
             "executable",
             "game_activity",
+            "membership",
+            "location",
         ):
             self._detail_field_widgets[field].hide()
         self._choose_exe_button = self._new_button(
@@ -762,6 +806,20 @@ class MainWindowChromeMixin:
             ("game_activity", self._game_history_button),
         ):
             field_layouts[field].addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
+        self._open_folder_button = self._new_button(
+            self._detail_field_widgets["root"],
+            "miniButton",
+            handler=self._open_current_item_folder,
+        )
+        self._open_folder_button.hide()
+        field_layouts["root"].addWidget(self._open_folder_button, 0, Qt.AlignmentFlag.AlignTop)
+        membership_label = self._detail_values["membership"]
+        membership_label.setTextFormat(Qt.TextFormat.RichText)
+        membership_label.setOpenExternalLinks(False)
+        membership_label.linkActivated.connect(self._on_membership_link_activated)
+        root_value_label = self._detail_values["root"]
+        root_value_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        root_value_label.customContextMenuRequested.connect(self._show_detail_path_menu)
         detail_layout.addStretch(1)
         detail_scroll.setWidget(detail_page)
         self._detail_stack.addWidget(detail_scroll)

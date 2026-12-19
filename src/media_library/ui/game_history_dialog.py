@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_clock, format_local_time
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from ..library import LibraryItem
 
 
-class GameHistoryDialog(QDialog):
+class GameHistoryDialog(CenteredDialog):
     """Show the stored, completed launch history of one game."""
 
     def __init__(
@@ -122,9 +122,3 @@ class GameHistoryDialog(QDialog):
                 item.setToolTip(record.executable_relative_path)
             self._list.addItem(item)
         self._list.show()
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

@@ -211,14 +211,6 @@ class CollectionService:
         self.database = database
 
     @contextmanager
-    def _connection(self):
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
-    @contextmanager
     def _transaction(self):
         """Run one write transaction; validation errors also roll back."""
         connection = self.database.connect()
@@ -300,15 +292,33 @@ class CollectionService:
     # ------------------------------------------------------------------ collections
     def list_collections(self) -> list[CollectionRecord]:
         """Return every collection ordered by name (case-insensitive), then id."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(_COLLECTION_SELECT).fetchall()
         records = [self._collection_from_row(row) for row in rows]
         records.sort(key=lambda record: (record.name.casefold(), record.id))
         return records
 
+    def image_member_ids(self) -> set[int]:
+        """Return catalog ids of image items assigned to any collection.
+
+        The badge pass only needs membership ids, not every collection's full
+        member rows (which include metadata joins).  A single set query keeps
+        that pass proportional to its actual output.
+        """
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT membership.item_id
+                FROM collection_items AS membership
+                JOIN library_items AS item ON item.id = membership.item_id
+                WHERE item.category = 'images'
+                """
+            ).fetchall()
+        return {int(row["item_id"]) for row in rows}
+
     def get_collection(self, collection_id: int) -> CollectionRecord:
         collection_key = _coerce_id(collection_id, "Collection id")
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = self._require_collection(connection, collection_key)
         return self._collection_from_row(row)
 
@@ -467,7 +477,7 @@ class CollectionService:
     def list_members(self, collection_id: int) -> list[CollectionMember]:
         """Return UI-ready members ordered by ``sort_order``, then ``added_at``."""
         collection_key = _coerce_id(collection_id, "Collection id")
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             self._require_collection(connection, collection_key)
             rows = connection.execute(_MEMBER_SELECT, (collection_key,)).fetchall()
         return [self._member_from_row(row) for row in rows]
@@ -475,7 +485,7 @@ class CollectionService:
     def list_collections_for_item(self, item_id: int) -> list[CollectionRecord]:
         """Return the collections that contain one existing library item."""
         item_key = _coerce_id(item_id, "Item id")
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             self._require_items(connection, [item_key])
             rows = connection.execute(
                 _COLLECTION_SELECT
@@ -506,7 +516,7 @@ class CollectionService:
         existing collection id.
         """
         collection_key = _coerce_id(collection_id, "Collection id")
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             self._require_collection(connection, collection_key)
             row = connection.execute(_COLLECTION_STATS_SELECT, (collection_key,)).fetchone()
         if row is None:  # pragma: no cover - the aggregate always returns one row

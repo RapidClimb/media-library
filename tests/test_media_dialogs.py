@@ -524,7 +524,7 @@ def test_image_viewer_scales_navigates_and_does_not_record_time(qapp, tmp_path: 
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 3"
         assert dialog._name_label.text() == "art 1.png"
-        assert dialog._prev_button.isEnabled() is False
+        assert dialog._prev_button.isEnabled() is True
         assert dialog._next_button.isEnabled() is True
         assert dialog._canvas._source is not None and not dialog._canvas._source.isNull()
         assert dialog._last_error is None
@@ -542,9 +542,10 @@ def test_image_viewer_scales_navigates_and_does_not_record_time(qapp, tmp_path: 
         assert dialog.current_index == 2
         assert dialog._counter_label.text() == "3 / 3"
         assert dialog._name_label.text() == "art 10.webp"
-        assert dialog._next_button.isEnabled() is False
+        assert dialog._next_button.isEnabled() is True
         dialog._go(1)
-        assert dialog.current_index == 2
+        assert dialog.current_index == 0
+        assert dialog._wrap_label.isVisible() is True
 
         dialog.close()
         stats = context.history.stats(item.id)

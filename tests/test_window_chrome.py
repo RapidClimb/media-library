@@ -61,6 +61,7 @@ def test_telemetry_strip_and_sidebar_counts_are_whole_library_totals(qapp, tmp_p
             "videos": "0",
             "images": "0",
             "voice": "2",
+            "mixed": "0",
             "inbox": "0",
             "bookmarks": "0",
         }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import time
 from dataclasses import dataclass
@@ -61,14 +62,19 @@ from ..metadata import (
 from ..settings import DLSITE_SOURCE_ID
 from ..tagging import TAG_KINDS, ItemTag
 from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
+from ..tasks.jobs import JobEvent, JobSpec
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .branding import make_app_icon
 from .collections_dialog import CollectionsDialog
 from .continue_watching_dialog import ContinueWatchingDialog
+from .controllers import CatalogController
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
 from .endfield_widgets import ChamferButton
+from .features.images import ImageBrowserWidget
+from .features.mixed import MixedCollectionsPage
+from .features.storage import DuplicatesDialog
 from .formatting import format_clock, format_local_time, format_size
 from .game_actions_dialog import GameActionsDialog
 from .game_history_dialog import GameHistoryDialog
@@ -79,6 +85,7 @@ from .main_window_chrome import (
     ALL_VIEW,
     BOOKMARKS,
     COVER_KEYS,
+    MIXED_VIEW,
     NAV_ENTRIES,
     MainWindowChromeMixin,
 )
@@ -102,11 +109,6 @@ if TYPE_CHECKING:
     from ..app import AppContext
 
 logger = logging.getLogger(__name__)
-
-# Short bilingual labels that have no locale key yet (the locale JSON files are
-# not part of the P3 layout change). The Lead can move these to the catalogues
-# later without touching the layout.
-_TOOLS_LABELS: dict[str, str] = {"zh_CN": "工具", "en": "Tools"}
 
 
 @dataclass(slots=True)
@@ -145,10 +147,14 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._tags = context.tags
         self._bookmarks = context.bookmarks
         self._fingerprints = context.fingerprints
+        self._catalog_ctl = CatalogController(context)
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None
         self._scanning = False
+        self._mixed_scanning = False
+        self._last_mixed_report = None
+        self._mixed_scan_error: str | None = None
         self._scan_started_once = False
         self._pending_rescan = False
         self._scan_error: str | None = None
@@ -200,6 +206,14 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self.setMinimumSize(1120, 680)
         self.resize(1380, 860)
         self._build_ui()
+        self._image_page = ImageBrowserWidget(context, self)
+        self._image_page.changed.connect(self._refresh_catalog_stats)
+        self._image_page.detailItemChanged.connect(self._on_image_detail_item)
+        self._mixed_page = MixedCollectionsPage(context, self)
+        self._mixed_page.openLibraryItem.connect(self._open_item_action)
+        self._mixed_page.scanRequested.connect(self._start_mixed_scan)
+        self._stack.addWidget(self._image_page)
+        self._stack.addWidget(self._mixed_page)
         self._restore_view_state()
         self._rating_widget.valueChanged.connect(self._on_rating_changed)
         polish_endfield(self)
@@ -210,6 +224,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._task_center.fingerprints_progress.connect(self._on_fingerprints_progress)
         self._task_center.fingerprints_finished.connect(self._on_fingerprints_finished)
         self._task_center.fingerprints_failed.connect(self._on_fingerprints_failed)
+        self._task_center.job_event.connect(self._on_background_job_event)
         self._metadata_ctl.item_updated.connect(self._on_metadata_item_updated)
         self._metadata_ctl.progress_changed.connect(self._on_metadata_progress_changed)
         self._metadata_ctl.state_changed.connect(self._on_metadata_state_changed)
@@ -224,6 +239,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._sync_library_watcher(force=True)
         self._center_on_screen()
         QTimer.singleShot(0, self._start_scan)
+        QTimer.singleShot(0, self._start_mixed_scan)
 
     @property
     def current_category(self) -> str:
@@ -530,7 +546,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._settings_button.setAccessibleName(t("settings.open_button"))
         self._search_input.setPlaceholderText(t("library.search.placeholder"))
         self._search_input.setAccessibleName(t("library.search.accessible"))
-        tools_label = _TOOLS_LABELS.get(self._translator.language, _TOOLS_LABELS["zh_CN"])
+        tools_label = t("tools.label")
         self._tools_button.setText(f"{tools_label} ▾")
         self._tools_button.setAccessibleName(tools_label)
         self._tools_button.setToolTip(tools_label)
@@ -543,11 +559,12 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._collections_action.setToolTip(t("collections.button_tooltip"))
         self._reader_action.setText(t("reader.button"))
         self._reader_action.setToolTip(t("reader.button_tooltip"))
-        self._move_history_action.setText(t("inbox.history.button"))
-        self._move_history_action.setVisible(self._current_category == INBOX_CATEGORY)
+        self._duplicates_action.setText(t("tools.duplicates"))
+        self._duplicates_action.setToolTip(t("tools.duplicates_tooltip"))
         self._continue_watching_button.setText(t("continue.watching.button"))
         self._continue_watching_button.setAccessibleName(t("continue.watching.button"))
         self._continue_watching_button.setToolTip(t("continue.watching.button_tooltip"))
+        self._update_detail_toggle_text()
         self._tag_manager_button.setText(t("tag.manage.button"))
         self._bulk_tags_button.setToolTip(t("tag.bulk.tooltip"))
         self._new_bookmark_button.setText(t("bookmark.button.new"))
@@ -576,12 +593,13 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._delegate.set_texts(
             category_labels={
                 category: t(f"nav.{category}")
-                for category in (*FOLDER_CATEGORIES, INBOX_CATEGORY, BOOKMARKS)
+                for category in (*FOLDER_CATEGORIES, MIXED_VIEW, BOOKMARKS, INBOX_CATEGORY)
             },
             cover_labels={
                 **{category: t(COVER_KEYS[category]) for category in FOLDER_CATEGORIES},
-                INBOX_CATEGORY: t("inbox.cover"),
+                MIXED_VIEW: t("library.cover.mixed"),
                 BOOKMARKS: t("bookmark.cover"),
+                INBOX_CATEGORY: t("inbox.cover"),
             },
             status_labels={
                 "offline": t("library.status.offline"),
@@ -589,6 +607,8 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             },
             folder_label=t("library.kind.folder"),
         )
+        self._move_history_button.setText(t("inbox.history.button"))
+        self._move_history_button.setToolTip(t("inbox.history.button"))
         self._update_scan_button()
         self._scan_status_label.setText(self._scan_status_text())
         if self._metadata_ctl.active:
@@ -613,8 +633,12 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         ctl = self._metadata_ctl
         if self._scanning:
             return t("library.scan.scanning")
+        if self._mixed_scanning:
+            return t("library.scan.mixed_scanning")
         if self._scan_error is not None:
             return t("library.scan.failed", detail=self._scan_error)
+        if self._mixed_scan_error is not None:
+            return t("library.scan.mixed_failed", detail=self._mixed_scan_error)
         report = self._last_scan_report
         if report is None:
             return ""
@@ -661,7 +685,16 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                     failed=self._last_fingerprint_report.failed,
                 )
             )
-        return t("library.scan.prefix") + " · ".join(parts)
+        if self._last_mixed_report is not None and self._last_mixed_report.changed:
+            parts.append(
+                t(
+                    "library.scan.mixed_done",
+                    created=self._last_mixed_report.created,
+                    updated=self._last_mixed_report.updated,
+                    removed=self._last_mixed_report.removed,
+                )
+            )
+        return t("library.scan.prefix") + " / ".join(parts)
 
     def _sync_library_watcher(self, *, force: bool = False) -> None:
         if not hasattr(self, "_watcher"):
@@ -691,6 +724,44 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if not self._task_center.start_scan(self._library):
             self._scanning = False
             self._update_scan_button()
+            self._scan_status_label.setText(self._scan_status_text())
+        self._start_mixed_scan()
+
+    def _start_mixed_scan(self) -> None:
+        if getattr(self, "_mixed_scanning", False):
+            return
+        self._mixed_scanning = True
+        self._mixed_scan_error = None
+        self._scan_status_label.setText(self._scan_status_text())
+
+        def runner(ctx) -> object:
+            return self._context.mixed.scan(is_cancelled=ctx.is_cancelled)
+
+        if not self._task_center.start_job(
+            JobSpec("scan:mixed", "mixed_scan", runner, group="heavy_disk")
+        ):
+            self._mixed_scanning = False
+            self._scan_status_label.setText(self._scan_status_text())
+
+    def _on_background_job_event(self, event: object) -> None:
+        if not isinstance(event, JobEvent) or event.key != "scan:mixed":
+            return
+        if event.event == "finished":
+            self._mixed_scanning = False
+            self._last_mixed_report = event.result
+            self._mixed_scan_error = None
+            self._stats_dirty = True
+            self._scan_status_label.setText(self._scan_status_text())
+            self._apply_catalog_stats()
+            if self._current_category == MIXED_VIEW:
+                self._mixed_page.refresh(self._search_input.text())
+            elif self._current_category == "images":
+                self._image_page.refresh(self._search_input.text())
+        elif event.event in ("failed", "cancelled"):
+            self._mixed_scanning = False
+            self._mixed_scan_error = (
+                event.error if event.event == "failed" else self._t("library.scan.mixed_cancelled")
+            )
             self._scan_status_label.setText(self._scan_status_text())
 
     def _on_scan_finished(self, report: object) -> None:
@@ -961,6 +1032,8 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             return
         self._current_category = category
         self._nav_buttons[category].setChecked(True)
+        if category == MIXED_VIEW:
+            self._start_mixed_scan()
         self._retranslate_ui()
         self._persist_view_state()
 
@@ -970,10 +1043,10 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
 
     # ------------------------------------------------------------------ tags & filters
     def _is_library_view(self) -> bool:
-        return self._current_category not in (BOOKMARKS, INBOX_CATEGORY)
+        return self._current_category in (ALL_VIEW, *FOLDER_CATEGORIES)
 
     def _is_filter_view(self) -> bool:
-        return self._current_category != INBOX_CATEGORY
+        return self._current_category not in (INBOX_CATEGORY, MIXED_VIEW)
 
     def _selected_items(self) -> list[LibraryItem]:
         if not hasattr(self, "_list_view"):
@@ -1043,7 +1116,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                     value=t(f"filter.completion.{self._completion_filter}"),
                 )
             )
-        return " · ".join(parts)
+        return " / ".join(parts)
 
     def _update_tag_filter_ui(self) -> None:
         t = self._t
@@ -1091,7 +1164,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 )
             if advanced_active:
                 parts.append(t("filter.active_summary_advanced", summary=self._advanced_summary()))
-            summary = " · ".join(parts)
+            summary = " / ".join(parts)
             self._tag_filter_summary_label.setText(summary)
             self._tag_filter_summary_label.setToolTip(summary)
         options = (
@@ -1341,6 +1414,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         try:
             stats = self._library.catalog_stats()
             counts = self._library.counts_by_category()
+            counts[MIXED_VIEW] = len(self._context.mixed.list_visible_collections())
             counts[INBOX_CATEGORY] = len(self._inbox.entries())
             counts[BOOKMARKS] = self._bookmarks.count_bookmarks()
         except Exception:
@@ -1377,6 +1451,35 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         filter_view = self._is_filter_view()
         tag_ids = self._selected_tag_ids if filter_view else []
         query_text = self._search_input.text()
+        self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
+        if self._current_category == "images":
+            self._current_item = None
+            self._model.set_items([])
+            self._bookmark_map = {}
+            self._image_page.refresh(query_text)
+            self._stack.setCurrentWidget(self._image_page)
+            self._apply_catalog_stats()
+            self._results_label.setText(
+                t("library.results.total", count=self._image_page.card_count)
+            )
+            self._hidden_mixed_button.hide()
+            self._search_input.setEnabled(True)
+            self._show_no_detail()
+            return
+        if self._current_category == MIXED_VIEW:
+            self._current_item = None
+            self._model.set_items([])
+            self._bookmark_map = {}
+            self._mixed_page.refresh(query_text)
+            self._stack.setCurrentWidget(self._mixed_page)
+            self._apply_catalog_stats()
+            self._results_label.setText(
+                t("library.results.total", count=self._mixed_page.card_count)
+            )
+            self._hidden_mixed_button.hide()
+            self._search_input.setEnabled(True)
+            self._show_no_detail()
+            return
         if self._current_category == INBOX_CATEGORY:
             items = self._inbox.library_items(query_text)
             self._bookmark_map = {}
@@ -1408,6 +1511,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 availability=self._availability_filter,
                 completion=self._completion_filter,
             )
+            items = self._catalog_ctl.items_with_badges(items)
             self._bookmark_map = {}
         self._current_item = None
         self._model.set_items(items)
@@ -1426,6 +1530,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                 count=len(items),
             )
         )
+        self._update_hidden_mixed_button()
         self._search_input.setEnabled(True)
 
         if not items:
@@ -1445,6 +1550,27 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         target = self._model.index(row, 0)
         self._list_view.setCurrentIndex(target)
         self._update_bulk_tags_button()
+
+    def _update_hidden_mixed_button(self) -> None:
+        category = self._current_category
+        count = self._catalog_ctl.hidden_count(category)
+        self._hidden_mixed_button.setVisible(count > 0)
+        if count > 0:
+            self._hidden_mixed_button.setText(self._t("library.hidden_mixed", count=count))
+
+    def _show_hidden_mixed_items(self) -> None:
+        category = self._current_category
+        if category not in FOLDER_CATEGORIES:
+            return
+        lines = [
+            f"• {item.effective_title} → {mixed.name}"
+            for item, mixed in self._catalog_ctl.hidden_mixed_items(category)
+        ]
+        QMessageBox.information(
+            self,
+            self._t("library.hidden_mixed_title"),
+            "\n".join(lines) or self._t("library.hidden_mixed_empty"),
+        )
 
     def _schedule_thumbnail_prefetch(self, items: list[LibraryItem]) -> None:
         cache = getattr(self._context, "thumbnails", None)
@@ -1535,7 +1661,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
                         if root.online and root.resolved_root is not None
                         else root.last_known_path
                     )
-                    suffix = "" if root.online else f"  ·  {t('library.status.offline')}"
+                    suffix = "" if root.online else f" / {t('library.status.offline')}"
                     if category == ALL_VIEW:
                         lines.append(f"{t(f'nav.{root.category}')}:  {path}{suffix}")
                     else:
@@ -1580,6 +1706,11 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         self._fit_empty_state_text()
+        self._update_sidebar_compact()
+
+    def _update_sidebar_compact(self) -> None:
+        if hasattr(self, "_sidebar_note"):
+            self._sidebar_note.setVisible(self.height() >= 720)
 
     def _show_no_detail(self) -> None:
         self._current_item = None
@@ -1623,6 +1754,55 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         if index.isValid() and index != self._list_view.currentIndex():
             self._list_view.setCurrentIndex(index)
 
+    def _update_detail_toggle_text(self) -> None:
+        t = self._t
+        key = "library.detail.show_panel" if self._detail_collapsed else "library.detail.hide_panel"
+        text = t(key)
+        self._detail_toggle_button.setText(text)
+        self._detail_toggle_button.setAccessibleName(text)
+        self._detail_toggle_button.setToolTip(t("library.detail.toggle_panel_tooltip"))
+
+    def _toggle_detail_panel(self) -> None:
+        self._set_detail_collapsed(not self._detail_collapsed)
+
+    def _set_detail_collapsed(self, collapsed: bool) -> None:
+        self._detail_collapsed = bool(collapsed)
+        self._detail_panel.setVisible(not self._detail_collapsed)
+        self._update_detail_toggle_text()
+
+    def _on_image_detail_item(self, item: LibraryItem | None) -> None:
+        """Show the selected image-page card in the shared right dossier."""
+        if item is None:
+            self._show_no_detail()
+            return
+        self._current_item = item
+        self._populate_detail(item)
+        if item.id >= 0:
+            return
+        # Images opened from a filesystem album can live outside the library
+        # index. Keep their summary readable, but do not expose mutating
+        # controls that require a database row.
+        for widget in (
+            self._favorite_button,
+            self._completion_button,
+            self._play_button,
+            self._metadata_button,
+            self._item_tags_button,
+            self._bookmark_edit_button,
+            self._rating_row_widget,
+            self._refetch_metadata_button,
+        ):
+            widget.hide()
+        for field in (
+            "metadata",
+            "tags",
+            "activity",
+            "executable",
+            "game_activity",
+            "membership",
+        ):
+            self._detail_field_widgets[field].hide()
+
     # ------------------------------------------------------------------ detail dossier
     def _populate_detail(self, item: LibraryItem) -> None:
         """Fill the dossier for one item; split into focused helper sections."""
@@ -1648,6 +1828,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._populate_detail_activity(item)
         self._populate_detail_game_fields(item)
         self._populate_detail_identity(item, is_bookmark, bookmark)
+        self._populate_detail_membership(item, is_bookmark)
         self._populate_detail_rating(item)
         self._update_refetch_button()
         self._detail_stack.setCurrentIndex(1)
@@ -1899,6 +2080,7 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
             self._detail_field_widgets["description"].setVisible(True)
             self._set_detail_value("root", "", False)
             self._set_detail_value("indexed", "", False)
+            self._open_folder_button.hide()
             return
         self._detail_key_labels["meta"].setText(t("library.detail.meta"))
         self._detail_key_labels["location"].setText(t("library.detail.location"))
@@ -1909,11 +2091,70 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         else:
             kind_label = t("library.kind.file", ext=item.kind.upper())
         size = format_size(item.size_bytes)
-        self._detail_values["meta"].setText(f"{kind_label} · {size}" if size else kind_label)
-        self._detail_values["location"].setText(item.full_path)
+        self._detail_values["meta"].setText(f"{kind_label} / {size}" if size else kind_label)
         self._detail_values["root"].setText(item.root_path)
+        self._detail_values["root"].setToolTip(item.full_path)
         self._detail_values["indexed"].setText(format_local_time(item.indexed_at))
-        self._detail_field_widgets["indexed"].setVisible(item.category != INBOX_CATEGORY)
+        self._detail_field_widgets["indexed"].setVisible(
+            item.category != INBOX_CATEGORY and bool(item.indexed_at)
+        )
+        self._detail_field_widgets["location"].setVisible(False)
+        self._open_folder_button.setText(t("library.detail.open_folder"))
+        self._open_folder_button.setToolTip(t("library.detail.copy_path_hint"))
+        self._open_folder_button.show()
+        self._open_folder_button.setEnabled(
+            item.availability == "available" and Path(item.full_path).exists()
+        )
+
+    def _populate_detail_membership(self, item: LibraryItem, is_bookmark: bool) -> None:
+        if is_bookmark:
+            self._set_detail_value("membership", "", False)
+            return
+        links = [
+            f'<a href="{kind}:{collection_id}">{html.escape(name)}</a>'
+            for kind, collection_id, name in self._catalog_ctl.membership_links(item)
+        ]
+        if links:
+            self._set_detail_value("membership", " / ".join(links), True)
+        else:
+            self._set_detail_value("membership", "", False)
+
+    def _on_membership_link_activated(self, link: str) -> None:
+        try:
+            kind, _, raw_id = link.partition(":")
+            target_id = int(raw_id)
+            if kind == "collection":
+                dialog = CollectionsDialog(self._context, self, initial_collection_id=target_id)
+                exec_and_release(dialog)
+            elif kind == "mixed":
+                if self._current_category != MIXED_VIEW:
+                    self._on_category_clicked(MIXED_VIEW)
+                self._mixed_page.open_collection(target_id)
+        except Exception:
+            logger.exception("Could not follow membership link %s", link)
+
+    def _open_current_item_folder(self) -> None:
+        item = self._current_item
+        if item is None:
+            return
+        path = Path(item.full_path)
+        target = path if path.is_dir() else path.parent
+        if not target.exists():
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
+    def _show_detail_path_menu(self, position) -> None:
+        item = self._current_item
+        if item is None:
+            return
+        menu = QMenu(self)
+        copy_action = menu.addAction(self._t("library.detail.copy_path"))
+        copy_action.triggered.connect(lambda: QGuiApplication.clipboard().setText(item.full_path))
+        open_action = menu.addAction(self._t("library.detail.open_folder"))
+        open_action.triggered.connect(self._open_current_item_folder)
+        label = self.sender()
+        if isinstance(label, QWidget):
+            menu.exec(label.mapToGlobal(position))
 
     def _populate_detail_rating(self, item: LibraryItem) -> None:
         show = item.category in FOLDER_CATEGORIES
@@ -2423,6 +2664,10 @@ class MainWindow(MainWindowChromeMixin, QMainWindow):
         self._stats_dirty = True
         self._reload_items(preserve_selection=True)
         self._sync_library_watcher(force=True)
+
+    def _open_duplicates(self) -> None:
+        dialog = DuplicatesDialog(self._context, self)
+        exec_and_release(dialog)
 
     def _open_roots_dialog(self) -> None:
         if self._scanning:

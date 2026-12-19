@@ -51,26 +51,9 @@ if TYPE_CHECKING:
     from .main_window import MainWindow
 
 # Catalogue of the settings page: the sidebar lists these five sections and
-# exactly one group of fields is shown on the right at a time. The short
-# labels have no locale key yet (locale JSON is outside the P3 scope), so the
-# two supported languages are kept here; the Lead can move them to the
-# catalogues later. Eyebrows are fixed English running heads, like the other
-# ``//`` labels in the app.
+# exactly one group of fields is shown on the right at a time. Labels and
+# eyebrow text come from the locale catalogues.
 _SECTION_ORDER: tuple[str, ...] = ("interface", "network", "sources", "storage", "about")
-_SECTION_LABELS: dict[str, dict[str, str]] = {
-    "interface": {"zh_CN": "界面", "en": "Interface"},
-    "network": {"zh_CN": "元数据与网络", "en": "Metadata & network"},
-    "sources": {"zh_CN": "在线来源", "en": "Online sources"},
-    "storage": {"zh_CN": "存储与备份", "en": "Storage & backups"},
-    "about": {"zh_CN": "关于", "en": "About"},
-}
-_SECTION_EYEBROWS: dict[str, str] = {
-    "interface": "// 01  INTERFACE",
-    "network": "// 02  NETWORK & METADATA",
-    "sources": "// 03  SOURCES",
-    "storage": "// 04  STORAGE & BACKUP",
-    "about": "// 05  ABOUT",
-}
 
 
 class SettingsDialog(QDialog):
@@ -238,7 +221,7 @@ class SettingsDialog(QDialog):
         group_layout = QVBoxLayout(frame)
         group_layout.setContentsMargins(0, 0, 0, 0)
         group_layout.setSpacing(0)
-        eyebrow = self._new_label(frame, "eyebrow", text=_SECTION_EYEBROWS[key])
+        eyebrow = self._new_label(frame, "eyebrow", text=self._t(f"settings.eyebrow.{key}"))
         group_layout.addWidget(eyebrow)
         self._section_eyebrows[key] = eyebrow
         group_layout.addSpacing(6)
@@ -261,6 +244,8 @@ class SettingsDialog(QDialog):
         if button is not None and not button.isChecked():
             button.setChecked(True)
         self._page_title.setText(self._section_label(section))
+        if section == "storage":
+            self._disk_usage_panel.ensure_refreshed()
         # The old intro sentence is specific to the interface options.
         self._intro_label.setVisible(section == "interface")
         scroll = getattr(self, "_scroll", None)
@@ -268,9 +253,7 @@ class SettingsDialog(QDialog):
             scroll.verticalScrollBar().setValue(0)
 
     def _section_label(self, section: str) -> str:
-        labels = _SECTION_LABELS.get(section, {})
-        language = self._context.translator.language
-        return labels.get(language) or labels.get("zh_CN") or section
+        return self._t(f"settings.nav.{section}")
 
     def _build_language_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_language_title", "_language_hint")
@@ -458,6 +441,19 @@ class SettingsDialog(QDialog):
         self._storage_status_label.setWordWrap(True)
         self._storage_status_label.hide()
         layout.addWidget(self._storage_status_label)
+        # Disk usage is shown inline in the lower half; no extra dialog button.
+        layout.addSpacing(18)
+        layout.addWidget(Hairline(card))
+        layout.addSpacing(14)
+        self._disk_usage_title = self._new_label(card, "settingsSectionTitle")
+        layout.addWidget(self._disk_usage_title)
+        self._disk_usage_hint = self._new_label(card, "settingsHint")
+        self._disk_usage_hint.setWordWrap(True)
+        layout.addWidget(self._disk_usage_hint)
+        from .features.storage import DiskUsagePanel
+
+        self._disk_usage_panel = DiskUsagePanel(self._context, card)
+        layout.addWidget(self._disk_usage_panel)
         return card
 
     def _build_about_card(self, content: QWidget) -> QWidget:
@@ -827,6 +823,8 @@ class SettingsDialog(QDialog):
             button = self._nav_buttons[key]
             button.setText(f"{index:02d} {label}")
             button.setAccessibleName(label)
+        for key, eyebrow in self._section_eyebrows.items():
+            eyebrow.setText(t(f"settings.eyebrow.{key}"))
         self._version_label.setText(f"v{__version__}")
         self._page_title.setText(self._section_label(self._current_section))
         self._close_button.setText(t("settings.close"))
@@ -882,6 +880,10 @@ class SettingsDialog(QDialog):
         self._export_button.setText(t("settings.storage.export"))
         self._restore_button.setText(t("settings.storage.restore"))
         self._diagnostics_button.setText(t("settings.storage.diagnostics"))
+        self._disk_usage_title.setText(t("settings.storage.disk_title"))
+        self._disk_usage_hint.setText(t("settings.storage.disk_hint"))
+        if hasattr(self, "_disk_usage_panel"):
+            self._disk_usage_panel.retranslate()
         self._about_title.setText(t("settings.about.title"))
         self._about_version_label.setText(t("settings.about.version", version=__version__))
         self._about_summary_label.setText(
@@ -902,6 +904,7 @@ class SettingsDialog(QDialog):
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         self._detach_translator()
+        self._disk_usage_panel.shutdown()
         super().closeEvent(event)
 
     def _detach_translator(self, _result: int = 0) -> None:

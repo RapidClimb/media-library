@@ -22,7 +22,7 @@ def test_empty_state_wrapped_copy_gets_full_height_and_width(qapp, tmp_path, wai
         assert description.height() >= description.heightForWidth(description.width())
         assert description.height() >= description.sizeHint().height()
 
-        window._nav_buttons["images"].click()
+        window._nav_buttons["videos"].click()
         qapp.processEvents()
         roots = window._empty_roots
         assert str(tmp_path) in roots.text()

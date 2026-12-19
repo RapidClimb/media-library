@@ -36,7 +36,7 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window.findChild(QLabel, "pageTitle").text() == "全部馆藏"
     assert window.findChild(QLabel, "eyebrow").text() == f"// 媒体馆藏 | v{__version__}"
     assert window._sidebar_stage.text() == f"版本 v{__version__}"
-    assert len(window._nav_buttons) == len(NAV_ENTRIES) == 8
+    assert len(window._nav_buttons) == len(NAV_ENTRIES) == 9
     assert window._nav_buttons[ALL_VIEW].isChecked()
     assert window._nav_buttons[ALL_VIEW].text() == "00     全部馆藏"
     assert window._nav_buttons["games"].text() == "01     游戏"
@@ -66,7 +66,7 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
         "导入预览…",
         "合集…",
         "阅读器…",
-        "整理记录",
+        "重复文件…",
     ]
     for removed in (
         "_manage_button",
@@ -74,9 +74,9 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
         "_import_preview_button",
         "_collections_button",
         "_reader_button",
-        "_move_history_button",
     ):
         assert not hasattr(window, removed)
+    assert hasattr(window, "_move_history_button")
     assert window._results_label.text() == "共 0 个条目"
     assert window._stack.currentWidget() is window._empty_state
     assert window._empty_title.text() == "媒体库还是空的"
@@ -110,7 +110,9 @@ def test_language_switch_retranslates_and_persists(
     )
     assert window._collections_action.text() == "Collections…"
     assert window._reader_action.text() == "Reader…"
-    assert window._move_history_action.text() == "Move history"
+    assert window._duplicates_action.text() == "Duplicate files…"
+    assert not hasattr(window, "_disk_usage_action")
+    assert not hasattr(window, "_move_history_action")
     assert window._search_input.placeholderText() == "Search titles or file names…"
     assert window._search_input.accessibleName() == "Search library"
     assert window._results_label.text() == "Items: 0"
@@ -317,7 +319,7 @@ def test_settings_dialog_network_section_saves_and_tests_connection(
         qapp.processEvents()
         assert dialog._proxy_mode_combo.currentData() == "system"
         assert dialog._proxy_url_edit.isEnabled() is False
-        assert "在线元数据未启用" in dialog._cache_label.text()
+        assert "在线元数据已关闭" in dialog._cache_label.text()
 
         dialog._proxy_mode_combo.setCurrentIndex(dialog._proxy_mode_combo.findData("custom"))
         qapp.processEvents()
@@ -398,7 +400,7 @@ def test_settings_about_version_summary_and_guide_dialog(
         qapp.processEvents()
         assert f"版本 v{__version__}" in dialog._about_version_label.text()
         assert "GPL-3.0-only" in dialog._about_version_label.text()
-        assert "数据库 schema v18" in dialog._about_summary_label.text()
+        assert "数据库 schema v19" in dialog._about_summary_label.text()
         assert dialog._guide_button.text() == "打开软件功能与使用指南"
         assert dialog.findChild(QScrollArea, "settingsScroll") is not None
 

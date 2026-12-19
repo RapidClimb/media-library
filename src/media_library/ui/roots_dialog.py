@@ -158,9 +158,9 @@ class RootsDialog(QDialog):
                 if root.online and root.resolved_root is not None
                 else root.last_known_path
             )
-            text = f"{online_text}  ·  {path_text}"
+            text = f"{online_text} / {path_text}"
             if root.is_default:
-                text += f"  ·  {t('settings.roots.default')}"
+                text += f" / {t('settings.roots.default')}"
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, root.id)
             item.setToolTip(path_text)

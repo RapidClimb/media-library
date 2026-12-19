@@ -137,7 +137,7 @@ def test_txt_dialog_shows_title_text_and_restores_scroll_position(qapp, tmp_path
     dialog = _show(ReaderDialog(context, path), qapp)
     try:
         assert dialog._title_label.text() == "长篇"
-        assert dialog.windowTitle() == "长篇 · 阅读器"
+        assert dialog.windowTitle() == "长篇 / 阅读器"
         assert dialog._stack.currentWidget() is dialog._text_page
         assert dialog._text_edit.isReadOnly() is True
         assert dialog._text_edit.toPlainText() == expected_text
@@ -259,7 +259,7 @@ def test_epub_dialog_shows_chapters_switches_and_remembers_position(qapp, tmp_pa
     dialog = _show(ReaderDialog(context, path), qapp)
     try:
         assert dialog._title_label.text() == "合成之书"
-        assert dialog.windowTitle() == "合成之书 · 阅读器"
+        assert dialog.windowTitle() == "合成之书 / 阅读器"
         assert dialog.chapter_index == 0
         assert dialog._stack.currentWidget() is dialog._text_page
         assert dialog._chapter_prev_button.isVisible() is True
@@ -364,10 +364,10 @@ def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) 
     dialog = _show(ReaderDialog(context, path), qapp)
     try:
         assert dialog._title_label.text() == "漫画"
-        assert dialog.windowTitle() == "漫画 · 阅读器"
+        assert dialog.windowTitle() == "漫画 / 阅读器"
         assert dialog._stack.currentWidget() is dialog._comic_page
         assert dialog._comic_controls.isVisible() is True
-        assert dialog._comic_hint_label.text() == "← / → 翻页 · Esc 关闭"
+        assert dialog._comic_hint_label.text() == "← / → 翻页 / Esc 关闭"
         assert dialog._text_controls.isVisible() is False
         # Natural sorting: page1, page2, page10.
         assert list(dialog.content.pages) == ["page1.png", "page2.png", "page10.png"]
@@ -613,12 +613,12 @@ def test_reader_dialog_and_toolbar_strings_are_localized(qapp, tmp_path: Path) -
     path = _write_cbz(tmp_path / "comic.cbz")
     dialog = _show(ReaderDialog(context, path), qapp)
     try:
-        assert dialog.windowTitle() == "comic · Reader"
+        assert dialog.windowTitle() == "comic / Reader"
         assert dialog._title_label.text() == "comic"
         assert dialog._close_button.text() == "Close"
         assert dialog._prev_page_button.text() == "Previous page"
         assert dialog._next_page_button.text() == "Next page"
-        assert dialog._comic_hint_label.text() == "← / → turn pages · Esc closes"
+        assert dialog._comic_hint_label.text() == "← / → turn pages / Esc closes"
         assert dialog._page_counter_label.text() == "1 / 3"
 
         QTest.keyClick(dialog, Qt.Key.Key_Right)
@@ -638,7 +638,7 @@ def test_reader_dialog_and_toolbar_strings_are_localized(qapp, tmp_path: Path) -
         assert dialog._font_smaller_button.toolTip() == "Smaller text"
         assert dialog._font_larger_button.toolTip() == "Larger text"
         assert dialog._font_smaller_button.accessibleName() == "Smaller text"
-        assert dialog.windowTitle() == "en · Reader"
+        assert dialog.windowTitle() == "en / Reader"
     finally:
         _dispose(dialog, qapp)
 
@@ -662,7 +662,7 @@ def test_reader_dialog_and_toolbar_strings_are_localized(qapp, tmp_path: Path) -
     zh_path = _write_cbz(tmp_path / "zh.cbz")
     dialog = _show(ReaderDialog(zh_context, zh_path), qapp)
     try:
-        assert dialog.windowTitle() == "zh · 阅读器"
+        assert dialog.windowTitle() == "zh / 阅读器"
         assert dialog._prev_page_button.text() == "上一页"
         assert dialog._next_page_button.text() == "下一页"
     finally:

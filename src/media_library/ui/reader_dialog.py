@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QKeySequence, QPixmap, QResizeEvent, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
-    QDialog,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -29,6 +28,7 @@ from ..reader import (
     read_comic_page,
     text_locator,
 )
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .paint_kit import ui_font
@@ -55,7 +55,7 @@ def _coerce_index(value: object, default: int = 0) -> int:
     return default
 
 
-class ReaderDialog(QDialog):
+class ReaderDialog(CenteredDialog):
     """Show a book or comic page by page and remember where reading stopped.
 
     Reading positions are stored per normalised absolute path in the
@@ -606,9 +606,3 @@ class ReaderDialog(QDialog):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         self._save_position()
         super().closeEvent(event)
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

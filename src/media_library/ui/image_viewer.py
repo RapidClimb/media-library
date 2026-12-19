@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QImage,
@@ -20,10 +20,10 @@ from PySide6.QtGui import (
     QPixmap,
     QResizeEvent,
     QShortcut,
+    QShowEvent,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
-    QDialog,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..media_files import MediaFile
+from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .paint_kit import elide_middle, ui_font
@@ -338,7 +339,7 @@ class _ImageCanvas(QLabel):
         super().wheelEvent(event)
 
 
-class ImageViewerDialog(QDialog):
+class ImageViewerDialog(CenteredDialog):
     """View images in-app; this dialog never records playback time."""
 
     CACHE_LIMIT = 5
@@ -346,13 +347,16 @@ class ImageViewerDialog(QDialog):
     def __init__(
         self,
         context: AppContext,
-        item: LibraryItem,
+        item: LibraryItem | None,
         files: Sequence[MediaFile],
         parent: QWidget | None = None,
+        *,
+        title: str | None = None,
     ) -> None:
         super().__init__(parent)
         self._context = context
         self._item = item
+        self._title = title or (item.effective_title if item is not None else "")
         self._files = list(files)
         self._t = context.translator.tr
         self._index = 0
@@ -364,10 +368,10 @@ class ImageViewerDialog(QDialog):
         self._state_before_fullscreen = Qt.WindowState.WindowNoState
         self._shortcuts: list[QShortcut] = []
         self.setObjectName("imageDialog")
-        self.setWindowTitle(self._t("image.window_title", title=item.effective_title))
+        self.setWindowTitle(self._t("image.window_title", title=self._title))
         self.setModal(True)
-        self.setMinimumSize(900, 620)
-        self.resize(1240, 860)
+        self.setMinimumSize(640, 420)
+        self.resize(1120, 760)
         self._build_ui()
         polish_endfield(self)
         self._zoom_label.setFont(ui_font(12, 400))
@@ -378,6 +382,7 @@ class ImageViewerDialog(QDialog):
             self._canvas.set_message(self._t("player.no_media_message"))
             self._update_navigation()
         self._center_on_parent(parent)
+        fit_dialog_to_screen(self)
 
     @property
     def current_index(self) -> int:
@@ -394,6 +399,10 @@ class ImageViewerDialog(QDialog):
     @property
     def fullscreen(self) -> bool:
         return self._fullscreen
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        fit_dialog_to_screen(self)
 
     def _build_ui(self) -> None:
         t = self._t
@@ -413,12 +422,18 @@ class ImageViewerDialog(QDialog):
         heading.setSpacing(3)
         badge = QLabel(t("image.badge"), root)
         badge.setObjectName("eyebrow")
-        title = QLabel(self._item.effective_title, root)
+        title = QLabel(self._title, root)
         title.setObjectName("playerHeaderTitle")
         title.setWordWrap(True)
         heading.addWidget(badge)
         heading.addWidget(title)
         header.addLayout(heading, 1)
+        self._header_counter_label = QLabel("", root)
+        self._header_counter_label.setObjectName("imageHeaderCounter")
+        self._header_counter_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        header.addWidget(self._header_counter_label, 0, Qt.AlignmentFlag.AlignTop)
         self._close_button = self._button(t("image.close"), root)
         self._close_button.clicked.connect(self.close)
         header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
@@ -459,6 +474,11 @@ class ImageViewerDialog(QDialog):
         )
         footer.addWidget(self._counter_label)
         layout.addLayout(footer)
+        self._wrap_label = QLabel("", root)
+        self._wrap_label.setObjectName("imageWrapHint")
+        self._wrap_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._wrap_label.setVisible(False)
+        layout.addWidget(self._wrap_label)
 
         self._canvas.zoom_changed.connect(self._on_zoom_changed)
         self._canvas.fullscreen_requested.connect(self.toggle_fullscreen)
@@ -581,15 +601,37 @@ class ImageViewerDialog(QDialog):
         elided = elide_middle(media.relative_path, self._name_label.font(), 440)
         self._name_label.setText(elided)
         self._name_label.setToolTip(str(media.path))
-        self._counter_label.setText(
-            self._t("image.counter", index=self._index + 1, count=len(self._files))
-        )
+        counter_text = self._t("image.counter", index=self._index + 1, count=len(self._files))
+        self._counter_label.setText(counter_text)
+        self._header_counter_label.setText(counter_text)
         self._update_navigation()
         self._prefetch_neighbours()
 
     # ------------------------------------------------------------------ navigation
     def _go(self, delta: int) -> None:
-        self._go_to(self._index + delta)
+        count = len(self._files)
+        if count <= 1 or delta == 0:
+            return
+        target = self._index + delta
+        wrapped = False
+        if target < 0:
+            target = count - 1
+            wrapped = True
+        elif target >= count:
+            target = 0
+            wrapped = True
+        if wrapped:
+            self._show_wrap_hint()
+        self._go_to(target)
+
+    def _show_wrap_hint(self) -> None:
+        self._wrap_label.setText(self._t("image.wrap_hint"))
+        self._wrap_label.setVisible(True)
+        QTimer.singleShot(1800, self._clear_wrap_hint)
+
+    def _clear_wrap_hint(self) -> None:
+        self._wrap_label.setText("")
+        self._wrap_label.setVisible(False)
 
     def _go_to(self, index: int) -> None:
         if 0 <= index < len(self._files) and index != self._index:
@@ -597,8 +639,9 @@ class ImageViewerDialog(QDialog):
             self._load_current()
 
     def _update_navigation(self) -> None:
-        self._prev_button.setEnabled(self._index > 0)
-        self._next_button.setEnabled(self._index < len(self._files) - 1)
+        has_multiple = len(self._files) > 1
+        self._prev_button.setEnabled(has_multiple)
+        self._next_button.setEnabled(has_multiple)
 
     # ------------------------------------------------------------------ zoom / fullscreen
     def _on_zoom_changed(self) -> None:
@@ -719,12 +762,6 @@ class ImageViewerDialog(QDialog):
         super().keyPressEvent(event)
 
     # ------------------------------------------------------------------ window
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())
-
     def _shutdown(self) -> None:
         if self._shut_down:
             return

@@ -34,7 +34,7 @@ def _make_service(tmp_path: Path, resolver_class):
     paths = AppPaths.for_home(home)
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 18
+    assert database.initialize() == 19
     resolver = resolver_class({"VOL1": volume, "LOCAL1": tmp_path})
     return LibraryService(database, paths, resolver), resolver, volume, paths, database
 
@@ -362,6 +362,31 @@ def test_case_only_rename_keeps_item_identity_and_accounting(
     stats = service.catalog_stats()
     assert (stats.total, stats.available, stats.missing, stats.favorites) == (1, 1, 0, 1)
     assert stats.size_bytes == 10
+
+
+def test_get_items_by_ids_matches_full_rows_and_preserves_offline_state(
+    tmp_path: Path, resolver_class
+) -> None:
+    service, resolver, volume, _paths, _database = _make_service(tmp_path, resolver_class)
+    _write(volume / "games" / "Game A" / "Game.exe", 10)
+    _write(volume / "games" / "Loose.exe", 24)
+    _write(volume / "voice" / "Track.mp3", 16)
+    service.add_root("games", volume / "games")
+    service.add_root("voice", volume / "voice")
+    service.scan()
+    all_items = service.list_items("all")
+    by_id = {item.id: item for item in all_items}
+    selected_ids = [all_items[0].id, all_items[-1].id]
+
+    selected = service.get_items_by_ids([*selected_ids, selected_ids[0], 99999])
+    assert set(selected) == set(selected_ids)
+    assert all(selected[item_id] == by_id[item_id] for item_id in selected_ids)
+    assert service.get_items_by_ids([]) == {}
+
+    resolver.remove("VOL1")
+    offline = service.get_items_by_ids(selected_ids)
+    assert {item.availability for item in offline.values()} == {"offline"}
+    assert {item.id for item in offline.values()} == set(selected_ids)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 volume API test")

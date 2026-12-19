@@ -160,13 +160,13 @@ def test_metadata_dialog_dlsite_candidate_manual_roundtrip(
         assert effective.fields["title"] == "手动标题"
         assert effective.fields["creator"] == "手动社团"
         assert dialog._unbind_button.isEnabled() is True
-        assert "DLsite · RJ01234567" in dialog._binding_label.text()
+        assert "DLsite / RJ01234567" in dialog._binding_label.text()
         assert "置信度：95%" in dialog._binding_label.text()
         assert "https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html" in (
             dialog._binding_label.text()
         )
         assert dialog._status_label.text() == (
-            "已绑定 DLsite · RJ01234567。来源字段已应用，手动字段保持不变。"
+            "已绑定 DLsite / RJ01234567。来源字段已应用，手动字段保持不变。"
         )
 
         dialog._lookup_input.setText(
@@ -297,7 +297,7 @@ def test_metadata_dialog_applies_provider_fields_and_validates_manual(
         assert dialog._inputs["title"].text() == "手动标题"
         assert dialog._inputs["description"].placeholderText() == "来源简介"
         assert dialog._inputs["original_title"].placeholderText() == "来源原文"
-        assert "Fake Source · F-001" in dialog._binding_label.text()
+        assert "Fake Source / F-001" in dialog._binding_label.text()
         assert "置信度：73%" in dialog._binding_label.text()
     finally:
         dialog.close()

@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Iterable, Sequence
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import cast
 
 from .database import Database
 from .search_index import rebuild as rebuild_search_index
@@ -220,14 +220,6 @@ class TagService:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    @contextmanager
-    def _connection(self):
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     def _require_item(self, connection, item_id: int) -> None:
         row = connection.execute(
             "SELECT 1 FROM library_items WHERE id = ?", (int(item_id),)
@@ -295,14 +287,14 @@ class TagService:
     """
 
     def list_tags(self) -> list[Tag]:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(self._TAG_SELECT).fetchall()
         tags = [self._tag_from_row(row) for row in rows]
         tags.sort(key=lambda tag: (_kind_rank(tag.kind), tag.name.casefold(), tag.id))
         return tags
 
     def get_tag(self, tag_id: int) -> Tag:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 self._TAG_SELECT + " WHERE tags.id = ?", (int(tag_id),)
             ).fetchone()
@@ -355,7 +347,7 @@ class TagService:
         cleaned_color = validate_tag_color(color)
         now = _utc_now()
         try:
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 if connection.execute(
                     "SELECT 1 FROM tag_aliases WHERE alias_key = ?",
                     (cleaned_name.casefold(),),
@@ -379,7 +371,7 @@ class TagService:
                     ),
                 )
                 connection.commit()
-                tag_id = int(cursor.lastrowid)
+                tag_id = int(cast(int, cursor.lastrowid))
         except sqlite3.IntegrityError as exc:
             raise TagError(
                 "已经有同名标签；如果它们相同，可以使用“合并”。",
@@ -401,7 +393,7 @@ class TagService:
         cleaned_kind = validate_tag_kind(kind) if kind is not None else current.kind
         cleaned_color = validate_tag_color(color) if color is not None else current.color
         try:
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 if cleaned_name.casefold() != current.name.casefold():
                     if connection.execute(
                         "SELECT 1 FROM tag_aliases WHERE alias_key = ?",
@@ -494,7 +486,7 @@ class TagService:
         if name_key in requested:
             raise TagError("这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate")
         try:
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 if current is None or name_key != current.name.casefold():
                     if connection.execute(
                         "SELECT 1 FROM tag_aliases WHERE alias_key = ?", (name_key,)
@@ -541,7 +533,7 @@ class TagService:
                             now,
                         ),
                     )
-                    saved_id = int(cursor.lastrowid)
+                    saved_id = int(cast(int, cursor.lastrowid))
                     changed = True
                 else:
                     if cleaned_kind != current.kind:
@@ -618,7 +610,7 @@ class TagService:
         current = self.get_tag(tag_id)
         cleaned_alias = validate_tag_alias(alias)
         alias_key = cleaned_alias.casefold()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             if (
                 connection.execute("SELECT 1 FROM tags WHERE name_key = ?", (alias_key,)).fetchone()
                 or connection.execute(
@@ -647,7 +639,7 @@ class TagService:
 
     def delete_tag(self, tag_id: int) -> None:
         self.get_tag(tag_id)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             connection.execute("DELETE FROM tags WHERE id = ?", (int(tag_id),))
             rebuild_search_index(connection)
             connection.commit()
@@ -662,7 +654,7 @@ class TagService:
         moved_manual = 0
         moved_metadata = 0
         moved_bookmark_links = 0
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 rows = connection.execute(
                     """
@@ -750,7 +742,7 @@ class TagService:
 
     # ------------------------------------------------------------------ item links
     def tags_for_item(self, item_id: int) -> list[ItemTag]:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 """
                 SELECT tags.id, tags.name, tags.kind, tags.color, item_tags.origin
@@ -786,7 +778,7 @@ class TagService:
 
     def set_manual_tags(self, item_id: int, tag_ids: Iterable[int]) -> None:
         """Replace manual links only; metadata links are always preserved."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             self._require_item(connection, item_id)
             ids = self._require_tags(connection, tag_ids)
             now = _utc_now()
@@ -811,7 +803,7 @@ class TagService:
 
     def set_metadata_tags(self, item_id: int, tag_ids: Iterable[int]) -> None:
         """Model a future re-scrape: replace metadata links without manual loss."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             self._require_item(connection, item_id)
             ids = self._require_tags(connection, tag_ids)
             now = _utc_now()
@@ -835,7 +827,7 @@ class TagService:
                 raise
 
     def tags_for_bookmark(self, bookmark_id: int) -> list[ItemTag]:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 """
                 SELECT tags.id, tags.name, tags.kind, tags.color
@@ -866,7 +858,7 @@ class TagService:
         if not ids:
             return {}
         placeholders = ", ".join("?" for _ in ids)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 f"""
                 SELECT bookmark_tags.bookmark_id, tags.id, tags.name, tags.kind, tags.color
@@ -892,7 +884,7 @@ class TagService:
 
     def set_bookmark_tags(self, bookmark_id: int, tag_ids: Iterable[int]) -> None:
         """Replace a bookmark's manual tags (bookmarks have no metadata origin)."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             self._require_bookmark(connection, bookmark_id)
             ids = self._require_tags(connection, tag_ids)
             now = _utc_now()
@@ -925,7 +917,7 @@ class TagService:
         if origin not in TAG_ORIGINS:
             raise TagError("标签来源无效。", code="tag.error.origin")
         item_values = list(dict.fromkeys(int(item_id) for item_id in item_ids))
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             for item_id in item_values:
                 self._require_item(connection, item_id)
             ids = self._require_tags(connection, tag_ids)
@@ -969,7 +961,7 @@ class TagService:
             return 0
         item_placeholders = ", ".join("?" for _ in item_values)
         tag_placeholders = ", ".join("?" for _ in ids)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             cursor = connection.execute(
                 f"""
                 DELETE FROM item_tags

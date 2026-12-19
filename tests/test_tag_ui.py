@@ -7,8 +7,8 @@ from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from media_library.app import bootstrap
-from media_library.inbox import INBOX_CATEGORY
 from media_library.ui.main_window import MainWindow
+from media_library.ui.main_window_chrome import MIXED_VIEW
 from media_library.ui.tag_manager_dialog import TagEditorDialog, TagManagerDialog
 from media_library.ui.tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
 
@@ -134,7 +134,7 @@ def test_tag_filter_combines_any_all_category_search_and_clear(
     assert win._results_label.text() == "共 2 个条目"
     assert [item.name for item in win._model.items()] == ["Clip.mp4", "Holiday 2026.mp4"]
 
-    win._nav_buttons[INBOX_CATEGORY].click()
+    win._nav_buttons[MIXED_VIEW].click()
     qapp.processEvents()
     assert win._tag_filter_button.isHidden() is True
     assert win._tag_manager_button.isHidden() is True
@@ -148,7 +148,7 @@ def test_tag_manager_create_edit_merge_delete_flow(qapp, tag_window, monkeypatch
     manager.show()
     qapp.processEvents()
     try:
-        assert manager._summary_label.text() == "共 4 个标签 · 6 条标签关联"
+        assert manager._summary_label.text() == "共 4 个标签 / 6 条标签关联"
         assert len(manager._rows) == 4
         header_texts = [
             manager._list.item(row).text()
@@ -351,7 +351,7 @@ def test_main_window_bulk_tags_detail_summary_and_single_editor(
     assert by_name["癒し"] == ("manual",)
     assert "癒し" in win._detail_values["tags"].text()
 
-    win._nav_buttons[INBOX_CATEGORY].click()
+    win._nav_buttons[MIXED_VIEW].click()
     qapp.processEvents()
     assert win._tag_manager_button.isHidden() is True
     assert win._tag_filter_button.isHidden() is True
@@ -481,7 +481,7 @@ def test_tag_picker_bulk_requires_a_tag_and_tag_manager_shows_empty_state(
         manager.show()
         qapp.processEvents()
         assert manager._rows == {}
-        assert manager._summary_label.text() == "共 0 个标签 · 0 条标签关联"
+        assert manager._summary_label.text() == "共 0 个标签 / 0 条标签关联"
         assert manager._list.count() == 1
         assert manager._edit_button.isEnabled() is False
         assert manager._merge_button.isEnabled() is False

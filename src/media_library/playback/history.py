@@ -6,9 +6,9 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import cast
 
 from ..database import Database
 
@@ -36,14 +36,6 @@ class PlaybackHistory:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    @contextmanager
-    def _connection(self):
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     def record_session(
         self,
         item_id: int,
@@ -54,7 +46,7 @@ class PlaybackHistory:
         duration = float(duration_seconds)
         if not math.isfinite(duration) or duration < 0:
             raise ValueError("Playback duration must be a finite non-negative number.")
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             cursor = connection.execute(
                 """
                 INSERT INTO playback_sessions (item_id, started_at, ended_at, duration_seconds)
@@ -63,7 +55,7 @@ class PlaybackHistory:
                 (item_id, started_at, ended_at, duration),
             )
             connection.commit()
-            session_id = int(cursor.lastrowid)
+            session_id = int(cast(int, cursor.lastrowid))
         logger.info(
             "Recorded playback session id=%s item=%s duration=%.3fs",
             session_id,
@@ -73,7 +65,7 @@ class PlaybackHistory:
         return session_id
 
     def stats(self, item_id: int) -> PlaybackStats:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 """
                 SELECT MAX(started_at) AS last_played_at,
@@ -97,7 +89,7 @@ class PlaybackHistory:
         if not unique_ids:
             return {}
         placeholders = ",".join("?" for _ in unique_ids)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 f"""
                 SELECT item_id, MAX(started_at) AS last_played_at,

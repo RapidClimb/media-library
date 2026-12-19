@@ -18,9 +18,9 @@ from media_library.database import (
 def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
     database = Database(tmp_path / "data" / "library.db")
 
-    assert database.initialize() == 18
+    assert database.initialize() == 19
     assert database.path.is_file()
-    assert database.initialize() == 18
+    assert database.initialize() == 19
 
     with closing(database.connect()) as connection:
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -46,6 +46,7 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             (16, "reading_positions"),
             (17, "game_actions"),
             (18, "fingerprint_freshness"),
+            (19, "mixed_collections_and_disk_snapshots"),
         ]
         tables = {
             row[0]
@@ -146,7 +147,7 @@ def test_v9_tag_kind_migration_preserves_item_and_bookmark_tag_links(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 19
         assert [
             tuple(row)
             for row in connection.execute(
@@ -257,7 +258,7 @@ def test_v13_migration_preserves_v12_data_and_adds_missing_at(tmp_path: Path) ->
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 18
+        assert Database.schema_version(connection) == 19
         assert (
             connection.execute("SELECT name FROM schema_migrations WHERE version = 13").fetchone()[
                 0
@@ -306,7 +307,7 @@ def test_v13_migration_preserves_v12_data_and_adds_missing_at(tmp_path: Path) ->
 
 def test_v13_new_tables_and_fingerprint_value_index_exist(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 18
+    assert database.initialize() == 19
 
     with closing(database.connect()) as connection:
         tables = {
@@ -410,7 +411,7 @@ def test_v13_new_tables_enforce_relations_and_history_kinds(tmp_path: Path) -> N
 
 def test_repeated_initialize_is_idempotent(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 18
+    assert database.initialize() == 19
     with closing(database.connect()) as connection:
         _seed_root_and_item(connection)
         connection.execute(
@@ -425,12 +426,12 @@ def test_repeated_initialize_is_idempotent(tmp_path: Path) -> None:
         )
         connection.commit()
 
-    assert database.initialize() == 18
-    assert database.initialize() == 18
+    assert database.initialize() == 19
+    assert database.initialize() == 19
 
     with closing(database.connect()) as connection:
-        assert Database.schema_version(connection) == 18
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert Database.schema_version(connection) == 19
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 19
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM library_roots").fetchone()[0] == 1
         assert (
@@ -447,7 +448,7 @@ def test_repeated_initialize_is_idempotent(tmp_path: Path) -> None:
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
 
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 19
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
         assert (
             connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
@@ -491,7 +492,7 @@ def test_v14_migration_preserves_v13_data_and_adds_collection_tables(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 18
+        assert Database.schema_version(connection) == 19
         version_row = connection.execute(
             "SELECT name FROM schema_migrations WHERE version = 14"
         ).fetchone()
@@ -519,8 +520,8 @@ def test_v14_migration_preserves_v13_data_and_adds_collection_tables(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 18
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert Database.schema_version(connection) == 19
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 19
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
@@ -531,7 +532,7 @@ def test_v14_collection_tables_enforce_defaults_constraints_and_foreign_keys(
     tmp_path: Path,
 ) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 18
+    assert database.initialize() == 19
 
     with closing(database.connect()) as connection:
         _seed_root_and_item(connection)
@@ -679,7 +680,7 @@ def test_v15_migration_preserves_v14_data_and_adds_playback_completion(tmp_path:
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 18
+        assert Database.schema_version(connection) == 19
         version_row = connection.execute(
             "SELECT name FROM schema_migrations WHERE version = 15"
         ).fetchone()
@@ -700,15 +701,15 @@ def test_v15_migration_preserves_v14_data_and_adds_playback_completion(tmp_path:
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 18
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert Database.schema_version(connection) == 19
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 19
     finally:
         connection.close()
 
 
 def test_v15_playback_completion_enforces_keys_and_cascades(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 18
+    assert database.initialize() == 19
 
     with closing(database.connect()) as connection:
         _seed_root_and_item(connection)
@@ -783,7 +784,7 @@ def test_v16_migration_preserves_v15_data_and_adds_reading_positions(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 18
+        assert Database.schema_version(connection) == 19
         version_row = connection.execute(
             "SELECT name FROM schema_migrations WHERE version = 16"
         ).fetchone()
@@ -812,8 +813,8 @@ def test_v16_migration_preserves_v15_data_and_adds_reading_positions(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 18
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert Database.schema_version(connection) == 19
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 19
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
     finally:
         connection.close()
@@ -823,7 +824,7 @@ def test_v16_reading_positions_enforce_primary_key_not_null_and_percent_range(
     tmp_path: Path,
 ) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 18
+    assert database.initialize() == 19
 
     with closing(database.connect()) as connection:
         connection.execute(
@@ -927,7 +928,7 @@ def test_v18_migration_preserves_v17_data_and_adds_fingerprint_freshness_columns
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 18
+        assert Database.schema_version(connection) == 19
         version_row = connection.execute(
             "SELECT name FROM schema_migrations WHERE version = 18"
         ).fetchone()
@@ -954,14 +955,14 @@ def test_v18_migration_preserves_v17_data_and_adds_fingerprint_freshness_columns
             for row in connection.execute("PRAGMA table_info(library_item_fingerprints)")
         }
         assert {"source_size_bytes", "source_modified_ns"} <= columns
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 18
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 19
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 19
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 18
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 18
+        assert Database.schema_version(connection) == 19
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 19
         assert (
             connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
         )

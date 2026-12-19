@@ -39,6 +39,7 @@ from ..collections import (
 )
 from ..i18n import Translator
 from ..library import FOLDER_CATEGORIES, LibraryError
+from .dialog_base import CenteredDialog
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
@@ -55,7 +56,7 @@ __all__ = ["CollectionItemPickerDialog", "CollectionsDialog"]
 _ERRORS = (CollectionError, sqlite3.Error)
 
 
-class CollectionItemPickerDialog(QDialog):
+class CollectionItemPickerDialog(CenteredDialog):
     """Searchable checkable picker over library items not already in a collection.
 
     The caller passes the ids that already belong to the current collection;
@@ -70,11 +71,18 @@ class CollectionItemPickerDialog(QDialog):
         existing_item_ids: Iterable[int] = (),
         translator: Translator | None = None,
         parent: QWidget | None = None,
+        *,
+        allowed_item_ids: Iterable[int] | None = None,
+        description_override: str | None = None,
     ) -> None:
         super().__init__(parent)
         self._t = (translator or Translator()).tr
         self._library = library
         self._existing_ids = {int(item_id) for item_id in existing_item_ids}
+        self._allowed_ids = (
+            {int(item_id) for item_id in allowed_item_ids} if allowed_item_ids is not None else None
+        )
+        self._description_override = description_override
         self._items: list[LibraryItem] = []
         self._shown = 0
         self._load_failed = False
@@ -115,7 +123,9 @@ class CollectionItemPickerDialog(QDialog):
         layout.addLayout(heading)
         layout.addSpacing(6)
 
-        description = QLabel(t("collections.picker.description"), self)
+        description = QLabel(
+            self._description_override or t("collections.picker.description"), self
+        )
         description.setObjectName("dialogDescription")
         description.setWordWrap(True)
         layout.addWidget(description)
@@ -196,7 +206,12 @@ class CollectionItemPickerDialog(QDialog):
             set_text_tone(self._message_label, "attention")
             self._update_count()
             return
-        self._items = [item for item in all_items if item.id not in self._existing_ids]
+        self._items = [
+            item
+            for item in all_items
+            if item.id not in self._existing_ids
+            and (self._allowed_ids is None or item.id in self._allowed_ids)
+        ]
         self._items_list.blockSignals(True)
         self._items_list.clear()
         for item in self._items:
@@ -217,11 +232,11 @@ class CollectionItemPickerDialog(QDialog):
     def _item_text(self, item: LibraryItem) -> str:
         title = item.effective_title
         if item.name and item.name != title:
-            title = f"{title} · {item.name}"
+            title = f"{title} / {item.name}"
         meta = [self._category_text(item.category), item.relative_path]
         if item.is_missing:
             meta.append(self._t("collections.member.missing"))
-        return title + "\n" + " · ".join(meta)
+        return title + "\n" + " / ".join(meta)
 
     def _category_text(self, category: str) -> str:
         if category in FOLDER_CATEGORIES:
@@ -319,17 +334,17 @@ class CollectionItemPickerDialog(QDialog):
                 ids.append(value)
         return ids
 
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())
 
-
-class CollectionsDialog(QDialog):
+class CollectionsDialog(CenteredDialog):
     """Bilingual virtual collection manager: membership, cover, rating, CRUD."""
 
-    def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        context: AppContext,
+        parent: QWidget | None = None,
+        *,
+        initial_collection_id: int | None = None,
+    ) -> None:
         super().__init__(parent)
         self._context = context
         self._t = context.translator.tr
@@ -346,7 +361,7 @@ class CollectionsDialog(QDialog):
         self.resize(1260, 860)
         self._build_ui()
         polish_endfield(self)
-        self._refresh_collections()
+        self._refresh_collections(select_id=initial_collection_id)
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
@@ -601,7 +616,7 @@ class CollectionsDialog(QDialog):
         ]
         if record.cover_item_id is not None:
             parts.append(self._t("collections.list.cover_set"))
-        return record.name + "\n" + " · ".join(parts)
+        return record.name + "\n" + " / ".join(parts)
 
     def _member_text(self, member: CollectionMember, cover_item_id: int | None) -> str:
         title = member.effective_title
@@ -610,7 +625,7 @@ class CollectionsDialog(QDialog):
         meta = [self._coerce_category_text(member.category), member.relative_path]
         if member.is_missing:
             meta.append(self._t("collections.member.missing"))
-        return title + "\n" + " · ".join(meta)
+        return title + "\n" + " / ".join(meta)
 
     def _stats_text(self, stats: CollectionStats) -> str:
         return self._t(
@@ -961,9 +976,3 @@ class CollectionsDialog(QDialog):
     def _show_status(self, text: str, *, error: bool = False) -> None:
         self._status_label.setText(text)
         set_text_tone(self._status_label, "attention" if error else "ink")
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

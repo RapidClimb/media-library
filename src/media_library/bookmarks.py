@@ -6,10 +6,10 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
 from PIL import Image, UnidentifiedImageError
@@ -144,14 +144,6 @@ class BookmarkService:
         self.paths = paths
         self.tags = tag_service
 
-    @contextmanager
-    def _connection(self):
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     # ------------------------------------------------------------------ icons
     def _icon_directory(self) -> Path:
         directory = self.paths.data_dir / "bookmark_icons"
@@ -259,7 +251,7 @@ class BookmarkService:
     """
 
     def get_bookmark(self, bookmark_id: int) -> Bookmark:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(self._SELECT + " WHERE id = ?", (int(bookmark_id),)).fetchone()
         if row is None:
             raise BookmarkError("这个书签已经不存在。", code="bookmark.error.missing")
@@ -280,7 +272,7 @@ class BookmarkService:
         cleaned_description = _validate_description(description)
         icon_filename = self._validate_icon_filename(icon_filename)
         now = _utc_now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             tag_values = (
                 self._validated_tag_ids(connection, tag_ids) if tag_ids is not None else None
             )
@@ -301,7 +293,7 @@ class BookmarkService:
                     now,
                 ),
             )
-            bookmark_id = int(cursor.lastrowid)
+            bookmark_id = int(cast(int, cursor.lastrowid))
             if tag_values is not None:
                 for tag_id in tag_values:
                     connection.execute(
@@ -332,7 +324,7 @@ class BookmarkService:
         cleaned_description = _validate_description(description)
         icon_filename = self._validate_icon_filename(icon_filename)
         now = _utc_now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 tag_values = (
                     self._validated_tag_ids(connection, tag_ids) if tag_ids is not None else None
@@ -378,7 +370,7 @@ class BookmarkService:
 
     def delete_bookmark(self, bookmark_id: int) -> None:
         current = self.get_bookmark(bookmark_id)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             connection.execute("DELETE FROM bookmarks WHERE id = ?", (current.id,))
             remove_entity(connection, "bookmark", current.id)
             connection.commit()
@@ -386,7 +378,7 @@ class BookmarkService:
 
     def set_favorite(self, bookmark_id: int, favorite: bool) -> None:
         current = self.get_bookmark(bookmark_id)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             connection.execute(
                 "UPDATE bookmarks SET favorite = ?, updated_at = ? WHERE id = ?",
                 (int(bool(favorite)), _utc_now(), current.id),
@@ -396,7 +388,7 @@ class BookmarkService:
     # ------------------------------------------------------------------ queries
     def count_bookmarks(self) -> int:
         """Return the total number of saved bookmarks (no tag hydration)."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute("SELECT COUNT(*) AS count FROM bookmarks").fetchone()
         return int(row["count"]) if row is not None else 0
 
@@ -417,7 +409,7 @@ class BookmarkService:
         clauses: list[str] = []
         parameters: list[object] = []
         text = query.strip()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             if text:
                 fts_ids = search_entity_ids(connection, text, "bookmark")
                 if fts_ids is not None:

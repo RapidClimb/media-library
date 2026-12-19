@@ -8,12 +8,11 @@ import math
 import subprocess
 import sys
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from .database import Database
 
@@ -241,14 +240,6 @@ class GameService:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    @contextmanager
-    def _connection(self):
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     # ------------------------------------------------------------------ executable targets
     def target_for_item(self, item: LibraryItem) -> LaunchTarget | None:
         """Resolve the item's default launch action, or a top-level .exe itself."""
@@ -258,7 +249,7 @@ class GameService:
         if item.kind == "folder":
             if not root.is_dir():
                 return None
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 row = connection.execute(
                     f"SELECT {_ACTION_COLUMNS} FROM game_actions "
                     "WHERE item_id = ? AND is_default = 1",
@@ -296,7 +287,7 @@ class GameService:
 
     def list_actions(self, item_id: int) -> list[GameAction]:
         """Every launch action for one item, in stored display order."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 f"SELECT {_ACTION_COLUMNS} FROM game_actions "
                 "WHERE item_id = ? ORDER BY sort_order, id",
@@ -324,7 +315,7 @@ class GameService:
         cleaned_working_directory = _normalize_working_directory(root, working_directory)
         mode = _normalize_tracking_mode(tracking_mode)
         now = _now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             has_default = (
                 connection.execute(
                     "SELECT 1 FROM game_actions WHERE item_id = ? AND is_default = 1",
@@ -368,7 +359,7 @@ class GameService:
                     now,
                 ),
             )
-            action_id = int(cursor.lastrowid)
+            action_id = int(cast(int, cursor.lastrowid))
             self._sync_game_target(connection, item.id, now)
             connection.commit()
             row = connection.execute(
@@ -392,7 +383,7 @@ class GameService:
     ) -> GameAction:
         """Change the given fields of an action; ``None`` leaves a field untouched."""
         root = self._game_root(item)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 f"SELECT {_ACTION_COLUMNS} FROM game_actions WHERE id = ? AND item_id = ?",
                 (int(action_id), item.id),
@@ -432,7 +423,7 @@ class GameService:
     def delete_action(self, item_id: int, action_id: int) -> None:
         """Delete one action; deleting the default promotes the next action, if any."""
         now = _now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 "SELECT id, is_default FROM game_actions WHERE id = ? AND item_id = ?",
                 (int(action_id), int(item_id)),
@@ -460,7 +451,7 @@ class GameService:
     def set_default_action(self, item_id: int, action_id: int) -> GameAction:
         """Make one action the only default launch for its item."""
         now = _now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 "SELECT id FROM game_actions WHERE id = ? AND item_id = ?",
                 (int(action_id), int(item_id)),
@@ -492,7 +483,7 @@ class GameService:
         root = Path(item.full_path)
         if not root.is_dir():
             return None
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 f"SELECT {_ACTION_COLUMNS} FROM game_actions WHERE id = ? AND item_id = ?",
                 (int(action_id), item.id),
@@ -575,7 +566,7 @@ class GameService:
             raise GameError("The game folder does not exist.")
         _, relative = self._relative_executable(root, executable_path)
         now = _now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             default = connection.execute(
                 "SELECT id FROM game_actions WHERE item_id = ? AND is_default = 1",
                 (item.id,),
@@ -619,7 +610,7 @@ class GameService:
     def clear_target(self, item_id: int) -> None:
         """Legacy API: delete the default action; the next action, if any, becomes default."""
         now = _now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 "SELECT id FROM game_actions WHERE item_id = ? AND is_default = 1",
                 (int(item_id),),
@@ -651,7 +642,7 @@ class GameService:
         duration = float(duration_seconds)
         if not math.isfinite(duration) or duration < 0:
             raise ValueError("Game session duration must be a finite non-negative number.")
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             cursor = connection.execute(
                 """
                 INSERT INTO game_sessions (
@@ -669,7 +660,7 @@ class GameService:
                 ),
             )
             connection.commit()
-            session_id = int(cursor.lastrowid)
+            session_id = int(cast(int, cursor.lastrowid))
         logger.info(
             "Recorded game session id=%s item=%s duration=%.3fs exit_code=%s",
             session_id,
@@ -680,7 +671,7 @@ class GameService:
         return session_id
 
     def stats(self, item_id: int) -> GameStats:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 """
                 SELECT MAX(started_at) AS last_started_at,
@@ -701,7 +692,7 @@ class GameService:
 
     def recent_sessions(self, item_id: int, *, limit: int = 100) -> list[GameSessionRecord]:
         safe_limit = max(1, min(int(limit), 500))
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 """
                 SELECT id, item_id, started_at, ended_at, duration_seconds,

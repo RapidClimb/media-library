@@ -351,7 +351,7 @@ def test_dialog_english_labels(qapp, game_window) -> None:
     dialog.show()
     qapp.processEvents()
     try:
-        assert dialog.windowTitle() == "Star Quest · Launch options"
+        assert dialog.windowTitle() == "Star Quest / Launch options"
         assert dialog._new_button_widget.text() == "New action"
         assert dialog._save_button.text() == "Save"
         assert dialog._delete_button.text() == "Delete"

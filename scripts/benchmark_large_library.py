@@ -70,7 +70,9 @@ def run_case(count: int) -> dict[str, object]:
 
 
 def main() -> None:
-    results = [run_case(count) for count in (1000, 10000)]
+    # Keep the historical 1k/10k rows and add the 50k threshold tracked by the
+    # v1.16.8 large-library acceptance notes.
+    results = [run_case(count) for count in (1000, 10000, 50000)]
     print(json.dumps(results, ensure_ascii=False, indent=2))
 
 

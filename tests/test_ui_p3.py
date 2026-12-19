@@ -24,12 +24,7 @@ from media_library.ui.endfield_widgets import (
 )
 from media_library.ui.main_window import MainWindow
 from media_library.ui.paint_kit import text_width, ui_font
-from media_library.ui.settings_dialog import (
-    _SECTION_EYEBROWS,
-    _SECTION_LABELS,
-    _SECTION_ORDER,
-    SettingsDialog,
-)
+from media_library.ui.settings_dialog import _SECTION_ORDER, SettingsDialog
 
 _REMOVED_BUTTONS = (
     "_manage_button",
@@ -37,7 +32,6 @@ _REMOVED_BUTTONS = (
     "_import_preview_button",
     "_collections_button",
     "_reader_button",
-    "_move_history_button",
 )
 
 
@@ -121,11 +115,10 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
         "导入预览…",
         "合集…",
         "阅读器…",
-        "整理记录",
+        "重复文件…",
     ]
     assert actions == list(window._tool_actions)
-    # Move history keeps its old behaviour: only shown in the inbox category.
-    assert window._move_history_action.isVisible() is False
+    assert not hasattr(window, "_move_history_action")
 
     # Clicking the tools button pops its QMenu.
     window._tools_button.click()
@@ -153,8 +146,6 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
     assert window._scan_button.isEnabled() is True
     assert window._scan_button.text() == "扫描媒体库"
     assert window._tools_button.isEnabled() is True
-    # The hidden move-history action reports disabled (Qt hides it from menus,
-    # which also makes it inactive); every visible action is enabled again.
     assert all(action.isEnabled() is True for action in window._tool_actions if action.isVisible())
 
 
@@ -179,7 +170,7 @@ def test_tools_menu_actions_trigger_the_existing_handlers(
         "ImportPreviewDialog",
         "CollectionsDialog",
         "ReaderDialog",
-        "MoveHistoryDialog",
+        "DuplicatesDialog",
     ):
         monkeypatch.setattr(main_window_module, name, FakeDialog)
 
@@ -203,19 +194,11 @@ def test_tools_menu_actions_trigger_the_existing_handlers(
         qapp.processEvents()
         assert len(calls) == before + 2, action.text()
 
-    # The move-history entry appears in the inbox category and opens its dialog.
-    window._nav_buttons["inbox"].click()
-    qapp.processEvents()
-    assert window._move_history_action.isVisible() is True
-    before = len(calls)
-    window._move_history_action.trigger()
-    qapp.processEvents()
-    assert len(calls) == before + 2
-
-    # Back to a normal category: the entry hides again.
-    window._nav_buttons["all"].click()
-    qapp.processEvents()
-    assert window._move_history_action.isVisible() is False
+    for action in (window._duplicates_action,):
+        before = len(calls)
+        action.trigger()
+        qapp.processEvents()
+        assert len(calls) == before + 2, action.text()
 
 
 # ------------------------------------------------------------------ read-outs
@@ -444,7 +427,16 @@ def test_settings_catalogue_shows_one_flat_group_at_a_time(qapp, window: MainWin
             assert dialog._section_frames[key].isVisible() is True
             assert getattr(dialog, owner).isVisible() is True
             assert dialog._scroll.verticalScrollBar().value() == 0
-            assert dialog._page_title.text() == _SECTION_LABELS[key]["zh_CN"]
+            assert (
+                dialog._page_title.text()
+                == {
+                    "interface": "界面",
+                    "network": "元数据与网络",
+                    "sources": "在线来源",
+                    "storage": "存储与备份",
+                    "about": "关于",
+                }[key]
+            )
 
         navs["interface"].click()
         qapp.processEvents()
@@ -453,10 +445,16 @@ def test_settings_catalogue_shows_one_flat_group_at_a_time(qapp, window: MainWin
 
         # Each group carries its own running-head eyebrow, and no cut-corner
         # card survived the flat, hairline-separated rebuild.
+        expected_eyebrows = {
+            "interface": "// 01  INTERFACE",
+            "network": "// 02  NETWORK & METADATA",
+            "sources": "// 03  SOURCES",
+            "storage": "// 04  STORAGE & BACKUP",
+            "about": "// 05  ABOUT",
+        }
         assert [dialog._section_eyebrows[key].text() for key in _SECTION_ORDER] == [
-            _SECTION_EYEBROWS[key] for key in _SECTION_ORDER
+            expected_eyebrows[key] for key in _SECTION_ORDER
         ]
-        assert _SECTION_EYEBROWS["storage"] == "// 04  STORAGE & BACKUP"
         assert not dialog.findChildren(CornerPanel)
         assert not dialog.findChildren(QWidget, "settingsCard")
         assert dialog.findChildren(QWidget, "settingsSection")

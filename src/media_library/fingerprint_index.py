@@ -17,8 +17,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -140,15 +139,6 @@ class FingerprintIndex:
         self._library = library
         self._resolver = resolver
 
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        """Yield a short-lived connection and always close it (important on Windows)."""
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     @staticmethod
     def _coerce_item_id(item_id: Any) -> int:
         if isinstance(item_id, bool):
@@ -215,7 +205,7 @@ class FingerprintIndex:
     def get_fingerprint(self, item_id: int) -> StoredFingerprint | None:
         """Return the stored fingerprint for one item, or ``None`` when it has none."""
         normalized = self._coerce_item_id(item_id)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             row = connection.execute(
                 "SELECT * FROM library_item_fingerprints WHERE item_id = ?", (normalized,)
             ).fetchone()
@@ -244,7 +234,7 @@ class FingerprintIndex:
         file_count = None if fingerprint.file_count is None else int(fingerprint.file_count)
         total_bytes = None if fingerprint.total_bytes is None else int(fingerprint.total_bytes)
         timestamp = computed_at or _utc_now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             item_row = connection.execute(
                 "SELECT size_bytes, modified_ns FROM library_items WHERE id = ?",
                 (normalized,),
@@ -298,7 +288,7 @@ class FingerprintIndex:
     def clear_fingerprint(self, item_id: int) -> bool:
         """Delete the stored fingerprint of one item; return whether a row existed."""
         normalized = self._coerce_item_id(item_id)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 cursor = connection.execute(
                     "DELETE FROM library_item_fingerprints WHERE item_id = ?", (normalized,)
@@ -334,7 +324,7 @@ class FingerprintIndex:
         path could fingerprint an unrelated location.
         """
         normalized = self._coerce_item_id(item_id)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             try:
                 row = self._load_item_location(connection, normalized)
             except sqlite3.Error as exc:
@@ -414,7 +404,7 @@ class FingerprintIndex:
                 sql += f" WHERE li.id IN ({placeholders})"
                 parameters.extend(selected_ids)
             sql += " ORDER BY li.id"
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 try:
                     rows = connection.execute(sql, parameters).fetchall()
                 except sqlite3.Error as exc:

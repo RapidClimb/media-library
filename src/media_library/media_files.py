@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from .library import LibraryItem
+from .path_identity import natural_key
 
 VIDEO_EXTENSIONS = frozenset(
     {
@@ -39,6 +39,12 @@ CATEGORY_MEDIA_EXTENSIONS: dict[str, frozenset[str]] = {
     "voice": AUDIO_EXTENSIONS,
     "images": IMAGE_EXTENSIONS,
 }
+MEDIA_EXTENSION_CATEGORIES: dict[str, str] = {
+    extension: category
+    for category, extensions in CATEGORY_MEDIA_EXTENSIONS.items()
+    if category != "anime"
+    for extension in extensions
+}
 PLAYBACK_CATEGORIES = frozenset({"anime", "videos", "voice"})
 TRACKED_CATEGORIES = PLAYBACK_CATEGORIES
 VIEWABLE_CATEGORIES = frozenset({"images"})
@@ -52,15 +58,9 @@ class MediaFile:
     relative_path: str
 
 
-def _natural_part(part: str) -> tuple[int, int | str]:
-    if part.isdigit():
-        return (0, int(part))
-    return (1, part.casefold())
-
-
 def natural_sort_key(text: str) -> tuple[tuple[int, int | str], ...]:
     """Sort episode/track-like names naturally, e.g. 2 before 10."""
-    return tuple(_natural_part(part) for part in re.split(r"(\d+)", text) if part)
+    return natural_key(text)
 
 
 def media_action(category: str) -> str | None:

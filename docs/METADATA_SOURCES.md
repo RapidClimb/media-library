@@ -27,7 +27,7 @@
 | Steam | Store `storesearch` | `appdetails`：名称、开发商 / 发行商、发售日期、简介（HTML 清洗） | 仅按名称搜馆藏；不读本地 VDF、不登录 |
 | Bangumi | `GET https://api.bgm.tv/search/subject/<关键词>?type=<类型>&responseGroup=large&max_results=4` | `v0/subjects/<id>`：`name` / `name_cn` / `date` / `summary` / `infobox`（开发、制作、原作等） | 需带可识别的 User-Agent；类别映射 games→4、anime→2、voice→3、videos→6 |
 | VNDB | `POST https://api.vndb.org/kana/vn`，`filters: ["search","=",关键词]` | `id,title,alttitle,released,description,developers.name,developers.original` | Kana API v2，无需 key；实测返回结果（Everlasting Summer） |
-| TMDB | `GET https://api.themoviedb.org/3/search/multi` | 电影 / 电视剧的 `title/name`、原文名、上映 / 首播日期、overview | **可选**：v1.15.0 起在「设置 → 在线元数据来源」填写 TMDB API Key（v3）或 Read Access Token（v4）；v1.16.0 起该值保存在 Windows 凭据管理器（`MediaLibrary/tmdb-api-key`），环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 仍可覆盖；未配置或被停用时不发请求 |
+| TMDB | `GET https://api.themoviedb.org/3/search/multi` | 电影 / 电视剧的 `title/name`、原文名、上映 / 首播日期、overview | **可选**：在「设置 → 在线来源」填写 TMDB API Key（v3）或 Read Access Token（v4）；该值保存在 Windows 凭据管理器（`MediaLibrary/tmdb-api-key`），环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 仍可覆盖；未配置或被停用时不发请求 |
 | DLsite | 本地编号 / 链接识别（既有 DlsiteProvider） | 仅识别 RJ 编号和来源链接，不在此对话框直接联网 | 批量联网补全仍走既有 null-base API 手动任务 |
 
 ## v1.13.0 实际采用的方案

@@ -13,11 +13,13 @@ import ctypes
 import os
 import sys
 
-from PySide6.QtCore import QEasingCurve, QObject, QPointF, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QPropertyAnimation, QVariantAnimation
+from PySide6.QtWidgets import QGraphicsOpacityEffect, QWidget
 
 ROW_MS = 200
 WIPE_MS = 280
 EXIT_RATIO = 0.66
+PAGE_MS = 160
 
 _SPI_GETCLIENTAREAANIMATION = 0x1042
 
@@ -92,12 +94,39 @@ def make_animation(
     return animation
 
 
+def fade_in(widget: QWidget, duration_ms: int = PAGE_MS) -> QPropertyAnimation | None:
+    """Briefly fade page content in when motion is allowed.
+
+    Large grids are never animated item-by-item: this is one effect on the
+    page container. Reduced motion jumps directly to fully opaque.
+    """
+    if not animations_enabled():
+        effect = widget.graphicsEffect()
+        if isinstance(effect, QGraphicsOpacityEffect):
+            effect.setOpacity(1.0)
+        return None
+    effect = widget.graphicsEffect()
+    if not isinstance(effect, QGraphicsOpacityEffect):
+        effect = QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(effect)
+    effect.setOpacity(0.72)
+    animation = QPropertyAnimation(effect, b"opacity", widget)
+    animation.setDuration(max(0, int(duration_ms)))
+    animation.setStartValue(0.72)
+    animation.setEndValue(1.0)
+    animation.setEasingCurve(mech_curve())
+    animation.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+    return animation
+
+
 __all__ = [
     "EXIT_RATIO",
     "ROW_MS",
     "WIPE_MS",
+    "PAGE_MS",
     "animations_enabled",
     "exit_duration",
+    "fade_in",
     "make_animation",
     "mech_curve",
     "reduce_motion_requested",

@@ -222,8 +222,8 @@ def test_settings_dialog_auto_fingerprint_checkbox_updates_setting_and_config(
         assert checkbox.isChecked() is True
         assert checkbox.text() == "扫描后自动建立指纹索引（默认开启）"
         assert checkbox.toolTip() == (
-            "扫描结束后在后台只读地计算新增、变化或缺少指纹的在线条目；不会修改媒体文件。"
-            "关闭后仍可在「馆藏体检」中手动建立/更新。"
+            "扫描后在后台为新增或变化的条目建立指纹；不会修改媒体文件。"
+            "关闭后仍可在「馆藏体检」中手动更新。"
         )
 
         window.set_language("en")
@@ -233,9 +233,9 @@ def test_settings_dialog_auto_fingerprint_checkbox_updates_setting_and_config(
             == "Build fingerprint index automatically after scanning (on by default)"
         )
         assert checkbox.toolTip() == (
-            "After a scan, build fingerprints in the background for online items that are new, "
-            "changed, or missing one; media files are only read, never modified. When off, you "
-            "can still build/update them manually in Collection Checkup."
+            "After a scan, fingerprints for new or changed items are built in the background. "
+            "Media files are only read. When off, you can still update them manually in "
+            "Collection Checkup."
         )
         window.set_language("zh_CN")
         qapp.processEvents()

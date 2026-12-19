@@ -6,7 +6,6 @@ import logging
 import os
 import sqlite3
 from collections.abc import Sequence
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,6 +42,21 @@ LIBRARY_SORTS = (
     "rating_desc",
     "rating_asc",
 )
+_ITEM_SELECT = """
+    SELECT library_items.*,
+           COALESCE(manual_title.value, provider_title.value) AS metadata_title,
+           metadata_link.provider_id AS metadata_provider_id,
+           metadata_link.provider_item_id AS metadata_provider_item_id
+    FROM library_items
+    LEFT JOIN item_metadata_fields AS manual_title
+        ON manual_title.item_id = library_items.id
+        AND manual_title.field = 'title' AND manual_title.origin = 'manual'
+    LEFT JOIN item_metadata_fields AS provider_title
+        ON provider_title.item_id = library_items.id
+        AND provider_title.field = 'title' AND provider_title.origin = 'provider'
+    LEFT JOIN item_metadata_links AS metadata_link
+        ON metadata_link.item_id = library_items.id
+"""
 
 
 def _require_lastrowid(cursor: sqlite3.Cursor, message: str) -> int:
@@ -78,19 +92,10 @@ class LibraryService:
         self.paths = paths
         self.resolver: VolumeResolver = resolver or WindowsVolumeResolver()
 
-    @contextmanager
-    def _connection(self):
-        """Yield a short-lived connection and always close it (important on Windows)."""
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     # ------------------------------------------------------------------ default layout
     def ensure_default_library(self) -> None:
         """Create the install-style category folders and register them once."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             seeded = connection.execute(
                 "SELECT value FROM app_meta WHERE key = ?", (SEED_META_KEY,)
             ).fetchone()
@@ -171,7 +176,7 @@ class LibraryService:
             raise LibraryError("The selected path is not a folder.")
         identity = self.resolver.identify(resolved)
         try:
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 root_id = self._insert_root(
                     connection, category, resolved, identity, False, _utc_now()
                 )
@@ -189,7 +194,7 @@ class LibraryService:
 
     def remove_root(self, root_id: int) -> bool:
         """Remove only the index/configuration; local media files are untouched."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             cursor = connection.execute("DELETE FROM library_roots WHERE id = ?", (root_id,))
             connection.commit()
         if cursor.rowcount:
@@ -197,7 +202,7 @@ class LibraryService:
         return cursor.rowcount > 0
 
     def list_roots(self, category: str | None = None) -> list[RootRecord]:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             if category is None:
                 rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
             else:
@@ -248,7 +253,7 @@ class LibraryService:
                 raise LibraryError(f"Unknown folder categories: {sorted(unknown)}")
         selected_ids = set(root_ids) if root_ids is not None else None
         results: list[RootScanResult] = []
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
             targets = [
                 row
@@ -426,6 +431,78 @@ class LibraryService:
             f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'provider'))"
         )
 
+    def _item_from_row(self, row: sqlite3.Row, roots: dict[int, RootRecord]) -> LibraryItem | None:
+        """Build one display item from a catalog join row."""
+        root_record = roots.get(int(row["root_id"]))
+        if root_record is None:
+            return None
+        online = root_record.online
+        missing = item_is_missing(row["is_missing"], row["missing_at"])
+        item_availability = "offline" if not online else ("missing" if missing else "available")
+        base_root = (
+            root_record.resolved_root
+            if online and root_record.resolved_root is not None
+            else Path(root_record.last_known_path)
+        )
+        full_path = base_root / str(row["relative_path"])
+        cover_path: str | None = None
+        if row["metadata_provider_id"] and row["metadata_provider_item_id"]:
+            candidate_cover = self.paths.covers_dir / cover_filename(
+                str(row["metadata_provider_id"]),
+                str(row["metadata_provider_item_id"]),
+            )
+            if candidate_cover.is_file():
+                cover_path = str(candidate_cover)
+        return LibraryItem(
+            id=int(row["id"]),
+            root_id=int(row["root_id"]),
+            category=str(row["category"]),
+            relative_path=str(row["relative_path"]),
+            name=str(row["name"]),
+            title=str(row["title"]),
+            kind=str(row["kind"]),
+            size_bytes=row["size_bytes"],
+            modified_ns=row["modified_ns"],
+            indexed_at=str(row["indexed_at"]),
+            is_missing=missing,
+            availability=item_availability,
+            root_path=str(base_root),
+            full_path=str(full_path),
+            display_title=(str(row["metadata_title"]) if row["metadata_title"] else None),
+            is_favorite=bool(row["favorite"]),
+            cover_path=cover_path,
+            rating=int(row["rating"]),
+            missing_at=row["missing_at"],
+        )
+
+    def get_items_by_ids(self, item_ids: Sequence[int]) -> dict[int, LibraryItem]:
+        """Return only the requested catalog items keyed by id.
+
+        Search and display commands often need a handful of related items.  A
+        targeted lookup avoids materializing the complete catalog for those
+        callers while keeping the same path, availability and metadata-cover
+        rules as :meth:`list_items`.
+        """
+        ids = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+        if not ids:
+            return {}
+        roots = {root.id: root for root in self.list_roots()}
+        result: dict[int, LibraryItem] = {}
+        with self.database.connection() as connection:
+            # Stay well below SQLite's variable limit across supported builds.
+            for offset in range(0, len(ids), 500):
+                chunk = ids[offset : offset + 500]
+                placeholders = ", ".join("?" for _ in chunk)
+                rows = connection.execute(
+                    _ITEM_SELECT + f" WHERE library_items.id IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    item = self._item_from_row(row, roots)
+                    if item is not None:
+                        result[item.id] = item
+        return result
+
     def list_items(
         self,
         category: str | None = None,
@@ -443,12 +520,17 @@ class LibraryService:
         voice_actors: str = "",
         availability: str = "all",
         completion: str = "all",
+        include_mixed_hidden: bool = False,
     ) -> list[LibraryItem]:
         """Return catalog items filtered by category, text, tags and metadata.
 
         ``completion`` filters on the playback finished state stored in
         ``playback_completion``: ``all``, ``finished`` (watched to the end or
         marked manually), or ``unfinished`` (never finished).
+
+        Category listings omit items assigned to a mixed collection by default.
+        ``include_mixed_hidden=True`` keeps them so composite views can apply
+        their own visibility rules (for example built-in image collection cards).
         """
         if category == "bookmarks":
             return []
@@ -479,10 +561,19 @@ class LibraryService:
         if category_filter is not None:
             clauses.append("library_items.category = ?")
             parameters.append(category_filter)
+            # Members of mixed collections disappear from their original category
+            # but remain visible in "all", search and stats.  Composite views
+            # that rebuild their own visibility (for example image collection
+            # cards) can ask for the unfiltered category explicitly.
+            if not include_mixed_hidden:
+                clauses.append(
+                    "NOT EXISTS (SELECT 1 FROM mixed_nodes AS mixed_hidden "
+                    "WHERE mixed_hidden.library_item_id = library_items.id)"
+                )
         text = query.strip()
         if text:
             pattern = f"%{_escape_like(text)}%"
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 fts_ids = search_entity_ids(connection, text, "item")
             if fts_ids is not None:
                 if fts_ids:
@@ -522,7 +613,7 @@ class LibraryService:
                     (pattern, pattern, *(pattern for _ in range(7)), pattern, pattern)
                 )
         if selected_tag_ids:
-            with self._connection() as connection:
+            with self.database.connection() as connection:
                 descendant_sets = descendant_tag_sets(connection, selected_tag_ids)
             if tag_match == "all":
                 # Every selected tag must be matched by at least one tag in
@@ -584,72 +675,19 @@ class LibraryService:
                 "NOT EXISTS (SELECT 1 FROM playback_completion "
                 "WHERE playback_completion.item_id = library_items.id)"
             )
-        sql = """
-            SELECT library_items.*,
-                   COALESCE(manual_title.value, provider_title.value) AS metadata_title,
-                   metadata_link.provider_id AS metadata_provider_id,
-                   metadata_link.provider_item_id AS metadata_provider_item_id
-            FROM library_items
-            LEFT JOIN item_metadata_fields AS manual_title
-                ON manual_title.item_id = library_items.id
-                AND manual_title.field = 'title' AND manual_title.origin = 'manual'
-            LEFT JOIN item_metadata_fields AS provider_title
-                ON provider_title.item_id = library_items.id
-                AND provider_title.field = 'title' AND provider_title.origin = 'provider'
-            LEFT JOIN item_metadata_links AS metadata_link
-                ON metadata_link.item_id = library_items.id
-        """
+        sql = _ITEM_SELECT
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(sql, parameters).fetchall()
         items: list[LibraryItem] = []
         for row in rows:
-            root_record = roots.get(int(row["root_id"]))
-            if root_record is None:
+            item = self._item_from_row(row, roots)
+            if item is None:
                 continue
-            online = root_record.online
-            missing = item_is_missing(row["is_missing"], row["missing_at"])
-            item_availability = "offline" if not online else ("missing" if missing else "available")
-            if availability != "all" and item_availability != availability:
+            if availability != "all" and item.availability != availability:
                 continue
-            base_root = (
-                root_record.resolved_root
-                if online and root_record.resolved_root is not None
-                else Path(root_record.last_known_path)
-            )
-            full_path = base_root / str(row["relative_path"])
-            cover_path: str | None = None
-            if row["metadata_provider_id"] and row["metadata_provider_item_id"]:
-                candidate_cover = self.paths.covers_dir / cover_filename(
-                    str(row["metadata_provider_id"]),
-                    str(row["metadata_provider_item_id"]),
-                )
-                if candidate_cover.is_file():
-                    cover_path = str(candidate_cover)
-            items.append(
-                LibraryItem(
-                    id=int(row["id"]),
-                    root_id=int(row["root_id"]),
-                    category=str(row["category"]),
-                    relative_path=str(row["relative_path"]),
-                    name=str(row["name"]),
-                    title=str(row["title"]),
-                    kind=str(row["kind"]),
-                    size_bytes=row["size_bytes"],
-                    modified_ns=row["modified_ns"],
-                    indexed_at=str(row["indexed_at"]),
-                    is_missing=missing,
-                    availability=item_availability,
-                    root_path=str(base_root),
-                    full_path=str(full_path),
-                    display_title=(str(row["metadata_title"]) if row["metadata_title"] else None),
-                    is_favorite=bool(row["favorite"]),
-                    cover_path=cover_path,
-                    rating=int(row["rating"]),
-                    missing_at=row["missing_at"],
-                )
-            )
+            items.append(item)
 
         def default_key(item: LibraryItem):
             return (
@@ -659,33 +697,34 @@ class LibraryService:
                 item.id,
             )
 
-        items.sort(key=default_key)
         if sort == "title":
             items.sort(
                 key=lambda item: (item.effective_title.casefold(), item.name.casefold(), item.id)
             )
-        elif sort == "recent":
-            items.sort(key=lambda item: item.indexed_at, reverse=True)
-        elif sort == "modified":
-            items.sort(key=lambda item: item.modified_ns or 0, reverse=True)
-        elif sort == "size":
-            items.sort(
-                key=lambda item: item.size_bytes if item.size_bytes is not None else -1,
-                reverse=True,
-            )
-        elif sort == "favorite_first":
-            items.sort(key=lambda item: 0 if item.is_favorite else 1)
         elif sort == "rating_desc":
             items.sort(key=lambda item: (-item.rating, *default_key(item)))
         elif sort == "rating_asc":
             items.sort(key=lambda item: (0 if item.rating else 1, item.rating, *default_key(item)))
+        else:
+            items.sort(key=default_key)
+            if sort == "recent":
+                items.sort(key=lambda item: item.indexed_at, reverse=True)
+            elif sort == "modified":
+                items.sort(key=lambda item: item.modified_ns or 0, reverse=True)
+            elif sort == "size":
+                items.sort(
+                    key=lambda item: item.size_bytes if item.size_bytes is not None else -1,
+                    reverse=True,
+                )
+            elif sort == "favorite_first":
+                items.sort(key=lambda item: 0 if item.is_favorite else 1)
         return items
 
     def set_rating(self, item_id: int, rating: int) -> int:
         """Set the 0-5 star personal rating for one media item."""
         if isinstance(rating, bool) or not isinstance(rating, int) or not 0 <= rating <= 5:
             raise LibraryError("Rating must be an integer from 0 to 5")
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             cursor = connection.execute(
                 "UPDATE library_items SET rating = ? WHERE id = ?",
                 (rating, int(item_id)),
@@ -696,7 +735,7 @@ class LibraryService:
         return rating
 
     def set_favorite(self, item_id: int, favorite: bool) -> bool:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             cursor = connection.execute(
                 "UPDATE library_items SET favorite = ? WHERE id = ?",
                 (int(bool(favorite)), int(item_id)),
@@ -708,16 +747,45 @@ class LibraryService:
 
     def counts_by_category(self) -> dict[str, int]:
         counts: dict[str, int] = {category: 0 for category in FOLDER_CATEGORIES}
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
-                "SELECT category, COUNT(*) AS count FROM library_items GROUP BY category"
+                """
+                SELECT category, COUNT(*) AS count FROM library_items
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM mixed_nodes AS mixed_hidden
+                    WHERE mixed_hidden.library_item_id = library_items.id
+                )
+                GROUP BY category
+                """
             ).fetchall()
+            total_row = connection.execute("SELECT COUNT(*) AS count FROM library_items").fetchone()
         for row in rows:
             category = str(row["category"])
             if category in counts:
                 counts[category] = int(row["count"])
-        counts["all"] = sum(counts[category] for category in FOLDER_CATEGORIES)
+        counts["all"] = int(total_row["count"]) if total_row is not None else 0
         return counts
+
+    def hidden_counts_by_category(self) -> dict[str, int]:
+        """Return how many library items each category hides due to mixed membership."""
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT li.category AS category, COUNT(*) AS count
+                FROM mixed_nodes AS mn
+                JOIN library_items AS li ON li.id = mn.library_item_id
+                GROUP BY li.category
+                """
+            ).fetchall()
+        return {str(row["category"]): int(row["count"]) for row in rows}
+
+    def hidden_library_item_ids(self) -> set[int]:
+        """Return catalog item ids hidden from original categories by mixed membership."""
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                "SELECT library_item_id FROM mixed_nodes WHERE library_item_id IS NOT NULL"
+            ).fetchall()
+        return {int(row["library_item_id"]) for row in rows}
 
     def catalog_stats(self) -> LibraryStats:
         """Aggregate whole-library totals without materialising every item.
@@ -727,7 +795,7 @@ class LibraryService:
         marker says it was removed. Bookmark and inbox entries are not included.
         """
         roots = {root.id: root for root in self.list_roots()}
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 f"""
                 SELECT root_id, favorite,

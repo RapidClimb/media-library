@@ -22,6 +22,26 @@ UI_BASE_WIDTH = 112.0
 LABEL_WIDTH = 125.0
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
+# One compact desktop scale shared by painted chrome, roles and labels.
+# Values are logical pixels; do not add one-off sizes outside this table.
+TYPE_SCALE: dict[str, int] = {
+    "micro": 11,
+    "small": 13,
+    "body": 15,
+    "heading": 18,
+    "title": 24,
+    "display": 30,
+    "hero": 38,
+}
+SPACE_SCALE: dict[str, int] = {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32,
+}
+
 
 def configure_font(font: QFont, *, width: float = UI_BASE_WIDTH, tabular: bool = True) -> QFont:
     """Apply the Saira variable width axis and tabular figures when supported.

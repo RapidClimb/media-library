@@ -362,7 +362,7 @@ def test_game_history_dialog_lists_recent_sessions_and_empty_state(qapp, game_wi
         qapp.processEvents()
         assert dialog._list.count() == 2
         assert dialog._list.isHidden() is False
-        assert "共 2 次已完成会话 · 累计 01:15" in dialog._summary_label.text()
+        assert "共 2 次已完成会话 / 累计 01:15" in dialog._summary_label.text()
         assert "时长 00:45" in dialog._list.item(0).text()
         assert "时长 00:30" in dialog._list.item(1).text()
         assert dialog._list.item(0).toolTip() == "StarQuest.exe"

@@ -19,7 +19,6 @@ from PySide6.QtGui import QCloseEvent, QCursor, QKeyEvent, QKeySequence, QShortc
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -38,6 +37,7 @@ from ..playback.history import PlaybackSessionTracker
 from ..playback.lrc import LyricsTimeline, find_lrc_file, read_lrc
 from ..playback.positions import RESUME_NEAR_END_SECONDS, is_resumable
 from ..playback.runtime import PlaybackError
+from .dialog_base import CenteredDialog
 from .endfield import token_color
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class PlayerDialog(QDialog):
+class PlayerDialog(CenteredDialog):
     """Modal embedded player for video/anime/voice items.
 
     A session begins when a file loads successfully and ends at EOF, when
@@ -77,16 +77,25 @@ class PlayerDialog(QDialog):
         item: LibraryItem,
         files: Sequence[MediaFile],
         parent: QWidget | None = None,
+        *,
+        track_activity: bool = True,
     ) -> None:
         super().__init__(parent)
         self._context = context
         self._item = item
         self._files = list(files)
         self._t = context.translator.tr
+        self._track_activity = bool(track_activity)
         self._history = context.history
-        self._positions = getattr(context, "playback_positions", None)
-        self._completion = getattr(context, "playback_completion", None)
-        self._tracker = PlaybackSessionTracker(self._history, item.id)
+        self._positions = (
+            getattr(context, "playback_positions", None) if self._track_activity else None
+        )
+        self._completion = (
+            getattr(context, "playback_completion", None) if self._track_activity else None
+        )
+        self._tracker = (
+            PlaybackSessionTracker(self._history, item.id) if self._track_activity else None
+        )
 
         self._engine: MpvEngine | None = None
         self._current_index = -1
@@ -849,7 +858,7 @@ class PlayerDialog(QDialog):
     def _play_track(self, index: int, *, allow_resume: bool = True) -> None:
         if self._engine is None or not 0 <= index < len(self._files):
             return
-        if self._tracker.active:
+        if self._tracker is not None and self._tracker.active:
             self._finish_session()
         self._error_message = None
         self._track_duration = None
@@ -874,7 +883,8 @@ class PlayerDialog(QDialog):
             return
         self._reset_ab_loop()
         self._load_lyrics_for(media.path)
-        self._tracker.start()
+        if self._tracker is not None:
+            self._tracker.start()
         self._session_value.setText("00:00")
         loaded_duration = self._engine.duration
         if loaded_duration is not None and loaded_duration > 0:
@@ -952,7 +962,7 @@ class PlayerDialog(QDialog):
         engine = self._engine
         if engine is None or engine.media_path is None or self._current_index < 0:
             return
-        if self._tracker.active:
+        if self._tracker is not None and self._tracker.active:
             self._finish_session()
         try:
             engine.stop()
@@ -1137,7 +1147,7 @@ class PlayerDialog(QDialog):
                     engine.set_muted(False)
             except Exception:
                 logger.exception("Could not change volume")
-        self._volume_slider.setToolTip(f"{self._t('player.volume')} · {int(value)}%")
+        self._volume_slider.setToolTip(f"{self._t('player.volume')} / {int(value)}%")
         if hasattr(self, "_mute_button"):
             self._update_volume_button()
 
@@ -1231,6 +1241,10 @@ class PlayerDialog(QDialog):
 
     # ------------------------------------------------------------------ state rendering
     def _read_stats_into_labels(self) -> None:
+        if not self._track_activity:
+            self._total_value.setText(format_clock(0))
+            self._last_value.setText(self._t("library.detail.never_played"))
+            return
         stats = self._history.stats(self._item.id)
         self._total_value.setText(format_clock(stats.total_seconds))
         last_played = (
@@ -1301,7 +1315,7 @@ class PlayerDialog(QDialog):
 
     def _finish_session(self) -> None:
         """Persist the active session; must not interrupt dialog shutdown on failure."""
-        if not self._tracker.active:
+        if self._tracker is None or not self._tracker.active:
             return
         try:
             self._tracker.finish()
@@ -1316,7 +1330,7 @@ class PlayerDialog(QDialog):
         if engine is None:
             return
         if engine.ended:
-            if self._tracker.active:
+            if self._tracker is not None and self._tracker.active:
                 self._finish_session()
             if not self._ended_handled:
                 self._ended_handled = True
@@ -1326,7 +1340,7 @@ class PlayerDialog(QDialog):
         duration = engine.duration
         if duration is not None and duration > 0:
             self._track_duration = duration
-        if self._tracker.active:
+        if self._tracker is not None and self._tracker.active:
             self._session_value.setText(format_clock(self._tracker.elapsed()))
             now = time.monotonic()
             if now - self._last_position_saved_at >= self._position_save_interval_seconds:
@@ -1416,7 +1430,7 @@ class PlayerDialog(QDialog):
             self._timer.stop()
         if hasattr(self, "_control_hide_timer"):
             self._control_hide_timer.stop()
-        if self._tracker.active:
+        if self._tracker is not None and self._tracker.active:
             self._finish_session()
         engine, self._engine = self._engine, None
         if engine is not None:
@@ -1432,9 +1446,3 @@ class PlayerDialog(QDialog):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         self._shutdown()
         super().closeEvent(event)
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

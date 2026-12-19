@@ -2,19 +2,40 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from PySide6.QtGui import QFontMetricsF, QPalette
 from PySide6.QtWidgets import QLabel, QWidget
 
 from media_library.ui.endfield import endfield_tokens
-from media_library.ui.endfield_polish import _TONE_COLOR, polish_endfield, set_text_tone
+from media_library.ui.endfield_polish import (
+    _LABEL_FONTS,
+    _TONE_COLOR,
+    polish_endfield,
+    set_text_tone,
+)
 from media_library.ui.paint_kit import (
     LABEL_WIDTH,
+    SPACE_SCALE,
+    TYPE_SCALE,
     UI_BASE_WIDTH,
     button_font,
     contains_cjk,
     ui_font,
 )
+
+
+def test_label_roles_and_spacing_use_the_shared_scale() -> None:
+    sizes = {size for size, _weight in _LABEL_FONTS.values()}
+    assert sizes == set(TYPE_SCALE.values()) == {11, 13, 15, 18, 24, 30, 38}
+    assert tuple(SPACE_SCALE.values()) == (4, 8, 12, 16, 24, 32)
+
+
+def test_ui_locales_use_slash_or_bar_instead_of_middle_dot() -> None:
+    locales = Path(__file__).resolve().parents[1] / "src" / "media_library" / "locales"
+    for name in ("zh_CN.json", "en.json"):
+        assert "·" not in (locales / name).read_text(encoding="utf-8")
 
 
 def _advance(font, text: str) -> float:

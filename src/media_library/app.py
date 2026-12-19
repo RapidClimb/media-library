@@ -14,14 +14,17 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from . import __version__
 from .backup import BackupService
 from .bookmarks import BookmarkService
+from .collections import CollectionService
 from .database import Database
 from .fingerprint_index import FingerprintIndex
 from .games import GameService
 from .i18n import Translator
+from .images import ImageCatalogService
 from .inbox import InboxService
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
 from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, online_registry
+from .mixed import MixedCollectionService
 from .moving import MoveService
 from .online_cache import OnlineSearchCache
 from .paths import AppPaths
@@ -29,6 +32,7 @@ from .playback.completion import PlaybackCompletion
 from .playback.history import PlaybackHistory
 from .playback.positions import PlaybackPositions
 from .settings import AppSettings, SettingsStore
+from .storage import DiskUsageService, DuplicateFinder, StorageInventory
 from .tagging import TagService
 from .thumbnails import ThumbnailCache
 from .ui.main_window import MainWindow
@@ -59,8 +63,14 @@ class AppContext:
     mover: MoveService
     tags: TagService
     bookmarks: BookmarkService
+    collections: CollectionService
+    images: ImageCatalogService
+    storage_inventory: StorageInventory
+    disk_usage: DiskUsageService
+    duplicates: DuplicateFinder
     schema_version: int
     fingerprints: FingerprintIndex
+    mixed: MixedCollectionService
     dlsite_sync: DlsiteMetadataSync | None = None
     online_cache: OnlineSearchCache | None = None
     pre_migration_backup: Path | None = None
@@ -92,6 +102,8 @@ def bootstrap(
     translator = Translator(settings.language)
     library = LibraryService(database, paths, resolver=volume_resolver)
     library.ensure_default_library()
+    mixed = MixedCollectionService(database, paths, library)
+    mixed.ensure_root()
     fingerprints = FingerprintIndex(database, library=library, resolver=library.resolver)
     history = PlaybackHistory(database)
     playback_positions = PlaybackPositions(database)
@@ -108,6 +120,11 @@ def bootstrap(
     mover = MoveService(database, paths.inbox_dir)
     tags = TagService(database)
     bookmarks = BookmarkService(database, paths, tags)
+    collections = CollectionService(database)
+    images = ImageCatalogService(library, collections)
+    storage_inventory = StorageInventory(library, paths)
+    disk_usage = DiskUsageService(database, paths, library, inventory=storage_inventory)
+    duplicates = DuplicateFinder(storage_inventory)
     if online_metadata is None:
         online_metadata = os.environ.get("MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE", "").strip() not in {
             "1",
@@ -153,8 +170,14 @@ def bootstrap(
         mover=mover,
         tags=tags,
         bookmarks=bookmarks,
+        collections=collections,
+        images=images,
+        storage_inventory=storage_inventory,
+        disk_usage=disk_usage,
+        duplicates=duplicates,
         schema_version=schema_version,
         fingerprints=fingerprints,
+        mixed=mixed,
         dlsite_sync=dlsite_sync,
         online_cache=online_cache,
         pre_migration_backup=pre_migration_backup,

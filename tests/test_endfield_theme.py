@@ -27,7 +27,10 @@ def test_card_palette_and_styles_use_endfield_tokens(qapp) -> None:
     dark = card_palette("dark")
     assert light["selected_bg"] == "#FFFA00"
     assert light["title_selected"] == "#161616"
+    assert light["selected_border"] == endfield_tokens("default")["trace"] == "#161616"
+    assert light["label_text"] == "#EDEDED"
     assert dark["selected_bg"] == "#FFFA00"
+    assert dark["selected_border"] == endfield_tokens("dark")["trace"] == "#FFFA00"
     assert dark["card_bg"] == "#24221E"
     assert isinstance(qapp.style(), EndfieldStyle)
     assert endfield_palette("default").window().color().name().upper() == "#F3F1EA"

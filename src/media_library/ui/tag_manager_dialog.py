@@ -158,7 +158,7 @@ class TagEditorDialog(QDialog):
         for _name, value in TAG_COLOR_CHOICES:
             self._color_combo.addItem(
                 make_color_icon(value, 14),
-                f"{color_display_name(self._context.translator, value)} · {value.upper()}",
+                f"{color_display_name(self._context.translator, value)} / {value.upper()}",
                 value,
             )
         layout.addWidget(self._color_combo)
@@ -213,7 +213,7 @@ class TagEditorDialog(QDialog):
                 # A custom color from a future API may not be in today's palette.
                 self._color_combo.addItem(
                     make_color_icon(self._tag.color, 14),
-                    f"{self._tag.color.upper()} · {self._tag.color.upper()}",
+                    f"{self._tag.color.upper()} / {self._tag.color.upper()}",
                     self._tag.color,
                 )
                 color_index = self._color_combo.count() - 1
@@ -360,7 +360,7 @@ class MergeTagDialog(QDialog):
         for tag in self._tags:
             self._target_combo.addItem(
                 make_color_icon(tag.color, 14),
-                f"{tag.name} · {t(f'tag.kind.{tag.kind}')}",
+                f"{tag.name} / {t(f'tag.kind.{tag.kind}')}",
                 tag.id,
             )
         if not self._tags:

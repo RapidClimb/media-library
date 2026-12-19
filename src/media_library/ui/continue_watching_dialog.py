@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -18,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..playback.positions import ResumablePlayback
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_clock, format_local_time
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class ContinueWatchingDialog(QDialog):
+class ContinueWatchingDialog(CenteredDialog):
     """Show resumable items; ``selected_item_id`` is set when one is opened.
 
     The dialog only reads the local database. Entries that are missing,
@@ -202,9 +202,3 @@ class ContinueWatchingDialog(QDialog):
             if self._list.item(row).data(Qt.ItemDataRole.UserRole) == item_id:
                 return row
         return -1
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

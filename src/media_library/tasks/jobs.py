@@ -1,0 +1,305 @@
+"""Small unified background-job runtime used by new 1.16.8 features."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+
+logger = logging.getLogger(__name__)
+
+
+class CancelToken:
+    """Thread-safe cooperative cancellation flag passed to job runners."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+
+@dataclass(slots=True)
+class JobContext:
+    """Context handed to one job runner."""
+
+    key: str
+    kind: str
+    token: CancelToken
+    _progress: Callable[[int, int, str], None]
+
+    def is_cancelled(self) -> bool:
+        return self.token.is_cancelled()
+
+    def report_progress(self, done: int, total: int = 0, message: str = "") -> None:
+        self._progress(int(done), int(total), message)
+
+
+@dataclass(frozen=True, slots=True)
+class JobSpec:
+    """Description of one background task.
+
+    ``group`` may be shared by tasks that must not run together (for example
+    ``heavy_disk``).  ``runner`` runs off the UI thread and receives a
+    :class:`JobContext`; returning normally means success.
+    """
+
+    key: str
+    kind: str
+    runner: Callable[[JobContext], Any]
+    group: str = "default"
+    group_limit: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JobEvent:
+    key: str
+    kind: str
+    event: str
+    group: str = "default"
+    done: int = 0
+    total: int = 0
+    message: str = ""
+    result: Any = None
+    error: str | None = None
+
+
+class _JobSignals(QObject):
+    event = Signal(object)
+
+
+class _JobRunnable(QRunnable):
+    def __init__(self, spec: JobSpec, token: CancelToken, signals: _JobSignals) -> None:
+        super().__init__()
+        self._spec = spec
+        self._token = token
+        self._signals = signals
+        self.setAutoDelete(True)
+
+    def _emit(self, event: JobEvent) -> None:
+        try:
+            self._signals.event.emit(event)
+        except RuntimeError:
+            pass
+
+    def run(self) -> None:
+        context = JobContext(
+            key=self._spec.key,
+            kind=self._spec.kind,
+            token=self._token,
+            _progress=lambda done, total, message: self._emit(
+                JobEvent(
+                    key=self._spec.key,
+                    kind=self._spec.kind,
+                    event="progress",
+                    group=self._spec.group,
+                    done=done,
+                    total=total,
+                    message=message,
+                )
+            ),
+        )
+        if self._token.is_cancelled():
+            self._emit(
+                JobEvent(
+                    key=self._spec.key,
+                    kind=self._spec.kind,
+                    event="cancelled",
+                    group=self._spec.group,
+                )
+            )
+            return
+        try:
+            result = self._spec.runner(context)
+        except Exception as exc:
+            if self._token.is_cancelled():
+                logger.info("Job %s stopped after cancellation: %s", self._spec.key, exc)
+                event = JobEvent(
+                    key=self._spec.key,
+                    kind=self._spec.kind,
+                    event="cancelled",
+                    group=self._spec.group,
+                )
+            else:
+                logger.exception("Background job %s failed", self._spec.key)
+                event = JobEvent(
+                    key=self._spec.key,
+                    kind=self._spec.kind,
+                    event="failed",
+                    group=self._spec.group,
+                    error=str(exc) or type(exc).__name__,
+                )
+            self._emit(event)
+            return
+        if self._token.is_cancelled():
+            self._emit(
+                JobEvent(
+                    key=self._spec.key,
+                    kind=self._spec.kind,
+                    event="cancelled",
+                    group=self._spec.group,
+                )
+            )
+            return
+        self._emit(
+            JobEvent(
+                key=self._spec.key,
+                kind=self._spec.kind,
+                event="finished",
+                group=self._spec.group,
+                result=result,
+            )
+        )
+
+
+class _RunningJob:
+    def __init__(self, spec: JobSpec, token: CancelToken, signals: _JobSignals) -> None:
+        self.spec = spec
+        self.token = token
+        self.signals = signals
+
+
+class JobManager(QObject):
+    """Schedules jobs with per-key single-flight and per-group concurrency limits."""
+
+    event = Signal(object)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._pending: list[JobSpec] = []
+        self._running: dict[str, _RunningJob] = {}
+        self._group_limits: dict[str, int] = {"default": 4, "heavy_disk": 1}
+        self._shutting_down = False
+
+    def active_keys(self) -> tuple[str, ...]:
+        return tuple(self._running) + tuple(spec.key for spec in self._pending)
+
+    def is_active(self, key: str) -> bool:
+        return key in self._running or any(spec.key == key for spec in self._pending)
+
+    def start(self, spec: JobSpec) -> bool:
+        if self._shutting_down or self.is_active(spec.key):
+            return False
+        if not spec.key or not callable(spec.runner):
+            raise ValueError("JobSpec requires a key and a callable runner.")
+        self._pending.append(spec)
+        self._pump()
+        return True
+
+    def _group_limit(self, spec: JobSpec) -> int:
+        if spec.group_limit is not None:
+            return max(1, int(spec.group_limit))
+        return max(1, int(self._group_limits.get(spec.group, 4)))
+
+    def _group_running(self, group: str) -> int:
+        return sum(1 for running in self._running.values() if running.spec.group == group)
+
+    def _pump(self) -> None:
+        if self._shutting_down:
+            return
+        progressed = True
+        while progressed:
+            progressed = False
+            for spec in list(self._pending):
+                if spec.key in self._running:
+                    continue
+                if self._group_running(spec.group) >= self._group_limit(spec):
+                    continue
+                self._pending.remove(spec)
+                token = CancelToken()
+                signals = _JobSignals(self)
+                signals.event.connect(self._on_worker_event)
+                running = _RunningJob(spec, token, signals)
+                self._running[spec.key] = running
+                self.event.emit(
+                    JobEvent(
+                        key=spec.key,
+                        kind=spec.kind,
+                        event="started",
+                        group=spec.group,
+                    )
+                )
+                QThreadPool.globalInstance().start(_JobRunnable(spec, token, signals))
+                progressed = True
+                break
+
+    def _on_worker_event(self, event: JobEvent) -> None:
+        if event.event == "progress":
+            if event.key in self._running:
+                self.event.emit(event)
+            return
+        running = self._running.pop(event.key, None)
+        if running is not None:
+            token = running.token
+            if event.event == "finished" and token.is_cancelled():
+                event = JobEvent(
+                    key=event.key,
+                    kind=event.kind,
+                    event="cancelled",
+                    group=event.group,
+                )
+            signals = running.signals
+            signals.deleteLater()
+        self.event.emit(event)
+        self._pump()
+
+    def cancel(self, key: str) -> bool:
+        running = self._running.get(key)
+        if running is not None:
+            running.token.cancel()
+            return True
+        for spec in list(self._pending):
+            if spec.key == key:
+                self._pending.remove(spec)
+                self.event.emit(
+                    JobEvent(
+                        key=spec.key,
+                        kind=spec.kind,
+                        event="cancelled",
+                        group=spec.group,
+                    )
+                )
+                return True
+        return False
+
+    def cancel_group(self, group: str) -> None:
+        for key, running in list(self._running.items()):
+            if running.spec.group == group:
+                self.cancel(key)
+        for spec in list(self._pending):
+            if spec.group == group:
+                self.cancel(spec.key)
+
+    def set_group_limit(self, group: str, limit: int) -> None:
+        self._group_limits[group] = max(1, int(limit))
+        self._pump()
+
+    def group_limits(self) -> Mapping[str, int]:
+        return dict(self._group_limits)
+
+    def shutdown(self, timeout_ms: int = 1500) -> None:
+        self._shutting_down = True
+        for spec in self._pending:
+            self.event.emit(
+                JobEvent(
+                    key=spec.key,
+                    kind=spec.kind,
+                    event="cancelled",
+                    group=spec.group,
+                )
+            )
+        self._pending.clear()
+        for running in list(self._running.values()):
+            running.token.cancel()
+        if self._running:
+            QThreadPool.globalInstance().waitForDone(timeout_ms)
+
+
+__all__ = ["CancelToken", "JobContext", "JobEvent", "JobManager", "JobSpec"]

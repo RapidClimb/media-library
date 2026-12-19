@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time, format_size
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from ..moving import MoveService
 
 
-class MoveHistoryDialog(QDialog):
+class MoveHistoryDialog(CenteredDialog):
     def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._context = context
@@ -123,9 +123,3 @@ class MoveHistoryDialog(QDialog):
             item.setToolTip(record.destination_path)
             self._list.addItem(item)
         self._list.show()
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

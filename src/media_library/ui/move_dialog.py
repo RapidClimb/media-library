@@ -10,7 +10,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -21,6 +20,7 @@ from PySide6.QtWidgets import (
 from ..inbox import InboxEntry, suggest_categories
 from ..library import FOLDER_CATEGORIES
 from ..moving import MovePlan, MoveResult, MoveService
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_size
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class MoveDialog(QDialog):
+class MoveDialog(CenteredDialog):
     """Show local category suggestions, let the user choose, then move whole items."""
 
     def __init__(
@@ -128,7 +128,7 @@ class MoveDialog(QDialog):
         else:
             kind_label = t("library.kind.file", ext=self._entry.kind.upper())
         size = format_size(self._entry.size_bytes)
-        self._meta_label.setText(f"{kind_label} · {size}" if size else kind_label)
+        self._meta_label.setText(f"{kind_label} / {size}" if size else kind_label)
         source_layout.addWidget(self._source_label)
         source_layout.addWidget(self._meta_label)
         layout.addWidget(source_panel)
@@ -239,12 +239,6 @@ class MoveDialog(QDialog):
                 )
             )
         return "\n".join(lines)
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())
 
     # ------------------------------------------------------------------ plan preview
     def _populate_roots(self) -> None:

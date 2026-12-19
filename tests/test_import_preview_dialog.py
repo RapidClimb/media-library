@@ -147,7 +147,7 @@ def _candidate_texts(dialog: ImportPreviewDialog) -> dict[str, str]:
     result: dict[str, str] = {}
     for row in range(dialog._candidates_list.count()):
         text = dialog._candidates_list.item(row).text()
-        name = text.splitlines()[0].split(" · ", 1)[0]
+        name = text.splitlines()[0].split(" / ", 1)[0]
         result[name] = text
     return result
 
@@ -266,14 +266,14 @@ def test_analyze_lists_roots_candidates_and_checkbox_selection(
 
     text_a = dialog._roots_list.item(root_a_row).text()
     assert text_a.splitlines() == [
-        "typeA · 新增根",
-        "3 个候选 · 新增 3 / 已存在 0",
+        "typeA / 新增根",
+        "3 个候选 / 新增 3 / 已存在 0",
         str((source / "typeA").resolve()),
     ]
     text_b = dialog._roots_list.item(root_b_row).text()
     assert text_b.splitlines() == [
-        "typeB · 新增根",
-        "1 个候选 · 新增 1 / 已存在 0",
+        "typeB / 新增根",
+        "1 个候选 / 新增 1 / 已存在 0",
         str((source / "typeB").resolve()),
     ]
     for row in (root_a_row, root_b_row):
@@ -282,7 +282,7 @@ def test_analyze_lists_roots_candidates_and_checkbox_selection(
         assert item.checkState() == Qt.CheckState.Checked
     assert dialog._selected_roots_label.text() == "已选 2 / 2 个根"
     assert dialog._summary_label.text() == (
-        "根建议 2（新增 2 / 已存在 0）· 候选 4（新增 4 / 已存在 0 / 多候选 1 / 无主程序 1）"
+        "根建议 2（新增 2 / 已存在 0） / 候选 4（新增 4 / 已存在 0 / 多候选 1 / 无主程序 1）"
     )
     assert dialog._analysis_running is False
     assert dialog._analyze_button.isEnabled() is True
@@ -298,21 +298,21 @@ def test_analyze_lists_roots_candidates_and_checkbox_selection(
     assert set(texts) == {"Alpha", "MarkerOnly", "Multi"}
 
     alpha = texts["Alpha"]
-    assert alpha.splitlines()[0] == "Alpha · 可导入（ready）"
+    assert alpha.splitlines()[0] == "Alpha / 可导入（ready）"
     assert f"路径：{(source / 'typeA' / 'Alpha').resolve()}" in alpha
     assert "类型：文件夹" in alpha
     assert "引擎：未识别" in alpha
     assert "建议 exe：Alpha.exe" in alpha
 
     marker = texts["MarkerOnly"]
-    assert marker.splitlines()[0] == "MarkerOnly · 无主程序（no_exe）"
+    assert marker.splitlines()[0] == "MarkerOnly / 无主程序（no_exe）"
     assert "引擎：Unity" in marker
     assert "引擎标记：UnityPlayer.dll" in marker
     assert "建议 exe：—" in marker
     assert "没有可用的顶层 exe（仅凭引擎标记列为候选）" in marker
 
     multi = texts["Multi"]
-    assert multi.splitlines()[0] == "Multi · 需要选择主程序（needs_exe_choice）"
+    assert multi.splitlines()[0] == "Multi / 需要选择主程序（needs_exe_choice）"
     assert "建议 exe：—" in multi
     assert "需要选择主程序：2 个候选 exe（Config.exe, Start.exe）" in multi
 
@@ -321,7 +321,7 @@ def test_analyze_lists_roots_candidates_and_checkbox_selection(
     qapp.processEvents()
     assert dialog._candidates_list.count() == 1
     gamma = dialog._candidates_list.item(0).text()
-    assert gamma.splitlines()[0] == "Gamma · 可导入（ready）"
+    assert gamma.splitlines()[0] == "Gamma / 可导入（ready）"
     assert "建议 exe：Launch.exe" in gamma
     assert dialog._candidates_hint_label.text() == "「typeB」的候选：1 个（新增 1 / 已存在 0）"
 
@@ -463,11 +463,11 @@ def test_confirm_import_indexes_all_direct_children_of_only_the_selected_root(
     )
     assert dialog._roots_list.currentRow() == _row_for_root(dialog, source / "typeA")
     root_a_text = dialog._roots_list.item(_row_for_root(dialog, source / "typeA")).text()
-    assert "typeA · 已存在根（将复用）" in root_a_text
-    assert "3 个候选 · 新增 0 / 已存在 3" in root_a_text
+    assert "typeA / 已存在根（将复用）" in root_a_text
+    assert "3 个候选 / 新增 0 / 已存在 3" in root_a_text
     assert dialog._candidates_hint_label.text() == "「typeA」的候选：3 个（新增 0 / 已存在 3）"
     alpha = _candidate_texts(dialog)["Alpha"]
-    assert alpha.splitlines()[0] == "Alpha · 已存在（existing）"
+    assert alpha.splitlines()[0] == "Alpha / 已存在（existing）"
     assert "已在馆藏中（条目 #" in alpha
     assert dialog.isVisible() is True
 
@@ -558,13 +558,13 @@ def test_existing_root_and_candidates_are_marked_and_reused(
 
     assert dialog._roots_list.count() == 1
     root_text = dialog._roots_list.item(0).text()
-    assert root_text.splitlines()[0] == "typeA · 已存在根（将复用）"
-    assert root_text.splitlines()[1] == "2 个候选 · 新增 0 / 已存在 2"
+    assert root_text.splitlines()[0] == "typeA / 已存在根（将复用）"
+    assert root_text.splitlines()[1] == "2 个候选 / 新增 0 / 已存在 2"
     assert dialog._summary_label.text() == (
-        "根建议 1（新增 0 / 已存在 1）· 候选 2（新增 0 / 已存在 2 / 多候选 0 / 无主程序 0）"
+        "根建议 1（新增 0 / 已存在 1） / 候选 2（新增 0 / 已存在 2 / 多候选 0 / 无主程序 0）"
     )
     alpha = _candidate_texts(dialog)["Alpha"]
-    assert alpha.splitlines()[0] == "Alpha · 已存在（existing）"
+    assert alpha.splitlines()[0] == "Alpha / 已存在（existing）"
     assert f"已在馆藏中（条目 #{items['Alpha'].id}）" in alpha
 
     questions = _answer_questions(monkeypatch, QMessageBox.StandardButton.Yes)
@@ -891,11 +891,11 @@ def test_non_game_category_previews_direct_entries_and_archives(qapp, env, open_
     ]
     assert dialog._roots_list.count() == 1
     root_text = dialog._roots_list.item(0).text()
-    assert root_text.splitlines()[0] == "media-src · 新增根"
-    assert root_text.splitlines()[1] == "3 个候选 · 新增 3 / 已存在 0"
+    assert root_text.splitlines()[0] == "media-src / 新增根"
+    assert root_text.splitlines()[1] == "3 个候选 / 新增 3 / 已存在 0"
 
     texts = _candidate_texts(dialog)
-    assert texts["pack.zip"].splitlines()[0] == "pack.zip · 可导入（ready）"
+    assert texts["pack.zip"].splitlines()[0] == "pack.zip / 可导入（ready）"
     assert "类型：zip" in texts["pack.zip"]
     assert "压缩包：不会自动解压" in texts["pack.zip"]
     assert "引擎：" not in texts["pack.zip"]
@@ -931,22 +931,22 @@ def test_english_catalog_is_used_when_the_interface_language_is_english(
     source = _make_sample(env)
     _analyze(qapp, dialog, source)
     assert dialog._summary_label.text() == (
-        "Proposed roots 2 (new 2 / existing 0) · candidates 4 "
+        "Proposed roots 2 (new 2 / existing 0) / candidates 4 "
         "(new 4 / existing 0 / choose exe 1 / no exe 1)"
     )
     root_text = dialog._roots_list.item(0).text()
-    assert root_text.splitlines()[0] == "typeA · New root"
-    assert root_text.splitlines()[1] == "3 candidate(s) · new 3 / existing 0"
+    assert root_text.splitlines()[0] == "typeA / New root"
+    assert root_text.splitlines()[1] == "3 candidate(s) / new 3 / existing 0"
     texts = _candidate_texts(dialog)
-    assert texts["Alpha"].splitlines()[0] == "Alpha · Ready (ready)"
+    assert texts["Alpha"].splitlines()[0] == "Alpha / Ready (ready)"
     assert "Suggested exe: Alpha.exe" in texts["Alpha"]
     assert "Engine: Unrecognized" in texts["Alpha"]
-    assert texts["Multi"].splitlines()[0] == "Multi · Choose exe (needs_exe_choice)"
+    assert texts["Multi"].splitlines()[0] == "Multi / Choose exe (needs_exe_choice)"
     assert (
         "Main executable needs a choice: 2 candidate exe(s) (Config.exe, Start.exe)"
         in (texts["Multi"])
     )
-    assert texts["MarkerOnly"].splitlines()[0] == "MarkerOnly · No exe (no_exe)"
+    assert texts["MarkerOnly"].splitlines()[0] == "MarkerOnly / No exe (no_exe)"
     assert dialog._status_label.text() == ("Analysis complete: 2 proposed root(s), 4 candidate(s).")
 
 

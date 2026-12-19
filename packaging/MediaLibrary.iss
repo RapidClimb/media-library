@@ -62,6 +62,7 @@ Source: "..\src\media_library\assets\branding\catgirl_icon_rounded_dark.ico"; De
 Name: "{app}\data"; Flags: uninsneveruninstall
 Name: "{app}\待整理"; Flags: uninsneveruninstall
 Name: "{app}\游戏"; Flags: uninsneveruninstall
+Name: "{app}\混合合集"; Flags: uninsneveruninstall
 Name: "{app}\番剧"; Flags: uninsneveruninstall
 Name: "{app}\视频"; Flags: uninsneveruninstall
 Name: "{app}\图片"; Flags: uninsneveruninstall

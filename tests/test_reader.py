@@ -359,7 +359,7 @@ def test_load_comic_rejects_empty_and_broken_archives(tmp_path: Path) -> None:
 
 def _database(tmp_path: Path) -> Database:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 18
+    assert database.initialize() == 19
     return database
 
 
@@ -408,7 +408,7 @@ def test_reading_positions_survive_a_new_database_instance(tmp_path: Path) -> No
     ReadingPositions(database).save(book, text_locator(0, 123), 50.0)
 
     reopened = Database(tmp_path / "library.db")
-    assert reopened.initialize() == 18
+    assert reopened.initialize() == 19
     found = ReadingPositions(reopened).get(book)
     assert found is not None
     assert found.locator == text_locator(0, 123)

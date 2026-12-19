@@ -17,7 +17,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QDialog,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -31,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..games import DEFAULT_TRACKING_MODE, TRACKING_MODES, GameAction, GameError
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 
@@ -46,7 +46,7 @@ _ERRORS = (GameError, sqlite3.Error)
 __all__ = ["GameActionsDialog"]
 
 
-class GameActionsDialog(QDialog):
+class GameActionsDialog(CenteredDialog):
     """List, create, edit, delete, and pick the default launch action of one game."""
 
     def __init__(
@@ -270,7 +270,7 @@ class GameActionsDialog(QDialog):
                 executable=action.executable_relative_path,
             )
             if action.is_default:
-                text = f"{text}  ·  {self._t('game.actions.default_mark')}"
+                text = f"{text} / {self._t('game.actions.default_mark')}"
             entry = QListWidgetItem(text)
             entry.setData(Qt.ItemDataRole.UserRole, action.id)
             entry.setToolTip(
@@ -447,9 +447,3 @@ class GameActionsDialog(QDialog):
         self.changed = True
         self._reload_actions(select_id=action.id)
         self._show_status(self._t("game.actions.default_set"))
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())

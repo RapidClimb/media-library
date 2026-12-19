@@ -52,6 +52,7 @@ def run_self_check() -> int:
         checks["schema_at_least_16"] = context.schema_version >= 16
         checks["schema_at_least_17"] = context.schema_version >= 17
         checks["schema_at_least_18"] = context.schema_version >= 18
+        checks["schema_at_least_19"] = context.schema_version >= 19
         checks["settings_schema"] = SETTINGS_SCHEMA_VERSION
         settings = context.settings
         checks["settings_language"] = settings.language

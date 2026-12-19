@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -46,14 +45,6 @@ class MetadataService:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    @contextmanager
-    def _connection(self):
-        connection = self.database.connect()
-        try:
-            yield connection
-        finally:
-            connection.close()
-
     def effective(self, item_id: int) -> EffectiveMetadata:
         return self.effective_many([item_id]).get(int(item_id), EffectiveMetadata())
 
@@ -62,7 +53,7 @@ class MetadataService:
         if not ids:
             return {}
         placeholders = ",".join("?" for _ in ids)
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             field_rows = connection.execute(
                 f"""
                 SELECT item_id, field, origin, value
@@ -116,7 +107,7 @@ class MetadataService:
         return result
 
     def manual_fields(self, item_id: int) -> dict[str, str]:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 """
                 SELECT field, value FROM item_metadata_fields
@@ -140,7 +131,7 @@ class MetadataService:
             raise MetadataValidationError(f"Unknown metadata fields: {sorted(unknown)!r}")
         now = _utc_now()
         saved: dict[str, str] = {}
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             for field_name in METADATA_FIELDS:
                 if field_name not in values:
                     continue
@@ -179,7 +170,7 @@ class MetadataService:
         for field_name, value in values.items():
             _validate_length(field_name, value)
         now = _utc_now()
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             existing_link = connection.execute(
                 "SELECT provider_id, provider_item_id FROM item_metadata_links WHERE item_id = ?",
                 (item_id,),
@@ -264,7 +255,7 @@ class MetadataService:
 
     def clear_binding(self, item_id: int) -> None:
         """Remove the provider link and its fields; manual fields are kept."""
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             connection.execute(
                 "DELETE FROM item_metadata_fields WHERE item_id = ? AND origin = 'provider'",
                 (item_id,),
@@ -274,7 +265,7 @@ class MetadataService:
             connection.commit()
 
     def clear_manual_fields(self, item_id: int) -> None:
-        with self._connection() as connection:
+        with self.database.connection() as connection:
             connection.execute(
                 "DELETE FROM item_metadata_fields WHERE item_id = ? AND origin = 'manual'",
                 (item_id,),

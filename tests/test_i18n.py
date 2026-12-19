@@ -50,3 +50,25 @@ def test_translator_formats_values_and_handles_missing_keys(qapp) -> None:
 def test_locales_directory_contains_expected_files() -> None:
     locales = Path(__file__).resolve().parents[1] / "src" / "media_library" / "locales"
     assert sorted(path.name for path in locales.glob("*.json")) == ["en.json", "zh_CN.json"]
+
+
+def test_placeholders_match_across_catalogs() -> None:
+    catalogs = load_catalogs()
+    placeholder = re.compile(r"\{[^{}]+\}")
+    for key, value in catalogs["en"].items():
+        assert set(placeholder.findall(value)) == set(
+            placeholder.findall(catalogs["zh_CN"][key])
+        ), key
+
+
+def test_single_file_player_context_uses_singular_copy(qapp) -> None:
+    translator = Translator("zh_CN")
+    assert translator.tr("player.context_one", category="视频", count=1) == "视频 / 1 个文件"
+
+
+def test_guide_uses_current_settings_section_names() -> None:
+    catalogs = load_catalogs()
+    for language, catalog in catalogs.items():
+        guide = catalog["guide.settings.body"]
+        for section in ("interface", "network", "sources", "storage", "about"):
+            assert catalog[f"settings.nav.{section}"] in guide, (language, section)

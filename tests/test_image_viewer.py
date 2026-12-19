@@ -116,7 +116,7 @@ def test_zoom_buttons_keyboard_fit_actual_size_and_resize(qapp, tmp_path: Path) 
         initial_fit = dialog.zoom_factor
         assert initial_fit > 0
         assert canvas.fit_mode is True
-        assert dialog._zoom_label.text() == f"适应窗口 · {canvas.zoom_percent}%"
+        assert dialog._zoom_label.text() == f"适应窗口 / {canvas.zoom_percent}%"
         assert dialog._zoom_out_button.isEnabled() is True
         assert dialog._zoom_in_button.isEnabled() is True
         assert canvas.offset == QPointF(0, 0)
@@ -152,7 +152,7 @@ def test_zoom_buttons_keyboard_fit_actual_size_and_resize(qapp, tmp_path: Path) 
         qapp.processEvents()
         assert canvas.fit_mode is True
         assert dialog.zoom_factor == pytest.approx(initial_fit)
-        assert dialog._zoom_label.text() == f"适应窗口 · {canvas.zoom_percent}%"
+        assert dialog._zoom_label.text() == f"适应窗口 / {canvas.zoom_percent}%"
         assert canvas.offset == QPointF(0, 0)
 
         QTest.keyClick(dialog, Qt.Key.Key_1, Qt.KeyboardModifier.ControlModifier)
@@ -179,7 +179,7 @@ def test_zoom_buttons_keyboard_fit_actual_size_and_resize(qapp, tmp_path: Path) 
         qapp.processEvents()
         assert dialog.zoom_factor > initial_fit
         assert canvas.fit_mode is True
-        assert dialog._zoom_label.text() == f"适应窗口 · {canvas.zoom_percent}%"
+        assert dialog._zoom_label.text() == f"适应窗口 / {canvas.zoom_percent}%"
         assert canvas.offset == QPointF(0, 0)
     finally:
         _dispose(dialog, qapp)
@@ -203,7 +203,7 @@ def test_zoom_is_clamped_between_min_and_max(qapp, tmp_path: Path) -> None:
         dialog.zoom_to_fit()
         qapp.processEvents()
         assert canvas.fit_mode is True
-        assert dialog._zoom_label.text() == f"适应窗口 · {canvas.zoom_percent}%"
+        assert dialog._zoom_label.text() == f"适应窗口 / {canvas.zoom_percent}%"
     finally:
         _dispose(dialog, qapp)
 
@@ -445,7 +445,7 @@ def test_preloads_neighbours_and_reuses_cached_images(qapp, tmp_path: Path, monk
         assert calls == [files[0].path, files[1].path, files[2].path]
         assert dialog.current_index == 2
         assert dialog._counter_label.text() == "3 / 3"
-        assert dialog._next_button.isEnabled() is False
+        assert dialog._next_button.isEnabled() is True
         assert len(dialog._image_cache) == 3
 
         dialog.close()
@@ -543,7 +543,7 @@ def test_bad_current_image_shows_error_and_zoom_controls_recover(
         assert dialog._zoom_label.text() == "—"
         assert dialog._zoom_in_button.isEnabled() is False
         assert dialog._fullscreen_button.isEnabled() is True
-        assert dialog._prev_button.isEnabled() is False
+        assert dialog._prev_button.isEnabled() is True
         assert dialog._next_button.isEnabled() is True
 
         dialog._go(1)
@@ -552,7 +552,7 @@ def test_bad_current_image_shows_error_and_zoom_controls_recover(
         assert dialog._last_error is None
         assert dialog._canvas._source is not None
         assert dialog._zoom_in_button.isEnabled() is True
-        assert dialog._zoom_label.text().startswith("适应窗口 · ")
+        assert dialog._zoom_label.text().startswith("适应窗口 / ")
         assert calls == [files[0].path, files[1].path]
     finally:
         _dispose(dialog, qapp)
@@ -566,7 +566,7 @@ def test_keyboard_and_buttons_navigate_with_correct_index_and_counter(qapp, tmp_
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 4"
         assert dialog._name_label.text() == "art 1.png"
-        assert dialog._prev_button.isEnabled() is False
+        assert dialog._prev_button.isEnabled() is True
         assert dialog._next_button.isEnabled() is True
 
         QTest.keyClick(dialog, Qt.Key.Key_Right)
@@ -585,10 +585,15 @@ def test_keyboard_and_buttons_navigate_with_correct_index_and_counter(qapp, tmp_
         qapp.processEvents()
         assert dialog.current_index == 3
         assert dialog._counter_label.text() == "4 / 4"
-        assert dialog._next_button.isEnabled() is False
+        assert dialog._next_button.isEnabled() is True
         assert dialog._prev_button.isEnabled() is True
 
         QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert dialog.current_index == 0
+        assert dialog._wrap_label.isVisible() is True
+        assert dialog._wrap_label.text() == "已循环回到另一端"
+        QTest.keyClick(dialog, Qt.Key.Key_Left)
         qapp.processEvents()
         assert dialog.current_index == 3
 
@@ -603,20 +608,20 @@ def test_keyboard_and_buttons_navigate_with_correct_index_and_counter(qapp, tmp_
         qapp.processEvents()
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 4"
-        assert dialog._prev_button.isEnabled() is False
+        assert dialog._prev_button.isEnabled() is True
 
         QTest.keyClick(dialog, Qt.Key.Key_Left)
         qapp.processEvents()
-        assert dialog.current_index == 0
+        assert dialog.current_index == 3
 
         dialog._next_button.click()
         qapp.processEvents()
-        assert dialog.current_index == 1
-        assert dialog._counter_label.text() == "2 / 4"
-        dialog._prev_button.click()
-        qapp.processEvents()
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 4"
+        dialog._prev_button.click()
+        qapp.processEvents()
+        assert dialog.current_index == 3
+        assert dialog._counter_label.text() == "4 / 4"
 
         # Navigation must not register viewing time, even after keyboard use.
         stats = context.history.stats(item.id)
@@ -645,7 +650,7 @@ def test_hint_and_zoom_label_are_localized(qapp, tmp_path: Path) -> None:
         ):
             assert token in zh
         assert "不计入播放时长" in zh
-        assert dialog._zoom_label.text().startswith("适应窗口 · ")
+        assert dialog._zoom_label.text().startswith("适应窗口 / ")
     finally:
         _dispose(dialog, qapp)
 
@@ -667,7 +672,7 @@ def test_hint_and_zoom_label_are_localized(qapp, tmp_path: Path) -> None:
         ):
             assert token in en
         assert "not timed" in en
-        assert dialog_en._zoom_label.text().startswith("Fit · ")
+        assert dialog_en._zoom_label.text().startswith("Fit / ")
         assert dialog_en._fit_button.text() == "Fit"
         assert dialog_en._fullscreen_button.text() == "Full screen"
         assert dialog_en._actual_size_button.text() == "100%"

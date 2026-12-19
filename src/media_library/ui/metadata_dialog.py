@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -30,6 +29,7 @@ from ..metadata import (
     MetadataValidationError,
 )
 from ..metadata.providers import provider_available
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time
@@ -45,7 +45,7 @@ _ALL_ONLINE_SOURCE = "__all_online__"
 _REMOTE_PROVIDER_IDS = {"steam", "bangumi", "vndb", "tmdb"}
 
 
-class MetadataDialog(QDialog):
+class MetadataDialog(CenteredDialog):
     """Edit manual overrides and optionally bind a provider candidate.
 
     Provider fields never replace manual fields. Manual values are written only
@@ -355,12 +355,6 @@ class MetadataDialog(QDialog):
 
     def _set_status(self, text: str) -> None:
         self._status_label.setText(text)
-
-    def _center_on_parent(self, parent: QWidget | None) -> None:
-        if parent is not None:
-            geometry = self.frameGeometry()
-            geometry.moveCenter(parent.frameGeometry().center())
-            self.move(geometry.topLeft())
 
     # ------------------------------------------------------------------ manual fields
     def _save_manual(self) -> None:

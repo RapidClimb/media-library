@@ -12,10 +12,11 @@ from ..fingerprint_index import FingerprintIndex
 from ..library import FOLDER_CATEGORIES, LibraryService
 from ..metadata import DlsiteMetadataSync, DlsiteSyncReport, DlsiteSyncTarget
 from ..thumbnails import ThumbnailCache
+from .jobs import JobEvent, JobManager, JobSpec
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["FingerprintWorker", "TaskCenter"]
+__all__ = ["FingerprintWorker", "JobEvent", "JobSpec", "TaskCenter"]
 
 
 class _ScanSignals(QObject):
@@ -188,6 +189,7 @@ class TaskCenter(QObject):
     fingerprints_finished = Signal(object)
     fingerprints_failed = Signal(str)
     busy_changed = Signal()
+    job_event = Signal(object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -202,6 +204,8 @@ class TaskCenter(QObject):
         self._prefetch_pool = QThreadPool(self)
         self._prefetch_pool.setMaxThreadCount(2)
         self._shutting_down = False
+        self.jobs = JobManager(self)
+        self.jobs.event.connect(self.job_event.emit)
 
     @property
     def scan_active(self) -> bool:
@@ -352,6 +356,7 @@ class TaskCenter(QObject):
         self._shutting_down = True
         self.cancel_metadata()
         self.cancel_fingerprints()
+        self.jobs.shutdown(timeout_ms)
         self._prefetch_pool.clear()
         if (
             self._scan_worker is not None
@@ -368,3 +373,12 @@ class TaskCenter(QObject):
             return False
         self._prefetch_pool.start(_ThumbnailPrefetchWorker(cache, unique))
         return True
+
+    def start_job(self, spec: JobSpec) -> bool:
+        """Start one new-style job through the unified runtime."""
+        if self._shutting_down:
+            return False
+        return self.jobs.start(spec)
+
+    def cancel_job(self, key: str) -> bool:
+        return self.jobs.cancel(key)

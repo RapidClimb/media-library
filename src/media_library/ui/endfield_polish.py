@@ -29,65 +29,67 @@ from .paint_kit import ui_font as _font
 
 # objectName -> (pixel size, weight)
 _LABEL_FONTS: dict[str, tuple[int, int]] = {
-    "brandTitle": (20, 800),
+    "brandTitle": (18, 800),
     "brandTagline": (11, 400),
-    "sectionLabel": (10, 700),
-    "sidebarNoteTitle": (12, 700),
+    "sectionLabel": (11, 700),
+    "sidebarNoteTitle": (13, 700),
     "sidebarNoteBody": (11, 400),
     "sidebarStage": (11, 400),
     "eyebrow": (11, 700),
     "pageTitle": (38, 800),
     "settingsPageTitle": (30, 800),
-    "settingsSidebarTitle": (22, 800),
+    "settingsSidebarTitle": (24, 800),
     "settingsVersionLabel": (11, 400),
     "dialogTitle": (24, 800),
-    "dialogDescription": (12, 400),
-    "dialogHint": (12, 400),
-    "fieldLabel": (12, 600),
-    "detailTitle": (23, 800),
-    "detailCover": (20, 800),
-    "detailEmptyTitle": (20, 800),
-    "detailEmptyText": (12, 400),
-    "detailKey": (10, 700),
-    "detailValue": (12, 400),
+    "dialogDescription": (13, 400),
+    "dialogHint": (13, 400),
+    "fieldLabel": (13, 600),
+    "detailTitle": (24, 800),
+    "detailCover": (18, 800),
+    "detailEmptyTitle": (18, 800),
+    "detailEmptyText": (13, 400),
+    "detailKey": (11, 700),
+    "detailValue": (13, 400),
     "availabilityBadge": (11, 700),
-    "emptyTitle": (28, 800),
+    "emptyTitle": (30, 800),
     "emptyDescription": (13, 400),
     "emptyRoots": (13, 400),
     "emptyRootsHeading": (13, 400),
     "resultsLabel": (13, 700),
-    "scanStatus": (12, 400),
-    "gameStatus": (12, 400),
-    "sortLabel": (12, 500),
-    "languageLabel": (12, 500),
-    "metadataProgressLabel": (12, 600),
-    "metadataHint": (12, 400),
-    "metadataStatus": (12, 400),
-    "metadataBinding": (12, 400),
-    "metadataGroupLabel": (10, 700),
-    "moveWarning": (12, 400),
-    "hintLabel": (12, 400),
-    "sectionHeading": (12, 700),
-    "tagFilterSummary": (12, 600),
+    "scanStatus": (13, 400),
+    "gameStatus": (13, 400),
+    "sortLabel": (13, 500),
+    "languageLabel": (13, 500),
+    "metadataProgressLabel": (13, 600),
+    "metadataHint": (13, 400),
+    "metadataStatus": (13, 400),
+    "metadataBinding": (13, 400),
+    "metadataGroupLabel": (11, 700),
+    "moveWarning": (13, 400),
+    "hintLabel": (13, 400),
+    "sectionHeading": (13, 700),
+    "tagFilterSummary": (13, 600),
     "settingsIntro": (13, 400),
     "settingsSectionTitle": (15, 800),
-    "settingsHint": (12, 400),
+    "settingsItemTitle": (13, 700),
+    "settingsMetric": (13, 600),
+    "settingsHint": (13, 400),
     "aboutVersionLabel": (18, 800),
-    "guideSectionTitle": (17, 800),
+    "guideSectionTitle": (18, 800),
     "guideBody": (13, 400),
-    "playerHeaderTitle": (16, 800),
+    "playerHeaderTitle": (15, 800),
     "playerContext": (11, 400),
-    "playlistTitle": (16, 800),
+    "playlistTitle": (15, 800),
     "playlistContext": (11, 400),
     "footerHeading": (11, 700),
     "optionLabel": (11, 600),
     "abLoopLabel": (11, 400),
     "stateBadge": (11, 700),
     "timeLabel": (11, 600),
-    "imageName": (14, 700),
-    "imageCounter": (12, 400),
+    "imageName": (13, 700),
+    "imageCounter": (13, 400),
     "labTitle": (18, 800),
-    "labSubtitle": (12, 400),
+    "labSubtitle": (13, 400),
     "engineChip": (11, 700),
 }
 
@@ -233,9 +235,9 @@ def polish_endfield(root: QWidget) -> None:
     # metrics; without an explicit Endfield font, CJK labels measure too
     # narrowly and collide with the indicator or get clipped.
     for checkbox in root.findChildren(QCheckBox):
-        checkbox.setFont(_font(12, 400))
+        checkbox.setFont(_font(13, 400))
     for radio in root.findChildren(QRadioButton):
-        radio.setFont(_font(12, 400))
+        radio.setFont(_font(13, 400))
     for view in root.findChildren(QAbstractItemView):
         # QListWidget inherits QAbstractItemView; the loop may visit it twice,
         # which is fine because the settings below are idempotent.
@@ -245,7 +247,7 @@ def polish_endfield(root: QWidget) -> None:
             "candidateList",
             "rootsList",
         }:
-            view.setFont(_font(12, 400))
+            view.setFont(_font(13, 400))
             palette = view.palette()
             palette.setColor(QPalette.ColorRole.Base, _color(theme, "panel"))
             palette.setColor(QPalette.ColorRole.Text, _color(theme, "ink"))

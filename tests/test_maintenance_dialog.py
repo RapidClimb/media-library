@@ -169,11 +169,11 @@ def test_dialog_shows_root_health_missing_item_and_fingerprint_overview(
 
     root_row = _row_for_root(dialog, prepared.root.id)
     root_text = dialog._roots_list.item(root_row).text()
-    assert "游戏 · 在线" in root_text
+    assert "游戏 / 在线" in root_text
     assert str(prepared.games_dir.resolve()) in root_text
     assert "相对路径：games" in root_text
     assert "Fake VOL1" in root_text
-    assert dialog._roots_summary_label.text() == "根目录：在线 6 · 卷未连接 0 · 路径缺失 0"
+    assert dialog._roots_summary_label.text() == "根目录：在线 6 / 卷未连接 0 / 路径缺失 0"
 
     assert dialog._missing_list.count() == 1
     missing_lines = dialog._missing_list.item(0).text().splitlines()
@@ -185,7 +185,7 @@ def test_dialog_shows_root_health_missing_item_and_fingerprint_overview(
 
     assert "已建 2 / 共 2" in dialog._fingerprint_summary_label.text()
     assert "待建 0" in dialog._fingerprint_summary_label.text()
-    assert dialog._fingerprint_section_summary_label.text() == "已建 2 / 共 2 · 待建 0"
+    assert dialog._fingerprint_section_summary_label.text() == "已建 2 / 共 2 / 待建 0"
 
     assert dialog._history_list.count() == 0
     assert dialog._candidates_list.count() == 0
@@ -211,7 +211,7 @@ def test_root_rows_distinguish_path_missing_and_volume_offline(qapp, env, open_d
     dialog = open_dialog(env.context)
 
     extra_row = _row_for_root(dialog, extra_root.id)
-    assert "视频 · 路径缺失" in dialog._roots_list.item(extra_row).text()
+    assert "视频 / 路径缺失" in dialog._roots_list.item(extra_row).text()
     assert "路径缺失 1" in dialog._roots_summary_label.text()
     dialog._roots_list.setCurrentRow(extra_row)
     qapp.processEvents()
@@ -227,7 +227,7 @@ def test_root_rows_distinguish_path_missing_and_volume_offline(qapp, env, open_d
     assert dialog._refresh_all() is True
     extra_row = _row_for_root(dialog, extra_root.id)
     assert "卷未连接" in dialog._roots_list.item(extra_row).text()
-    assert dialog._roots_summary_label.text() == "根目录：在线 5 · 卷未连接 2 · 路径缺失 0"
+    assert dialog._roots_summary_label.text() == "根目录：在线 5 / 卷未连接 2 / 路径缺失 0"
     dialog._roots_list.setCurrentRow(extra_row)
     qapp.processEvents()
     assert dialog._relocate_button.isEnabled() is False
