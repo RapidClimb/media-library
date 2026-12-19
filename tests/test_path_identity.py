@@ -31,21 +31,23 @@ def test_natural_key_handles_cjk_and_mixed_names() -> None:
     assert sorted(names, key=natural_key)[:2] == ["旅行", "旅行 2"]
 
 
-def test_extension_key_matches_pathlib_for_leaf_names() -> None:
-    names = (
-        "a.tar.gz",
-        "foo.",
-        "file..",
-        "a..srt",
-        ".bashrc",
-        "..foo",
-        "..foo.mp4",
-        ".foo.bar",
-        "dir.with.dot/name",
-        "plain",
-    )
-    for name in names:
-        assert extension_key(name) == Path(name).suffix.lower().lstrip(".")
+def test_extension_key_uses_stable_leaf_name_rules() -> None:
+    expected = {
+        "a.tar.gz": "gz",
+        "foo.": "",
+        "file..": "",
+        "a..srt": "srt",
+        ".bashrc": "",
+        "..foo": "",
+        "..foo.mp4": "mp4",
+        ".foo.bar": "bar",
+        "dir.with.dot/name": "",
+        "plain": "",
+    }
+    for name, suffix in expected.items():
+        # Keep an explicit table: pathlib's suffix rules for dot-prefixed
+        # names differ across supported Python versions.
+        assert extension_key(name) == suffix
 
 
 def test_canonical_key_is_case_insensitive_when_requested(tmp_path: Path) -> None:
