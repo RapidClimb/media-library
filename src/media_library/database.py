@@ -871,6 +871,9 @@ MIGRATIONS: tuple[Migration, ...] = (
 )
 
 
+_LATEST_SCHEMA_VERSION = max(migration.version for migration in MIGRATIONS)
+
+
 def escape_like(value: str) -> str:
     """Escape LIKE wildcards for queries using ``ESCAPE '\\'``."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -895,13 +898,31 @@ class Database:
         finally:
             connection.close()
 
-    def connect(self) -> sqlite3.Connection:
+    def connect(self, *, force_migrate: bool = False) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5.0)
         connection.row_factory = sqlite3.Row
         try:
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA busy_timeout = 5000")
+            # Fast path: read the schema version only. DDL / commit on every
+            # short-lived connection was a measurable cost for large catalogs
+            # (and made every read take the migration write path). The full
+            # migration path still runs on first connection, after upgrades,
+            # when the schema is newer than this build, or when initialize()
+            # explicitly requests a consistency pass.
+            if not force_migrate:
+                try:
+                    row = connection.execute(
+                        "SELECT MAX(version) AS version FROM schema_migrations"
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    row = None
+                current = (
+                    int(row["version"]) if row is not None and row["version"] is not None else 0
+                )
+                if current == _LATEST_SCHEMA_VERSION:
+                    return connection
             connection.execute("PRAGMA journal_mode = WAL")
             apply_migrations(connection, MIGRATIONS)
         except Exception:
@@ -911,7 +932,7 @@ class Database:
 
     def initialize(self) -> int:
         """Create/migrate the database and return the current schema version."""
-        connection = self.connect()
+        connection = self.connect(force_migrate=True)
         try:
             version = self.schema_version(connection)
         finally:

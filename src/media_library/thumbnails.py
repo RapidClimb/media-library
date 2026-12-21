@@ -24,6 +24,8 @@ class ThumbnailCache:
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
+        self._inflight_lock = threading.Lock()
+        self._inflight: dict[str, threading.Event] = {}
 
     def get_or_create(
         self,
@@ -48,6 +50,20 @@ class ThumbnailCache:
         target = self.directory / name
         if target.is_file():
             return target
+        target_key = str(target)
+        with self._inflight_lock:
+            inflight = self._inflight.get(target_key)
+            if inflight is None:
+                inflight = threading.Event()
+                self._inflight[target_key] = inflight
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            # Single-flight: concurrent cover/paint workers wait for the one
+            # decoder instead of racing to produce the same thumbnail.
+            inflight.wait(timeout=30.0)
+            return target if target.is_file() else None
         temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             register_image_plugins()
@@ -67,6 +83,10 @@ class ThumbnailCache:
             except OSError:
                 pass
             return None
+        finally:
+            with self._inflight_lock:
+                self._inflight.pop(target_key, None)
+            inflight.set()
         return target
 
     def clear(self) -> int:

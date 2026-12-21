@@ -3,10 +3,10 @@
 ## 当前状态（2026-12-21）
 
 - 版本：**1.17.0**，2026-12-21 正式发布（未签名）；安装器、便携包与校验文件见 [v1.17.0 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.0)。
-- 基线：数据库 schema **v24**、设置 schema **v12**、三语各 **1,699 keys**；154 个源文件、105 个测试文件；当前工作树全量测试基线 **1028 passed / 4 skipped**（v1.17.0 发布包为 1015）。
+- 基线：数据库 schema **v24**、设置 schema **v12**、三语各 **1,699 keys**；154 个源文件、107 个测试文件；当前工作树全量测试基线 **1051 passed / 4 skipped**（v1.17.0 发布包为 1015）。
 - 发布证据：`.local/v1.17.0/final-dist/` 保留已发布产物的原样副本；冻结自检、隔离安装验证、基准 JSON 与审计截图保留在 `.local/v1.17.0/`，不进入仓库。
 - 分发状态：未签名、无自动更新；`dist/` 仍保留 v1.16.8 / v1.16.5 旧资产。
-- 工作树：阶段 0（`9f9b947` / `8bab295`）与阶段 1（`2b01a95`）已本地提交；阶段 2 首个工作项 P1-1 已实现并验证，已提交为 `d35a6d3`。
+- 工作树：阶段 0（`9f9b947` / `8bab295`）与阶段 1（`2b01a95`）已本地提交；阶段 2 首个工作项 P1-1 已提交为 `d35a6d3`，其余阶段 2 工作项（P1-2 / P1-3 / PF-3 / PF-2 / PF-4 余项 / PF-1 收尾）已在工作树完成，待单独提交授权。
 
 ## 版本里程碑
 
@@ -49,12 +49,12 @@
 | RV-2 | 元数据对话框字段重叠（滚动区 / 弹性简介 + 兄弟重叠审计 + 重拍截图） | P1 | 已修（已提交 `9f9b947`） | — | 阶段 0 |
 | PF-6 | 可复现的 UI 性能基准与预算 | P1（先做） | 已完成（2026-12-21 基线） | — | 阶段 1 |
 | P1-1 | 修正“移除目录”的数据语义 | P1 | 已完成 | schema v24 | 阶段 2 |
-| P1-2 | 大库搜索与筛选不阻塞界面 | P1 | 待办 | PF-6 改前基线 | 阶段 2 |
-| P1-3 | 让增量索引真正只处理变化 | P1 | 待办 | — | 阶段 2 |
-| PF-3 | SQLite 与查询投影降耗 | P2 | 待办 | P1-2 | 阶段 2 |
-| PF-2 | 应用级 I/O 调度、优先级与背压（含取消 / 范围预取、RV-3、RV-6） | P1 | 待办 | 与 B 同批设计 | 阶段 2–4 |
-| PF-4 | 启动与首屏按需初始化 | P2 | 部分实现 | — | 阶段 2 |
-| PF-1 | 绘制路径零 I/O：异步封面与缩略图 | P1 | 核心已实现 | PF-2 收尾；RV-4 / RV-5 | 阶段 2 |
+| P1-2 | 大库搜索与筛选不阻塞界面 | P1 | 已完成（工作树，待提交） | PF-6 改前基线 | 阶段 2 |
+| P1-3 | 让增量索引真正只处理变化 | P1 | 已完成（工作树，待提交） | — | 阶段 2 |
+| PF-3 | SQLite 与查询投影降耗 | P2 | 已完成（工作树，待提交） | P1-2 | 阶段 2 |
+| PF-2 | 应用级 I/O 调度、优先级与背压（含取消 / 范围预取、RV-3、RV-6） | P1 | 已完成阶段 2 范围（工作树，待提交；B 最小活动入口见阶段 3） | 与 B 同批设计 | 阶段 2–4 |
+| PF-4 | 启动与首屏按需初始化 | P2 | 已完成（工作树，待提交） | — | 阶段 2 |
+| PF-1 | 绘制路径零 I/O：异步封面与缩略图 | P1 | 已完成（工作树，待提交） | PF-2 收尾；RV-4 / RV-5 | 阶段 2 |
 | A | 会话状态与开关（含设置 schema v13） | 体验批次 1 | 待办 | — | 阶段 3 |
 | UI-1 | 收紧一级与二级入口 | 低风险（先做） | 待办 | — | 阶段 3 |
 | E | 拖放文件夹到导入预览 | 体验批次 1 | 待办 | — | 阶段 3 |
@@ -72,7 +72,7 @@
 | P2-1 | CI 与发布门禁对齐文档 | P2 | 待办 | — | 阶段 7 |
 | P2-2 | 中日文短词搜索与查询开销 | P2 | 待办 | 可随 P1-2 索引改造提前 | 阶段 7 |
 | P2-3 | 完整备份与 JSON 导入 | P2 | 待办 | — | 阶段 7 |
-| RV-3 至 RV-6 | 复审 P2 / P3 跟进 | P2–P3 | 待办 | — | 随 PF-1 / PF-2 |
+| RV-3 至 RV-6 | 复审 P2 / P3 跟进 | P2–P3 | 已修（随阶段 2 PF-1 / PF-2；工作树待提交） | — | 随 PF-1 / PF-2 |
 
 ### 阶段与批次
 
@@ -90,7 +90,7 @@
 **阶段 2 · 正确性与大库主路径**
 
 - 交付：P1-1 移除目录语义（先修，涉及用户数据）→ P1-2 异步查询（同时确定 UI-2 的搜索范围，并为 C 提供依赖）→ P1-3 增量索引；PF-3 随 P1-2；PF-2（应用级调度、队列上限、取消与范围预取，与 B 的最小入口同批设计）；PF-4 余项（启动扫描延后、首帧分段计时）；PF-1 收尾（RV-4 / RV-5 / RV-6）。
-- 进展（2026-12-21）：P1-1 已完成并提交 `d35a6d3`（见下方 P1-1）；P1-2 / P1-3 / PF-2 / PF-3 / PF-4 余项 / PF-1 收尾待办。
+- 进展（2026-12-21）：P1-1 已完成并提交 `d35a6d3`（见下方 P1-1）；阶段 2 其余工作项 P1-2 / P1-3 / PF-2 / PF-3 / PF-4 余项 / PF-1 收尾均已在工作树完成并通过测试、基准与文档同步，按 DECISIONS §7 等待单独提交授权。
 - 退出：P1-1 / P1-2 / P1-3 验收通过并有 5 万条基准对比；PF-2 的全局 `heavy_disk=1`、并发上限与取消有测试；PF-1 验收按 PF-6 数据复核。
 
 **阶段 3 · 体验批次 1（低风险基线）**
@@ -154,10 +154,14 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - [x] **P1-1 · 修正“移除目录”的数据语义**：当前会级联删除条目的评分、标签关联、合集成员关系、元数据与播放 / 阅读 / 游戏历史，但确认文案只提示不删除本地文件。优先改为可恢复的“停用 / 移出目录”，保留关联数据；若保留硬删除，必须在确认前列出损失范围并自动创建安全快照。
   - 验收：移出后重新添加同一目录可恢复评分、标签、合集关系与历史；或硬删除路径明确列出数量、先生成备份，并由测试覆盖。
   - 实现（2026-12-21，已提交 `d35a6d3`）：采用可恢复软移除。数据库 schema v24 迁移 `recoverable_library_roots` 为 `library_roots` 增加 `removed_at`，身份唯一索引改为仅约束活动根（`WHERE removed_at IS NULL`）；`remove_root` 只写入 `removed_at`，不再级联删除条目。`list_roots` 默认只返回活动根（新增 `include_removed`），扫描、列表 / 统计、合集、继续播放 / 阅读、指纹与体检、DLsite 同步与自检均按活动根过滤；`add_root` 重新添加同一目录时清空 `removed_at` 并恢复原 root id、默认标记与全部关联数据。三语「移出目录」确认文案同步说明保留数据、不删本地文件。回归测试：`tests/test_root_removal.py`（活动视图隐藏、数据保留、重新添加恢复）、`tests/test_database.py::test_v24_recoverable_library_roots_migration`、`tests/test_library_ui.py` 根对话框重加恢复；`tests/test_fingerprint_index.py` 与 `tests/test_pre_migration_backup.py` 同步新语义。
-- [ ] **P1-2 · 大库搜索与筛选不阻塞界面**：主界面的搜索 / 筛选目前在 GUI 线程同步调用 `list_items`、徽标查询与模型重置，且每个输入事件都会立即刷新。先加防抖与后台查询（可取消、过期结果丢弃），再把筛选、排序与分页尽量下推 SQL，并避免每次搜索都做全库计数校验。
+- [x] **P1-2 · 大库搜索与筛选不阻塞界面**：主界面的搜索 / 筛选目前在 GUI 线程同步调用 `list_items`、徽标查询与模型重置，且每个输入事件都会立即刷新。先加防抖与后台查询（可取消、过期结果丢弃），再把筛选、排序与分页尽量下推 SQL，并避免每次搜索都做全库计数校验。
   - 验收：5 万条合成馆藏下输入不冻结，记录输入到首屏结果的 p95 延迟与主线程最大阻塞；包含徽标查询与 Qt 模型刷新的基准可复现；筛选后选中与滚动位置保持。
-- [ ] **P1-3 · 让增量索引真正只处理变化**：扫描后不再无条件重建全部元数据搜索索引；正文索引刷新不再遍历全部条目后只为变化的源逐条提交。改为仅同步新增 / 变化 / 删除项、无变化时跳过重建、批量事务，并把解析放在写事务之外。
+  - 实现（2026-12-21，工作树）：`LibraryService` 增加 SQL 排序 / 分页 / `count_only` / `query_items_page` 返回 `CatalogPage`；`CatalogController` 新增 `CatalogPageQuery` 与 `query_page`；`MainWindow` 在馆藏超过 1000 条时走 160 ms 防抖后台查询（每页 300 条，`JobManager` 并发 1、旧请求取消、`started` 事件不误清活动状态），小库保留同步路径。统计脏时先刷新根统计，避免扫描后仍按旧总数误走同步全量；`_catalog_result_total` 区分筛选匹配总数与已加载行数，加载更多按前者判断；结果在主线程应用时更新 `last_catalog_query_ms`（输入到结果）与 `last_catalog_apply_ms`（应用耗时），并保留选中与滚动位置。回归：`tests/test_catalog_async.py`（防抖异步搜索 / 过期结果丢弃 / 分页与加载更多 / 刷新保留选中滚动 / 徽标 revision 缓存）与 `scripts/benchmark_ui.py` 新增的异步分页、输入阻塞、输入到结果分布、徽标与模型刷新指标。
+  - 验收证据（5 万条合成馆藏，改后 JSON `.local/ui_bench/benchmark_ui_50000_stage2.json`，摘要见 [BENCHMARK.md](BENCHMARK.md)）：输入事件主线程阻塞 p50 **1.84 ms** / p95 **3.51 ms**（改前 2.53 s / 2.91 s）；输入到首屏结果 p50 **469.5 ms** / p95 2.08 s（最慢样本为 1–2 字 `LIKE` 回退，后台查询字段 p50 399.5 ms）；筛选提交 **233.3 ms**（改前 2.48 s），主线程发起 0.46 ms，主线程最长结果应用 / 绘制切片 108.9 ms；徽标冷查询 27.35 ms / revision 缓存 0.008 ms / 当前页应用 0.088 ms；Qt `set_items` 刷新中位 0.24 ms（筛选 0.40 ms）；首屏 300 行、匹配总数 4,995，延迟样本不含加载更多，另测单页加载更多 1,785.8 ms 追加 300 行；筛选后选中与滚动保持由 `tests/test_catalog_async.py` 覆盖。
+- [x] **P1-3 · 让增量索引真正只处理变化**：扫描后不再无条件重建全部元数据搜索索引；正文索引刷新不再遍历全部条目后只为变化的源逐条提交。改为仅同步新增 / 变化 / 删除项、无变化时跳过重建、批量事务，并把解析放在写事务之外。
   - 验收：5 万条基线下，无变化扫描接近目录枚举成本，只改 1 个 TXT 的增量耗时明显低于全量热刷新；取消与部分失败不破坏既有索引。
+  - 实现（2026-12-21，工作树）：扫描按项比较名称 / 标题 / 分类等搜索字段，只收集新增、搜索字段变化与删除项，结束后批量写入 `library_search`（`insert_items` / `sync_items` / `remove_items`，每批 400 条；新增项使用精简投影，已有项刷新使用完整投影，避免 FTS5 `UNINDEXED` 列逐行全表扫描）；无变化扫描不写搜索索引。本地封面发现增加按目录缓存并跳过未变化文件夹的封面探测。`TextIndex.refresh()` 使用轻量投影发现变化，目录条目按文件夹 mtime 缓存、无变化文件夹不重复 `os.walk`，仍逐个 stat 已知文件以发现内容修改；25 条一批写入，文本解析在写事务外完成，单源失败用 SAVEPOINT 隔离，取消保留已提交批次且重跑从断点续接。回归：`tests/test_incremental_indexing.py`（7 项：无变化 / 单文件变化扫描、同目录封面列表只扫描一次、无变化 / 单文件全文刷新、未变化文件夹复用列表缓存、解析不与写事务重叠、30 源在 25 条处取消后续接、单源失败隔离与强制重跑恢复）与既有 `tests/test_fulltext_stage6.py`。
+  - 验收证据（5 万条 / 3 万文本源，最终 JSON `.local/ui_bench/stage2_text_50k_final2/bench_large_50000.json`，摘要见 [BENCHMARK.md](BENCHMARK.md)）：无变化扫描 **3.65 s**（改前 16.03 s）；首次扫描 15.13 s（改前 16.49 s）；全文冷索引 **35.24 s**（改前 59.58 s）；无变化热刷新 **3.28 s**（改前 16.99 s）；只改 1 个 TXT 的增量刷新 **3.56 s**、`index_incremental_indexed=1` / `unchanged=29999`（改前 17.26 s，约为冷索引的 1/10）。增量与无变化热刷新接近，剩余耗时以 5 万条发现 / 3 万文件逐个 stat 与索引读取为主，未变化正文不再解析或重写。
 
 **P2**
 
@@ -226,7 +230,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 
 **工作包 B · 统一活动中心**
 
-- 以应用级 `ActivityService`（或扩展 `TaskCenter`）维护任务记录：`id / kind / title_key+args / status / done / total / message / started_at / finished_at / error / can_cancel / can_retry`。先以“观察并登记”方式接入现有扫描、混合扫描、元数据、指纹、全文索引与对话框内长任务，不改变调度与并发限制；缩略图预取不进入活动中心，避免噪音。对话框自有的 `JobManager` 可继续调度，但须把生命周期事件汇入同一条记录链；最终迁入同一入口时必须继续遵守 `heavy_disk=1` 等组限制。
+- 以应用级 `ActivityService`（或扩展 `TaskCenter`）维护任务记录：`id / kind / title_key+args / status / done / total / message / started_at / finished_at / error / can_cancel / can_retry`。先以“观察并登记”方式接入现有扫描、混合扫描、元数据、指纹、全文索引与对话框内长任务，不改变调度与并发限制；缩略图预取不进入活动中心，避免噪音。对话框自有的 `JobManager` 可继续调度，但须把生命周期事件汇入同一条记录链；最终迁入同一入口时必须继续遵守 `heavy_disk=1` 等组限制。**阶段 2 同批设计结论（2026-12-21）**：`TaskCenter.jobs`（`JobManager`）与 `TaskCenter.job_event(kind, event)` 已作为统一活动流，kind 覆盖 `scan` / `mixed_scan` / `text_index` / `fingerprints` / `metadata`，取消入口为 `TaskCenter.cancel_*` 与 `JobManager.cancel_job` / `cancel_group`；阶段 3 的 B 最小入口只读取并登记这条事件流，不另建调度器、不先删除旧进度条，完整面板与历史留阶段 4。
 - 完成后将已结束摘要写入 `activity.json`，启动时把未完成的旧任务标记为“上次运行中断”；最多保留 50 条，提供清空历史。事件只通过主线程信号更新 UI；取消 / 重试转交给现有 token 或任务入口，不能伪造可重试能力。
 - 顶部或网格标题行增加单一“活动 N”入口（不再保留扫描、元数据、全文索引的多套常驻进度条）：打开活动面板，按“运行中 / 最近”显示行，包含真实进度、取消、重试与查看日志入口；失败只显示脱敏摘要，完整路径留在日志。成功完成时入口短时高亮，遵循现有状态色与减少动态效果。
 - **验收**：扫描 + 全文索引 + 元数据并发时能看到全部任务并分别取消；一项失败不影响其他任务；结束后摘要写入且重启后仍可查看最近记录；活动 JSON 不含媒体标题、绝对路径或凭据；UI-2 移除常驻进度面板后所有任务仍有可见状态与取消路径。
@@ -287,7 +291,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 
 性能包与数据 / 查询待办、工作包 B / C / G 互补，不重复计列；实施状态如下。
 
-> **实施进展（2026-12-21）**：PF-1 的绘制线程零 I/O / 异步封面核心已实现（`cover_loader.py`、`_delegate` 接入与回归测试；滚动 / 筛选触发的取消与范围预取并入 PF-2）；PF-4 的图片页 / 混合页按需初始化已实现，启动扫描延后仍待办；PF-6 的 `scripts/benchmark_ui.py`、含“UI / 交互测量”基线与 CI quick 预算门禁已完成（5 万条改前数据见 BENCHMARK）。PF-2、PF-3、PF-5 尚未实施；复审跟进 RV-3 至 RV-6 并入 PF-1 / PF-2。
+> **实施进展（2026-12-21）**：阶段 2 性能包已全部在工作树完成并通过验证（待提交）：PF-1 绘制线程零 I/O / 异步封面与缩略图、RV-4 / RV-5 / RV-6 收尾；PF-2 统一 `JobManager` 调度、全局 `heavy_disk=1` / `cover_art=2`、队列上限、优先级、取消与工作包 B 同批设计；PF-3 连接快速路径、根解析缓存、SQL 排序分页 / 精简计数与 revision 徽标缓存；PF-4 延迟启动扫描、启动分段计时与基准分段；PF-6 基准脚本补充异步分页 / 输入阻塞 / 徽标 / 模型刷新 / 启动分段指标，5 万条改后数据见 BENCHMARK。PF-5 仍随阶段 5 的 G4 实施。
 
 **优化前证据（PF-1 / PF-4 已完成项据此验收）**
 
@@ -299,32 +303,36 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 每次 SQLite 连接都会执行迁移表检查 / DDL；列表构造每个条目时解析封面来源，存在封面时最多做多次 `is_file`；徽标集合在每次列表查询中重新读取（[database.py:882](../src/media_library/database.py#L882)、[covers.py:132](../src/media_library/metadata/covers.py#L132)、[catalog_controller.py:21](../src/media_library/ui/controllers/catalog_controller.py#L21)）。
 - 图片页与混合页在 `MainWindow` 构造时即初始化并刷新；图片查看器在当前线程解码当前图，并同步预解码左右相邻图片（[main_window.py:182](../src/media_library/ui/main_window.py#L182)、[image_viewer.py:555](../src/media_library/ui/image_viewer.py#L555)）。
 
-**PF-1 · 绘制路径零 I/O：异步封面与缩略图（P1，核心已实现）**
+**PF-1 · 绘制路径零 I/O：异步封面与缩略图（P1，已完成）**
 
 - `paint()` 只读内存缓存，不执行 `Path.stat`、缩略图生成、`QPixmap` 读取或缩放；缓存未命中时画占位 / 旧图，并把可见范围（含少量预取邻域）交给后台，完成后只通知对应可见行更新。
 - 以可见索引范围驱动预取；替换“统一只预取前 200 项”和“为全部封面立即入队”。封面任务使用稳定 key、单飞与合并，页面切换 / 关闭 / 筛选变化可取消旧请求；内存缓存按字节预算或按项 LRU 限制，不无限积累。
 - 验收：用 I/O 探针断言 `paint()` 调用期间零文件读写 / 解码；5 万条网格连续滚动不出现 >50ms 的长任务（目标机实测），冷缩略图生成不阻塞输入与滚动；选中 / 翻页后的缓存刷新正确，缺文件与损坏封面安全降级。
-- 已实现：内存 `QPixmap` 缓存 + `CoverArtLoader` 后台队列（稳定 key、单飞、2 并发、按 TTL 后台校验源文件变化、失效重排）；`paint()` 只查内存并排队，图标也走同一异步路径；主网格前 200 项预取与图片 / 混合页全量封面队列已移除。回归：`tests/test_cover_loader.py` 与 `tests/test_library_view_polish.py` 的慢缩略图 / 缓存命中测试。复审跟进：RV-4（缓存失效 API 收窄）、RV-5（按 DPR 解码）。
+- 已实现：内存 `QPixmap` 缓存 + `CoverArtLoader` 后台队列（稳定 key、单飞、2 并发、按 TTL 后台校验源文件变化、失效重排）；`paint()` 只查内存并排队，图标也走同一异步路径；主网格前 200 项预取与图片 / 混合页全量封面队列已移除。回归：`tests/test_cover_loader.py` 与 `tests/test_library_view_polish.py` 的慢缩略图 / 缓存命中测试。
+- 阶段 2 收尾（2026-12-21，工作树）：RV-4 `invalidate(source=...)` 只取消 / 清理匹配来源并在变化时通知重绘，未指定来源时递增 generation 取消全部；RV-5 缓存 key 与解码尺寸乘以设备像素比，`LibraryCardDelegate.paint()` 从实际 widget 取 DPR 贯穿 `_paint_cover` / `_cover_pixmap`，图标按 `pixmap.devicePixelRatio()` 折算逻辑尺寸；RV-6 `ThumbnailCache.get_or_create` 按目标路径 singleflight（等待者最多 30 s 后复查目标），失败 / 取消不写 `(0,0)` 负缓存而保留有效旧项或等待下次重试，删除无生产调用方的 `TaskCenter.prefetch_thumbnails` 与旧预取 worker / 测试。新增回归：`tests/test_cover_loader.py`（DPR 解码、source-only 失效、坏图真实签名负缓存、最新请求优先）、`tests/test_thumbnails.py`（无 prefetch 入口、并发 singleflight 仅解码一次）。
 
-**PF-2 · 应用级 I/O 调度、优先级与背压（P1，与工作包 B 合并设计）**
+**PF-2 · 应用级 I/O 调度、优先级与背压（P1，已完成阶段 2 范围，与工作包 B 合并设计）**
 
 - 用应用级 `TaskScheduler` 统一承接长任务与缩略图任务，优先级分为交互可见（当前选中 / 邻域）、可见缩略图、后台扫描 / 索引 / 指纹 / 元数据；保留现有组限制，但让 `heavy_disk=1`、缩略图并发上限在应用范围内生效，而不是每页面各有一份。
 - 为队列设置上限、去重与最新请求优先；扫描 / 索引等可安全取消的后台任务在用户开始滚动、打开大图或对话框时降低优先级或暂停继续派发；取消 / 关闭页面及时清理未执行任务。活动中心只观察同一调度器，不另建一套状态。
 - 验收：同时运行扫描、全文索引、缩略图补全与图片页切换时，可见交互优先且不重复排队；队列长度有硬上限，取消后任务不再继续占线程；heavy_disk 全局并发始终为 1；不因优先级调度饿死后台任务。
 - 复审跟进：RV-3（每 delegate 封面加载器与旧尺寸 key 队列并入本包）、RV-6（失败负缓存签名、缩略图单飞、清理 `prefetch_thumbnails`）。
+- 阶段 2 实现（2026-12-21，工作树）：`JobManager` 增加 `JobSpec.priority`（数值小者优先）、`preserve_result_on_cancel`、单队列待执行上限 128 与进程级 `_GLOBAL_GATE`（跨所有 `JobManager` 共享 `heavy_disk=1`、`cover_art=2`）；默认组限制增加 `metadata=1`，并补齐 `set_group_limit` / `cancel_group` 的即时派发与挂起取消测试。`TaskCenter` 将扫描（`scan:library`，优先级 20）、指纹（`fingerprints:refresh`，30，取消保留结果）与元数据同步（`metadata:sync`，40，`group=metadata`，使用 `_TokenCancelEvent` 桥接 `CancelToken` 与旧取消事件）统一迁入 `JobManager`，移除原生线程池 `_MetadataWorker` / `_ScanWorker` 与缩略图预取 worker；全文索引任务优先级 50、混合扫描 25、目录查询 10。`CoverArtLoader` 任务优先级按请求序号递减（最新请求优先）、失败 / 取消不写 `(0,0)` 负缓存、`cancel_outstanding()` 在列宽变化时取消旧尺寸在途任务而不清空已完成 LRU 缓存。回归：`tests/test_jobs.py`（跨 Manager `heavy_disk=1` 串行、全局 `cover_art=2` 上限、队列上限与优先级、取消挂起任务、`set_group_limit` / `cancel_group`）、`tests/test_cover_loader.py`（最新请求优先、列宽取消、DPR / source 失效 / 负缓存）、`tests/test_thumbnails.py`（singleflight 与无 prefetch 入口）、`tests/test_tasks.py`、`tests/test_catalog_async.py`。B 的最小活动入口设计结论见工作包 B（阶段 3 只观察登记 `TaskCenter.job_event`，不另建调度器）。
 
-**PF-3 · SQLite 与查询投影降耗（P2，随 P1 查询改造）**
+**PF-3 · SQLite 与查询投影降耗（P2，已完成）**
 
 - 将数据库连接成本与迁移解耦：启动 / 首次连接执行完整迁移，后续连接仍做轻量 schema 版本保护与必要异常重试，但避免每次连接重复建表 / 提交；保持短连接策略与 Windows 文件不长期占用。
 - 缓存根目录解析结果，并按根集合 / 卷状态变更失效；将“封面文件是否存在”从全量列表投影中移出或持久化缓存，只在可见条目渲染或封面变更时解析，避免 5 万条列表对文件系统做无界探测。
 - 徽标映射（内置图片合集 / 混合合集归属）按写入修订缓存，列表查询只读缓存版本；SQL 推送过滤 / 排序后，根据真实 `EXPLAIN QUERY PLAN` 增加必要复合索引（例如分类 + 收藏 / 评分 / 缺失状态），不盲目为每列建索引。
 - 验收：5 万条 `list_items` 的服务层基准不慢于当前基线并记录调用次数与文件系统探测次数；正确性测试覆盖根移动 / 拔盘、封面删除 / 替换、合集归属变更；任何缓存失效遗漏不得显示旧封面、旧归属或旧状态。
+- 阶段 2 实现（2026-12-21，工作树）：`Database.connect()` 对已是最新 schema 的数据库走版本快速路径，避免每次短连接重复执行迁移检查 / DDL；`LibraryService` 缓存根目录解析并在扫描 / 根集合变化时清理，分页 / 加载更多查询下推 SQL 排序与 `LIMIT`（`CASEFOLD` 用确定性标量函数逐行求值，避免 Python collation 在 5 万行排序时逐次回调；全量 `list_items(limit=None)` 保留较快的 Python 排序路径），`count_only` / `query_items_page` 单独计数并只对当前页条目解析封面来源，无封面列的行跳过封面解析、列表构造复用一次 `covers_dir`；计数查询使用精简 `_COUNT_FROM`，跳过投影专用 metadata / cover LEFT JOIN；`CatalogController._badge_sets()` 按合集 / 混合合集 revision 缓存，revision 不存在时才查询。结合真实 5 万条合成库执行 `EXPLAIN QUERY PLAN` 评估：分类过滤使用既有 `idx_library_items_category`，混合隐藏 / 标签 / 可用性走对应索引，默认排序的 `effective_title` 表达式无法由普通复合索引消除临时排序，因此不新增 schema v25 复合索引（schema 保持 v24，避免无收益迁移）。验证：`tests/test_incremental_indexing.py` 校验同目录封面列表只扫描一次，`tests/test_library.py` / `tests/test_catalog_async.py` 覆盖排序分页、徽标缓存失效与根解析。验收证据（5 万条服务层最终基准）：`list_items` 全量 **0.8896 s**（改前 0.9681 s）、`list_query_fts` 0.0303 s（改前 0.0351 s）、仅元数据查询 0.0285 s（改前 0.0342 s）、仅收藏 0.0387 s（改前 0.0462 s）、仅可用 0.8991 s（改前 1.0617 s），均不慢于基线；同库 `EXPLAIN QUERY PLAN` 与 5 万条 `query_items_page` 单页耗时见 [BENCHMARK.md](BENCHMARK.md)。
 
-**PF-4 · 启动与首屏按需初始化（P2，部分实现）**
+**PF-4 · 启动与首屏按需初始化（P2，已完成）**
 
 - 图片页、混合页只在首次进入对应一级入口时构建 / 刷新；`MainWindow` 构造只建立主壳与必要模型，不在启动时调用图片根扫描或合集刷新。启动扫描、混合扫描、指纹与全文索引保持原有后台行为，但延迟到首帧显示后的空闲时机，避免与首屏绘制争磁盘与 GIL。
 - 新增启动计时段（进程开始 → bootstrap → 主窗口构造 → show / 首帧）并写入本地日志；不引入遥测。用同机冷启动 / 二次启动对比，验收“首帧不因未访问页面或后台任务额外阻塞”，并保证把图片 / 混合页首次打开的延迟控制在单次数据加载的可解释范围内。
-- 已实现：`MainWindow` 不再在构造时创建图片页与混合页；两者首次访问 / 恢复该分类时才实例化并刷新（`defer_load` 避免重复扫描），回归：`tests/test_window.py::test_secondary_workspaces_are_built_only_when_opened`。启动扫描延后、首帧分段计时仍待办。
+- 已实现：`MainWindow` 不再在构造时创建图片页与混合页；两者首次访问 / 恢复该分类时才实例化并刷新（`defer_load` 避免重复扫描），回归：`tests/test_window.py::test_secondary_workspaces_are_built_only_when_opened`。
+- 阶段 2 收尾（2026-12-21，工作树）：启动扫描 / 混合扫描改为 `showEvent` 后单个 owned `_startup_timer` 驱动的 `_startup_phase` 状态机：show 后 0 ms 记录 `first_frame`、写启动分段日志（`Startup timing: process->bootstrap ... total`），再延时 50 ms 才调用 `_start_scan()` / `_start_mixed_scan()`；`closeEvent` 停止 timer。`app.py` 记录 `PROCESS_STARTED_AT`，`AppContext.startup_timing` 写入 `process_started` / `bootstrap_finished` / `window_constructed` / `shown` / `first_frame` / `background_started`；`scripts/benchmark_ui.py` 启动探针与进程内分段输出冷 / 热启动各段耗时，不引入遥测。回归：`tests/test_window.py`、`tests/test_scan_rules_dialog.py`、`tests/test_tasks.py`、`tests/test_jobs.py` 与 `tests/test_benchmark_ui.py`。
 
 **PF-5 · 大图、漫画与 PDF 的解码异步化（P2，随 G 阅读器）**
 
@@ -338,6 +346,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 基准结果单独写入 BENCHMARK 的“UI / 交互测量”一节，不再混用服务层数字下结论；CI 运行小规模快速回归（超过约定退化阈值才失败），完整 5 万条由维护者在本机 / 计划任务运行。每个 PF / UI / 阅读器包先记录改前基线，再以相同脚本验收改后结果。
 - 验收：脚本可重复运行，代码 / 模式 / 数据规模与机器环境均写入结果；无明显抖动或可解释并记录；不采集遥测，不上传任何本地数据。
 - 已实现（2026-12-21）：`scripts/benchmark_ui.py`（`--quick --check-budgets` 13 项宽松阈值、`--items 50000` 完整档，JSON 记录环境 / 样本 / 重复 / 未实现能力）；`tests/test_benchmark_ui.py` 覆盖预算判定与 quick 冒烟；CI 在 pytest 后运行 quick 门禁。5 万条基线摘要已写入 [BENCHMARK.md](BENCHMARK.md)「UI / 交互测量」，原始 JSON 保留在 `.local/ui_bench/benchmark_ui_50000.json`。基线显示输入到结果 p95 2.91 s、筛选提交 2.48 s（P1-2 的改前依据）；紧凑列表切换 / 漫画翻页在基线时未实现，JSON 中明确标注。
+- 阶段 2 适配（2026-12-21，工作树）：基准脚本适配大库异步分页：等待 `catalog_query_active()` 结束，分别输出输入事件主线程阻塞（`search_input_*`）、输入到结果分布（`search_result_p50/p95/max`）、筛选提交主线程阻塞与结果耗时、最长主线程应用切片、Qt `set_items` 刷新耗时、徽标冷 / 缓存 / 当前页应用耗时、筛选结果总数与首屏行数、是否包含加载更多（默认否，另以 `catalog_load_more_ms` 单独测一页追加）、显式一页加载更多耗时，以及冷 / 热启动分段（进程→bootstrap→窗口→show / 首帧→后台启动延迟）。quick 300 条仍走同步路径，预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage2.json`，`budgets_ok=true`）。
 
 #### 统一验证与门禁
 

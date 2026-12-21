@@ -133,6 +133,12 @@ class MixedCollectionService:
         self.paths = paths
         self.library = library
         self.root = paths.mixed_collections_dir
+        self._revision = 0
+
+    @property
+    def revision(self) -> int:
+        """Monotonic write revision used to cache membership lookups in the UI."""
+        return self._revision
 
     @contextmanager
     def _transaction(self):
@@ -142,6 +148,7 @@ class MixedCollectionService:
             try:
                 yield connection
                 connection.commit()
+                self._revision += 1
             except Exception:
                 connection.rollback()
                 raise

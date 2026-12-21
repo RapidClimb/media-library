@@ -51,26 +51,27 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL，后台任务通过 `TaskCenter` / `QThread` + 信号回到主线程。
+- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL；大库目录查询经 `CatalogController.query_page` 投递到有界 `JobManager` 后台作业并用信号回主线程，其余后台任务通过 `TaskCenter` / `JobManager` + 信号回到主线程。
 - **应用服务层**：领域逻辑与文件访问集中于此；`media_files.py`、`identity.py`、`path_identity.py`、`filesystem.py` 统一路径身份、排序、目录项与链接判断。只读领域（`images/`、`mixed/`、`storage/`）不提供删除 / 清理能力。
 - **基础设施层**：`database.py` 负责迁移与连接；`paths.py` 决定运行根（冻结态为 exe 上两级，开发态为 `.dev-home/`，可由 `MEDIA_LIBRARY_HOME` 覆盖）；`backup.py` 在迁移前创建并校验快照。
 - **外部适配**：`playback/` 封装 libmpv；`games.py` 用 Windows Job Object 跟踪进程树；`image_plugins.py` 容错注册 AVIF / HEIF；`metadata/` 封装本地解析与在线来源。
 
 ## 4. 关键数据流
 
-1. **扫描 → 馆藏**：`LibraryService.scan()` 只读遍历活动根目录（`library_roots.removed_at IS NULL`）→ 识别顶层条目与卷状态 → 更新 `library_items`（新增 / 变更 / 缺失保留）→ 主窗口刷新模型；指纹索引在后台增量刷新。移出目录只标记 `removed_at`，保留条目与关联数据；重新添加同一目录时恢复原根与全部关联数据。
+1. **扫描 → 馆藏**：`LibraryService.scan()` 只读遍历活动根目录（`library_roots.removed_at IS NULL`）→ 识别顶层条目与卷状态 → 更新 `library_items`（新增 / 变更 / 缺失保留）；搜索元数据只对新增 / 搜索字段变化 / 删除项分批写入 `library_search`（`insert_items` / `sync_items` / `remove_items`，400 条一批），无变化扫描不重建索引；根内封面发现复用目录列表缓存并跳过未变化文件夹 → 主窗口刷新模型（异步分页）；指纹与全文索引在后台增量刷新。移出目录只标记 `removed_at`，保留条目与关联数据；重新添加同一目录时恢复原根与全部关联数据。启动扫描延后到首帧后的 50 ms 定时器，避免与首屏绘制争资源。
 2. **元数据**：查询（手动 / 本地文件 / 在线来源）→ 生成候选 → 用户确认绑定 → 写入 `origin='provider'` 或 `local` 字段 → `MetadataService.effective()` 按优先级合并；封面按 `手动 > 来源 > 本地 > 占位` 缓存，不覆盖手动字段。
-3. **全文搜索**：`text_sources.py` 解析并归一文本 → `text_index.py` 分片写入 FTS5 并保存绝对偏移 → 用户搜索（后台线程、可取消）→ 命中后：TXT / EPUB 打开阅读器定位高亮；字幕 / LRC / NFO 打开只读片段对话框；文件缺失给出提示。
+3. **全文搜索**：`text_sources.py` 解析并归一文本 → `text_index.py` 按轻量投影发现变化、25 条一批写入 FTS5 并保存绝对偏移；解析在写事务外完成，单源失败用 SAVEPOINT 隔离，取消保留已提交批次并可在下次续接 → 用户搜索（后台线程、可取消）→ 命中后：TXT / EPUB 打开阅读器定位高亮；字幕 / LRC / NFO 打开只读片段对话框；文件缺失给出提示。
 4. **整理与维护**：导入预览只读分析 → 用户确认后写入；馆藏体检基于指纹查找同分类候选 → 用户确认归位，可撤销；整理移动同盘重命名、跨盘复制校验后删除来源，全程写 `move_history`。
 5. **播放 / 阅读**：播放器成功载入后开始会话，结束 / 切换 / 退出时结算；游戏通过 Job Object 统计活动进程数归零时结束会话；阅读进度按“条目 + 相对路径”保存，版式偏好写入全局设置。
 6. **备份与自检**：迁移前自动生成并校验 `library-pre-migration-*.db`；`--self-check` 在隔离 home 中检查版本、schema、翻译完整性、libmpv、AVIF / HEIF 与数据库完整性，输出 `data/self-check.json`。
+7. **目录查询与绘制**：馆藏 ≤1000 条同步刷新以保持低延迟；超过阈值时输入防抖 160 ms，在后台按 SQL 排序 / 分页查询（`CatalogPageQuery`，每页 300），过期或取消的结果直接丢弃，结果在主线程应用并保留选中与滚动；根解析结果与合集 / 混合合集徽标集合按 revision 缓存，计数查询跳过投影专用 JOIN。`LibraryCardDelegate.paint()` 只读内存封面缓存，未命中按稳定 key 与设备像素比排入 `CoverArtLoader` 的 `JobManager`（最新请求优先、全局 `cover_art=2`）；缩略图生成按目标路径单飞，失败 / 取消不写 `(0,0)` 负缓存。
 
 ## 5. 工程护栏
 
-- **线程与取消**：长任务（扫描、索引、在线查询、相似图片、缩略图）走后台作业，支持进度、取消与单飞；过期结果丢弃。
+- **线程与取消**：长任务（扫描、混合扫描、全文索引、指纹、元数据、在线查询、相似图片、封面解码）走后台 `JobManager`，支持进度、取消、去重与单飞；进程级门控保证 `heavy_disk=1`、`cover_art=2` 跨所有 `JobManager` 生效，单队列待执行上限 128，取消保留安全任务的已完成结果；过期结果丢弃。
 - **事务与恢复**：跨表写入用事务；备份 / 恢复与 JSON 导出独立于 UI；迁移失败不继续启动。
 - **失败隔离**：单个在线 provider 或图片插件失败只记录日志和状态，不影响其他功能；所有外部文本按上限截断。
-- **测试分层**：服务层单元 / 迁移 / 集成测试 + 离屏 Qt 布局审计 + 真机多 DPI 冒烟 + 隔离安装 / 自检 / 升级 / 卸载验证；合成基准只衡量服务层趋势。
+- **测试分层**：服务层单元 / 迁移 / 集成测试 + 离屏 Qt 布局审计 + 真机多 DPI 冒烟 + 隔离安装 / 自检 / 升级 / 卸载验证；合成基准区分服务层 / SQLite 与离屏 Qt 交互测量（`scripts/benchmark_ui.py`），只衡量趋势。
 - **发布纪律**：版本唯一来源为 `__version__`；`CHANGELOG.md`、`releases/vX.Y.Z.md`、清单哈希与文档一致；未获授权不改写 Git 历史、不发布。
 
 ## 6. 非目标与边界
@@ -88,7 +89,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 版本 / 状态 | `1.17.0`，2026-12-21 正式发布（未签名） |
 | 数据库 / 设置 schema | v24 / v12 |
 | 翻译 | `zh_CN` / `en` / `ja` 各 1,699 keys |
-| 源码 / 测试 | 154 个 Python 源文件（`ui/` 75 个）；105 个 `test_*.py`，当前工作树全量基线 1028 passed / 4 skipped |
+| 源码 / 测试 | 154 个 Python 源文件（`ui/` 75 个）；107 个 `test_*.py`，当前工作树全量基线 1051 passed / 4 skipped |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

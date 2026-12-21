@@ -166,7 +166,7 @@ def test_pending_store_keeps_unreadable_payload_and_skips_bad_entries(tmp_path: 
 
 
 def test_task_center_releases_finished_signal_objects(qapp, tmp_path: Path) -> None:
-    from media_library.tasks.center import _ScanSignals
+    from media_library.tasks.jobs import _JobSignals
 
     context = bootstrap(tmp_path / "signal-home", console_log=False)
     center = TaskCenter()
@@ -179,7 +179,7 @@ def test_task_center_releases_finished_signal_objects(qapp, tmp_path: Path) -> N
                 time.sleep(0.01)
             assert center.scan_active is False
             qapp.processEvents()
-            assert center.findChildren(_ScanSignals) == []
+            assert center.findChildren(_JobSignals) == []
     finally:
         center.shutdown()
 

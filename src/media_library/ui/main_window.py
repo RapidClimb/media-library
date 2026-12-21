@@ -206,8 +206,11 @@ class MainWindow(
         self._install_shortcuts()
         self._sync_library_watcher(force=True)
         self._center_on_screen()
-        QTimer.singleShot(0, self._start_scan)
-        QTimer.singleShot(0, self._start_mixed_scan)
+        self._context.startup_timing.setdefault("window_constructed", time.perf_counter())
+        self._startup_phase = 0
+        self._startup_timer = QTimer(self)
+        self._startup_timer.setSingleShot(True)
+        self._startup_timer.timeout.connect(self._advance_startup)
 
     @property
     def current_category(self) -> str:
@@ -486,6 +489,47 @@ class MainWindow(
             polish_endfield(self)
         self._reload_items(preserve_selection=True)
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if self._startup_phase != 0:
+            return
+        self._startup_phase = 1
+        self._context.startup_timing.setdefault("shown", time.perf_counter())
+        self._startup_timer.start(0)
+
+    def _advance_startup(self) -> None:
+        if self._startup_phase == 1:
+            self._startup_phase = 2
+            self._context.startup_timing.setdefault("first_frame", time.perf_counter())
+            self._log_startup_timing()
+            # Let the first frame paint before heavy disk/index work begins.
+            self._startup_timer.start(50)
+            return
+        if self._startup_phase == 2:
+            self._startup_phase = 3
+            self._context.startup_timing.setdefault("background_started", time.perf_counter())
+            self._start_scan()
+            self._start_mixed_scan()
+
+    def _log_startup_timing(self) -> None:
+        timing = self._context.startup_timing
+        process = timing.get("process_started")
+        if process is None:
+            return
+        bootstrap_done = timing.get("bootstrap_finished", process)
+        window_done = timing.get("window_constructed", bootstrap_done)
+        shown = timing.get("shown", window_done)
+        first_frame = timing.get("first_frame", shown)
+        logger.info(
+            "Startup timing: process->bootstrap %.3fs, bootstrap->window %.3fs, "
+            "window->show %.3fs, show->first_frame %.3fs, total %.3fs",
+            bootstrap_done - process,
+            window_done - bootstrap_done,
+            shown - window_done,
+            first_frame - shown,
+            first_frame - process,
+        )
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         if self._active_games:
             answer = QMessageBox.question(
@@ -504,6 +548,7 @@ class MainWindow(
                 self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
             self._game_timer.stop()
             self._update_game_status_label()
+        self._startup_timer.stop()
         self._task_center.shutdown()
         self._watcher.stop()
         super().closeEvent(event)

@@ -220,6 +220,18 @@ class LibraryListModel(QAbstractListModel):
         self._items = list(items)
         self.endResetModel()
 
+    def append_items(self, items: list[LibraryItem] | tuple[LibraryItem, ...]) -> int:
+        """Append a following page without resetting the whole model."""
+        incoming = list(items)
+        if not incoming:
+            return 0
+        first = len(self._items)
+        last = first + len(incoming) - 1
+        self.beginInsertRows(QModelIndex(), first, last)
+        self._items.extend(incoming)
+        self.endInsertRows()
+        return len(incoming)
+
     def item(self, row: int) -> LibraryItem | None:
         if 0 <= row < len(self._items):
             return self._items[row]
@@ -275,6 +287,9 @@ class LibraryCardDelegate(QStyledItemDelegate):
         if width == self._cell_width:
             return
         self._cell_width = width
+        # Old-size cover requests are stale after a resize; next paint
+        # schedules the new dimensions with newest-first priority.
+        self._cover_loader.cancel_outstanding()
         self.sizeHintChanged.emit(QModelIndex())
 
     def set_texts(
@@ -333,7 +348,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.drawPath(path)
 
         cover = QRectF(card.left() + 2, card.top() + 2, card.width() - 4, 114)
-        self._paint_cover(painter, item, cover, palette, index.row())
+        self._paint_cover(painter, item, cover, palette, index.row(), widget)
         if item.availability != "available":
             self._paint_status_overlay(painter, item, cover, palette)
         if item.badges:
@@ -429,8 +444,10 @@ class LibraryCardDelegate(QStyledItemDelegate):
         cover: QRectF,
         palette: dict[str, str],
         row: int,
+        widget: object | None = None,
     ) -> None:
         """Paint the cover area: real art stays clean; placeholder gets a label."""
+        dpr = float(widget.devicePixelRatioF()) if hasattr(widget, "devicePixelRatioF") else 1.0
         painter.save()
         painter.setClipRect(cover)
         placeholder_bg = QColor(palette["cover_bg"])
@@ -443,6 +460,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 cover.toRect().size(),
                 fit="cover",
                 use_thumbnail=True,
+                device_pixel_ratio=dpr,
             )
             if cover_pixmap is not None and not cover_pixmap.isNull():
                 painter.drawPixmap(cover.toRect(), cover_pixmap)
@@ -453,11 +471,14 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 QSize(max(1, int(cover.width() - 40)), max(1, int(cover.height() - 26))),
                 fit="contain",
                 use_thumbnail=False,
+                device_pixel_ratio=dpr,
             )
             if icon_pixmap is not None and not icon_pixmap.isNull():
+                logical_w = icon_pixmap.width() / max(1.0, icon_pixmap.devicePixelRatio())
+                logical_h = icon_pixmap.height() / max(1.0, icon_pixmap.devicePixelRatio())
                 painter.drawPixmap(
-                    int(cover.center().x() - icon_pixmap.width() / 2),
-                    int(cover.center().y() - icon_pixmap.height() / 2),
+                    int(cover.center().x() - logical_w / 2),
+                    int(cover.center().y() - logical_h / 2),
                     icon_pixmap,
                 )
                 drew_art = True
@@ -503,6 +524,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         *,
         fit: str = "cover",
         use_thumbnail: bool = True,
+        device_pixel_ratio: float = 1.0,
     ) -> QPixmap | None:
         """Read only the in-memory cover cache; schedule a worker on a miss."""
         return self._cover_loader.lookup(
@@ -511,6 +533,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
             target.height(),
             fit=fit,
             use_thumbnail=use_thumbnail,
+            device_pixel_ratio=device_pixel_ratio,
         )
 
     def _paint_badges(

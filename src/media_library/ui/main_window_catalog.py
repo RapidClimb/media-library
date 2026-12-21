@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QMessageBox,
 )
 
 from ..inbox import INBOX_CATEGORY
 from ..library import FOLDER_CATEGORIES
+from ..tasks.jobs import JobEvent, JobManager, JobSpec
+from .controllers.catalog_controller import CatalogPageQuery
 from .formatting import format_size
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
@@ -23,6 +27,10 @@ if TYPE_CHECKING:
     pass
 
 logger = logging.getLogger(__name__)
+
+CATALOG_ASYNC_THRESHOLD = 1000
+CATALOG_PAGE_SIZE = 300
+CATALOG_SEARCH_DEBOUNCE_MS = 160
 
 
 class CatalogMixin(MainWindowMixinBase):
@@ -73,12 +81,15 @@ class CatalogMixin(MainWindowMixinBase):
         )
 
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
+        self._ensure_catalog_query_state()
         t = self._t
         selected_id = self._current_item.id if preserve_selection and self._current_item else None
         filter_view = self._is_filter_view()
         tag_ids = self._selected_tag_ids if filter_view else []
         query_text = self._search_input.text()
         self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
+        if self._current_category in ("images", MIXED_VIEW, INBOX_CATEGORY, BOOKMARKS):
+            self._cancel_catalog_query()
         if self._current_category == "images":
             selected_key = self._image_page.current_card_key() if preserve_selection else None
             self._current_item = None
@@ -126,6 +137,10 @@ class CatalogMixin(MainWindowMixinBase):
             self._bookmark_map = {-bookmark.id: bookmark for bookmark in bookmarks}
             items = [self._bookmark_to_item(bookmark) for bookmark in bookmarks]
         else:
+            if self._should_query_async():
+                self._request_catalog_query(preserve_selection=preserve_selection, debounce=0)
+                return
+            self._cancel_catalog_query()
             category = None if self._current_category == ALL_VIEW else self._current_category
             items = self._library.list_items(
                 category,
@@ -147,9 +162,37 @@ class CatalogMixin(MainWindowMixinBase):
             items = self._catalog_ctl.items_with_badges(items)
             self._bookmark_map = {}
         self._current_item = None
+        self._catalog_loaded_total = len(items)
+        self._catalog_result_total = len(items)
         self._model.set_items(items)
         self._apply_catalog_stats()
+        self._finish_catalog_reload(
+            items,
+            total=len(items),
+            query_text=query_text,
+            tag_ids=tag_ids,
+            preserve_selection=preserve_selection,
+            selected_id=selected_id,
+            scroll_value=None,
+        )
 
+    def _finish_catalog_reload(
+        self,
+        items: list,
+        *,
+        total: int,
+        query_text: str,
+        tag_ids: list[int],
+        preserve_selection: bool,
+        selected_id: int | None,
+        scroll_value: int | None,
+        append: bool = False,
+    ) -> None:
+        t = self._t
+        filter_view = self._is_filter_view()
+        if append:
+            self._catalog_loaded_total += self._model.append_items(items)
+            return
         query = query_text.strip()
         has_tag_filter = filter_view and bool(tag_ids)
         favorites_active = filter_view and self._favorites_only
@@ -159,7 +202,7 @@ class CatalogMixin(MainWindowMixinBase):
                 "library.results.filtered"
                 if query or has_tag_filter or favorites_active or advanced_active
                 else "library.results.total",
-                count=len(items),
+                count=total,
             )
         )
         self._update_hidden_mixed_button()
@@ -181,7 +224,232 @@ class CatalogMixin(MainWindowMixinBase):
                     break
         target = self._model.index(row, 0)
         self._list_view.setCurrentIndex(target)
+        if preserve_selection and scroll_value is not None:
+            bar = self._list_view.verticalScrollBar()
+            bar.setValue(min(max(0, scroll_value), bar.maximum()))
         self._update_bulk_tags_button()
+
+    # ------------------------------------------------------------------ async catalog query
+    def _ensure_catalog_query_state(self) -> None:
+        if hasattr(self, "_catalog_job_manager"):
+            return
+        manager = JobManager(self)
+        manager.event.connect(self._on_catalog_query_event)
+        self._catalog_job_manager = manager
+        self._catalog_query_generation = 0
+        self._catalog_query_timer = QTimer(self)
+        self._catalog_query_timer.setSingleShot(True)
+        self._catalog_query_timer.timeout.connect(self._flush_catalog_query_timer)
+        self._catalog_pending_request: CatalogPageQuery | None = None
+        self._catalog_active_key: str | None = None
+        self._catalog_active_request: CatalogPageQuery | None = None
+        self._catalog_loading_more = False
+        self._catalog_loaded_total = 0
+        self._catalog_result_total = 0
+        self._catalog_search_debounce_ms = CATALOG_SEARCH_DEBOUNCE_MS
+        self._catalog_input_started_at: float | None = None
+        self.last_catalog_query_ms: float | None = None
+        self.last_catalog_apply_ms: float | None = None
+        self._list_view.verticalScrollBar().valueChanged.connect(self._maybe_load_more_catalog)
+
+    def _should_query_async(self) -> bool:
+        if not self._is_library_view():
+            return False
+        if self._catalog_stats is None or self._stats_dirty:
+            self._refresh_catalog_stats()
+        stats = self._catalog_stats
+        return stats is not None and stats.total > CATALOG_ASYNC_THRESHOLD
+
+    def _build_catalog_query(
+        self,
+        *,
+        generation: int,
+        preserve_selection: bool,
+        offset: int = 0,
+        append: bool = False,
+    ) -> CatalogPageQuery:
+        filter_view = self._is_filter_view()
+        selected = (
+            self._current_item.id if preserve_selection and self._current_item is not None else None
+        )
+        scroll_value = self._list_view.verticalScrollBar().value() if preserve_selection else 0
+        category = None if self._current_category == ALL_VIEW else self._current_category
+        return CatalogPageQuery(
+            category=category,
+            query=self._search_input.text(),
+            tag_ids=tuple(self._selected_tag_ids) if filter_view else (),
+            tag_match=self._tag_match_mode,
+            favorites_only=self._favorites_only,
+            sort=self._sort_key,
+            rating_min=self._rating_min,
+            year_from=self._year_from,
+            year_to=self._year_to,
+            creator=self._creator_query,
+            artists=self._artists_query,
+            voice_actors=self._voice_actors_query,
+            availability=self._availability_filter,
+            completion=self._completion_filter,
+            include_text=self._settings.fulltext_search_enabled,
+            limit=CATALOG_PAGE_SIZE,
+            offset=offset,
+            generation=generation,
+            preserve_selection=preserve_selection,
+            selected_id=selected,
+            scroll_value=scroll_value,
+            append=append,
+        )
+
+    def _cancel_catalog_query(self) -> None:
+        self._ensure_catalog_query_state()
+        self._catalog_query_generation += 1
+        self._catalog_query_timer.stop()
+        self._catalog_pending_request = None
+        self._catalog_loading_more = False
+        if self._catalog_active_key is not None:
+            self._catalog_job_manager.cancel(self._catalog_active_key)
+            self._catalog_active_key = None
+            self._catalog_active_request = None
+
+    def _request_catalog_query(
+        self,
+        *,
+        preserve_selection: bool,
+        debounce: int = 0,
+        append: bool = False,
+    ) -> None:
+        self._ensure_catalog_query_state()
+        if append:
+            if self._catalog_loading_more or self._catalog_active_key is not None:
+                return
+            if self._catalog_loaded_total >= self._catalog_result_total:
+                return
+        else:
+            if self._catalog_active_key is not None:
+                self._catalog_job_manager.cancel(self._catalog_active_key)
+                self._catalog_active_key = None
+                self._catalog_active_request = None
+            self._catalog_loading_more = False
+            self._catalog_input_started_at = time.perf_counter()
+        self._catalog_query_generation += 1
+        generation = self._catalog_query_generation
+        request = self._build_catalog_query(
+            generation=generation,
+            preserve_selection=preserve_selection,
+            offset=len(self._model.items()) if append else 0,
+            append=append,
+        )
+        self._catalog_pending_request = request
+        if debounce > 0:
+            self._catalog_query_timer.start(debounce)
+            return
+        self._flush_catalog_query_timer()
+
+    def _flush_catalog_query_timer(self) -> None:
+        request = self._catalog_pending_request
+        self._catalog_pending_request = None
+        if request is None:
+            return
+        if request.generation != self._catalog_query_generation:
+            return
+        if request.append:
+            self._catalog_loading_more = True
+        key = f"catalog:{request.generation}:{request.offset}"
+        controller = self._catalog_ctl
+
+        def runner(context) -> object:
+            if context.is_cancelled():
+                return None
+            return controller.query_page(request)
+
+        started = self._catalog_job_manager.start(
+            JobSpec(
+                key,
+                "catalog_query",
+                runner,
+                group="catalog_query",
+                group_limit=1,
+                priority=10,
+            )
+        )
+        if started:
+            self._catalog_active_key = key
+            self._catalog_active_request = request
+        else:
+            self._catalog_loading_more = False
+
+    def _on_catalog_query_event(self, event: object) -> None:
+        if not isinstance(event, JobEvent) or event.kind != "catalog_query":
+            return
+        if event.key != self._catalog_active_key:
+            return
+        request = self._catalog_active_request
+        if event.event in ("progress", "started"):
+            return
+        self._catalog_active_key = None
+        self._catalog_active_request = None
+        self._catalog_loading_more = False
+        if request is None or event.event != "finished":
+            return
+        if request.generation != self._catalog_query_generation:
+            return
+        result = event.result
+        if not isinstance(result, tuple) or len(result) != 2:
+            return
+        items, total = result
+        if request.append:
+            self._catalog_result_total = int(total)
+            self._finish_catalog_reload(
+                list(items),
+                total=int(total),
+                query_text=request.query,
+                tag_ids=list(request.tag_ids),
+                preserve_selection=True,
+                selected_id=request.selected_id,
+                scroll_value=request.scroll_value,
+                append=True,
+            )
+            return
+        if self._catalog_input_started_at is not None:
+            self.last_catalog_query_ms = (
+                time.perf_counter() - self._catalog_input_started_at
+            ) * 1000.0
+        apply_started = time.perf_counter()
+        self._current_item = None
+        self._catalog_loaded_total = len(items)
+        self._catalog_result_total = int(total)
+        self._model.set_items(list(items))
+        self._apply_catalog_stats()
+        self._finish_catalog_reload(
+            list(items),
+            total=int(total),
+            query_text=request.query,
+            tag_ids=list(request.tag_ids),
+            preserve_selection=request.preserve_selection,
+            selected_id=request.selected_id,
+            scroll_value=request.scroll_value if request.preserve_selection else None,
+        )
+        self.last_catalog_apply_ms = (time.perf_counter() - apply_started) * 1000.0
+
+    def _maybe_load_more_catalog(self, value: int) -> None:
+        if not hasattr(self, "_catalog_job_manager"):
+            return
+        if self._stack.currentWidget() is not self._list_view:
+            return
+        if self._catalog_loaded_total >= self._catalog_result_total:
+            return
+        bar = self._list_view.verticalScrollBar()
+        if value < max(0, bar.maximum() - bar.pageStep() * 2):
+            return
+        self._request_catalog_query(preserve_selection=True, debounce=0, append=True)
+
+    def catalog_query_active(self) -> bool:
+        if not hasattr(self, "_catalog_job_manager"):
+            return False
+        return (
+            self._catalog_query_timer.isActive()
+            or self._catalog_pending_request is not None
+            or self._catalog_active_key is not None
+        )
 
     def _update_hidden_mixed_button(self) -> None:
         category = self._current_category

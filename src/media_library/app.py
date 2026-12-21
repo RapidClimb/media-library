@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -56,6 +57,8 @@ from .ui.theme import apply_app_style
 from .update_check import UpdateChecker
 
 logger = logging.getLogger(__name__)
+# Local-only startup timing anchor (no telemetry); UI logs the segment splits.
+PROCESS_STARTED_AT = time.perf_counter()
 
 
 @dataclass(slots=True)
@@ -98,6 +101,7 @@ class AppContext:
     pre_migration_backup: Path | None = None
     playback_volumes: PlaybackVolumeStore | None = None
     update_checker: UpdateChecker | None = None
+    startup_timing: dict[str, float] = field(default_factory=dict)
 
 
 def bootstrap(
@@ -226,6 +230,10 @@ def bootstrap(
         pre_migration_backup=pre_migration_backup,
         playback_volumes=playback_volumes,
         update_checker=UpdateChecker(settings_supplier=settings_store.load),
+        startup_timing={
+            "process_started": PROCESS_STARTED_AT,
+            "bootstrap_finished": time.perf_counter(),
+        },
     )
 
 

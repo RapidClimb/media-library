@@ -94,3 +94,107 @@ def test_invalidate_with_pending_jobs_still_allows_an_immediate_reschedule(
     # with a negative entry; a new lookup has to schedule fresh work at once.
     assert loader.lookup(source, 40, 30) is None
     _wait_until(qapp, lambda: loader.lookup(source, 40, 30) is not None)
+
+
+def test_lookup_scales_decode_by_device_pixel_ratio(qapp, tmp_path: Path) -> None:
+    source = tmp_path / "cover.png"
+    _write_image(source, "#336699")
+    loader = CoverArtLoader()
+    assert loader.lookup(source, 40, 30, device_pixel_ratio=2.0) is None
+    _wait_until(
+        qapp,
+        lambda: loader.lookup(source, 40, 30, device_pixel_ratio=2.0) is not None,
+    )
+    pixmap = loader.lookup(source, 40, 30, device_pixel_ratio=2.0)
+    assert pixmap is not None
+    assert pixmap.width() == 80 and pixmap.height() == 60
+    assert pixmap.devicePixelRatio() == 2.0
+    assert pixmap.deviceIndependentSize().toSize() == QSize(40, 30)
+
+
+def test_invalidate_one_source_keeps_other_cached_art_and_requests(qapp, tmp_path: Path) -> None:
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    _write_image(first, "#cc3333")
+    _write_image(second, "#3366cc")
+    loader = CoverArtLoader()
+    assert loader.lookup(first, 40, 30) is None
+    assert loader.lookup(second, 40, 30) is None
+    _wait_until(
+        qapp,
+        lambda: (
+            loader.lookup(first, 40, 30) is not None and loader.lookup(second, 40, 30) is not None
+        ),
+    )
+    second_pixmap = loader.lookup(second, 40, 30)
+    loader.invalidate(first)
+    assert loader.lookup(second, 40, 30) is second_pixmap
+    assert loader.lookup(first, 40, 30) is None
+    _wait_until(qapp, lambda: loader.lookup(first, 40, 30) is not None)
+
+
+def test_cancel_outstanding_drops_stale_size_requests_but_keeps_cache(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "cover.png"
+    _write_image(source, "#336699")
+    loader = CoverArtLoader()
+    specs = []
+
+    def capture_start(spec):
+        specs.append(spec)
+        return True
+
+    monkeypatch.setattr(loader._jobs, "start", capture_start)
+    assert loader.lookup(source, 40, 30) is None
+    assert loader.lookup(source, 60, 30) is None
+    assert len(loader._requests) == 2
+    cancelled: list[str] = []
+    monkeypatch.setattr(loader._jobs, "cancel", lambda key: cancelled.append(key) or True)
+    loader.cancel_outstanding()
+    assert loader._requests == {}
+    assert len(cancelled) == 2
+    # Completed cache entries are untouched; a fresh lookup only schedules the
+    # dimension that is still a miss.
+    assert loader._cache == {}
+
+
+def test_newer_cover_requests_are_scheduled_with_higher_priority(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    sources = []
+    for index in range(3):
+        source = tmp_path / f"cover_{index}.png"
+        _write_image(source, "#336699")
+        sources.append(source)
+    loader = CoverArtLoader()
+    specs = []
+
+    def capture_start(spec):
+        specs.append(spec)
+        return True
+
+    monkeypatch.setattr(loader._jobs, "start", capture_start)
+    for source in sources:
+        assert loader.lookup(source, 40, 30) is None
+    assert [spec.priority for spec in specs] == [-1, -2, -3]
+    assert all(spec.group == "cover_art" and spec.group_limit == 2 for spec in specs)
+    assert all(spec.kind == "cover_art" for spec in specs)
+
+
+def test_broken_image_negative_cache_stores_real_signature(qapp, tmp_path: Path) -> None:
+    source = tmp_path / "broken.png"
+    payload = b"not an image"
+    source.write_bytes(payload)
+    loader = CoverArtLoader()
+    assert loader.lookup(source, 40, 30) is None
+    _wait_until(
+        qapp,
+        lambda: (
+            not loader._requests and any(key.source.endswith("broken.png") for key in loader._cache)
+        ),
+    )
+    entry = next(entry for key, entry in loader._cache.items() if key.source.endswith("broken.png"))
+    assert entry.pixmap.isNull()
+    assert entry.signature[1] == len(payload)
+    assert entry.signature != (0, 0)

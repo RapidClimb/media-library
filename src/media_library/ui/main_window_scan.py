@@ -150,7 +150,7 @@ class ScanMixin(MainWindowMixinBase):
             return self._context.mixed.scan(is_cancelled=ctx.is_cancelled)
 
         if not self._task_center.start_job(
-            JobSpec("scan:mixed", "mixed_scan", runner, group="heavy_disk")
+            JobSpec("scan:mixed", "mixed_scan", runner, group="heavy_disk", priority=25)
         ):
             self._mixed_scanning = False
             self._scan_status_label.setText(self._scan_status_text())
@@ -167,9 +167,17 @@ class ScanMixin(MainWindowMixinBase):
             self._mixed_scanning = False
             self._last_mixed_report = event.result
             self._mixed_scan_error = None
-            self._stats_dirty = True
             self._scan_status_label.setText(self._scan_status_text())
-            self._apply_catalog_stats()
+            # Mixed membership does not change whole-library media stats; only
+            # refresh the mixed collection count instead of probing all roots.
+            if self._category_counts is not None:
+                self._category_counts[MIXED_VIEW] = len(
+                    self._context.mixed.list_visible_collections()
+                )
+                self._apply_catalog_stats()
+            else:
+                self._stats_dirty = True
+                self._apply_catalog_stats()
             if self._current_category == MIXED_VIEW:
                 self._mixed_page.refresh(self._search_input.text())
             elif self._current_category == "images":

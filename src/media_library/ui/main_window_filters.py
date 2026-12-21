@@ -207,6 +207,13 @@ class FilterMixin(MainWindowMixinBase):
 
     def _on_search_changed(self, text: str) -> None:
         del text
+        self._ensure_catalog_query_state()
+        if self._should_query_async():
+            self._request_catalog_query(
+                preserve_selection=False,
+                debounce=max(1, int(getattr(self, "_catalog_search_debounce_ms", 160))),
+            )
+            return
         self._reload_items(preserve_selection=False)
 
     def _is_library_view(self) -> bool:

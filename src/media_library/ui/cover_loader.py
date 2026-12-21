@@ -42,6 +42,7 @@ class _CoverKey:
     height: int
     fit: str
     use_thumbnail: bool
+    device_pixel_ratio: float = 1.0
 
 
 @dataclass(slots=True)
@@ -148,6 +149,7 @@ class CoverArtLoader(QObject):
         self._cache: OrderedDict[_CoverKey, _CacheEntry] = OrderedDict()
         self._requests: dict[str, _Request] = {}
         self._generation = 0
+        self._job_seq = 0
         self._jobs = JobManager(self)
         self._jobs.event.connect(self._on_job_event)
 
@@ -170,16 +172,26 @@ class CoverArtLoader(QObject):
         *,
         fit: str = "cover",
         use_thumbnail: bool = True,
+        device_pixel_ratio: float = 1.0,
     ) -> QPixmap | None:
-        """Return cached artwork immediately; never wait for I/O or decoding."""
+        """Return cached artwork immediately; never wait for I/O or decoding.
+
+        ``width`` / ``height`` are logical device-independent pixels; decode
+        dimensions are multiplied by ``device_pixel_ratio`` so high-DPI
+        screens get a crisp source image instead of an upscaled blur.
+        """
         if fit not in {"cover", "contain"}:
             raise ValueError(f"Unknown cover fit mode: {fit!r}")
+        dpr = max(0.5, min(4.0, float(device_pixel_ratio or 1.0)))
+        physical_width = max(1, int(round(max(1, int(width)) * dpr)))
+        physical_height = max(1, int(round(max(1, int(height)) * dpr)))
         key = _CoverKey(
             source=_normalise_source(source),
-            width=max(1, int(width)),
-            height=max(1, int(height)),
+            width=physical_width,
+            height=physical_height,
             fit=fit,
             use_thumbnail=bool(use_thumbnail),
+            device_pixel_ratio=round(dpr, 4),
         )
         now = time.monotonic()
         entry = self._cache.get(key)
@@ -193,15 +205,40 @@ class CoverArtLoader(QObject):
 
     def invalidate(self, source: str | Path | None = None) -> None:
         """Drop cached results and cancel queued work (optionally one source)."""
-        self._generation += 1
-        job_keys = list(self._requests)
-        self._requests.clear()
+        changed = False
         if source is None:
+            self._generation += 1
+            changed = bool(self._cache or self._requests)
+            job_keys = list(self._requests)
+            self._requests.clear()
             self._cache.clear()
         else:
             normalized = _normalise_source(source)
             for key in [key for key in self._cache if key.source == normalized]:
                 self._cache.pop(key, None)
+                changed = True
+            job_keys = [
+                job_key
+                for job_key, request in self._requests.items()
+                if request.key.source == normalized
+            ]
+            for job_key in job_keys:
+                self._requests.pop(job_key, None)
+        for job_key in job_keys:
+            self._jobs.cancel(job_key)
+        if changed:
+            self.changed.emit()
+
+    def cancel_outstanding(self) -> None:
+        """Cancel queued/running work but keep completed cache entries.
+
+        Used when the card cell width changes mid-resize: old-size requests no
+        longer match the next paint and would otherwise occupy the shared
+        cover slot gate until they complete.  The LRU cache keeps previously
+        decoded sizes bounded and reusable if the user returns to that width.
+        """
+        job_keys = list(self._requests)
+        self._requests.clear()
         for job_key in job_keys:
             self._jobs.cancel(job_key)
 
@@ -215,10 +252,15 @@ class CoverArtLoader(QObject):
         self._cache.clear()
 
     def _schedule(self, key: _CoverKey, *, known_signature: tuple[int, int] | None) -> None:
-        encoded = f"{key.source}|{key.width}|{key.height}|{key.fit}|{key.use_thumbnail}".encode()
+        encoded = (
+            f"{key.source}|{key.width}|{key.height}|{key.fit}|{key.use_thumbnail}"
+            f"|{key.device_pixel_ratio}"
+        ).encode()
         digest = hashlib.blake2s(encoded, digest_size=12).hexdigest()
-        job_key = f"cover:{self._generation}:{digest}"
-        if job_key in self._requests:
+        self._job_seq += 1
+        sequence = self._job_seq
+        job_key = f"cover:{self._generation}:{sequence}:{digest}"
+        if any(request.key == key for request in self._requests.values()):
             return
         request = _Request(key=key, known_signature=known_signature)
         self._requests[job_key] = request
@@ -229,6 +271,7 @@ class CoverArtLoader(QObject):
                 partial(self._decode, request=request),
                 group=COVER_JOB_GROUP,
                 group_limit=self._group_limit,
+                priority=-sequence,
             )
         )
         if not started:
@@ -248,14 +291,18 @@ class CoverArtLoader(QObject):
             return _DecodeResult(key, signature, None, unchanged=True)
         if signature == (0, 0) or not source.is_file():
             return _DecodeResult(key, signature, None)
-        image = decode_cover_art(
-            source,
-            key.width,
-            key.height,
-            fit=key.fit,
-            use_thumbnail=key.use_thumbnail,
-            thumbnails=self._thumbnails,
-        )
+        try:
+            image = decode_cover_art(
+                source,
+                key.width,
+                key.height,
+                fit=key.fit,
+                use_thumbnail=key.use_thumbnail,
+                thumbnails=self._thumbnails,
+            )
+        except Exception:
+            logger.exception("Could not decode cover artwork %s", source)
+            return _DecodeResult(key, signature, None)
         return _DecodeResult(key, signature, image)
 
     def _store(self, key: _CoverKey, entry: _CacheEntry) -> None:
@@ -285,19 +332,19 @@ class CoverArtLoader(QObject):
                 self._store(key, _CacheEntry(QPixmap(), result.signature, now))
             else:
                 pixmap = QPixmap.fromImage(result.image)
+                if not pixmap.isNull():
+                    pixmap.setDevicePixelRatio(key.device_pixel_ratio)
                 if pixmap.isNull():
                     self._store(key, _CacheEntry(QPixmap(), result.signature, now))
                 else:
                     self._store(key, _CacheEntry(pixmap, result.signature, now))
             self.changed.emit()
             return
-        # A failed/cancelled request keeps a still-valid old pixmap. Without one,
-        # remember a short negative cache entry so a broken source cannot cause
-        # a new background job on every repaint.
+        # Failed/cancelled requests never invent a (0, 0) signature: keep the
+        # known valid entry, and simply drop the request if there is none, so
+        # the next paint can retry with a freshly measured signature.
         if entry is not None:
             entry.checked_at = now
-        else:
-            self._store(key, _CacheEntry(QPixmap(), (0, 0), now))
 
 
 __all__ = [

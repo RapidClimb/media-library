@@ -77,6 +77,17 @@ def test_benchmark_ui_quick_smoke_writes_report_and_meets_budgets(tmp_path: Path
         "model_reset_ms",
         "filter_submit_all_ms",
         "search_input_p95_ms",
+        "search_result_p50_ms",
+        "search_result_p95_ms",
+        "search_result_max_ms",
+        "filter_submit_main_thread_max_ms",
+        "filter_model_refresh_ms",
+        "search_model_refresh_ms",
+        "catalog_model_refresh_ms",
+        "catalog_main_thread_block_max_ms",
+        "catalog_badge_query_cold_ms",
+        "catalog_badge_query_cached_ms",
+        "catalog_badge_apply_page_ms",
         "card_paint_cold_ms",
         "card_paint_warm_ms",
         "thumbnail_cold_ms",
@@ -87,4 +98,11 @@ def test_benchmark_ui_quick_smoke_writes_report_and_meets_budgets(tmp_path: Path
     ):
         assert key in report
     assert report["search_result_rows"] > 0
+    assert report["search_result_total"] >= report["search_result_rows"]
+    assert report["search_load_more_included"] is False
+    assert report["catalog_async_mode"] is False
+    assert report["catalog_load_more_added"] == 0
+    assert report["startup_segments_cold"]["startup_shown_to_first_frame_ms"] >= 0
+    assert report["startup_segments_warm_median"]["startup_shown_to_first_frame_ms"] >= 0
+    assert "background_start_delay_ms" in report["startup_inprocess_segments"]
     assert report["environment"]["qt_platform"] == "offscreen"

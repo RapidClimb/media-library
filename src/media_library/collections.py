@@ -216,6 +216,12 @@ class CollectionService:
 
     def __init__(self, database: Database) -> None:
         self.database = database
+        self._revision = 0
+
+    @property
+    def revision(self) -> int:
+        """Monotonic write revision used to cache membership lookups in the UI."""
+        return self._revision
 
     @contextmanager
     def _transaction(self):
@@ -226,6 +232,7 @@ class CollectionService:
             try:
                 yield connection
                 connection.commit()
+                self._revision += 1
             except CollectionError:
                 connection.rollback()
                 raise

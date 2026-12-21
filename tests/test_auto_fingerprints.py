@@ -176,7 +176,9 @@ def test_disabling_auto_fingerprints_cancels_running_job_and_persists(
     qapp.processEvents()
     try:
         assert wait_for_scan(window, 10.0) is True
-        assert fake.started.wait(5.0) is True
+        # The mixed scan and fingerprint refresh share the heavy_disk slot, so
+        # keep pumping the event loop while the queued job is dispatched.
+        assert _wait_until(qapp, fake.started.is_set, timeout=5.0) is True
         assert window._task_center.fingerprint_active is True
         assert window._fingerprint_progress == (0, 0)
 

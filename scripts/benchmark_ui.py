@@ -77,7 +77,21 @@ QUICK_BUDGETS: dict[str, float] = {
 }
 
 # Metrics measured in milliseconds (for budget evaluation / summary only).
-MS_METRICS: tuple[str, ...] = tuple(QUICK_BUDGETS)
+MS_METRICS: tuple[str, ...] = tuple(QUICK_BUDGETS) + (
+    "catalog_badge_query_cold_ms",
+    "catalog_badge_query_cached_ms",
+    "catalog_badge_apply_page_ms",
+    "filter_submit_main_thread_max_ms",
+    "filter_model_refresh_ms",
+    "search_result_p50_ms",
+    "search_result_p95_ms",
+    "search_result_max_ms",
+    "search_model_refresh_ms",
+    "search_catalog_query_p50_ms",
+    "catalog_load_more_ms",
+    "catalog_main_thread_block_max_ms",
+    "catalog_model_refresh_ms",
+)
 
 
 def _memory_mb() -> dict[str, float]:
@@ -250,6 +264,25 @@ def _settle(app, budget_ms: int = 40) -> None:
     app.processEvents()
 
 
+def _wait_catalog_idle(app, window, timeout: float = 60.0) -> float:
+    """Pump events until the async catalog query/debounce settles.
+
+    Returns the longest single ``processEvents`` slice (seconds), which is the
+    main-thread work spent applying a result (model reset, badges, UI labels).
+    """
+    deadline = time.monotonic() + timeout
+    max_block = 0.0
+    while time.monotonic() < deadline:
+        started = time.perf_counter()
+        app.processEvents()
+        max_block = max(max_block, time.perf_counter() - started)
+        if not window.catalog_query_active():
+            break
+        time.sleep(0.002)
+    app.processEvents()
+    return max_block
+
+
 def _run_startup_probe(home: Path, theme: str, language: str) -> int:
     """Child process: measure process/module/window start to first paint."""
     import PySide6
@@ -299,6 +332,7 @@ def _run_startup_probe(home: Path, theme: str, language: str) -> int:
         painted_at = spy.painted_at or time.perf_counter()
         app.removeEventFilter(spy)
         window.hide()
+        timing = context.startup_timing
         result = {
             "probe_total_ms": _ms(painted_at - _PROCESS_T0),
             "import_ms": _ms(t_imported - _PROCESS_T0),
@@ -308,6 +342,24 @@ def _run_startup_probe(home: Path, theme: str, language: str) -> int:
             "show_to_first_paint_ms": _ms(painted_at - t_shown),
             "pyside_version": PySide6.__version__,
         }
+        if "process_started" in timing and "bootstrap_finished" in timing:
+            result["startup_process_to_bootstrap_ms"] = _ms(
+                timing["bootstrap_finished"] - timing["process_started"]
+            )
+        if "bootstrap_finished" in timing and "window_constructed" in timing:
+            result["startup_bootstrap_to_window_ms"] = _ms(
+                timing["window_constructed"] - timing["bootstrap_finished"]
+            )
+        if "window_constructed" in timing and "shown" in timing:
+            result["startup_window_to_shown_ms"] = _ms(
+                timing["shown"] - timing["window_constructed"]
+            )
+        if "shown" in timing and "first_frame" in timing:
+            result["startup_shown_to_first_frame_ms"] = _ms(timing["first_frame"] - timing["shown"])
+        if "process_started" in timing and "first_frame" in timing:
+            result["startup_process_to_first_frame_ms"] = _ms(
+                timing["first_frame"] - timing["process_started"]
+            )
     finally:
         MainWindow._start_scan = original_start_scan  # type: ignore[method-assign]
         MainWindow._start_mixed_scan = original_start_mixed  # type: ignore[method-assign]
@@ -357,10 +409,34 @@ def _run_startup_samples(home: Path, theme: str, language: str, samples: int) ->
     walls = [float(run["wall_ms"]) for run in ok_runs if "wall_ms" in run]
     first_wall = float(runs[0]["wall_ms"]) if runs else 0.0
     warm = walls[1:] if len(walls) > 1 else walls
+    segment_keys = (
+        "startup_process_to_bootstrap_ms",
+        "startup_bootstrap_to_window_ms",
+        "startup_window_to_shown_ms",
+        "startup_shown_to_first_frame_ms",
+        "startup_process_to_first_frame_ms",
+    )
+
+    def _segments_cold() -> dict[str, float]:
+        if not ok_runs:
+            return {}
+        return {key: float(ok_runs[0][key]) for key in segment_keys if key in ok_runs[0]}
+
+    def _segments_warm_median() -> dict[str, float]:
+        warm_runs = ok_runs[1:] if len(ok_runs) > 1 else ok_runs
+        summary: dict[str, float] = {}
+        for key in segment_keys:
+            values = [float(run[key]) for run in warm_runs if key in run]
+            if values:
+                summary[key] = round(statistics.median(values), 3)
+        return summary
+
     return {
         "startup_cold_to_first_frame_ms": first_wall,
         "startup_warm_to_first_frame_ms": round(min(warm), 3) if warm else 0.0,
         "startup_warm_median_ms": round(statistics.median(warm), 3) if warm else 0.0,
+        "startup_segments_cold": _segments_cold(),
+        "startup_segments_warm_median": _segments_warm_median(),
         "startup_probe_samples": runs,
     }
 
@@ -596,12 +672,25 @@ def run_benchmark(
             result["scan_wait_ok"] = False
         else:
             result["scan_wait_ok"] = True
+        # Automatic post-scan background jobs (full-text, fingerprints) are
+        # deliberately left running, matching the baseline measurement setup.
+        timing = getattr(context_inproc, "startup_timing", {})
+        inproc_segments: dict[str, object] = {}
+        if "shown" in timing and "first_frame" in timing:
+            inproc_segments["show_to_first_frame_ms"] = _ms(timing["first_frame"] - timing["shown"])
+        if "first_frame" in timing and "background_started" in timing:
+            inproc_segments["background_start_delay_ms"] = _ms(
+                timing["background_started"] - timing["first_frame"]
+            )
+        result["startup_inprocess_segments"] = inproc_segments
         window._on_category_clicked(ALL_VIEW)
         window._search_input.setText("")
         window._favorites_only = False
         _settle(app, 20)
         window._reload_items()
-        app.processEvents()
+        _wait_catalog_idle(app, window, timeout=60.0)
+        catalog_async = bool(window._should_query_async())
+        result["catalog_async_mode"] = catalog_async
 
         items_list = context_inproc.library.list_items("all", sort="title")
         result["list_items_loaded"] = len(items_list)
@@ -614,35 +703,132 @@ def run_benchmark(
         result["model_reset_ms"] = _ms(min(model_reset))
         result["model_reset_median_ms"] = _ms(statistics.median(model_reset))
 
-        filter_runs = []
+        # Badge lookup cost: cold scan vs revision-cached hit, plus page apply.
+        from media_library.ui.controllers.catalog_controller import CatalogController
+
+        badge_ctl = CatalogController(context_inproc)
+        started = time.perf_counter()
+        badge_ctl._badge_sets()  # noqa: SLF001 - benchmark internal cache path
+        result["catalog_badge_query_cold_ms"] = _ms(time.perf_counter() - started)
+        started = time.perf_counter()
+        badge_ctl._badge_sets()  # noqa: SLF001
+        result["catalog_badge_query_cached_ms"] = _ms(time.perf_counter() - started)
+        page_items = list(window._model.items())[:300]
+        started = time.perf_counter()
+        badge_ctl.items_with_badges(page_items)
+        result["catalog_badge_apply_page_ms"] = _ms(time.perf_counter() - started)
+
+        # Instrument Qt model resets performed by catalog result application.
+        model_refresh_samples: list[float] = []
+        original_set_items = window._model.set_items
+
+        def timed_set_items(items) -> None:
+            refresh_started = time.perf_counter()
+            try:
+                original_set_items(items)
+            finally:
+                model_refresh_samples.append(time.perf_counter() - refresh_started)
+
+        window._model.set_items = timed_set_items  # type: ignore[method-assign]
+
+        filter_runs: list[float] = []
+        filter_main: list[float] = []
+        filter_models: list[float] = []
+        filter_block_max = 0.0
         for _ in range(max(1, repeat)):
+            before_models = len(model_refresh_samples)
             started = time.perf_counter()
             window._reload_items()
-            app.processEvents()
-            filter_runs.append(time.perf_counter() - started)
+            main_elapsed = time.perf_counter() - started
+            block_max = _wait_catalog_idle(app, window, timeout=60.0)
+            elapsed = time.perf_counter() - started
+            filter_runs.append(elapsed)
+            filter_main.append(main_elapsed)
+            filter_block_max = max(filter_block_max, block_max)
+            new_models = model_refresh_samples[before_models:]
+            if new_models:
+                filter_models.append(new_models[-1])
         result["filter_submit_all_ms"] = _ms(min(filter_runs))
         result["filter_submit_rows"] = window._model.rowCount()
+        result["filter_submit_total"] = int(
+            getattr(window, "_catalog_result_total", window._model.rowCount())
+        )
+        result["filter_submit_main_thread_max_ms"] = _ms(max(filter_main))
+        result["filter_main_thread_block_max_ms"] = _ms(filter_block_max)
+        if filter_models:
+            result["filter_model_refresh_ms"] = _ms(statistics.median(filter_models))
 
-        # Incremental input-to-result latency (each keystroke reloads synchronously).
+        # Incremental input-to-result latency.  For large libraries the input
+        # handler only debounces/queues work; the wait loop measures the async
+        # query round trip and the longest main-thread apply slice separately.
         query = "作品 00"
-        keystrokes: list[float] = []
+        input_blocks: list[float] = []
+        result_latencies: list[float] = []
+        internal_query_ms: list[float] = []
+        search_models: list[float] = []
+        search_block_max = 0.0
         for round_index in range(max(1, repeat)):
             window._search_input.setText("")
-            app.processEvents()
+            search_block_max = max(search_block_max, _wait_catalog_idle(app, window, timeout=60.0))
             for length in range(1, len(query) + 1):
+                prefix = query[:length]
+                before_models = len(model_refresh_samples)
                 started = time.perf_counter()
-                window._search_input.setText(query[:length])
+                window._search_input.setText(prefix)
                 app.processEvents()
-                keystrokes.append(time.perf_counter() - started)
+                input_block = time.perf_counter() - started
+                block_max = _wait_catalog_idle(app, window, timeout=60.0)
+                ready = time.perf_counter() - started
+                input_blocks.append(input_block)
+                result_latencies.append(ready)
+                search_block_max = max(search_block_max, block_max)
+                new_models = model_refresh_samples[before_models:]
+                if new_models:
+                    search_models.append(new_models[-1])
+                last_query_ms = getattr(window, "last_catalog_query_ms", None)
+                if catalog_async and last_query_ms is not None:
+                    internal_query_ms.append(float(last_query_ms) / 1000.0)
             del round_index
         result["search_input_query"] = query
-        result["search_input_samples"] = len(keystrokes)
-        result["search_input_p50_ms"] = _ms(_percentile(keystrokes, 0.50))
-        result["search_input_p95_ms"] = _ms(_percentile(keystrokes, 0.95))
-        result["search_input_max_ms"] = _ms(max(keystrokes) if keystrokes else 0.0)
+        result["search_input_samples"] = len(input_blocks)
+        result["search_input_p50_ms"] = _ms(_percentile(input_blocks, 0.50))
+        result["search_input_p95_ms"] = _ms(_percentile(input_blocks, 0.95))
+        result["search_input_max_ms"] = _ms(max(input_blocks) if input_blocks else 0.0)
+        result["search_result_p50_ms"] = _ms(_percentile(result_latencies, 0.50))
+        result["search_result_p95_ms"] = _ms(_percentile(result_latencies, 0.95))
+        result["search_result_max_ms"] = _ms(max(result_latencies) if result_latencies else 0.0)
+        if search_models:
+            result["search_model_refresh_ms"] = _ms(statistics.median(search_models))
+        if internal_query_ms:
+            result["search_catalog_query_p50_ms"] = _ms(statistics.median(internal_query_ms))
         result["search_result_rows"] = window._model.rowCount()
+        result["search_result_total"] = int(
+            getattr(window, "_catalog_result_total", window._model.rowCount())
+        )
+        result["search_load_more_included"] = False
+
+        # Optional one-page append proves pagination; latency samples above did
+        # not trigger or include load-more rows.
+        load_more_block = 0.0
+        load_more_added = 0
+        load_more_seconds = 0.0
+        if catalog_async and result["search_result_total"] > result["search_result_rows"]:
+            before_rows = window._model.rowCount()
+            load_more_started = time.perf_counter()
+            window._request_catalog_query(preserve_selection=True, debounce=0, append=True)
+            load_more_block = _wait_catalog_idle(app, window, timeout=60.0)
+            load_more_seconds = time.perf_counter() - load_more_started
+            load_more_added = window._model.rowCount() - before_rows
+        result["catalog_load_more_ms"] = _ms(load_more_seconds)
+        result["catalog_load_more_added"] = load_more_added
         window._search_input.setText("")
-        app.processEvents()
+        reset_block = _wait_catalog_idle(app, window, timeout=60.0)
+        result["catalog_main_thread_block_max_ms"] = _ms(
+            max(filter_block_max, search_block_max, load_more_block, reset_block)
+        )
+        if model_refresh_samples:
+            result["catalog_model_refresh_ms"] = _ms(statistics.median(model_refresh_samples))
+        window._model.set_items = original_set_items  # type: ignore[method-assign]
 
         result.update(
             _measure_thumbnails(context_inproc, work_dir, max(4, cover_count // 2), repeat)

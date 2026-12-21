@@ -7,7 +7,6 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from media_library.app import bootstrap
-from media_library.tasks import TaskCenter
 from media_library.thumbnails import ThumbnailCache
 
 
@@ -79,14 +78,54 @@ def test_bootstrap_wires_thumbnail_cache_and_directory(tmp_path: Path) -> None:
     assert context.thumbnails.directory == context.paths.thumbs_dir
 
 
-def test_task_center_prefetches_thumbnails_in_background(qapp, tmp_path: Path) -> None:
+def test_task_center_no_longer_prefetches_thumbnails(qapp, tmp_path: Path) -> None:
+    from media_library.tasks.center import TaskCenter
+
+    center = TaskCenter()
+    try:
+        # Prefetching was removed by PF-1: covers decode only for visible cards
+        # through the shared CoverArtLoader scheduler.
+        assert hasattr(center, "prefetch_thumbnails") is False
+    finally:
+        center.shutdown()
+
+
+def test_thumbnail_cache_single_flights_concurrent_requests(monkeypatch, tmp_path: Path) -> None:
+    import threading
+
+    from media_library import thumbnails as thumbnails_module
+
     source = tmp_path / "cover.jpg"
     _cover(source)
     cache = ThumbnailCache(tmp_path / "thumbs")
-    center = TaskCenter()
-    assert center.prefetch_thumbnails(cache, [str(source)]) is True
-    deadline = time.monotonic() + 3.0
-    while time.monotonic() < deadline and not list(cache.directory.glob("*.jpg")):
-        qapp.processEvents()
-        time.sleep(0.01)
-    assert list(cache.directory.glob("*.jpg"))
+    opened = 0
+    lock = threading.Lock()
+    original_open = thumbnails_module.Image.open
+
+    def counting_open(*args, **kwargs):
+        nonlocal opened
+        with lock:
+            opened += 1
+        time.sleep(0.05)
+        return original_open(*args, **kwargs)
+
+    monkeypatch.setattr(thumbnails_module.Image, "open", counting_open)
+    results: list[Path | None] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            results.append(cache.get_or_create(source))
+        except BaseException as exc:  # pragma: no cover - diagnostic
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5.0)
+    assert not errors
+    assert len(results) == 4 and all(result is not None for result in results)
+    assert len({str(result) for result in results}) == 1
+    assert opened == 1
+    assert len(list(cache.directory.glob("*.jpg"))) == 1

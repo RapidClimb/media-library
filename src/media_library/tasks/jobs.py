@@ -48,7 +48,8 @@ class JobSpec:
 
     ``group`` may be shared by tasks that must not run together (for example
     ``heavy_disk``).  ``runner`` runs off the UI thread and receives a
-    :class:`JobContext`; returning normally means success.
+    :class:`JobContext`; returning normally means success.  Lower ``priority``
+    values are scheduled first; equal priorities keep FIFO order.
     """
 
     key: str
@@ -56,6 +57,52 @@ class JobSpec:
     runner: Callable[[JobContext], Any]
     group: str = "default"
     group_limit: int | None = None
+    priority: int = 100
+    preserve_result_on_cancel: bool = False
+
+
+class _GlobalSlotGate:
+    """Process-wide concurrency limits shared by every JobManager.
+
+    A single heavy disk scan/index job must run at a time even when different
+    dialogs or pages own separate JobManagers; cover decoding is likewise
+    capped application-wide so multiple card delegates cannot multiply the
+    thumbnail concurrency budget.
+    """
+
+    _LIMITS = {"heavy_disk": 1, "cover_art": 2}
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._active: dict[str, int] = {}
+
+    def acquire(self, group: str, token: CancelToken) -> bool:
+        limit = self._LIMITS.get(group)
+        if limit is None:
+            return True
+        with self._condition:
+            while self._active.get(group, 0) >= limit:
+                if token.is_cancelled():
+                    return False
+                self._condition.wait(0.05)
+            if token.is_cancelled():
+                return False
+            self._active[group] = self._active.get(group, 0) + 1
+            return True
+
+    def release(self, group: str) -> None:
+        if group not in self._LIMITS:
+            return
+        with self._condition:
+            self._active[group] = max(0, self._active.get(group, 0) - 1)
+            self._condition.notify_all()
+
+    def active(self) -> dict[str, int]:
+        with self._condition:
+            return dict(self._active)
+
+
+_GLOBAL_GATE = _GlobalSlotGate()
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,10 +163,20 @@ class _JobRunnable(QRunnable):
                 )
             )
             return
+        if not _GLOBAL_GATE.acquire(self._spec.group, self._token):
+            self._emit(
+                JobEvent(
+                    key=self._spec.key,
+                    kind=self._spec.kind,
+                    event="cancelled",
+                    group=self._spec.group,
+                )
+            )
+            return
         try:
             result = self._spec.runner(context)
         except Exception as exc:
-            if self._token.is_cancelled():
+            if self._token.is_cancelled() and not self._spec.preserve_result_on_cancel:
                 logger.info("Job %s stopped after cancellation: %s", self._spec.key, exc)
                 event = JobEvent(
                     key=self._spec.key,
@@ -138,7 +195,9 @@ class _JobRunnable(QRunnable):
                 )
             self._emit(event)
             return
-        if self._token.is_cancelled():
+        finally:
+            _GLOBAL_GATE.release(self._spec.group)
+        if self._token.is_cancelled() and not self._spec.preserve_result_on_cancel:
             self._emit(
                 JobEvent(
                     key=self._spec.key,
@@ -175,8 +234,14 @@ class JobManager(QObject):
         super().__init__(parent)
         self._pending: list[JobSpec] = []
         self._running: dict[str, _RunningJob] = {}
-        self._group_limits: dict[str, int] = {"default": 4, "heavy_disk": 1}
+        self._group_limits: dict[str, int] = {
+            "default": 4,
+            "heavy_disk": 1,
+            "metadata": 1,
+            "cover_art": 2,
+        }
         self._shutting_down = False
+        self._max_pending = 128
 
     def active_keys(self) -> tuple[str, ...]:
         return tuple(self._running) + tuple(spec.key for spec in self._pending)
@@ -189,6 +254,8 @@ class JobManager(QObject):
             return False
         if not spec.key or not callable(spec.runner):
             raise ValueError("JobSpec requires a key and a callable runner.")
+        if len(self._pending) >= self._max_pending:
+            return False
         self._pending.append(spec)
         self._pump()
         return True
@@ -207,7 +274,7 @@ class JobManager(QObject):
         progressed = True
         while progressed:
             progressed = False
-            for spec in list(self._pending):
+            for spec in sorted(self._pending, key=lambda item: item.priority):
                 if spec.key in self._running:
                     continue
                 if self._group_running(spec.group) >= self._group_limit(spec):
@@ -238,7 +305,12 @@ class JobManager(QObject):
         running = self._running.pop(event.key, None)
         if running is not None:
             token = running.token
-            if event.event == "finished" and token.is_cancelled():
+            if (
+                event.event == "finished"
+                and running is not None
+                and token.is_cancelled()
+                and not running.spec.preserve_result_on_cancel
+            ):
                 event = JobEvent(
                     key=event.key,
                     kind=event.kind,
@@ -302,4 +374,16 @@ class JobManager(QObject):
             QThreadPool.globalInstance().waitForDone(timeout_ms)
 
 
-__all__ = ["CancelToken", "JobContext", "JobEvent", "JobManager", "JobSpec"]
+def global_gate_snapshot() -> dict[str, int]:
+    """Return currently active jobs per globally limited group (for diagnostics)."""
+    return _GLOBAL_GATE.active()
+
+
+__all__ = [
+    "CancelToken",
+    "JobContext",
+    "JobEvent",
+    "JobManager",
+    "JobSpec",
+    "global_gate_snapshot",
+]

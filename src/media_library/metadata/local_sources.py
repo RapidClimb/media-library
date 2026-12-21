@@ -905,20 +905,38 @@ def _scandir_files(directory: Path) -> dict[str, str]:
     return files
 
 
-def discover_local_cover(item_path: Path, *, is_folder: bool, category: str = "") -> str | None:
+def discover_local_cover(
+    item_path: Path,
+    *,
+    is_folder: bool,
+    category: str = "",
+    listing_cache: dict[Path, dict[str, str]] | None = None,
+) -> str | None:
     """Return the local cover's relative path, without copying or changing it.
 
-    * Folder items look for top-level ``cover.*`` > ``folder.*`` > ``poster.*``;
-      image albums fall back to their first top-level image in natural order.
-    * Single image items use their own image file as the cover.
-    * Other single-file items look for a same-stem sidecar image first
-      (``Game.jpg``, ``Game-poster.png``).
+    Folder items look for top-level ``cover.*`` > ``folder.*`` > ``poster.*``;
+    image albums fall back to their first top-level image in natural order.
+    Single image items use their own image file as the cover.
+    Other single-file items look for a same-stem sidecar image first
+    (``Game.jpg``, ``Game-poster.png``).
+
+    ``listing_cache`` lets one scan reuse a directory listing across many
+    sibling items instead of rescanning the same folder per item.
     """
+
+    def files_in(directory: Path) -> dict[str, str]:
+        if listing_cache is not None and directory in listing_cache:
+            return listing_cache[directory]
+        files = _scandir_files(directory)
+        if listing_cache is not None:
+            listing_cache[directory] = files
+        return files
+
     path = Path(item_path)
     if is_folder:
         if not path.is_dir():
             return None
-        files = _scandir_files(path)
+        files = files_in(path)
         for stem in COVER_STEM_PRIORITY:
             for extension in COVER_EXTENSION_PRIORITY:
                 hit = files.get(f"{stem}.{extension}")
@@ -937,7 +955,7 @@ def discover_local_cover(item_path: Path, *, is_folder: bool, category: str = ""
     extension = _extension(path.name)
     if category == "images" and extension in IMAGE_EXTENSIONS:
         return path.name
-    files = _scandir_files(path.parent)
+    files = files_in(path.parent)
     stem = path.stem
     for suffix in ("", "-poster", "_poster", "-cover", "_cover"):
         for cover_extension in COVER_EXTENSION_PRIORITY:

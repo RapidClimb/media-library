@@ -5,17 +5,19 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, overload
 
 from ..database import Database, escape_like
 from ..metadata.covers import resolve_cover_source
 from ..metadata.local_sources import discover_local_cover
 from ..paths import AppPaths
 from ..scan_rules import ScanRules, ScanRulesError
-from ..search_index import rebuild_database_index, search_entity_ids
+from ..search_index import insert_items, remove_items, search_entity_ids, sync_items
 from ..tagging import descendant_tag_sets
 from .models import (
     CATEGORY_FOLDER_NAMES,
@@ -31,7 +33,7 @@ from .models import (
     item_is_missing,
     missing_item_predicate,
 )
-from .volumes import VolumeResolver, WindowsVolumeResolver, resolve_root_folder
+from .volumes import VolumeResolver, WindowsVolumeResolver
 
 logger = logging.getLogger(__name__)
 SEED_META_KEY = "default_library_seeded"
@@ -45,14 +47,7 @@ LIBRARY_SORTS = (
     "rating_desc",
     "rating_asc",
 )
-_ITEM_SELECT = """
-    SELECT library_items.*,
-           COALESCE(manual_title.value, local_title.value, provider_title.value)
-               AS metadata_title,
-           metadata_link.provider_id AS metadata_provider_id,
-           metadata_link.provider_item_id AS metadata_provider_item_id,
-           manual_cover.stored_filename AS manual_cover_filename,
-           local_cover.relative_path AS local_cover_relative
+_ITEM_FROM = """
     FROM library_items
     JOIN library_roots AS active_root
         ON active_root.id = library_items.root_id
@@ -73,6 +68,73 @@ _ITEM_SELECT = """
     LEFT JOIN item_local_covers AS local_cover
         ON local_cover.item_id = library_items.id
 """
+# Counts only test predicates on library_items and correlated subqueries, so
+# they skip the projection-only metadata and cover LEFT JOINs above.
+_COUNT_FROM = """
+    FROM library_items
+    JOIN library_roots AS active_root
+        ON active_root.id = library_items.root_id
+        AND active_root.removed_at IS NULL
+"""
+_ITEM_SELECT = (
+    """
+    SELECT library_items.*,
+           COALESCE(manual_title.value, local_title.value, provider_title.value)
+               AS metadata_title,
+           metadata_link.provider_id AS metadata_provider_id,
+           metadata_link.provider_item_id AS metadata_provider_item_id,
+           manual_cover.stored_filename AS manual_cover_filename,
+           local_cover.relative_path AS local_cover_relative
+"""
+    + _ITEM_FROM
+)
+
+
+def _casefold_value(value: object) -> str:
+    return str(value if value is not None else "").casefold()
+
+
+def order_by_sql(sort: str) -> str:
+    """SQL ORDER BY equivalent to the catalog's in-memory sort rules.
+
+    ``CASEFOLD(expr)`` maps to a deterministic SQLite scalar function evaluated
+    once per row, so the B-tree sorts native strings instead of calling back
+    into Python for every comparison (``COLLATE`` with a Python collation was
+    an order of magnitude slower on 50k rows).
+    """
+    category = (
+        "CASE library_items.category WHEN 'games' THEN 0 WHEN 'anime' THEN 1 "
+        "WHEN 'videos' THEN 2 WHEN 'images' THEN 3 WHEN 'voice' THEN 4 ELSE 99 END"
+    )
+    title = "CASEFOLD(COALESCE(metadata_title, library_items.title))"
+    name = "CASEFOLD(library_items.name)"
+    default = f"{category}, {title}, {name}, library_items.id"
+    if sort == "title":
+        return f"{title}, {name}, library_items.id"
+    if sort == "recent":
+        return f"library_items.indexed_at DESC, {default}"
+    if sort == "modified":
+        return f"COALESCE(library_items.modified_ns, 0) DESC, {default}"
+    if sort == "size":
+        return f"COALESCE(library_items.size_bytes, -1) DESC, {default}"
+    if sort == "favorite_first":
+        return f"library_items.favorite DESC, {default}"
+    if sort == "rating_desc":
+        return f"library_items.rating DESC, {default}"
+    if sort == "rating_asc":
+        return (
+            "CASE WHEN library_items.rating = 0 THEN 1 ELSE 0 END, "
+            f"library_items.rating ASC, {default}"
+        )
+    return default
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogPage:
+    """One bounded page of catalog results plus the full matching total."""
+
+    items: list[LibraryItem]
+    total: int
 
 
 def _require_lastrowid(cursor: sqlite3.Cursor, message: str) -> int:
@@ -103,6 +165,8 @@ class LibraryService:
         self.database = database
         self.paths = paths
         self.resolver: VolumeResolver = resolver or WindowsVolumeResolver()
+        self._resolve_generation = 0
+        self._locate_cache: dict[str, tuple[Path | None, tuple | None, float]] = {}
 
     # ------------------------------------------------------------------ default layout
     def ensure_default_library(self) -> None:
@@ -187,6 +251,7 @@ class LibraryService:
         if not resolved.is_dir():
             raise LibraryError("The selected path is not a folder.")
         identity = self.resolver.identify(resolved)
+        self._locate_cache.clear()
         restored = False
         try:
             with self.database.connection() as connection:
@@ -248,6 +313,7 @@ class LibraryService:
             )
             connection.commit()
         if cursor.rowcount:
+            self._locate_cache.clear()
             logger.info(
                 "Removed library folder id=%s from the library (catalog data preserved)", root_id
             )
@@ -273,13 +339,59 @@ class LibraryService:
         roots.sort(key=lambda root: (CATEGORY_ORDER.get(root.category, 99), root.id))
         return roots
 
+    def _resolver_state(self) -> tuple | None:
+        """Snapshot of an in-memory volume table, when the resolver has one.
+
+        The Windows resolver has no cheap mount table; its cached mount is
+        refreshed on scan / root changes and after a short TTL, while the
+        folder existence check still runs on every call.
+        """
+        mounts = getattr(self.resolver, "mounts", None)
+        if isinstance(mounts, Mapping):
+            try:
+                return tuple(sorted((str(key), str(value)) for key, value in mounts.items()))
+            except Exception:
+                return None
+        return None
+
+    def _locate_volume(self, serial: str, fallback_path: Path) -> Path | None:
+        state = self._resolver_state()
+        now = time.monotonic()
+        cached = self._locate_cache.get(serial)
+        if cached is not None:
+            path, cached_state, checked_at = cached
+            if state is not None:
+                if cached_state == state:
+                    return path
+            elif now - checked_at < 5.0:
+                return path
+        try:
+            located = self.resolver.locate(serial, fallback_path)
+        except OSError:
+            located = None
+        except Exception:
+            logger.debug("Could not locate volume %s", serial, exc_info=True)
+            located = None
+        self._locate_cache[serial] = (located, state, now)
+        return located
+
     def _resolve_root(self, row: sqlite3.Row) -> Path | None:
-        return resolve_root_folder(
-            self.resolver,
-            volume_serial=str(row["volume_serial"] or ""),
-            relative_path=str(row["relative_path"] or ""),
-            last_known_path=str(row["last_known_path"]),
-        ).path
+        serial = str(row["volume_serial"] or "")
+        last_known = Path(row["last_known_path"])
+        if not serial:
+            try:
+                return last_known if last_known.is_dir() else None
+            except OSError:
+                return None
+        mounted = self._locate_volume(serial, last_known)
+        if mounted is None:
+            return None
+        relative = str(row["relative_path"] or "")
+        candidate = Path(mounted) / Path(relative) if relative else Path(mounted)
+        try:
+            return candidate if candidate.is_dir() else None
+        except OSError:
+            return None
 
     def _root_from_row(self, row: sqlite3.Row) -> RootRecord:
         resolved = self._resolve_root(row)
@@ -356,6 +468,7 @@ class LibraryService:
             if unknown:
                 raise LibraryError(f"Unknown folder categories: {sorted(unknown)}")
         selected_ids = set(root_ids) if root_ids is not None else None
+        self._locate_cache.clear()
         with self.database.connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM library_roots WHERE removed_at IS NULL ORDER BY id"
@@ -368,7 +481,8 @@ class LibraryService:
             ]
             targets.sort(key=lambda row: (CATEGORY_ORDER.get(str(row["category"]), 99), row["id"]))
             results = [self._scan_root(connection, row) for row in targets]
-        rebuild_database_index(self.database)
+        # Search metadata rows are synchronised per added/changed item inside
+        # each root scan, so an unchanged scan does not rebuild the whole index.
         report = ScanReport(tuple(results))
         logger.info(
             "Library scan finished: %s roots, %s entries indexed, %s offline, %s errors",
@@ -401,7 +515,14 @@ class LibraryService:
             entries = list(os.scandir(root_dir))
             connection.execute("BEGIN IMMEDIATE")
             old_rows = connection.execute(
-                "SELECT id, relative_path, is_missing FROM library_items WHERE root_id = ?",
+                """
+                SELECT li.id, li.relative_path, li.name, li.title, li.kind, li.category,
+                       li.size_bytes, li.modified_ns, li.is_missing,
+                       lc.relative_path AS local_cover_relative
+                FROM library_items AS li
+                LEFT JOIN item_local_covers AS lc ON lc.item_id = li.id
+                WHERE li.root_id = ?
+                """,
                 (root_id,),
             ).fetchall()
             # Windows file names are case-insensitive. Keying existing rows by
@@ -414,23 +535,16 @@ class LibraryService:
                 if not ignored(relative):
                     existing[relative.casefold()] = old_row
             new_item_ids: list[int] = []
+            changed_search_ids: list[int] = []
+            removed_ids: list[int] = []
             for old_row in old_rows:
                 if ignored(str(old_row["relative_path"])):
-                    connection.execute(
-                        "DELETE FROM library_items WHERE id = ?", (int(old_row["id"]),)
-                    )
-            # Every item starts this scan as missing; a matching entry below
-            # clears both flags. COALESCE keeps the timestamp of an item that
-            # was already missing on an earlier scan.
-            connection.execute(
-                """
-                UPDATE library_items
-                SET is_missing = 1, missing_at = COALESCE(missing_at, ?)
-                WHERE root_id = ?
-                """,
-                (now, root_id),
-            )
+                    old_id = int(old_row["id"])
+                    removed_ids.append(old_id)
+                    connection.execute("DELETE FROM library_items WHERE id = ?", (old_id,))
             indexed = 0
+            seen_item_ids: set[int] = set()
+            cover_listing_cache: dict[Path, dict[str, str]] = {}
             for entry in entries:
                 if ignored(entry.name):
                     continue
@@ -448,29 +562,67 @@ class LibraryService:
                 )
                 title = name if is_directory else (Path(name).stem or name)
                 size_bytes = None if is_directory else int(stat.st_size)
+                modified_ns = int(stat.st_mtime_ns)
                 match = existing.get(name.casefold())
                 if match is not None:
                     item_id = int(match["id"])
-                    connection.execute(
-                        """
-                        UPDATE library_items SET
-                            relative_path = ?, name = ?, title = ?, category = ?, kind = ?,
-                            size_bytes = ?, modified_ns = ?, is_missing = 0, missing_at = NULL,
-                            indexed_at = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            name,
-                            name,
-                            title,
-                            category,
-                            kind,
-                            size_bytes,
-                            int(stat.st_mtime_ns),
-                            now,
-                            item_id,
-                        ),
+                    seen_item_ids.add(item_id)
+                    was_missing = bool(match["is_missing"])
+                    search_changed = (
+                        str(match["relative_path"]) != name
+                        or str(match["name"]) != name
+                        or str(match["title"]) != title
+                        or str(match["kind"]) != kind
+                        or str(match["category"]) != category
                     )
+                    fields_changed = (
+                        search_changed
+                        or match["size_bytes"] != size_bytes
+                        or int(match["modified_ns"] or 0) != modified_ns
+                        or was_missing
+                    )
+                    if fields_changed:
+                        connection.execute(
+                            """
+                            UPDATE library_items SET
+                                relative_path = ?, name = ?, title = ?, category = ?, kind = ?,
+                                size_bytes = ?, modified_ns = ?, is_missing = 0,
+                                missing_at = NULL, indexed_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                name,
+                                name,
+                                title,
+                                category,
+                                kind,
+                                size_bytes,
+                                modified_ns,
+                                now,
+                                item_id,
+                            ),
+                        )
+                    if search_changed:
+                        changed_search_ids.append(item_id)
+                    # Folder mtime changes whenever a top-level cover file is
+                    # added or removed, so an unchanged present folder can skip
+                    # cover discovery entirely during a routine scan.
+                    folder_unchanged = (
+                        is_directory
+                        and not was_missing
+                        and int(match["modified_ns"] or 0) == modified_ns
+                    )
+                    if not folder_unchanged:
+                        self._sync_local_cover(
+                            connection,
+                            item_id,
+                            Path(entry.path),
+                            is_directory=is_directory,
+                            category=category,
+                            detected_at=now,
+                            existing_relative=match["local_cover_relative"],
+                            listing_cache=cover_listing_cache,
+                        )
                 else:
                     cursor = connection.execute(
                         """
@@ -487,21 +639,55 @@ class LibraryService:
                             category,
                             kind,
                             size_bytes,
-                            int(stat.st_mtime_ns),
+                            modified_ns,
                             now,
                         ),
                     )
                     item_id = _require_lastrowid(cursor, "Could not index the library item.")
+                    seen_item_ids.add(item_id)
                     new_item_ids.append(item_id)
-                self._sync_local_cover(
-                    connection,
-                    item_id,
-                    Path(entry.path),
-                    is_directory=is_directory,
-                    category=category,
-                    detected_at=now,
-                )
+                    self._sync_local_cover(
+                        connection,
+                        item_id,
+                        Path(entry.path),
+                        is_directory=is_directory,
+                        category=category,
+                        detected_at=now,
+                        listing_cache=cover_listing_cache,
+                    )
                 indexed += 1
+            # Search metadata rows are synchronised in batches: deleted rows
+            # are dropped once, changed titles refreshed together and brand-new
+            # items inserted in bulk (no per-row FTS scan on large imports).
+            if removed_ids:
+                remove_items(connection, removed_ids)
+            if changed_search_ids:
+                sync_items(connection, changed_search_ids)
+            if new_item_ids:
+                insert_items(connection, new_item_ids)
+            # Mark only entries that disappeared as missing (no blanket
+            # miss-then-clear churn on every unchanged row).
+            for old_row in old_rows:
+                old_id = int(old_row["id"])
+                if old_id in seen_item_ids or ignored(str(old_row["relative_path"])):
+                    continue
+                if not bool(old_row["is_missing"]):
+                    connection.execute(
+                        """
+                        UPDATE library_items
+                        SET is_missing = 1, missing_at = COALESCE(missing_at, ?)
+                        WHERE id = ?
+                        """,
+                        (now, old_id),
+                    )
+            # A routine scan refreshes indexed_at for every present item in one
+            # statement instead of rewriting all columns row by row.
+            connection.execute(
+                "UPDATE library_items SET indexed_at = ? WHERE root_id = ? AND "
+                + "NOT "
+                + missing_item_predicate("library_items"),
+                (now, root_id),
+            )
             missing_row = connection.execute(
                 "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND "
                 + missing_item_predicate(),
@@ -545,15 +731,25 @@ class LibraryService:
         is_directory: bool,
         category: str,
         detected_at: str,
+        existing_relative: str | None = None,
+        listing_cache: dict[Path, dict[str, str]] | None = None,
     ) -> None:
         """Persist the read-only local cover path found during a scan."""
         try:
-            relative = discover_local_cover(item_path, is_folder=is_directory, category=category)
+            relative = discover_local_cover(
+                item_path,
+                is_folder=is_directory,
+                category=category,
+                listing_cache=listing_cache,
+            )
         except Exception:
             logger.exception("Could not discover local cover for %s", item_path)
             return
+        if relative == existing_relative:
+            return
         if relative is None:
-            connection.execute("DELETE FROM item_local_covers WHERE item_id = ?", (item_id,))
+            if existing_relative is not None:
+                connection.execute("DELETE FROM item_local_covers WHERE item_id = ?", (item_id,))
             return
         connection.execute(
             """
@@ -580,7 +776,13 @@ class LibraryService:
             f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'provider'))"
         )
 
-    def _item_from_row(self, row: sqlite3.Row, roots: dict[int, RootRecord]) -> LibraryItem | None:
+    def _item_from_row(
+        self,
+        row: sqlite3.Row,
+        roots: dict[int, RootRecord],
+        *,
+        covers_dir: Path | None = None,
+    ) -> LibraryItem | None:
         """Build one display item from a catalog join row."""
         root_record = roots.get(int(row["root_id"]))
         if root_record is None:
@@ -594,17 +796,24 @@ class LibraryService:
             else Path(root_record.last_known_path)
         )
         full_path = base_root / str(row["relative_path"])
-        cover_state = resolve_cover_source(
-            self.paths.covers_dir,
-            manual_filename=row["manual_cover_filename"],
-            provider_id=row["metadata_provider_id"],
-            provider_item_id=row["metadata_provider_item_id"],
-            local_relative=row["local_cover_relative"],
-            item_path=full_path,
-            is_folder=str(row["kind"]) == "folder",
-            available=item_availability == "available",
-        )
-        cover_path = cover_state.path
+        if (
+            row["manual_cover_filename"] is None
+            and row["metadata_provider_id"] is None
+            and row["local_cover_relative"] is None
+        ):
+            cover_path = None
+        else:
+            cover_state = resolve_cover_source(
+                covers_dir if covers_dir is not None else self.paths.covers_dir,
+                manual_filename=row["manual_cover_filename"],
+                provider_id=row["metadata_provider_id"],
+                provider_item_id=row["metadata_provider_item_id"],
+                local_relative=row["local_cover_relative"],
+                item_path=full_path,
+                is_folder=str(row["kind"]) == "folder",
+                available=item_availability == "available",
+            )
+            cover_path = cover_state.path
         return LibraryItem(
             id=int(row["id"]),
             root_id=int(row["root_id"]),
@@ -655,6 +864,7 @@ class LibraryService:
                         result[item.id] = item
         return result
 
+    @overload
     def list_items(
         self,
         category: str | None = None,
@@ -674,7 +884,59 @@ class LibraryService:
         completion: str = "all",
         include_mixed_hidden: bool = False,
         include_text: bool = True,
-    ) -> list[LibraryItem]:
+        limit: int | None = None,
+        offset: int = 0,
+        count_only: Literal[False] = False,
+    ) -> list[LibraryItem]: ...
+
+    @overload
+    def list_items(
+        self,
+        category: str | None = None,
+        query: str = "",
+        *,
+        tag_ids: Sequence[int] = (),
+        tag_match: str = "any",
+        favorites_only: bool = False,
+        sort: str = "default",
+        rating_min: int = 0,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        creator: str = "",
+        artists: str = "",
+        voice_actors: str = "",
+        availability: str = "all",
+        completion: str = "all",
+        include_mixed_hidden: bool = False,
+        include_text: bool = True,
+        limit: int | None = None,
+        offset: int = 0,
+        count_only: Literal[True] = ...,
+    ) -> int: ...
+
+    def list_items(
+        self,
+        category: str | None = None,
+        query: str = "",
+        *,
+        tag_ids: Sequence[int] = (),
+        tag_match: str = "any",
+        favorites_only: bool = False,
+        sort: str = "default",
+        rating_min: int = 0,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        creator: str = "",
+        artists: str = "",
+        voice_actors: str = "",
+        availability: str = "all",
+        completion: str = "all",
+        include_mixed_hidden: bool = False,
+        include_text: bool = True,
+        limit: int | None = None,
+        offset: int = 0,
+        count_only: bool = False,
+    ) -> list[LibraryItem] | int:
         """Return catalog items filtered by category, text, tags and metadata.
 
         ``completion`` filters on the playback finished state stored in
@@ -690,7 +952,7 @@ class LibraryService:
         their own visibility rules (for example built-in image collection cards).
         """
         if category == "bookmarks":
-            return []
+            return 0 if count_only else []
         if category in (None, "all"):
             category_filter: str | None = None
         elif category in FOLDER_CATEGORIES:
@@ -711,6 +973,12 @@ class LibraryService:
             raise LibraryError(f"Unknown availability filter: {availability}")
         if completion not in ("all", "finished", "unfinished"):
             raise LibraryError(f"Unknown completion filter: {completion}")
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
+        ):
+            raise LibraryError("Query limit must be a non-negative integer")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise LibraryError("Query offset must be a non-negative integer")
         selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
         roots = {root.id: root for root in self.list_roots()}
         clauses: list[str] = []
@@ -855,21 +1123,61 @@ class LibraryService:
                 "NOT EXISTS (SELECT 1 FROM playback_completion "
                 "WHERE playback_completion.item_id = library_items.id)"
             )
-        sql = _ITEM_SELECT
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
+        if availability != "all":
+            online_ids = sorted(root_id for root_id, root in roots.items() if root.online)
+            offline_ids = sorted(root_id for root_id, root in roots.items() if not root.online)
+            if availability == "offline":
+                if offline_ids:
+                    placeholders = ", ".join("?" for _ in offline_ids)
+                    clauses.append(f"library_items.root_id IN ({placeholders})")
+                    parameters.extend(offline_ids)
+                else:
+                    clauses.append("0")
+            else:
+                if online_ids:
+                    placeholders = ", ".join("?" for _ in online_ids)
+                    clauses.append(f"library_items.root_id IN ({placeholders})")
+                    parameters.extend(online_ids)
+                else:
+                    clauses.append("0")
+                missing_sql = missing_item_predicate("library_items")
+                clauses.append(f"NOT {missing_sql}" if availability == "available" else missing_sql)
+        where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
+        if count_only:
+            with self.database.connection() as connection:
+                if fts_allowed is None:
+                    row = connection.execute(
+                        "SELECT COUNT(*) " + _COUNT_FROM + where_sql, parameters
+                    ).fetchone()
+                    return int(row[0]) if row is not None else 0
+                rows = connection.execute(_ITEM_SELECT + where_sql, parameters).fetchall()
+                return sum(1 for row in rows if int(row["id"]) in fts_allowed)
+        sql = _ITEM_SELECT + where_sql
+        if fts_allowed is None and limit is not None:
+            # Bounded pages sort in SQLite so only ``limit`` rows are
+            # projected; full listings keep the faster Python sort below.
+            with self.database.connection() as connection:
+                connection.create_function("CASEFOLD", 1, _casefold_value, deterministic=True)
+                sql += f" ORDER BY {order_by_sql(sort)} LIMIT ? OFFSET ?"
+                parameters.extend((limit, offset))
+                rows = connection.execute(sql, parameters).fetchall()
+            items: list[LibraryItem] = []
+            covers_dir = self.paths.covers_dir
+            for row in rows:
+                item = self._item_from_row(row, roots, covers_dir=covers_dir)
+                if item is not None:
+                    items.append(item)
+            return items
         with self.database.connection() as connection:
             rows = connection.execute(sql, parameters).fetchall()
-        items: list[LibraryItem] = []
+        if fts_allowed is not None:
+            rows = [row for row in rows if int(row["id"]) in fts_allowed]
+        items = []
+        covers_dir = self.paths.covers_dir
         for row in rows:
-            item = self._item_from_row(row, roots)
-            if item is None:
-                continue
-            if fts_allowed is not None and item.id not in fts_allowed:
-                continue
-            if availability not in ("all", item.availability):
-                continue
-            items.append(item)
+            item = self._item_from_row(row, roots, covers_dir=covers_dir)
+            if item is not None:
+                items.append(item)
 
         def default_key(item: LibraryItem):
             return (
@@ -900,7 +1208,119 @@ class LibraryService:
                 )
             elif sort == "favorite_first":
                 items.sort(key=lambda item: 0 if item.is_favorite else 1)
-        return items
+        if limit is not None:
+            return items[offset : offset + limit]
+        return items[offset:]
+
+    def query_items_page(
+        self,
+        category: str | None = None,
+        query: str = "",
+        *,
+        tag_ids: Sequence[int] = (),
+        tag_match: str = "any",
+        favorites_only: bool = False,
+        sort: str = "default",
+        rating_min: int = 0,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        creator: str = "",
+        artists: str = "",
+        voice_actors: str = "",
+        availability: str = "all",
+        completion: str = "all",
+        include_mixed_hidden: bool = False,
+        include_text: bool = True,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> CatalogPage:
+        """Return one page plus the full matching total (SQL-side count)."""
+        if category == "bookmarks":
+            return CatalogPage([], 0)
+        if sort not in LIBRARY_SORTS:
+            raise LibraryError(f"Unknown sort mode: {sort}")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise LibraryError("Query limit must be a non-negative integer")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise LibraryError("Query offset must be a non-negative integer")
+        items = self.list_items(
+            category,
+            query,
+            tag_ids=tag_ids,
+            tag_match=tag_match,
+            favorites_only=favorites_only,
+            sort=sort,
+            rating_min=rating_min,
+            year_from=year_from,
+            year_to=year_to,
+            creator=creator,
+            artists=artists,
+            voice_actors=voice_actors,
+            availability=availability,
+            completion=completion,
+            include_mixed_hidden=include_mixed_hidden,
+            include_text=include_text,
+            limit=limit,
+            offset=offset,
+        )
+        total = self.count_items(
+            category,
+            query,
+            tag_ids=tag_ids,
+            tag_match=tag_match,
+            favorites_only=favorites_only,
+            rating_min=rating_min,
+            year_from=year_from,
+            year_to=year_to,
+            creator=creator,
+            artists=artists,
+            voice_actors=voice_actors,
+            availability=availability,
+            completion=completion,
+            include_mixed_hidden=include_mixed_hidden,
+            include_text=include_text,
+        )
+        return CatalogPage(items, total)
+
+    def count_items(
+        self,
+        category: str | None = None,
+        query: str = "",
+        *,
+        tag_ids: Sequence[int] = (),
+        tag_match: str = "any",
+        favorites_only: bool = False,
+        rating_min: int = 0,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        creator: str = "",
+        artists: str = "",
+        voice_actors: str = "",
+        availability: str = "all",
+        completion: str = "all",
+        include_mixed_hidden: bool = False,
+        include_text: bool = True,
+    ) -> int:
+        """Count matching items with one SQL count (or filtered rows for rare FTS terms)."""
+        return self.list_items(
+            category,
+            query,
+            tag_ids=tag_ids,
+            tag_match=tag_match,
+            favorites_only=favorites_only,
+            sort="default",
+            rating_min=rating_min,
+            year_from=year_from,
+            year_to=year_to,
+            creator=creator,
+            artists=artists,
+            voice_actors=voice_actors,
+            availability=availability,
+            completion=completion,
+            include_mixed_hidden=include_mixed_hidden,
+            include_text=include_text,
+            count_only=True,
+        )
 
     def set_rating(self, item_id: int, rating: int) -> int:
         """Set the 0-5 star personal rating for one media item."""

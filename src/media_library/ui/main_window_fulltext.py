@@ -65,7 +65,7 @@ class FullTextMixin(MainWindowMixinBase):
             )
 
         started = self._task_center.start_job(
-            JobSpec(TEXT_INDEX_JOB_KEY, "text_index", runner, group="heavy_disk")
+            JobSpec(TEXT_INDEX_JOB_KEY, "text_index", runner, group="heavy_disk", priority=50)
         )
         if started:
             self._update_text_index_ui()

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .database import Database, escape_like
-from .library.models import IGNORED_NAMES, LibraryItem
+from .library.models import IGNORED_NAMES, item_is_missing
 from .search_index import match_query
 from .text_sources import (
     MAX_SOURCES_PER_ITEM,
@@ -90,6 +90,19 @@ class _Candidate:
 
 
 @dataclass(frozen=True, slots=True)
+class _RefreshItem:
+    """Lightweight projection needed for full-text source discovery."""
+
+    id: int
+    name: str
+    category: str
+    kind: str
+    full_path: str
+    effective_title: str
+    availability: str
+
+
+@dataclass(frozen=True, slots=True)
 class _ExistingSource:
     id: int
     item_id: int
@@ -138,9 +151,14 @@ class FullTextIndex:
     def __init__(self, database: Database, library: LibraryService) -> None:
         self.database = database
         self.library = library
+        # Folder item path -> (directory mtime_ns, sorted (relative, kind)).
+        # Unchanged folders reuse this listing across refreshes and still stat
+        # every known file, so modified TXT/SRT content is detected without
+        # walking the directory tree again.
+        self._folder_listing_cache: dict[Path, tuple[int, list[tuple[str, str]]]] = {}
 
     # ------------------------------------------------------------------ discovery
-    def _discover_item(self, item: LibraryItem) -> list[_Candidate] | None:
+    def _discover_item(self, item: _RefreshItem) -> list[_Candidate] | None:
         """Return candidates for one available item, or ``None`` to preserve cache."""
         if item.availability != "available":
             return None
@@ -166,28 +184,40 @@ class FullTextIndex:
                 )
             ]
         if not base.is_dir():
+            self._folder_listing_cache.pop(base, None)
             return None
-        found: list[tuple[str, Path, str]] = []
-        for directory, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(name for name in dirnames if not _is_ignored_entry(name))
-            directory_path = Path(directory)
-            for filename in sorted(filenames):
-                if _is_ignored_entry(filename):
-                    continue
-                full = directory_path / filename
-                try:
-                    relative = full.relative_to(base).as_posix()
-                except ValueError:
-                    continue
-                kind = source_kind_for(relative)
-                if kind is None:
-                    continue
-                if item.category == "games" and is_book_source(relative):
-                    continue
-                found.append((relative, full, kind))
-        found.sort(key=lambda entry: entry[0].casefold())
+        try:
+            folder_mtime_ns = int(base.stat().st_mtime_ns)
+        except OSError:
+            self._folder_listing_cache.pop(base, None)
+            return None
+        cached = self._folder_listing_cache.get(base)
+        if cached is not None and cached[0] == folder_mtime_ns:
+            found = cached[1]
+        else:
+            found = []
+            for directory, dirnames, filenames in os.walk(base):
+                dirnames[:] = sorted(name for name in dirnames if not _is_ignored_entry(name))
+                directory_path = Path(directory)
+                for filename in sorted(filenames):
+                    if _is_ignored_entry(filename):
+                        continue
+                    full = directory_path / filename
+                    try:
+                        relative = full.relative_to(base).as_posix()
+                    except ValueError:
+                        continue
+                    kind = source_kind_for(relative)
+                    if kind is None:
+                        continue
+                    if item.category == "games" and is_book_source(relative):
+                        continue
+                    found.append((relative, kind))
+            found.sort(key=lambda entry: entry[0].casefold())
+            self._folder_listing_cache[base] = (folder_mtime_ns, found)
         candidates: list[_Candidate] = []
-        for relative, full, kind in found[:MAX_SOURCES_PER_ITEM]:
+        for relative, kind in found[:MAX_SOURCES_PER_ITEM]:
+            full = base / relative
             try:
                 stat = full.stat()
             except OSError:
@@ -328,6 +358,71 @@ class FullTextIndex:
         return source_id
 
     # ------------------------------------------------------------------ refresh
+    def _refresh_items(self) -> list[_RefreshItem]:
+        """Load a narrow catalog projection without cover/stat filesystem probes."""
+        if not hasattr(self.library, "list_roots"):
+            # Minimal test doubles and embedding hosts may only provide list_items.
+            return [
+                _RefreshItem(
+                    id=int(item.id),
+                    name=str(item.name),
+                    category=str(item.category),
+                    kind=str(item.kind),
+                    full_path=str(item.full_path),
+                    effective_title=str(item.effective_title),
+                    availability=str(item.availability),
+                )
+                for item in self.library.list_items(None, include_mixed_hidden=True)
+            ]
+        roots = {root.id: root for root in self.library.list_roots()}
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT li.id, li.name, li.category, li.kind, li.relative_path,
+                       li.title, li.is_missing, li.missing_at, li.root_id,
+                       COALESCE(manual.value, local.value, provider.value) AS metadata_title
+                FROM library_items AS li
+                JOIN library_roots AS active_root
+                    ON active_root.id = li.root_id AND active_root.removed_at IS NULL
+                LEFT JOIN item_metadata_fields AS manual
+                    ON manual.item_id = li.id AND manual.field = 'title'
+                    AND manual.origin = 'manual'
+                LEFT JOIN item_metadata_fields AS local
+                    ON local.item_id = li.id AND local.field = 'title'
+                    AND local.origin = 'local'
+                LEFT JOIN item_metadata_fields AS provider
+                    ON provider.item_id = li.id AND provider.field = 'title'
+                    AND provider.origin = 'provider'
+                ORDER BY li.id
+                """
+            ).fetchall()
+        items: list[_RefreshItem] = []
+        for row in rows:
+            root = roots.get(int(row["root_id"]))
+            if root is None:
+                continue
+            online = root.online and root.resolved_root is not None
+            missing = item_is_missing(row["is_missing"], row["missing_at"])
+            availability = "offline" if not online else ("missing" if missing else "available")
+            base = (
+                root.resolved_root
+                if online and root.resolved_root is not None
+                else Path(root.last_known_path)
+            )
+            display_title = row["metadata_title"] or row["title"] or row["name"]
+            items.append(
+                _RefreshItem(
+                    id=int(row["id"]),
+                    name=str(row["name"]),
+                    category=str(row["category"]),
+                    kind=str(row["kind"]),
+                    full_path=str(base / str(row["relative_path"])),
+                    effective_title=str(display_title),
+                    availability=availability,
+                )
+            )
+        return items
+
     def refresh(
         self,
         *,
@@ -344,7 +439,7 @@ class FullTextIndex:
         def cancelled() -> bool:
             return bool(cancel is not None and cancel())
 
-        items = self.library.list_items(None, include_mixed_hidden=True)
+        items = self._refresh_items()
         connection = self.database.connect()
         try:
             self._delete_orphan_chunks(connection)
@@ -394,80 +489,168 @@ class FullTextIndex:
             chunks_written = 0
             was_cancelled = False
             total_candidates = len(candidates)
-            for done, candidate in enumerate(candidates, start=1):
-                if cancelled():
-                    was_cancelled = True
-                    break
-                key = (candidate.item_id, candidate.relative_path)
-                prior = existing.get(key)
-                if (
-                    not force
-                    and prior is not None
-                    and prior.source_kind == candidate.source_kind
-                    and prior.file_size == candidate.file_size
-                    and prior.modified_ns == candidate.modified_ns
-                    and prior.status in _TERMINAL_STATUSES
-                    and (prior.status != "indexed" or bool(prior.chunk_offsets_json))
-                ):
-                    unchanged += 1
-                    report(done, total_candidates, candidate.relative_path)
-                    continue
-                status = "indexed"
-                detail = ""
-                chunks: list[str] = []
-                chunk_offsets: list[int] = []
-                try:
-                    text = normalize_text(
-                        extract_source(
-                            candidate.path,
-                            candidate.source_kind,
-                            relative_path=candidate.relative_path,
+            # Extract text in batches outside any write transaction, then store
+            # the whole batch in one transaction. Unchanged sources perform
+            # zero writes; cancellation keeps every committed batch intact.
+            batch_size = 25
+            cursor_index = 0
+            while cursor_index < total_candidates:
+                prepared: list[tuple] = []
+                while cursor_index < total_candidates and len(prepared) < batch_size:
+                    candidate = candidates[cursor_index]
+                    done_index = cursor_index + 1
+                    cursor_index += 1
+                    if cancelled():
+                        was_cancelled = True
+                        break
+                    key = (candidate.item_id, candidate.relative_path)
+                    prior = existing.get(key)
+                    if (
+                        not force
+                        and prior is not None
+                        and prior.source_kind == candidate.source_kind
+                        and prior.file_size == candidate.file_size
+                        and prior.modified_ns == candidate.modified_ns
+                        and prior.status in _TERMINAL_STATUSES
+                        and (prior.status != "indexed" or bool(prior.chunk_offsets_json))
+                    ):
+                        unchanged += 1
+                        report(done_index, total_candidates, candidate.relative_path)
+                        continue
+                    status = "indexed"
+                    detail = ""
+                    chunks: list[str] = []
+                    chunk_offsets: list[int] = []
+                    try:
+                        text = normalize_text(
+                            extract_source(
+                                candidate.path,
+                                candidate.source_kind,
+                                relative_path=candidate.relative_path,
+                            )
                         )
-                    )
-                    pairs = chunk_text_with_offsets(text)
-                    chunks = [piece for piece, _offset in pairs]
-                    chunk_offsets = [offset for _piece, offset in pairs]
-                    if not chunks:
-                        status = "empty"
-                        detail = "no searchable text"
-                except SourceTooLarge as exc:
-                    status = "too_large"
-                    detail = str(exc)[:200]
-                    chunks = []
-                except SourceUnsupported as exc:
-                    status = "unsupported"
-                    detail = str(exc)[:200]
-                    chunks = []
-                except Exception as exc:  # one broken source must not stop the job
-                    status = "error"
-                    detail = f"{type(exc).__name__}: {exc}"[:200]
-                    chunks = []
-                try:
+                        pairs = chunk_text_with_offsets(text)
+                        chunks = [piece for piece, _offset in pairs]
+                        chunk_offsets = [offset for _piece, offset in pairs]
+                        if not chunks:
+                            status = "empty"
+                            detail = "no searchable text"
+                    except SourceTooLarge as exc:
+                        status = "too_large"
+                        detail = str(exc)[:200]
+                        chunks = []
+                    except SourceUnsupported as exc:
+                        status = "unsupported"
+                        detail = str(exc)[:200]
+                        chunks = []
+                    except Exception as exc:  # one broken source must not stop the job
+                        status = "error"
+                        detail = f"{type(exc).__name__}: {exc}"[:200]
+                        chunks = []
                     if status == "indexed" and not chunks:  # pragma: no cover - defensive
                         status = "empty"
-                    self._store_source(
-                        connection,
-                        candidate,
-                        prior.id if prior is not None else None,
-                        status=status,
-                        detail=detail,
-                        chunks=chunks if status == "indexed" else [],
-                        chunk_offsets=chunk_offsets if status == "indexed" else [],
-                        now=_utc_now(),
+                    prepared.append(
+                        (
+                            done_index,
+                            candidate,
+                            prior,
+                            status,
+                            detail,
+                            chunks if status == "indexed" else [],
+                            chunk_offsets if status == "indexed" else [],
+                        )
                     )
-                    connection.commit()
-                except sqlite3.Error as exc:
-                    connection.rollback()
-                    logger.exception("Could not store full-text source %s", candidate.relative_path)
-                    status = "error"
-                    detail = f"database error: {exc}"[:200]
-                    chunks = []
-                if status == "indexed":
-                    indexed += 1
-                    chunks_written += len(chunks)
-                else:
-                    skipped += 1
-                report(done, total_candidates, candidate.relative_path)
+                if prepared:
+                    try:
+                        connection.execute("BEGIN IMMEDIATE")
+                        stored: list[tuple] = []
+                        for entry in prepared:
+                            (
+                                done_index,
+                                candidate,
+                                prior,
+                                status,
+                                detail,
+                                chunks,
+                                chunk_offsets,
+                            ) = entry
+                            connection.execute("SAVEPOINT text_source")
+                            try:
+                                self._store_source(
+                                    connection,
+                                    candidate,
+                                    prior.id if prior is not None else None,
+                                    status=status,
+                                    detail=detail,
+                                    chunks=chunks,
+                                    chunk_offsets=chunk_offsets,
+                                    now=_utc_now(),
+                                )
+                                connection.execute("RELEASE SAVEPOINT text_source")
+                                stored.append(entry)
+                            except sqlite3.Error as exc:
+                                connection.execute("ROLLBACK TO SAVEPOINT text_source")
+                                connection.execute("RELEASE SAVEPOINT text_source")
+                                logger.exception(
+                                    "Could not store full-text source %s", candidate.relative_path
+                                )
+                                prepared_error: tuple = (
+                                    done_index,
+                                    candidate,
+                                    prior,
+                                    "error",
+                                    f"database error: {exc}"[:200],
+                                    [],
+                                    [],
+                                )
+                                self._store_source(
+                                    connection,
+                                    candidate,
+                                    prior.id if prior is not None else None,
+                                    status="error",
+                                    detail=prepared_error[4],
+                                    chunks=[],
+                                    chunk_offsets=[],
+                                    now=_utc_now(),
+                                )
+                                stored.append(prepared_error)
+                        connection.commit()
+                        for (
+                            done_index,
+                            candidate,
+                            _prior,
+                            status,
+                            _detail,
+                            chunks,
+                            _offsets,
+                        ) in stored:
+                            if status == "indexed":
+                                indexed += 1
+                                chunks_written += len(chunks)
+                            else:
+                                skipped += 1
+                            report(done_index, total_candidates, candidate.relative_path)
+                    except sqlite3.Error as exc:
+                        connection.rollback()
+                        logger.exception("Could not store full-text source batch")
+                        for (
+                            done_index,
+                            candidate,
+                            _prior,
+                            _status,
+                            _detail,
+                            _chunks,
+                            _offsets,
+                        ) in prepared:
+                            skipped += 1
+                            report(done_index, total_candidates, candidate.relative_path)
+                            logger.warning(
+                                "Full-text source skipped after batch failure: %s (%s)",
+                                candidate.relative_path,
+                                exc,
+                            )
+                if was_cancelled:
+                    break
 
             return TextIndexReport(
                 discovered=len(candidates),

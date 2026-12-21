@@ -25,13 +25,19 @@ def _write(path: Path, size: int = 8) -> None:
 
 
 def _wait_for_background_fingerprints(qapp, window: MainWindow, timeout: float = 5.0) -> None:
-    """Let the automatic post-scan fingerprint job finish before checking status text."""
+    """Let post-scan background jobs finish before checking status text."""
     deadline = time.monotonic() + timeout
-    while window._task_center.fingerprint_active and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
         qapp.processEvents()
+        if (
+            not window._task_center.fingerprint_active
+            and not window._task_center.jobs.active_keys()
+        ):
+            break
         time.sleep(0.01)
     qapp.processEvents()
     assert window._task_center.fingerprint_active is False
+    assert not window._task_center.jobs.active_keys()
 
 
 @pytest.fixture

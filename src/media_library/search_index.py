@@ -102,6 +102,14 @@ _INSERT_ITEM = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
     "SELECT 'item', CAST(li.id AS TEXT), " + _ITEM_TEXT + " FROM library_items li"
 )
+# Freshly scanned rows have no metadata fields, tags or aliases yet, so the
+# bulk import path only needs the library title and name.
+_INSERT_NEW_ITEM = (
+    "INSERT INTO library_search(entity_type, entity_id, text) "
+    "SELECT 'item', CAST(li.id AS TEXT), "
+    "COALESCE(li.title, '') || ' ' || COALESCE(li.name, '') "
+    "FROM library_items li"
+)
 _INSERT_BOOKMARK = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
     "SELECT 'bookmark', CAST(b.id AS TEXT), " + _BOOKMARK_TEXT + " FROM bookmarks b"
@@ -124,6 +132,10 @@ def _delete_item(connection: sqlite3.Connection, item_id: int) -> None:
     )
 
 
+def _id_chunks(item_ids: list[int], size: int = 400) -> list[list[int]]:
+    return [item_ids[offset : offset + size] for offset in range(0, len(item_ids), size)]
+
+
 def _delete_bookmark(connection: sqlite3.Connection, bookmark_id: int) -> None:
     connection.execute(
         "DELETE FROM library_search WHERE entity_type = 'bookmark' AND entity_id = ?",
@@ -142,9 +154,54 @@ def rebuild(connection: sqlite3.Connection) -> None:
 
 def sync_item(connection: sqlite3.Connection, item_id: int) -> None:
     """Refresh one media item's search row (call inside the writing transaction)."""
-    item_id = int(item_id)
-    _delete_item(connection, item_id)
-    connection.execute(_INSERT_ITEM + " WHERE li.id = ?", (item_id,))
+    sync_items(connection, [item_id])
+
+
+def _insert_items_with(connection: sqlite3.Connection, ids: list[int], statement: str) -> None:
+    for chunk in _id_chunks(ids):
+        placeholders = ", ".join("?" for _ in chunk)
+        connection.execute(
+            statement + f" WHERE li.id IN ({placeholders})",
+            chunk,
+        )
+
+
+def insert_items(connection: sqlite3.Connection, item_ids: list[int]) -> None:
+    """Bulk-insert search rows for freshly added items (no prior rows exist)."""
+    ids = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+    _insert_items_with(connection, ids, _INSERT_NEW_ITEM)
+
+
+def sync_items(connection: sqlite3.Connection, item_ids: list[int]) -> None:
+    """Refresh many item search rows with one FTS scan per chunk.
+
+    FTS5 ``UNINDEXED`` columns cannot use an index, so deleting one row at a
+    time scans the whole virtual table.  Batching the deletes keeps mass
+    updates (for example a rename) linear instead of quadratic.
+    """
+    ids = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+    for chunk in _id_chunks(ids):
+        placeholders = ", ".join("?" for _ in chunk)
+        connection.execute(
+            f"DELETE FROM library_search WHERE entity_type = 'item' "
+            f"AND entity_id IN ({placeholders})",
+            [str(item_id) for item_id in chunk],
+        )
+    # Existing rows may carry metadata and tags, so refreshes use the full
+    # projection rather than the lean fresh-import projection.
+    _insert_items_with(connection, ids, _INSERT_ITEM)
+
+
+def remove_items(connection: sqlite3.Connection, item_ids: list[int]) -> None:
+    """Drop search rows for many removed items in batched FTS deletes."""
+    ids = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+    for chunk in _id_chunks(ids):
+        placeholders = ", ".join("?" for _ in chunk)
+        connection.execute(
+            f"DELETE FROM library_search WHERE entity_type = 'item' "
+            f"AND entity_id IN ({placeholders})",
+            [str(item_id) for item_id in chunk],
+        )
 
 
 def sync_bookmark(connection: sqlite3.Connection, bookmark_id: int) -> None:
