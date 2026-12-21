@@ -1,0 +1,103 @@
+<p align="center">
+  <img src="src/media_library/assets/branding/catgirl_icon_transparent.png" width="112" alt="Media Library logo">
+</p>
+
+<h1 align="center">Media Library</h1>
+
+<p align="center"><strong>Your existing folders, now a media library.</strong></p>
+
+<p align="center">Games, anime, videos, images, voice/ASMR works, and website bookmarks in one local-first Windows desktop library.</p>
+
+<p align="center">
+  <a href="https://github.com/RapidClimb/media-library/releases/latest"><img src="https://img.shields.io/github/v/release/RapidClimb/media-library?style=flat-square" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square" alt="License: GPL-3.0-only">
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square" alt="Windows 10/11 x64">
+</p>
+
+![Media Library main window](docs/screenshots/default-light.png)
+
+[中文 README](README.md) · [Features](#features) · [Install](#install) · [Quick start](#quick-start) · [Known limitations](#known-limitations) · [Documentation](#documentation)
+
+> **Version note:** **1.17.0** is the current public release (published 2026-12-21). Download the Windows 10/11 x64 installer or portable package from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest), and verify it against `SHA256SUMS.txt`.
+
+Media Library never asks you to rename, move, or import files. It indexes your existing folders in place and brings collections scattered across drives into one place: searchable, playable, readable, and safe to tidy up. No account and no telemetry. Apart from online metadata lookups and update checks that you start yourself, it works fully offline.
+
+## Why Media Library
+
+- **Your folders stay yours** — every top-level file or folder becomes a library item; nothing is renamed, moved, or split up.
+- **Local first** — catalog database, settings, cover cache, and logs live under `data\` in the install root. Media files stay where they are.
+- **Reversible by design** — scanning, health checks, duplicate search, and similar-image grouping are read-only. Moves can be undone, and database migrations create and verify a snapshot first.
+- **Clear boundaries** — online metadata is never written by scanning or startup; provider fields are bound only after you explicitly fetch or confirm, and manual fields always win. No automatic file moves, no DRM circumvention, and no background update checks.
+
+## Features
+
+- **One catalog, easy to search** — games, anime, videos, images, voice/ASMR, and website bookmarks; favorites, ratings, multi-condition filters, and keyword search. Virtual Collections and Mixed Collections group items across categories without moving files.
+- **Play, read, and view** — a built-in player for video and audio with subtitles, audio tracks, speed control, A-B loop, playlists, LRC lyrics, chapters, resume, and completion tracking; a reader for TXT, DRM-free EPUB, and CBZ / ZIP comics with TOC, bookmarks, progress, and Continue Reading; image support for folder albums, collection albums, zoom, pan, fullscreen, and AVIF / HEIC / HEIF.
+- **Full-text search that takes you there** — search TXT / EPUB bodies, subtitles, LRC, and NFO. TXT / EPUB hits jump to the matching passage in the reader and highlight it.
+- **Metadata when you want it** — read NFO / ComicInfo / EPUB / audio tags and sidecar covers, and define editable filename regex derivation rules. Online sources include Steam, Bangumi, VNDB, optional TMDB, and manual DLsite lookup through a public read-only API.
+- **Tidy up safely** — preview imports, set ignore rules per folder, check library health, relocate roots, recover moved items by content fingerprint, and undo moves. Read-only disk usage, duplicate-file search, and similar-image grouping.
+- **Backups and self-checks** — database backup / restore, readable metadata JSON export, `--self-check`, and redacted diagnostics bundles. TMDB credentials stay in Windows Credential Manager.
+
+## Install
+
+Official downloads and checksums are on [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest).
+
+- **Installer** `MediaLibrary-Setup-*.exe`: per-user install, no administrator rights required. Upgrades replace only `app\` and keep `data\` and your media folders.
+- **Portable** `MediaLibrary-*-portable.zip`: extract it and run `app\MediaLibrary.exe`.
+- Requires **Windows 10 / 11 x64**. Current builds are unsigned, so SmartScreen may warn about an unknown publisher. Verify downloads against `SHA256SUMS.txt` in the release.
+
+```powershell
+Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
+```
+
+## Quick start
+
+1. Launch the app. First run creates `data\`, the five category folders (`游戏`, `番剧`, `视频`, `图片`, `音声`), `混合合集\`, and the retained `待整理\`.
+2. Add existing folders in Manage folders, then click Scan library.
+3. Select an item to see its details on the right. Double-click or use the action buttons to play or open it, edit metadata, add tags, or rate it.
+
+## Data and privacy
+
+- Library data lives under `data\` in the install root: `library.db`, `config.json`, `covers\`, `thumbs\`, `logs\`, `backups\`, and more. The portable build works the same way.
+- No account and no telemetry. Network access happens only for online metadata lookups, cover downloads, and update checks that you start.
+- Update checks run only after Settings → About → Check for updates… and read the GitHub release version, notes, and SHA-256. They never check in the background, download, or install anything.
+- TMDB credentials are stored only in Windows Credential Manager for the current user or supplied through environment variables. They are never written to `config.json`, logs, or the repository. See [SECURITY.md](SECURITY.md).
+
+<details>
+<summary><strong>More screenshots</strong></summary>
+
+| Dark theme | Built-in player |
+|---|---|
+| ![Dark theme](docs/screenshots/dark.png) | ![Built-in player](docs/screenshots/player.png) |
+
+| Metadata editor | Settings |
+|---|---|
+| ![Metadata editor](docs/screenshots/metadata.png) | ![Settings](docs/screenshots/settings.png) |
+
+</details>
+
+## Documentation
+
+- [Architecture and design principles](docs/ARCHITECTURE.md) — product principles, domain model, layers, and key data flows.
+- [Project map](docs/PROJECT_MAP.md) — source, tests, scripts, and documentation index.
+- [Design system](docs/DESIGN_SYSTEM.md) · [Development and contributing guide](CONTRIBUTING.md)
+- [Product and technical decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](docs/CHANGELOG.md)
+- [v1.17.0 release notes](docs/releases/v1.17.0.md) · [Large-library benchmarks](docs/BENCHMARK.md)
+- [Metadata guide](docs/METADATA.md) · [Packaging and self-checks](docs/PACKAGING.md)
+- [Third-party components](docs/THIRD_PARTY.md) · [Code-signing assessment](docs/CODE_SIGNING.md)
+- [中文 README](README.md) · [Security policy](SECURITY.md)
+
+Detailed project documents are currently maintained in Chinese; this README is the English overview.
+
+## Known limitations
+
+- Windows 10 / 11 x64 only; no macOS or Linux builds.
+- Builds are unsigned and have no automatic updates. The installer and portable package have not yet been verified on a second clean machine.
+- The reader does not support CBR / RAR, DRM-protected EPUB, MOBI / AZW3, or PDF.
+- Full-text search reads bounded local text sources. Queries shorter than three characters fall back to `LIKE` and may be slow on large libraries. Subtitle, LRC, and NFO hits show a read-only snippet without seeking the playback timeline.
+- Large-library benchmarks use synthetic data at the service layer; they do not represent real libraries, real disk I/O, or desktop rendering performance.
+- No plugin system, generic custom fields, or store / emulator configuration yet.
+
+## License
+
+Source code is licensed under [GPL-3.0-only](LICENSE). Third-party libraries, fonts, and logo attribution are documented in [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md). Logo image assets are provided by the project owner and are not automatically covered by the source-code license.

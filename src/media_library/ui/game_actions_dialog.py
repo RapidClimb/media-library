@@ -31,8 +31,9 @@ from PySide6.QtWidgets import (
 
 from ..games import DEFAULT_TRACKING_MODE, TRACKING_MODES, GameAction, GameError
 from .dialog_base import CenteredDialog
+from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
-from .endfield_widgets import ChamferButton as QPushButton
+from .status_feedback import announce_status
 
 if TYPE_CHECKING:
     from ..games import GameService
@@ -76,14 +77,6 @@ class GameActionsDialog(CenteredDialog):
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
-    def _new_button(self, object_name: str, handler) -> QPushButton:
-        button = QPushButton(self)
-        button.setObjectName(object_name)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setAutoDefault(False)
-        button.clicked.connect(handler)
-        return button
-
     def _new_label(self, key: str, parent: QWidget) -> QLabel:
         label = QLabel(self._t(key), parent)
         label.setObjectName("fieldLabel")
@@ -92,33 +85,24 @@ class GameActionsDialog(CenteredDialog):
     def _build_ui(self) -> None:
         t = self._t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        heading = QVBoxLayout()
-        heading.setSpacing(2)
-        badge = QLabel(t("game.actions.badge"), self)
-        badge.setObjectName("eyebrow")
-        title = QLabel(self._item.effective_title, self)
-        title.setObjectName("dialogTitle")
-        title.setWordWrap(True)
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        layout.addLayout(heading)
-        layout.addSpacing(6)
-
-        description = QLabel(t("game.actions.description"), self)
-        description.setObjectName("dialogDescription")
-        description.setWordWrap(True)
-        layout.addWidget(description)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("game.actions.badge"),
+            title=self._item.effective_title,
+            description=t("game.actions.description"),
+        )
+        self._header.add_to(layout)
         layout.addSpacing(12)
 
         body = QHBoxLayout()
-        body.setSpacing(18)
+        body.setSpacing(16)
 
         # Left column: stored actions.
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setSpacing(8)
         left.addWidget(self._new_label("game.actions.list_title", self))
         self._actions_list = QListWidget(self)
         self._actions_list.setObjectName("gameActionsList")
@@ -127,7 +111,7 @@ class GameActionsDialog(CenteredDialog):
         self._actions_list.setAlternatingRowColors(False)
         self._actions_list.currentRowChanged.connect(self._on_row_changed)
         left.addWidget(self._actions_list, 1)
-        self._new_button_widget = self._new_button("primaryButton", self._on_new_action)
+        self._new_button_widget = self._make_button("primaryButton", self._on_new_action)
         self._new_button_widget.setText(t("game.actions.new"))
         left.addWidget(self._new_button_widget)
         body.addLayout(left, 0)
@@ -143,7 +127,7 @@ class GameActionsDialog(CenteredDialog):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(10)
+        form.setVerticalSpacing(12)
 
         self._name_edit = QLineEdit(self)
         self._name_edit.setObjectName("gameActionNameEdit")
@@ -160,7 +144,7 @@ class GameActionsDialog(CenteredDialog):
         self._executable_edit.setReadOnly(True)
         self._executable_edit.setPlaceholderText(t("game.actions.executable.placeholder"))
         executable_row.addWidget(self._executable_edit, 1)
-        self._browse_button = self._new_button("secondaryButton", self._on_browse)
+        self._browse_button = self._make_button("secondaryButton", self._on_browse)
         self._browse_button.setText(t("game.actions.browse"))
         executable_row.addWidget(self._browse_button, 0)
         self._executable_label = self._new_label("game.actions.executable.label", self)
@@ -204,13 +188,13 @@ class GameActionsDialog(CenteredDialog):
 
         editor_buttons = QHBoxLayout()
         editor_buttons.setSpacing(8)
-        self._save_button = self._new_button("primaryButton", self._on_save)
+        self._save_button = self._make_button("primaryButton", self._on_save)
         self._save_button.setText(t("game.actions.save"))
         editor_buttons.addWidget(self._save_button)
-        self._default_button = self._new_button("secondaryButton", self._on_set_default)
+        self._default_button = self._make_button("secondaryButton", self._on_set_default)
         self._default_button.setText(t("game.actions.set_default"))
         editor_buttons.addWidget(self._default_button)
-        self._delete_button = self._new_button("secondaryButton", self._on_delete)
+        self._delete_button = self._make_button("dangerButton", self._on_delete)
         self._delete_button.setText(t("game.actions.delete"))
         editor_buttons.addWidget(self._delete_button)
         editor_buttons.addStretch(1)
@@ -236,7 +220,7 @@ class GameActionsDialog(CenteredDialog):
 
         footer = QHBoxLayout()
         footer.addStretch(1)
-        self._close_button = self._new_button("secondaryButton", self.close)
+        self._close_button = self._make_button("secondaryButton", self.close)
         self._close_button.setText(t("game.actions.close"))
         footer.addWidget(self._close_button)
         layout.addLayout(footer)
@@ -249,7 +233,7 @@ class GameActionsDialog(CenteredDialog):
         return None
 
     def _show_status(self, text: str, *, error: bool = False) -> None:
-        self._status_label.setText(text)
+        announce_status(self._status_label, text, transient=not error)
         set_text_tone(self._status_label, "attention" if error else "ink")
 
     def _reload_actions(self, *, select_id: int | None = None) -> None:

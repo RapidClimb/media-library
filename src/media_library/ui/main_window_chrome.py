@@ -100,10 +100,15 @@ class MainWindowChromeMixin:
         def _open_roots_dialog(self) -> None: ...
         def _open_maintenance_dialog(self) -> None: ...
         def _open_import_preview_dialog(self) -> None: ...
-        def _open_collections_dialog(self) -> None: ...
+        def _open_collections_dialog(self, initial_collection_id: int | None = None) -> None: ...
+        def _open_fulltext_search(self, initial_query: str = "") -> None: ...
+        def _open_fulltext_search_from_search(self) -> None: ...
+        def cancel_text_index(self) -> bool: ...
         def _open_continue_watching_dialog(self) -> None: ...
+        def _open_continue_reading_dialog(self) -> None: ...
         def _open_reader_dialog(self) -> None: ...
         def _open_duplicates(self) -> None: ...
+        def _open_similar_images(self) -> None: ...
         def _start_scan(self) -> None: ...
         def _open_metadata_batch_dialog(self) -> None: ...
         def _open_metadata_health_dialog(self) -> None: ...
@@ -130,6 +135,7 @@ class MainWindowChromeMixin:
         def _open_metadata_dialog(self) -> None: ...
         def _refetch_current_metadata(self) -> None: ...
         def _open_current_media(self) -> None: ...
+        def _open_current_reader(self) -> None: ...
         def _toggle_favorite(self) -> None: ...
         def _toggle_completion(self) -> None: ...
         def _choose_game_executable_clicked(self) -> None: ...
@@ -275,7 +281,7 @@ class MainWindowChromeMixin:
         self._title_column.setFixedHeight(HEADER_TITLE_HEIGHT)
         heading = QVBoxLayout(self._title_column)
         heading.setContentsMargins(0, 0, 0, 0)
-        heading.setSpacing(1)
+        heading.setSpacing(4)
         self._eyebrow = QLabel(self._title_column)
         self._eyebrow.setObjectName("eyebrow")
         self._page_title = AccentTitle(self._title_column)
@@ -300,11 +306,16 @@ class MainWindowChromeMixin:
         self._search_input.setClearButtonEnabled(True)
         self._search_input.setMaxLength(160)
         self._search_input.textChanged.connect(self._on_search_changed)
+        self._search_input.returnPressed.connect(self._open_fulltext_search_from_search)
         toolbar.addWidget(self._search_input, 1)
         self._continue_watching_button = self._new_button(
             content, handler=self._open_continue_watching_dialog
         )
         toolbar.addWidget(self._continue_watching_button)
+        self._continue_reading_button = self._new_button(
+            content, handler=self._open_continue_reading_dialog
+        )
+        toolbar.addWidget(self._continue_reading_button)
         self._tools_button = self._new_button(content, handler=self._show_tools_menu)
         toolbar.addWidget(self._tools_button)
         self._build_tools_menu(content)
@@ -396,6 +407,30 @@ class MainWindowChromeMixin:
         layout.addWidget(self._metadata_progress_panel)
         layout.addSpacing(S["sm"])
 
+        self._text_index_progress_panel = ToneFrame(content)
+        self._text_index_progress_panel.setObjectName("textIndexProgressPanel")
+        text_progress_layout = QHBoxLayout(self._text_index_progress_panel)
+        text_progress_layout.setContentsMargins(16, 8, 12, 8)
+        text_progress_layout.setSpacing(12)
+        self._text_index_progress_label = QLabel(self._text_index_progress_panel)
+        self._text_index_progress_label.setObjectName("textIndexProgressLabel")
+        text_progress_layout.addWidget(self._text_index_progress_label, 1)
+        self._text_index_progress_bar = QProgressBar(self._text_index_progress_panel)
+        self._text_index_progress_bar.setObjectName("textIndexProgress")
+        self._text_index_progress_bar.setTextVisible(False)
+        self._text_index_progress_bar.setFixedHeight(8)
+        self._text_index_progress_bar.setMinimumWidth(180)
+        self._text_index_progress_bar.setRange(0, 1)
+        self._text_index_progress_bar.setValue(0)
+        text_progress_layout.addWidget(self._text_index_progress_bar)
+        self._text_index_cancel_button = self._new_button(
+            self._text_index_progress_panel, "miniButton", handler=self.cancel_text_index
+        )
+        text_progress_layout.addWidget(self._text_index_cancel_button)
+        self._text_index_progress_panel.hide()
+        layout.addWidget(self._text_index_progress_panel)
+        layout.addSpacing(S["sm"])
+
         body = QHBoxLayout()
         body.setSpacing(S["lg"])
         body.addLayout(self._build_library_stack(content), 1)
@@ -417,14 +452,18 @@ class MainWindowChromeMixin:
         )
         self._collections_action = self._new_tool_action(parent, self._open_collections_dialog)
         self._reader_action = self._new_tool_action(parent, self._open_reader_dialog)
+        self._fulltext_search_action = self._new_tool_action(parent, self._open_fulltext_search)
         self._duplicates_action = self._new_tool_action(parent, self._open_duplicates)
+        self._similar_images_action = self._new_tool_action(parent, self._open_similar_images)
         self._tool_actions: tuple[QAction, ...] = (
             self._manage_action,
             self._maintenance_action,
             self._import_preview_action,
             self._collections_action,
             self._reader_action,
+            self._fulltext_search_action,
             self._duplicates_action,
+            self._similar_images_action,
         )
         for action in self._tool_actions:
             menu.addAction(action)
@@ -435,7 +474,7 @@ class MainWindowChromeMixin:
         bar = ToneFrame(parent)
         bar.setObjectName("metadataActionsBar")
         row = QHBoxLayout(bar)
-        row.setContentsMargins(16, 6, 10, 6)
+        row.setContentsMargins(16, 8, 12, 8)
         row.setSpacing(8)
         self._metadata_group_label = QLabel(bar)
         self._metadata_group_label.setObjectName("metadataGroupLabel")
@@ -483,7 +522,6 @@ class MainWindowChromeMixin:
         self._bulk_tags_button = add_button(self._open_bulk_tags_dialog)
         self._tag_manager_button = add_button(self._open_tag_manager)
         self._new_bookmark_button = add_button(self._open_new_bookmark_dialog)
-        self._delete_bookmark_button = add_button(self._delete_selected_bookmarks)
         row.addStretch(1)
         self._saved_filters_button = self._new_button(
             controls, handler=self._show_saved_filters_menu
@@ -509,7 +547,7 @@ class MainWindowChromeMixin:
         bar = ToneFrame(parent)
         bar.setObjectName("tagFilterBar")
         bar_layout = QHBoxLayout(bar)
-        bar_layout.setContentsMargins(16, 7, 8, 7)
+        bar_layout.setContentsMargins(16, 8, 8, 8)
         bar_layout.setSpacing(8)
         self._tag_filter_summary_label = QLabel(bar)
         self._tag_filter_summary_label.setObjectName("tagFilterSummary")
@@ -566,7 +604,7 @@ class MainWindowChromeMixin:
         self._empty_state = EmptyCanvas(self._stack)
         self._empty_state.setObjectName("emptyState")
         empty_layout = QVBoxLayout(self._empty_state)
-        empty_layout.setContentsMargins(44, 38, 44, 38)
+        empty_layout.setContentsMargins(32, 32, 32, 32)
         empty_layout.setSpacing(0)
         empty_layout.addStretch(1)
         self._empty_title = QLabel(self._empty_state)
@@ -588,11 +626,11 @@ class MainWindowChromeMixin:
         self._empty_roots.setMaximumWidth(600)
         self._empty_roots.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         empty_layout.addWidget(self._empty_title)
-        empty_layout.addSpacing(9)
+        empty_layout.addSpacing(8)
         empty_layout.addWidget(self._empty_description, 0, Qt.AlignmentFlag.AlignHCenter)
-        empty_layout.addSpacing(20)
+        empty_layout.addSpacing(24)
         empty_layout.addWidget(self._empty_roots_heading)
-        empty_layout.addSpacing(7)
+        empty_layout.addSpacing(8)
         empty_layout.addWidget(self._empty_roots, 0, Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch(1)
         self._stack.addWidget(self._empty_state)
@@ -606,7 +644,7 @@ class MainWindowChromeMixin:
         panel.setObjectName("itemDetailPanel")
         panel.setFixedWidth(332)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 18, 16, 16)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(0)
         self._detail_stack = QStackedWidget(panel)
         self._detail_stack.setObjectName("detailStack")
@@ -614,7 +652,7 @@ class MainWindowChromeMixin:
 
         empty_page = QWidget(self._detail_stack)
         empty_layout = QVBoxLayout(empty_page)
-        empty_layout.setContentsMargins(10, 10, 10, 10)
+        empty_layout.setContentsMargins(12, 12, 12, 12)
         empty_layout.setSpacing(0)
         empty_layout.addStretch(1)
         self._detail_empty_title = QLabel(empty_page)
@@ -626,19 +664,26 @@ class MainWindowChromeMixin:
         self._detail_empty_text.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self._detail_empty_text.setWordWrap(True)
         empty_layout.addWidget(self._detail_empty_title)
-        empty_layout.addSpacing(9)
+        empty_layout.addSpacing(8)
         empty_layout.addWidget(self._detail_empty_text)
         empty_layout.addStretch(1)
         self._detail_stack.addWidget(empty_page)
 
-        detail_scroll = QScrollArea(self._detail_stack)
+        detail_view = QWidget(self._detail_stack)
+        detail_view.setObjectName("detailView")
+        detail_view_layout = QVBoxLayout(detail_view)
+        detail_view_layout.setContentsMargins(0, 0, 0, 0)
+        detail_view_layout.setSpacing(4)
+        detail_scroll = QScrollArea(detail_view)
         detail_scroll.setObjectName("detailScroll")
         detail_scroll.setWidgetResizable(True)
         detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
         detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        detail_view_layout.addWidget(detail_scroll, 1)
+        self._detail_scroll = detail_scroll
         detail_page = QWidget()
         detail_layout = QVBoxLayout(detail_page)
-        detail_layout.setContentsMargins(0, 0, 2, 0)
+        detail_layout.setContentsMargins(0, 0, 4, 0)
         detail_layout.setSpacing(0)
 
         self._detail_cover = CoverLabel(detail_page)
@@ -646,7 +691,7 @@ class MainWindowChromeMixin:
         self._detail_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._detail_cover.setFixedHeight(132)
         detail_layout.addWidget(self._detail_cover)
-        detail_layout.addSpacing(14)
+        detail_layout.addSpacing(16)
 
         self._detail_title = QLabel(detail_page)
         self._detail_title.setObjectName("detailTitle")
@@ -656,14 +701,14 @@ class MainWindowChromeMixin:
         self._detail_signal_bar = SignalBar(detail_page)
         self._detail_signal_bar.setObjectName("detailSignalBar")
         self._detail_signal_bar.setFixedHeight(3)
-        detail_layout.addSpacing(5)
+        detail_layout.addSpacing(4)
         detail_layout.addWidget(self._detail_signal_bar)
         detail_layout.addSpacing(8)
 
         self._rating_row_widget = QWidget(detail_page)
         rating_row = QHBoxLayout(self._rating_row_widget)
         rating_row.setContentsMargins(0, 0, 0, 0)
-        rating_row.setSpacing(10)
+        rating_row.setSpacing(12)
         self._rating_label = QLabel(self._rating_row_widget)
         self._rating_label.setObjectName("detailKey")
         rating_row.addWidget(self._rating_label)
@@ -671,10 +716,10 @@ class MainWindowChromeMixin:
         rating_row.addWidget(self._rating_widget)
         rating_row.addStretch(1)
         detail_layout.addWidget(self._rating_row_widget)
-        detail_layout.addSpacing(10)
+        detail_layout.addSpacing(12)
 
         badge_row = QHBoxLayout()
-        badge_row.setSpacing(6)
+        badge_row.setSpacing(8)
         self._detail_status = BadgeLabel(detail_page)
         self._detail_status.setObjectName("availabilityBadge")
         self._detail_status.setProperty("state", "available")
@@ -685,11 +730,16 @@ class MainWindowChromeMixin:
             detail_page, "miniButton", handler=self._open_bookmark_edit_dialog
         )
         badge_row.addWidget(self._bookmark_edit_button)
+        self._delete_bookmark_button = self._new_button(
+            detail_page, "dangerButton", handler=self._delete_selected_bookmarks
+        )
+        self._delete_bookmark_button.hide()
+        badge_row.addWidget(self._delete_bookmark_button)
         detail_layout.addLayout(badge_row)
-        detail_layout.addSpacing(6)
+        detail_layout.addSpacing(8)
 
         tool_row = QHBoxLayout()
-        tool_row.setSpacing(6)
+        tool_row.setSpacing(8)
         self._item_tags_button = self._new_button(
             detail_page, "miniButton", handler=self._open_item_tags_dialog
         )
@@ -705,30 +755,10 @@ class MainWindowChromeMixin:
         tool_row.addWidget(self._refetch_metadata_button)
         tool_row.addStretch(1)
         detail_layout.addLayout(tool_row)
-        detail_layout.addSpacing(10)
-
-        action_row = QHBoxLayout()
-        action_row.setSpacing(8)
-        self._play_button = self._new_button(
-            detail_page, "primaryButton", handler=self._open_current_media
-        )
-        self._play_button.hide()
-        self._favorite_button = self._new_button(
-            detail_page, "favoriteButton", handler=self._toggle_favorite
-        )
-        self._favorite_button.setCheckable(True)
-        action_row.addWidget(self._play_button, 1)
-        action_row.addWidget(self._favorite_button, 0)
-        self._completion_button = self._new_button(
-            detail_page, "miniButton", handler=self._toggle_completion
-        )
-        self._completion_button.hide()
-        action_row.addWidget(self._completion_button, 0)
-        detail_layout.addLayout(action_row)
         detail_layout.addSpacing(12)
 
         detail_layout.addWidget(Hairline(detail_page))
-        detail_layout.addSpacing(10)
+        detail_layout.addSpacing(12)
 
         specs = (
             ("category", "library.detail.category"),
@@ -749,7 +779,7 @@ class MainWindowChromeMixin:
             field_widget = QWidget(detail_page)
             field_layout = QHBoxLayout(field_widget)
             field_layout.setContentsMargins(0, 0, 0, 0)
-            field_layout.setSpacing(10)
+            field_layout.setSpacing(12)
             key_label = QLabel(field_widget)
             key_label.setObjectName("detailKey")
             key_label.setProperty("translation_key", key)
@@ -771,7 +801,7 @@ class MainWindowChromeMixin:
             self._detail_key_labels[field] = key_label
             self._detail_values[field] = value_label
             if index < len(specs) - 1:
-                detail_layout.addSpacing(7)
+                detail_layout.addSpacing(8)
 
         for field in (
             "activity",
@@ -822,6 +852,35 @@ class MainWindowChromeMixin:
         root_value_label.customContextMenuRequested.connect(self._show_detail_path_menu)
         detail_layout.addStretch(1)
         detail_scroll.setWidget(detail_page)
-        self._detail_stack.addWidget(detail_scroll)
+
+        detail_footer = QWidget(detail_view)
+        detail_footer.setObjectName("detailFooter")
+        action_row = QHBoxLayout(detail_footer)
+        action_row.setContentsMargins(0, 0, 4, 0)
+        action_row.setSpacing(8)
+        self._read_button = self._new_button(
+            detail_footer, "primaryButton", handler=self._open_current_reader
+        )
+        self._read_button.hide()
+        self._play_button = self._new_button(
+            detail_footer, "primaryButton", handler=self._open_current_media
+        )
+        self._play_button.hide()
+        self._favorite_button = self._new_button(
+            detail_footer, "favoriteButton", handler=self._toggle_favorite
+        )
+        self._favorite_button.setCheckable(True)
+        action_row.addWidget(self._read_button, 1)
+        action_row.addWidget(self._play_button, 1)
+        action_row.addWidget(self._favorite_button, 0)
+        self._completion_button = self._new_button(
+            detail_footer, "miniButton", handler=self._toggle_completion
+        )
+        self._completion_button.hide()
+        action_row.addWidget(self._completion_button, 0)
+        detail_view_layout.addWidget(Hairline(detail_view))
+        detail_view_layout.addWidget(detail_footer)
+        self._detail_footer = detail_footer
+        self._detail_stack.addWidget(detail_view)
         self._detail_stack.setCurrentIndex(0)
         return panel

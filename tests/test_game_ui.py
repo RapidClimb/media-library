@@ -157,7 +157,7 @@ class FakeGameProcess:
 
 
 def test_launch_tracks_session_until_process_tree_ends(qapp, game_window, monkeypatch) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _tmp_path = game_window
     item = _select(win, qapp, "Star Quest")
@@ -231,7 +231,7 @@ def test_launch_tracks_session_until_process_tree_ends(qapp, game_window, monkey
 
 
 def test_launch_without_target_prompts_then_launches(qapp, game_window, monkeypatch) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _tmp_path = game_window
     item = _select(win, qapp, "Star Quest")
@@ -267,7 +267,7 @@ def test_launch_without_target_prompts_then_launches(qapp, game_window, monkeypa
 
 
 def test_launch_failure_shows_warning_and_records_nothing(qapp, game_window, monkeypatch) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _tmp_path = game_window
     item = _select(win, qapp, "Star Quest")
@@ -293,7 +293,7 @@ def test_launch_failure_shows_warning_and_records_nothing(qapp, game_window, mon
 
 
 def test_close_confirmation_no_then_yes_finalizes_game(qapp, game_window, monkeypatch) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _tmp_path = game_window
     item = _select(win, qapp, "Star Quest")

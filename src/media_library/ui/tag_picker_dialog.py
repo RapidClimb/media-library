@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from ..library import LibraryItem
 from ..tagging import TagError, order_tag_tree
+from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .tag_common import group_tags_by_kind, make_color_icon, tag_error_text
@@ -100,39 +101,33 @@ class TagAssignmentDialog(QDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        badge = QLabel(
-            t("tag.assign.badge_single" if self._single else "tag.assign.badge_bulk"),
-            root,
-        )
-        badge.setObjectName("eyebrow")
-        layout.addWidget(badge)
-        layout.addSpacing(2)
-        self._title_label = QLabel(
-            t("tag.assign.edit_title", title=self._items[0].effective_title)
-            if self._single
-            else t("tag.assign.bulk_title"),
-            root,
-        )
-        self._title_label.setObjectName("playerHeaderTitle")
-        self._title_label.setWordWrap(True)
-        layout.addWidget(self._title_label)
-        layout.addSpacing(8)
         intro_text = (
             t("tag.assign.single_intro")
             if self._single
             else t("tag.assign.bulk_intro", count=len(self._items))
         )
-        self._intro_label = QLabel(intro_text, root)
-        self._intro_label.setObjectName("metadataHint")
-        self._intro_label.setWordWrap(True)
-        layout.addWidget(self._intro_label)
-        layout.addSpacing(10)
+        self._header = DialogHeader(
+            root,
+            eyebrow=t("tag.assign.badge_single" if self._single else "tag.assign.badge_bulk"),
+            title=(
+                t("tag.assign.edit_title", title=self._items[0].effective_title)
+                if self._single
+                else t("tag.assign.bulk_title")
+            ),
+            description=intro_text,
+        )
+        self._title_label = self._header.title_label
+        self._intro_label = self._header.description_label
+        if self._intro_label is None:
+            raise RuntimeError("Tag picker dialog description label is missing.")
+        self._header.add_to(layout)
+        layout.addSpacing(12)
         if not self._single:
             mode_row = QHBoxLayout()
-            mode_row.setSpacing(10)
+            mode_row.setSpacing(12)
             mode_label = QLabel(t("tag.assign.mode_label"), root)
             mode_label.setObjectName("detailKey")
             mode_row.addWidget(mode_label)
@@ -148,7 +143,7 @@ class TagAssignmentDialog(QDialog):
             self._bulk_add_radio.setChecked(True)
             mode_row.addStretch(1)
             layout.addLayout(mode_row)
-            layout.addSpacing(10)
+            layout.addSpacing(12)
 
         self._scroll = QScrollArea(root)
         self._scroll.setObjectName("detailScroll")
@@ -159,7 +154,7 @@ class TagAssignmentDialog(QDialog):
         content.setObjectName("root")
         content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         groups_layout = QVBoxLayout(content)
-        groups_layout.setContentsMargins(4, 4, 10, 4)
+        groups_layout.setContentsMargins(4, 4, 12, 4)
         groups_layout.setSpacing(0)
         if not self._tags:
             empty = QLabel(t("tag.assign.empty"), content)
@@ -194,7 +189,7 @@ class TagAssignmentDialog(QDialog):
                     checkbox.setChecked(False)
                 groups_layout.addWidget(checkbox)
                 self._checks[tag.id] = checkbox
-            groups_layout.addSpacing(10)
+            groups_layout.addSpacing(12)
         groups_layout.addStretch(1)
         self._scroll.setWidget(content)
         layout.addWidget(self._scroll, 1)
@@ -237,15 +232,20 @@ class TagAssignmentDialog(QDialog):
         self.setWindowTitle(
             self._t("tag.assign.bulk_remove_title" if remove else "tag.assign.bulk_title")
         )
-        self._intro_label.setText(
-            self._t(
-                "tag.assign.bulk_remove_intro" if remove else "tag.assign.bulk_intro",
-                count=len(self._items),
+        intro = self._intro_label
+        if intro is not None:
+            intro.setText(
+                self._t(
+                    "tag.assign.bulk_remove_intro" if remove else "tag.assign.bulk_intro",
+                    count=len(self._items),
+                )
             )
-        )
         self._apply_button.setText(
             self._t("tag.assign.apply_bulk_remove" if remove else "tag.assign.apply_bulk")
         )
+        self._apply_button.setObjectName("dangerButton" if remove else "primaryButton")
+        self._apply_button.updateGeometry()
+        self._apply_button.update()
 
     def _submit(self) -> None:
         self._error_label.setText("")
@@ -342,25 +342,20 @@ class TagFilterDialog(QDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        badge = QLabel(t("tag.filter.badge"), root)
-        badge.setObjectName("eyebrow")
-        layout.addWidget(badge)
-        layout.addSpacing(2)
-        title = QLabel(t("tag.filter.title"), root)
-        title.setObjectName("playerHeaderTitle")
-        layout.addWidget(title)
-        layout.addSpacing(8)
-        intro = QLabel(t("tag.filter.intro"), root)
-        intro.setObjectName("metadataHint")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        layout.addSpacing(10)
+        self._header = DialogHeader(
+            root,
+            eyebrow=t("tag.filter.badge"),
+            title=t("tag.filter.title"),
+            description=t("tag.filter.intro"),
+        )
+        self._header.add_to(layout)
+        layout.addSpacing(12)
 
         mode_row = QHBoxLayout()
-        mode_row.setSpacing(10)
+        mode_row.setSpacing(12)
         mode_label = QLabel(t("tag.filter.match_label"), root)
         mode_label.setObjectName("detailKey")
         mode_row.addWidget(mode_label)
@@ -375,7 +370,7 @@ class TagFilterDialog(QDialog):
             mode_row.addSpacing(12)
         mode_row.addStretch(1)
         layout.addLayout(mode_row)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
         if self.match_mode == "all":
             self._all_radio.setChecked(True)
         else:
@@ -390,7 +385,7 @@ class TagFilterDialog(QDialog):
         content.setObjectName("root")
         content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         groups_layout = QVBoxLayout(content)
-        groups_layout.setContentsMargins(4, 4, 10, 4)
+        groups_layout.setContentsMargins(4, 4, 12, 4)
         groups_layout.setSpacing(0)
         if not self._tags:
             empty = QLabel(t("tag.filter.empty"), content)
@@ -414,7 +409,7 @@ class TagFilterDialog(QDialog):
                     )
                 groups_layout.addWidget(checkbox)
                 self._checks[tag.id] = checkbox
-            groups_layout.addSpacing(10)
+            groups_layout.addSpacing(12)
         groups_layout.addStretch(1)
         self._scroll.setWidget(content)
         layout.addWidget(self._scroll, 1)
@@ -456,7 +451,7 @@ class TagFilterDialog(QDialog):
         self._year_to_edit.setPlaceholderText(t("filter.year.to_placeholder"))
         self._year_to_edit.setText(str(self.year_to) if self.year_to is not None else "")
         year_row = QHBoxLayout()
-        year_row.setSpacing(6)
+        year_row.setSpacing(8)
         year_row.addWidget(self._year_from_edit)
         dash = QLabel("–", root)
         dash.setObjectName("metadataHint")

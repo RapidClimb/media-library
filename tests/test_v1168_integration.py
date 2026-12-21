@@ -245,7 +245,7 @@ def test_image_selection_long_root_path_and_actions_fit(
         assert root_label.__class__.__name__ == "ElidedLabel"
         assert root_label.text() == str(root)
         assert root_label.toolTip() == str(root / "photo.png")
-        detail_scroll = window._detail_stack.widget(1)
+        detail_scroll = window._detail_scroll
         detail_page = detail_scroll.widget()
         assert detail_page.minimumSizeHint().width() <= detail_scroll.viewport().width()
         for button in window._detail_panel.findChildren(QPushButton):

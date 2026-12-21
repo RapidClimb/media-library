@@ -29,6 +29,7 @@ from ..bookmarks import (
     BookmarkError,
 )
 from ..tagging import TagError
+from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .endfield_widgets import CoverLabel
@@ -82,7 +83,7 @@ class BookmarkDialog(QDialog):
             )
         )
         self.setModal(True)
-        self.setMinimumSize(680, 640)
+        self.setMinimumSize(680, 680)
         self.resize(760, 720)
         self._build_ui()
         polish_endfield(self)
@@ -102,34 +103,27 @@ class BookmarkDialog(QDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(0)
 
-        badge = QLabel(t("bookmark.dialog.badge"), root)
-        badge.setObjectName("eyebrow")
-        layout.addWidget(badge)
-        layout.addSpacing(2)
-        self._heading = QLabel(
-            t(
+        self._header = DialogHeader(
+            root,
+            eyebrow=t("bookmark.dialog.badge"),
+            title=t(
                 "bookmark.dialog.edit_title"
                 if self._bookmark is not None
                 else "bookmark.dialog.new_title"
             ),
-            root,
+            description=t("bookmark.dialog.hint"),
         )
-        self._heading.setObjectName("playerHeaderTitle")
-        layout.addWidget(self._heading)
-        layout.addSpacing(6)
-        hint = QLabel(t("bookmark.dialog.hint"), root)
-        hint.setObjectName("metadataHint")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        layout.addSpacing(10)
+        self._heading = self._header.title_label
+        self._header.add_to(layout)
+        layout.addSpacing(12)
 
         url_label = QLabel(t("bookmark.field.url"), root)
         url_label.setObjectName("detailKey")
         layout.addWidget(url_label)
-        layout.addSpacing(3)
+        layout.addSpacing(4)
         self._url_input = QLineEdit(root)
         self._url_input.setObjectName("metadataLookupInput")
         self._url_input.setMaxLength(BOOKMARK_URL_MAX_LENGTH + 100)
@@ -141,7 +135,7 @@ class BookmarkDialog(QDialog):
         title_label = QLabel(t("bookmark.field.title"), root)
         title_label.setObjectName("detailKey")
         layout.addWidget(title_label)
-        layout.addSpacing(3)
+        layout.addSpacing(4)
         self._title_input = QLineEdit(root)
         self._title_input.setObjectName("metadataInput")
         self._title_input.setMaxLength(BOOKMARK_TITLE_MAX_LENGTH)
@@ -153,7 +147,7 @@ class BookmarkDialog(QDialog):
         description_label = QLabel(t("bookmark.description"), root)
         description_label.setObjectName("detailKey")
         layout.addWidget(description_label)
-        layout.addSpacing(3)
+        layout.addSpacing(4)
         self._description_input = QPlainTextEdit(root)
         self._description_input.setObjectName("metadataDescription")
         self._description_input.setMaximumHeight(78)
@@ -165,7 +159,7 @@ class BookmarkDialog(QDialog):
         icon_label = QLabel(t("bookmark.icon.label"), root)
         icon_label.setObjectName("detailKey")
         layout.addWidget(icon_label)
-        layout.addSpacing(3)
+        layout.addSpacing(4)
         icon_row = QHBoxLayout()
         icon_row.setSpacing(12)
         self._icon_preview = CoverLabel(root)
@@ -174,7 +168,7 @@ class BookmarkDialog(QDialog):
         self._icon_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         icon_row.addWidget(self._icon_preview)
         icon_actions = QVBoxLayout()
-        icon_actions.setSpacing(5)
+        icon_actions.setSpacing(4)
         icon_buttons = QHBoxLayout()
         icon_buttons.setSpacing(8)
         self._choose_icon_button = QPushButton(t("bookmark.icon.choose"), root)
@@ -196,12 +190,12 @@ class BookmarkDialog(QDialog):
         icon_actions.addStretch(1)
         icon_row.addLayout(icon_actions, 1)
         layout.addLayout(icon_row)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         tags_label = QLabel(t("bookmark.tags.label"), root)
         tags_label.setObjectName("detailKey")
         layout.addWidget(tags_label)
-        layout.addSpacing(3)
+        layout.addSpacing(4)
         self._tags_scroll = QScrollArea(root)
         self._tags_scroll.setObjectName("detailScroll")
         self._tags_scroll.setWidgetResizable(True)
@@ -212,7 +206,7 @@ class BookmarkDialog(QDialog):
         tags_content.setObjectName("root")
         tags_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         tags_layout = QVBoxLayout(tags_content)
-        tags_layout.setContentsMargins(4, 4, 10, 4)
+        tags_layout.setContentsMargins(4, 4, 12, 4)
         tags_layout.setSpacing(0)
         if not self._tags:
             empty_tags = QLabel(t("tag.assign.empty"), tags_content)
@@ -226,7 +220,7 @@ class BookmarkDialog(QDialog):
             kind_heading = QLabel(t(f"tag.kind.{kind}"), tags_content)
             kind_heading.setObjectName("sectionHeading")
             tags_layout.addWidget(kind_heading)
-            tags_layout.addSpacing(3)
+            tags_layout.addSpacing(4)
             for tag in tags:
                 checkbox = QCheckBox(tag.name, tags_content)
                 checkbox.setIcon(make_color_icon(tag.color, 12))
@@ -239,14 +233,14 @@ class BookmarkDialog(QDialog):
         tags_layout.addStretch(1)
         self._tags_scroll.setWidget(tags_content)
         layout.addWidget(self._tags_scroll, 1)
-        layout.addSpacing(7)
+        layout.addSpacing(8)
 
         self._error_label = QLabel("", root)
         self._error_label.setObjectName("metadataStatus")
         set_text_tone(self._error_label, "attention")
         self._error_label.setWordWrap(True)
         layout.addWidget(self._error_label)
-        layout.addSpacing(7)
+        layout.addSpacing(8)
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)

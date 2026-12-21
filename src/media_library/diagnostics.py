@@ -38,10 +38,33 @@ DEFAULT_LOG_TAIL_BYTES = 128 * 1024
 _COUNTED_TABLES = (
     "library_roots",
     "library_items",
-    "tags",
-    "bookmarks",
+    "library_item_fingerprints",
     "item_metadata_links",
+    "item_metadata_fields",
+    "item_manual_covers",
+    "item_local_covers",
+    "metadata_derivation_rules",
+    "tags",
+    "tag_aliases",
+    "item_tags",
+    "bookmarks",
+    "bookmark_tags",
+    "saved_filters",
+    "game_targets",
+    "game_actions",
+    "game_sessions",
     "playback_positions",
+    "playback_completion",
+    "playback_sessions",
+    "collections",
+    "collection_items",
+    "reading_positions",
+    "mixed_collections",
+    "mixed_nodes",
+    "mixed_ignored_paths",
+    "move_history",
+    "maintenance_history",
+    "root_scan_rules",
 )
 
 _WINDOWS_PATH = re.compile(r"(?i)(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\r\n]*")
@@ -84,11 +107,13 @@ def redact_text(text: str, *, home: str | None = None, secrets: tuple[str, ...] 
 
 def _credential_secrets(context: AppContext) -> tuple[str, ...]:
     values = [getattr(context.settings, "tmdb_api_key", "") or ""]
-    for name in (
-        "MEDIA_LIBRARY_TMDB_API_KEY",
-        "MEDIA_LIBRARY_TMDB_ACCESS_TOKEN",
-    ):
-        values.append(os.environ.get(name, ""))
+    values.extend(
+        os.environ.get(name, "")
+        for name in (
+            "MEDIA_LIBRARY_TMDB_API_KEY",
+            "MEDIA_LIBRARY_TMDB_ACCESS_TOKEN",
+        )
+    )
     try:
         stored = context.settings_store.credential_store.get(TMDB_CREDENTIAL_NAME)
     except (CredentialError, OSError, AttributeError, ValueError):

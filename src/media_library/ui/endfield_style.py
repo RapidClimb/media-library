@@ -124,6 +124,11 @@ class EndfieldStyle(QProxyStyle):
             size.setWidth(
                 max(size.width(), text_width(combo_option.currentText or "", font) + 44, 72)
             )
+        elif contents_type == ct.CT_SpinBox:
+            # Keep QSpinBox on the same 34 px control row as combos and inputs
+            # and give its value / step buttons a readable minimum width.
+            size.setHeight(max(size.height(), 34))
+            size.setWidth(max(size.width(), 76))
         elif contents_type == ct.CT_ScrollBar:
             if size.width() > size.height():
                 size.setHeight(max(size.height(), 10))
@@ -446,9 +451,7 @@ class EndfieldStyle(QProxyStyle):
                 _tok(widget, "on_signal"),
                 _tok(widget, "signal"),
             )
-        elif primary:
-            bg, fg, border = _tok(widget, "ink"), _tok(widget, "paper"), _tok(widget, "ink")
-        elif pressed:
+        elif primary or pressed:
             bg, fg, border = _tok(widget, "ink"), _tok(widget, "paper"), _tok(widget, "ink")
         else:
             bg, fg, border = _tok(widget, "chip"), _tok(widget, "ink"), _tok(widget, "rule")

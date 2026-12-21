@@ -36,12 +36,14 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert checks["schema_at_least_17"] is True
     assert checks["schema_at_least_18"] is True
     assert checks["schema_at_least_19"] is True
-    assert checks["schema"] == 19
+    assert checks["schema"] == 23
     assert checks["database_integrity"] == "ok"
     assert checks["database_integrity_ok"] is True
     assert checks["translations_complete"] is True
     assert checks["translation_key_count"] > 100
-    assert checks["settings_schema"] == SETTINGS_SCHEMA_VERSION == 8
+    assert checks["image_avif"] is True
+    assert checks["image_heif"] is True
+    assert checks["settings_schema"] == SETTINGS_SCHEMA_VERSION == 12
     assert checks["auto_build_fingerprints"] is True
     assert checks["data_writable"] is True
     assert checks["thumbs_dir_ready"] is True
@@ -49,7 +51,7 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert checks["pending_metadata_failures"] == 0
     assert checks["library_items"] == 0
     assert checks["metadata_cache_entries"] == 0
-    assert checks["translation_keys"] == {"zh_CN": True, "en": True}
+    assert checks["translation_keys"] == {"zh_CN": True, "en": True, "ja": True}
     assert checks["libmpv_found"] is True
     assert checks["libmpv_loaded"] is True
     assert checks["mpv_version"]

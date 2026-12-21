@@ -764,6 +764,7 @@ class MaintenanceService:
             "game_sessions": "game sessions",
             "game_targets": "game targets",
             "game_actions": "game actions",
+            "mixed_nodes": "mixed collection memberships",
         }
         tables = connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -771,18 +772,32 @@ class MaintenanceService:
         candidate_id = int(candidate_row["id"])
         for table_row in tables:
             table = str(table_row["name"])
-            if table in {"library_items", "library_item_fingerprints", "library_search"}:
+            if table in {
+                "library_items",
+                "library_item_fingerprints",
+                "library_search",
+                "library_text_search",
+                "text_sources",
+            }:
                 continue
             quoted = '"' + table.replace('"', '""') + '"'
             columns = {
                 str(column["name"])
                 for column in connection.execute(f"PRAGMA table_info({quoted})").fetchall()
             }
-            if "item_id" not in columns:
+            if table == "mixed_nodes":
+                # Mixed collection members point at the item through
+                # ``library_item_id`` (ON DELETE CASCADE), not ``item_id``.
+                exists = connection.execute(
+                    f"SELECT 1 FROM {quoted} WHERE library_item_id = ? LIMIT 1",
+                    (candidate_id,),
+                ).fetchone()
+            elif "item_id" in columns:
+                exists = connection.execute(
+                    f"SELECT 1 FROM {quoted} WHERE item_id = ? LIMIT 1", (candidate_id,)
+                ).fetchone()
+            else:
                 continue
-            exists = connection.execute(
-                f"SELECT 1 FROM {quoted} WHERE item_id = ? LIMIT 1", (candidate_id,)
-            ).fetchone()
             if exists is not None:
                 found.append(labels.get(table, table))
         # A collection cover is a foreign key to the item (ON DELETE SET NULL),

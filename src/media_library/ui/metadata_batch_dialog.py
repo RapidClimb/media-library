@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from ..metadata import MetadataCandidate, MetadataQuery, MetadataValidationError
 from ..metadata.providers import provider_available
+from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 
@@ -59,7 +60,7 @@ class MetadataBatchDialog(QDialog):
         }
         self._results: dict[int, list[MetadataCandidate]] = {}
         self._errors: dict[int, str] = {}
-        self._statuses: dict[int, str] = {index: "pending" for index in range(len(self._items))}
+        self._statuses: dict[int, str] = dict.fromkeys(range(len(self._items)), "pending")
         self._bound: set[int] = set()
         self._running = False
         self._finished_count = 0
@@ -91,21 +92,17 @@ class MetadataBatchDialog(QDialog):
     def _build_ui(self) -> None:
         t = self._t
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(26, 20, 26, 20)
+        outer.setContentsMargins(24, 24, 24, 24)
         outer.setSpacing(0)
-        badge = QLabel(t("metadata.batch.badge"), self)
-        badge.setObjectName("eyebrow")
-        outer.addWidget(badge)
-        outer.addSpacing(2)
-        title = QLabel(t("metadata.batch.title"), self)
-        title.setObjectName("playerHeaderTitle")
-        outer.addWidget(title)
-        outer.addSpacing(5)
-        intro = QLabel(t("metadata.batch.intro", limit=MAX_BATCH_ITEMS), self)
-        intro.setObjectName("metadataHint")
-        intro.setWordWrap(True)
-        outer.addWidget(intro)
-        outer.addSpacing(8)
+        intro_text = t("metadata.batch.intro", limit=MAX_BATCH_ITEMS)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("metadata.batch.badge"),
+            title=t("metadata.batch.title"),
+            description=intro_text,
+        )
+        self._header.add_to(outer)
+        outer.addSpacing(12)
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
@@ -135,10 +132,10 @@ class MetadataBatchDialog(QDialog):
         controls.addWidget(self._stop_button)
         controls.addStretch(1)
         outer.addLayout(controls)
-        outer.addSpacing(6)
+        outer.addSpacing(8)
 
         progress_row = QHBoxLayout()
-        progress_row.setSpacing(10)
+        progress_row.setSpacing(12)
         self._progress_label = QLabel(t("metadata.batch.progress_idle"), self)
         self._progress_label.setObjectName("metadataProgressLabel")
         progress_row.addWidget(self._progress_label, 1)
@@ -154,7 +151,7 @@ class MetadataBatchDialog(QDialog):
         outer.addSpacing(8)
 
         body = QHBoxLayout()
-        body.setSpacing(14)
+        body.setSpacing(16)
         self._item_list = QListWidget(self)
         self._item_list.setObjectName("candidateList")
         self._item_list.setFixedWidth(300)
@@ -168,7 +165,7 @@ class MetadataBatchDialog(QDialog):
         body.addWidget(self._item_list)
 
         right = QVBoxLayout()
-        right.setSpacing(6)
+        right.setSpacing(8)
         query_label = QLabel(t("metadata.batch.query"), self)
         query_label.setObjectName("detailKey")
         right.addWidget(query_label)
@@ -181,7 +178,7 @@ class MetadataBatchDialog(QDialog):
         self._status_label.setObjectName("metadataStatus")
         self._status_label.setWordWrap(True)
         right.addWidget(self._status_label)
-        right.addSpacing(2)
+        right.addSpacing(4)
         self._candidate_list = QListWidget(self)
         self._candidate_list.setObjectName("candidateList")
         self._candidate_list.setWordWrap(True)
@@ -395,7 +392,10 @@ class MetadataBatchDialog(QDialog):
         for index in indices:
             if self._cancel_event.is_set():
                 break
-            self.batch_item_started.emit(index)
+            try:
+                self.batch_item_started.emit(index)
+            except RuntimeError:
+                return  # the dialog was already destroyed while the worker ran
             item = self._items[index]
             text = self._queries.get(index, "").strip() or item.effective_title
             query = MetadataQuery(
@@ -414,13 +414,17 @@ class MetadataBatchDialog(QDialog):
                 f"{name_map.get(provider_id, provider_id)}: {message}"
                 for provider_id, message in errors.items()
             )
-            if not all_online and error:
-                self.batch_item_finished.emit(index, [], error)
-            elif errors and not found:
-                self.batch_item_finished.emit(index, [], error)
-            else:
-                self.batch_item_finished.emit(index, list(found), error)
-        self.batch_finished.emit()
+            try:
+                if (not all_online and error) or (errors and not found):
+                    self.batch_item_finished.emit(index, [], error)
+                else:
+                    self.batch_item_finished.emit(index, list(found), error)
+            except RuntimeError:
+                return
+        try:
+            self.batch_finished.emit()
+        except RuntimeError:
+            pass
 
     def _on_item_started(self, index: int) -> None:
         self._statuses[index] = "running"

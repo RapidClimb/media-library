@@ -23,6 +23,7 @@ from ....mixed import MixedCollection, MixedMember
 from ....path_identity import extension_key
 from ...dialog_utils import exec_and_release
 from ...endfield_widgets import ChamferButton as QPushButton
+from ...formatting import format_clock
 from ...motion import fade_in
 from ...paint_kit import SPACE_SCALE as S
 from ...player_dialog import PlayerDialog
@@ -263,6 +264,22 @@ class MixedCollectionsPage(LibraryCardsPage):
     def _member_subtitle(self, member: MixedMember) -> str:
         t = self.tr
         type_label = t(_TYPE_KEYS.get(member.category, "mixed.type.mixed"))
+        if (
+            member.category == "games"
+            and member.library_item is not None
+            and member.source_kind != "managed"
+        ):
+            # Linked library games share the normal game session ledger; show
+            # their accumulated play time right on the mixed-collection card.
+            try:
+                stats = self._context.games.stats(member.library_item.id)
+                if stats.total_seconds > 0:
+                    return t(
+                        "mixed.member_game_time",
+                        time=format_clock(stats.total_seconds),
+                    )
+            except Exception:
+                logger.debug("Could not read game stats for mixed member %s", member.id)
         if member.is_folder:
             if member.category == "images":
                 try:
@@ -274,7 +291,9 @@ class MixedCollectionsPage(LibraryCardsPage):
                         folders=folders,
                     )
                 except Exception:
-                    pass
+                    logger.debug(
+                        "Could not read image folder counts for mixed member %s", member.id
+                    )
             return t("mixed.member_folder", type=type_label)
         return type_label
 

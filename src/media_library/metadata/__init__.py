@@ -1,7 +1,14 @@
 """Metadata framework: fields, provider candidates, and manual overrides."""
 
 from .cache import DlsiteCacheEntry, DlsiteMetadataCache, MetadataCacheStats
-from .covers import cover_filename
+from .covers import (
+    CoverError,
+    CoverService,
+    CoverState,
+    cover_filename,
+    manual_cover_filename,
+)
+from .derivation import DerivationRule, DerivationRuleError, MetadataRuleService
 from .dlsite_online import (
     DLSITE_CATEGORIES,
     DLSITE_LOCALE,
@@ -22,6 +29,8 @@ from .dlsite_sync import (
     DlsiteSyncReport,
     DlsiteSyncTarget,
 )
+from .local_service import LocalMetadataService, LocalProbeResult
+from .local_sources import LocalMetadataCandidate
 from .models import (
     METADATA_FIELD_MAX_LENGTHS,
     METADATA_FIELDS,
@@ -63,6 +72,15 @@ __all__ = [
     "METADATA_FIELDS",
     "ApplyResult",
     "BangumiProvider",
+    "CoverError",
+    "CoverService",
+    "CoverState",
+    "DerivationRule",
+    "DerivationRuleError",
+    "LocalMetadataCandidate",
+    "LocalMetadataService",
+    "LocalProbeResult",
+    "MetadataRuleService",
     "DlsiteCacheEntry",
     "DlsiteCancelled",
     "DlsiteFetchError",
@@ -95,6 +113,7 @@ __all__ = [
     "TmdbProvider",
     "VndbProvider",
     "cover_filename",
+    "manual_cover_filename",
     "default_registry",
     "dlsite_product_url",
     "extract_item_rj_code",

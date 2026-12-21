@@ -32,6 +32,13 @@ from .inventory import (
     WindowsVolumeProvider,
     find_volume_for_path,
 )
+from .similar_images import (
+    MAX_HAMMING_DISTANCE,
+    STAGE_HASH,
+    SimilarImageFinder,
+    SimilarImageGroup,
+    SimilarImageReport,
+)
 
 __all__ = [
     "DEFAULT_CHUNK_BYTES",
@@ -40,7 +47,12 @@ __all__ = [
     "EVIDENCE_LEVELS",
     "EVIDENCE_QUICK_HASH",
     "EVIDENCE_SIZE",
+    "MAX_HAMMING_DISTANCE",
     "MIXED_CATEGORY",
+    "STAGE_HASH",
+    "SimilarImageFinder",
+    "SimilarImageGroup",
+    "SimilarImageReport",
     "MIXED_ROOT_ID",
     "STAGE_FULL_HASH",
     "STAGE_INVENTORY",

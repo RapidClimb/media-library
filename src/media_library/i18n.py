@@ -12,8 +12,12 @@ from PySide6.QtCore import QObject, Signal
 logger = logging.getLogger(__name__)
 
 DEFAULT_LANGUAGE = "zh_CN"
-SUPPORTED_LANGUAGES: tuple[str, ...] = ("zh_CN", "en")
-LANGUAGE_NATIVE_NAMES: dict[str, str] = {"zh_CN": "简体中文", "en": "English"}
+SUPPORTED_LANGUAGES: tuple[str, ...] = ("zh_CN", "en", "ja")
+LANGUAGE_NATIVE_NAMES: dict[str, str] = {
+    "zh_CN": "简体中文",
+    "en": "English",
+    "ja": "日本語",
+}
 
 
 def load_catalogs(locales_dir: Path | None = None) -> dict[str, dict[str, str]]:

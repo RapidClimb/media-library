@@ -476,7 +476,10 @@ class MixedCollectionService:
                 collection_row = connection.execute(
                     "SELECT * FROM mixed_collections WHERE id = ?", (collection_id,)
                 ).fetchone()
-                assert collection_row is not None
+                if collection_row is None:
+                    raise MixedCollectionNotFound(
+                        f"Mixed collection {collection_id} does not exist."
+                    )
                 nodes, walk_error = self._walk_collection(
                     Path(entry.path), key, ignored, is_cancelled
                 )
@@ -810,7 +813,10 @@ class MixedCollectionService:
             collection = connection.execute(
                 "SELECT * FROM mixed_collections WHERE id = ?", (int(parent["collection_id"]),)
             ).fetchone()
-            assert collection is not None
+            if collection is None:
+                raise MixedCollectionNotFound(
+                    f"Mixed collection {int(parent['collection_id'])} does not exist."
+                )
             rows = connection.execute(
                 "SELECT * FROM mixed_nodes WHERE parent_id = ? ORDER BY sort_order, id",
                 (parent_id,),
@@ -826,17 +832,23 @@ class MixedCollectionService:
         ids = _normalize_ids(item_ids, "Library item id")
         if not ids:
             return {}
-        placeholders = ", ".join("?" for _ in ids)
+        rows: list[sqlite3.Row] = []
         with self.database.connection() as connection:
-            rows = connection.execute(
-                f"""
-                SELECT mn.library_item_id, mc.id AS collection_id, mc.name AS collection_name
-                FROM mixed_nodes AS mn
-                JOIN mixed_collections AS mc ON mc.id = mn.collection_id
-                WHERE mn.library_item_id IN ({placeholders})
-                """,
-                ids,
-            ).fetchall()
+            for offset in range(0, len(ids), 500):
+                chunk = ids[offset : offset + 500]
+                placeholders = ", ".join("?" for _ in chunk)
+                rows.extend(
+                    connection.execute(
+                        f"""
+                        SELECT mn.library_item_id, mc.id AS collection_id,
+                               mc.name AS collection_name
+                        FROM mixed_nodes AS mn
+                        JOIN mixed_collections AS mc ON mc.id = mn.collection_id
+                        WHERE mn.library_item_id IN ({placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                )
         result: dict[int, MixedCollection] = {}
         names = {
             int(row["library_item_id"]): (int(row["collection_id"]), str(row["collection_name"]))
@@ -872,7 +884,10 @@ class MixedCollectionService:
             collection = connection.execute(
                 "SELECT * FROM mixed_collections WHERE id = ?", (int(row["collection_id"]),)
             ).fetchone()
-            assert collection is not None
+            if collection is None:
+                raise MixedCollectionNotFound(
+                    f"Mixed collection {int(row['collection_id'])} does not exist."
+                )
         library_items = self._library_items_by_ids([item_id])
         return self._member_from_row(row, collection, library_items)
 
@@ -1173,8 +1188,11 @@ class MixedCollectionService:
 
     def set_manual_order(self, collection_id: int, ordered_node_ids: Sequence[int]) -> None:
         collection_id = _coerce_id(collection_id, "Mixed collection id")
-        order = _normalize_ids(ordered_node_ids, "Mixed member id")
-        if len(order) != len(list(ordered_node_ids)):
+        if isinstance(ordered_node_ids, (str, bytes)):
+            raise MixedValidationError("Mixed member id must be an iterable of integers.")
+        raw_order = list(ordered_node_ids)
+        order = _normalize_ids(raw_order, "Mixed member id")
+        if len(order) != len(raw_order):
             raise MixedValidationError("Manual order must not contain duplicate member ids.")
         with self._transaction() as connection:
             current = self._root_order(connection, collection_id)

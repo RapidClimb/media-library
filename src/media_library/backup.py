@@ -23,22 +23,39 @@ _REQUIRED_TABLES = {
     "tags",
     "bookmarks",
 }
+# User-facing state only: rebuildable caches (metadata/search caches, disk
+# snapshots, app flags) stay out of the readable export.  Order follows the
+# dependency direction of the tables (parents before children).
 _EXPORT_TABLES = (
     "library_roots",
     "library_items",
+    "library_item_fingerprints",
     "item_metadata_links",
     "item_metadata_fields",
+    "item_manual_covers",
+    "item_local_covers",
+    "metadata_derivation_rules",
     "tags",
+    "tag_aliases",
     "item_tags",
+    "saved_filters",
     "bookmarks",
     "bookmark_tags",
     "game_targets",
     "game_actions",
+    "game_sessions",
     "playback_positions",
     "playback_completion",
+    "playback_sessions",
     "collections",
     "collection_items",
     "reading_positions",
+    "mixed_collections",
+    "mixed_nodes",
+    "mixed_ignored_paths",
+    "move_history",
+    "maintenance_history",
+    "root_scan_rules",
 )
 
 
@@ -177,8 +194,8 @@ class BackupService:
         temporary = destination.with_name(
             f".{destination.name}.{os.getpid()}.{threading.get_ident()}.tmp"
         )
-        temporary.unlink(missing_ok=True)
         try:
+            temporary.unlink(missing_ok=True)
             connection.execute("VACUUM INTO ?", (str(temporary),))
             self._validate_database(temporary)
             if expected_version is not None:
@@ -234,7 +251,7 @@ class BackupService:
             connection.close()
         payload = {
             "format": "media-library-metadata",
-            "version": 1,
+            "version": 2,
             "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "tables": tables,
         }

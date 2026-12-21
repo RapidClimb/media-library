@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .dialog_base import CenteredDialog
+from .dialog_scaffold import DialogHeader, EmptyState
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_clock, format_local_time
@@ -59,34 +59,28 @@ class GameHistoryDialog(CenteredDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        heading = QVBoxLayout()
-        heading.setSpacing(3)
-        badge = QLabel(t("game.history.badge"), root)
-        badge.setObjectName("eyebrow")
-        title = QLabel(self._item.effective_title, root)
-        title.setObjectName("playerHeaderTitle")
-        title.setWordWrap(True)
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        header.addLayout(heading, 1)
         close_button = QPushButton(t("game.history.close"), root)
         close_button.setObjectName("secondaryButton")
         close_button.setCursor(Qt.CursorShape.PointingHandCursor)
         close_button.clicked.connect(self.close)
-        header.addWidget(close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(10)
+        header = DialogHeader(
+            root,
+            eyebrow=t("game.history.badge"),
+            title=self._item.effective_title,
+            trailing=close_button,
+        )
+        self._header = header
+        header.add_to(layout)
+        layout.addSpacing(12)
 
         self._summary_label = QLabel(root)
         self._summary_label.setObjectName("playerContext")
         self._summary_label.setWordWrap(True)
         layout.addWidget(self._summary_label)
-        layout.addSpacing(14)
+        layout.addSpacing(16)
 
         self._list = QListWidget(root)
         self._list.setObjectName("trackList")
@@ -96,13 +90,23 @@ class GameHistoryDialog(CenteredDialog):
         self._list.setWordWrap(False)
         layout.addWidget(self._list, 1)
 
+        self._empty_state = EmptyState(parent=root)
+        self._empty_state.hide()
+        layout.addWidget(self._empty_state, 1)
+
     def _populate(self) -> None:
         stats = self._games.stats(self._item.id)
         sessions = self._games.recent_sessions(self._item.id, limit=200)
         if not sessions:
-            self._summary_label.setText(self._t("game.history.empty"))
+            empty_text = self._t("game.history.empty")
+            self._summary_label.setText(empty_text)
+            self._summary_label.hide()
             self._list.hide()
+            self._empty_state.set_text(empty_text, self._t("game.history.empty_hint"))
+            self._empty_state.show()
             return
+        self._empty_state.hide()
+        self._summary_label.show()
         self._summary_label.setText(
             self._t(
                 "game.history.summary",

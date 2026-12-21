@@ -189,7 +189,7 @@ def test_disabling_auto_fingerprints_cancels_running_job_and_persists(
         assert context.settings.auto_build_fingerprints is False
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved["auto_build_fingerprints"] is False
-        assert saved["schema_version"] == 8
+        assert saved["schema_version"] == 12
         report = window._last_fingerprint_report
         assert report is not None and report.cancelled is True
         assert window._fingerprint_progress is None
@@ -252,7 +252,7 @@ def test_settings_dialog_auto_fingerprint_checkbox_updates_setting_and_config(
         assert context.settings.auto_build_fingerprints is False
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved["auto_build_fingerprints"] is False
-        assert saved["schema_version"] == 8
+        assert saved["schema_version"] == 12
         assert checkbox.isChecked() is False
 
         checkbox.setChecked(True)
@@ -322,7 +322,7 @@ def test_auto_fingerprints_checkbox_reverts_when_save_fails(
 def test_closing_import_preview_and_maintenance_dialogs_starts_auto_fingerprints(
     monkeypatch, qapp, tmp_path: Path, wait_for_scan
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     home = tmp_path / "home"
     context = bootstrap(home, console_log=False)

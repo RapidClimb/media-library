@@ -12,6 +12,7 @@ import pytest
 
 from media_library import import_preview as import_preview_module
 from media_library.database import Database
+from media_library.games import GameService
 from media_library.import_preview import (
     ENGINE_ELECTRON,
     ENGINE_GAMEMAKER,
@@ -51,7 +52,7 @@ def _make_library(tmp_path: Path, resolver_class) -> SimpleNamespace:
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 19
+    assert database.initialize() == 23
     resolver = resolver_class({"VOL1": volume, "LOCAL1": tmp_path})
     library = LibraryService(database, paths, resolver)
     return SimpleNamespace(
@@ -206,8 +207,12 @@ def test_candidate_folders_do_not_include_helpers_or_deep_only_executables(
     assert single.status == "ready"
 
     multi = by_name["Multi"]
-    assert [path.name for path in multi.exe_candidates] == ["Config.exe", "Start.exe"]
-    assert multi.suggested_exe is None
+    assert [path.name for path in multi.exe_candidates] == ["Start.exe", "Config.exe"]
+    # The ranked suggestion is always populated; multiple candidates still
+    # require an explicit decision in the preview dialog.
+    assert multi.suggested_exe == source / "Multi" / "Start.exe"
+    assert multi.suggested_exe_reasons == ("generic_launch",)
+    assert multi.exe_scores[0] >= multi.exe_scores[1]
     assert multi.needs_exe_choice is True
     assert multi.status == "needs_exe_choice"
     assert multi.has_exe_candidates is True
@@ -504,9 +509,19 @@ def test_apply_only_imports_the_selected_roots(tmp_path: Path, resolver_class) -
     assert counts == {
         "library_roots": 1,
         "library_items": 2,
-        "root_scan_rules": 0,
-        "game_targets": 0,
+        "root_scan_rules": 1,
+        "game_targets": 1,
     }
+    # Only Gamma has a top-level executable; Delta relies on a GameMaker marker.
+    assert result.game_actions_created == 1
+    gamma = next(item for item in items if item.name == "Gamma")
+    assert result.game_action_item_ids == (gamma.id,)
+    actions = GameService(state.database).list_actions(gamma.id)
+    assert len(actions) == 1 and actions[0].is_default is True
+    assert actions[0].executable_relative_path == "Gamma.exe"
+    rules = library.get_scan_rules(result.added_root_ids[0])
+    assert rules.extra["import"]["category"] == "games"
+    assert rules.extra["import"]["container_depth"] == 1
 
 
 def test_empty_selection_writes_nothing(tmp_path: Path, resolver_class) -> None:
@@ -587,8 +602,8 @@ def test_repeated_preview_marks_existing_and_reapply_is_idempotent(
     assert _table_counts(state.database) == {
         "library_roots": 1,
         "library_items": 2,
-        "root_scan_rules": 0,
-        "game_targets": 0,
+        "root_scan_rules": 1,
+        "game_targets": 2,
     }
 
     # Re-applying the *stale* first preview still resolves the current DB state.
@@ -645,8 +660,10 @@ def test_repeated_preview_marks_existing_and_reapply_is_idempotent(
     counts = _table_counts(state.database)
     assert counts["library_roots"] == 3
     assert counts["library_items"] == 5
-    assert counts["root_scan_rules"] == 0
-    assert counts["game_targets"] == 0
+    assert counts["root_scan_rules"] == 3
+    assert counts["game_targets"] == 4
+    # Re-applying never duplicates default launch actions.
+    assert repeat.game_actions_created == 0
 
 
 def test_duplicate_selected_paths_are_deduplicated(tmp_path: Path, resolver_class) -> None:
@@ -1058,7 +1075,7 @@ def test_non_game_category_previews_direct_entries_and_applies(
     assert counts == {
         "library_roots": 1,
         "library_items": 6,
-        "root_scan_rules": 0,
+        "root_scan_rules": 1,
         "game_targets": 0,
     }
 
@@ -1201,9 +1218,10 @@ def test_chinese_names_are_preserved_through_preview_and_apply(
     assert set(candidates) == {"黑神话：悟空"}
     candidate = candidates["黑神话：悟空"]
     assert candidate.relative_path == "黑神话：悟空"
-    assert [path.name for path in candidate.exe_candidates] == ["启动器.exe", "黑神话.exe"]
+    assert [path.name for path in candidate.exe_candidates] == ["黑神话.exe", "启动器.exe"]
+    assert candidate.suggested_exe == candidate.path / "黑神话.exe"
+    assert candidate.suggested_exe_reasons == ("name_similar",)
     assert candidate.needs_exe_choice is True
-    assert candidate.suggested_exe is None
 
     rpg_candidate = preview.roots[1].candidates[0]
     assert rpg_candidate.name == "仙剑奇侠传"
@@ -1217,7 +1235,12 @@ def test_chinese_names_are_preserved_through_preview_and_apply(
     assert items[0].title == "仙剑奇侠传"
     assert Path(items[0].full_path) == rpg_candidate.path.resolve()
 
-    rest = apply_import(preview, preview.root_paths, library)
+    rest = apply_import(
+        preview,
+        preview.root_paths,
+        library,
+        exe_choices={str(candidate.path): "启动器.exe"},
+    )
     assert rest.added_roots == 1
     assert rest.reused_roots == 1
     assert rest.added_items == 1
@@ -1225,6 +1248,13 @@ def test_chinese_names_are_preserved_through_preview_and_apply(
         "仙剑奇侠传",
         "黑神话：悟空",
     ]
+    game_item = next(item for item in library.list_items("games") if item.name == "黑神话：悟空")
+    actions = GameService(state.database).list_actions(game_item.id)
+    assert [action.executable_relative_path for action in actions if action.is_default] == [
+        "启动器.exe"
+    ]
+    # The already-configured RPG Maker game keeps its original default action.
+    assert rest.game_actions_created == 1
 
 
 def test_chinese_non_game_entries_are_preserved(tmp_path: Path, resolver_class) -> None:
@@ -1251,3 +1281,138 @@ def test_chinese_non_game_entries_are_preserved(tmp_path: Path, resolver_class) 
         "旅行照片",
         "旧照片压缩包.7z",
     ]
+
+
+# --------------------------------------------------------------------------- phase 3 additions
+def test_exe_ranking_explains_name_match_even_when_launcher_is_larger(
+    tmp_path: Path, resolver_class
+) -> None:
+    library = _make_library(tmp_path, resolver_class).library
+    source = tmp_path / "collection"
+    _write(source / "王者" / "启动器.exe", b"x" * 2048)
+    _write(source / "王者" / "王者.exe", b"x")
+
+    preview = preview_import(source, "games", library)
+    candidate = preview.roots[0].candidates[0]
+    assert [path.name for path in candidate.exe_candidates] == ["王者.exe", "启动器.exe"]
+    assert candidate.suggested_exe == candidate.path / "王者.exe"
+    assert candidate.suggested_exe_reasons == ("name_match",)
+    assert candidate.exe_scores[0] > candidate.exe_scores[1]
+    assert "largest" in candidate.reasons_for_exe(candidate.path / "启动器.exe")
+
+
+def test_godot_projects_and_pck_exports_are_recognized(tmp_path: Path, resolver_class) -> None:
+    from media_library.import_preview import ENGINE_GODOT
+
+    library = _make_library(tmp_path, resolver_class).library
+    source = tmp_path / "collection"
+    _write(source / "EditorProject" / "project.godot")
+    _write(source / "EditorProject" / "EditorProject.exe", b"x")
+    _write(source / "Exported" / "Exported.exe", b"x")
+    _write(source / "Exported" / "Exported.pck", b"pck")
+
+    preview = preview_import(source, "games", library)
+    by_name = _by_name(preview.roots[0].candidates)
+    editor = by_name["EditorProject"]
+    assert editor.engine == ENGINE_GODOT
+    assert editor.engine_markers == ("project.godot",)
+    exported = by_name["Exported"]
+    assert exported.engine == ENGINE_GODOT
+    assert exported.engine_markers == ("Exported.pck",)
+
+
+def test_invalid_exe_choices_raise_before_any_write(tmp_path: Path, resolver_class) -> None:
+    state = _make_library(tmp_path, resolver_class)
+    library = state.library
+    source = tmp_path / "imports"
+    _selection_fixture(source)
+    (source / "typeA" / "Alpha" / "nested").mkdir()
+    _write(source / "typeA" / "Alpha" / "nested" / "hidden.exe")
+    preview = preview_import(source, "games", library)
+    alpha = next(c for c in preview.roots[0].candidates if c.name == "Alpha")
+
+    with pytest.raises(ImportPreviewError):
+        apply_import(
+            preview,
+            [alpha.path.parent],
+            library,
+            exe_choices={str(tmp_path / "not-a-candidate"): "Alpha.exe"},
+        )
+    with pytest.raises(ImportPreviewError):
+        apply_import(
+            preview,
+            [alpha.path.parent],
+            library,
+            exe_choices={str(alpha.path): "nested/hidden.exe"},
+        )
+    with pytest.raises(ImportPreviewError):
+        apply_import(
+            preview,
+            [alpha.path.parent],
+            library,
+            exe_choices={str(alpha.path): "NotAnExe.exe"},
+        )
+    assert _table_counts(state.database) == _zero_state()
+    assert library.list_roots() == []
+
+
+def test_scan_rules_filter_entries_and_are_replaced_on_rescan(
+    tmp_path: Path, resolver_class
+) -> None:
+    from media_library.scan_rules import ScanRules, ScanRulesError
+
+    state = _make_library(tmp_path, resolver_class)
+    library = state.library
+    source = tmp_path / "collection"
+    _write(source / "Keep" / "Keep.exe", b"x")
+    _write(source / "Skip Me" / "Skip Me.exe", b"x")
+    root = library.add_root("games", source)
+
+    rules = library.set_scan_rules(
+        root.id, {"ignore_names": ["skip me"], "ignore_extensions": [".tmp"]}
+    )
+    assert rules.ignore_names == ("skip me",)
+    assert rules.ignore_extensions == ("tmp",)
+    library.scan()
+    assert [item.name for item in library.list_items("games")] == ["Keep"]
+
+    # Adding an item previously filtered by the rule proves the rule is
+    # re-read on every scan, and newly hiding "Keep" removes its old row.
+    library.set_scan_rules(root.id, {"ignore_names": ["Keep"]})
+    library.scan()
+    assert [item.name for item in library.list_items("games")] == ["Skip Me"]
+
+    # Unit-level filtering: suffix matching is case-insensitive and only top-level.
+    unit = ScanRules.from_mapping(
+        {"ignore_names": ["Thumbs.db"], "ignore_extensions": ["tmp", ".bak"]}
+    )
+    assert unit.ignores("thumbs.db") is True
+    assert unit.ignores("cache.TMP") is True
+    assert unit.ignores("notes.bak") is True
+    assert unit.ignores("video.mp4") is False
+    assert unit.to_mapping()["version"] == 1
+    with pytest.raises(ScanRulesError):
+        ScanRules.from_mapping({"ignore_names": ["bad/name"]})
+    with pytest.raises(ScanRulesError):
+        ScanRules.from_mapping({"version": 99})
+
+
+def test_malformed_persisted_scan_rules_fall_back_to_builtin_filters(
+    tmp_path: Path, resolver_class
+) -> None:
+    from contextlib import closing
+
+    state = _make_library(tmp_path, resolver_class)
+    library = state.library
+    source = tmp_path / "collection"
+    _write(source / "Keep" / "Keep.exe", b"x")
+    root = library.add_root("games", source)
+    with closing(state.database.connect()) as connection:
+        connection.execute(
+            "INSERT INTO root_scan_rules (root_id, rules_json, updated_at) VALUES (?, ?, ?)",
+            (root.id, "{not json", "2026-01-01T00:00:00+00:00"),
+        )
+        connection.commit()
+    assert library.get_scan_rules(root.id).ignore_names == ()
+    library.scan()
+    assert [item.name for item in library.list_items("games")] == ["Keep"]

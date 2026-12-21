@@ -13,6 +13,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from ..database import Database
+from ..image_plugins import register_image_plugins
 from ..paths import AppPaths
 from ..tagging import TagError, TagService
 from .cache import DEFAULT_CACHE_TTL_DAYS, DlsiteMetadataCache
@@ -112,24 +113,29 @@ class DlsiteMetadataSync:
         ids = list(dict.fromkeys(int(item_id) for item_id in new_item_ids))
         if not ids:
             return []
-        placeholders = ", ".join("?" for _ in ids)
+        rows = []
         connection = self.database.connect()
         try:
-            rows = connection.execute(
-                f"""
-                SELECT library_items.id, library_items.category, library_items.name,
-                       library_items.title,
-                       item_metadata_links.item_id AS metadata_item_id
-                FROM library_items
-                LEFT JOIN item_metadata_links
-                    ON item_metadata_links.item_id = library_items.id
-                WHERE library_items.id IN ({placeholders})
-                ORDER BY library_items.id
-                """,
-                ids,
-            ).fetchall()
+            for offset in range(0, len(ids), 500):
+                chunk = ids[offset : offset + 500]
+                placeholders = ", ".join("?" for _ in chunk)
+                rows.extend(
+                    connection.execute(
+                        f"""
+                        SELECT library_items.id, library_items.category, library_items.name,
+                               library_items.title,
+                               item_metadata_links.item_id AS metadata_item_id
+                        FROM library_items
+                        LEFT JOIN item_metadata_links
+                            ON item_metadata_links.item_id = library_items.id
+                        WHERE library_items.id IN ({placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                )
         finally:
             connection.close()
+        rows.sort(key=lambda row: int(row["id"]))
         targets: list[DlsiteSyncTarget] = []
         for row in rows:
             if str(row["category"]) not in self.categories:
@@ -263,6 +269,7 @@ class DlsiteMetadataSync:
         data = self.client.download_cover(work.cover_url, cancel_event=cancel_event)
         temp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
+            register_image_plugins()
             with Image.open(io.BytesIO(data)) as image:
                 image.verify()
             with Image.open(io.BytesIO(data)) as image:
@@ -320,10 +327,14 @@ class DlsiteMetadataSync:
             entry = self.cache.get(code)
         except Exception:
             logger.exception("Could not read the DLsite metadata cache for %s", code)
-        if prefer_cache and entry is not None and entry.work is not None:
-            if entry.is_fresh(self._cache_ttl_days):
-                logger.info("DLsite metadata cache hit: %s", code)
-                return entry.work
+        if (
+            prefer_cache
+            and entry is not None
+            and entry.work is not None
+            and entry.is_fresh(self._cache_ttl_days)
+        ):
+            logger.info("DLsite metadata cache hit: %s", code)
+            return entry.work
         try:
             work = self.client.fetch_work(code, cancel_event=cancel_event)
             if work.product_id.upper() != code.upper():

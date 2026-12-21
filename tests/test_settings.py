@@ -31,7 +31,7 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw == {
-        "schema_version": 8,
+        "schema_version": 12,
         "language": "en",
         "theme": "default",
         "proxy_mode": "system",
@@ -39,6 +39,14 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
         "metadata_cache_ttl_days": 30,
         "watch_folders": False,
         "auto_build_fingerprints": True,
+        "local_metadata_enabled": True,
+        "fulltext_search_enabled": True,
+        "subtitle_font_size": 44,
+        "subtitle_outline": 2.0,
+        "reader_font_size": 17,
+        "reader_line_height": 185,
+        "reader_measure": 640,
+        "replaygain_mode": "off",
         "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb", "dlsite"],
         "view_state": {
             "category": "all",
@@ -183,7 +191,7 @@ def test_view_state_round_trips_and_v3_config_loads_defaults(tmp_path: Path) -> 
     )
     store.save(AppSettings(language="en", view_state=state))
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 8
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
     assert raw["view_state"]["tags"] == [3, 1]
     assert store.load().view_state == state
 
@@ -263,7 +271,7 @@ def test_legacy_plaintext_tmdb_key_is_migrated_out_of_config(tmp_path: Path) -> 
     assert "legacy-plaintext-key" not in raw_text
     raw = json.loads(raw_text)
     assert "tmdb_api_key" not in raw
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 8
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
     # The credential rewrite must persist the migrated sources list, otherwise
     # the next load would read the missing "dlsite" as an explicit opt-out.
     assert raw["online_metadata_sources"] == ["tmdb", "dlsite"]
@@ -319,7 +327,7 @@ def test_auto_build_fingerprints_defaults_to_true_and_round_trips(tmp_path: Path
     store.save(AppSettings(auto_build_fingerprints=False))
     assert store.load().auto_build_fingerprints is False
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 8
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
     assert raw["auto_build_fingerprints"] is False
     store.save(AppSettings(auto_build_fingerprints=True))
     assert store.load().auto_build_fingerprints is True
@@ -389,3 +397,78 @@ def test_settings_controller_keeps_auto_build_fingerprints_on_save_failure(
     assert controller.settings.auto_build_fingerprints is True
     assert context.settings.auto_build_fingerprints is True
     assert not path.exists()
+
+
+def test_player_settings_defaults_round_trip_and_legacy_v9_files(tmp_path: Path) -> None:
+    defaults = AppSettings()
+    assert defaults.subtitle_font_size == 44
+    assert defaults.subtitle_outline == 2.0
+    assert defaults.replaygain_mode == "off"
+
+    # A schema v9 file predates the player fields and must load their defaults.
+    path = tmp_path / "config.json"
+    path.write_text('{"schema_version": 9, "language": "en", "theme": "dark"}', encoding="utf-8")
+    legacy = SettingsStore(path).load()
+    assert legacy.language == "en" and legacy.theme == "dark"
+    assert legacy.subtitle_font_size == 44
+    assert legacy.subtitle_outline == 2.0
+    assert legacy.replaygain_mode == "off"
+
+    store = SettingsStore(path)
+    store.save(
+        AppSettings(
+            subtitle_font_size=52,
+            subtitle_outline=3.5,
+            replaygain_mode="track",
+        )
+    )
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
+    assert raw["subtitle_font_size"] == 52
+    assert raw["subtitle_outline"] == 3.5
+    assert raw["replaygain_mode"] == "track"
+    loaded = store.load()
+    assert loaded.subtitle_font_size == 52
+    assert loaded.subtitle_outline == 3.5
+    assert loaded.replaygain_mode == "track"
+
+
+def test_player_settings_reject_invalid_values_and_load_falls_back(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    store = SettingsStore(path)
+
+    bad_payloads = [
+        {"subtitle_font_size": 23},
+        {"subtitle_font_size": 73},
+        {"subtitle_font_size": True},
+        {"subtitle_font_size": "44"},
+        {"subtitle_font_size": 44.0},
+        {"subtitle_outline": -0.5},
+        {"subtitle_outline": 6.5},
+        {"subtitle_outline": True},
+        {"subtitle_outline": "2.0"},
+        {"replaygain_mode": "clip"},
+        {"replaygain_mode": None},
+    ]
+    for payload in bad_payloads:
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        loaded = store.load()
+        assert loaded.subtitle_font_size == 44, payload
+        assert loaded.subtitle_outline == 2.0, payload
+        assert loaded.replaygain_mode == "off", payload
+
+    # Integer outline values are accepted and normalized to float.
+    path.write_text('{"subtitle_outline": 3}', encoding="utf-8")
+    assert store.load().subtitle_outline == 3.0
+
+    with pytest.raises(ValueError, match="Subtitle font size"):
+        store.save(AppSettings(subtitle_font_size=100))
+    with pytest.raises(ValueError, match="Subtitle font size"):
+        store.save(AppSettings(subtitle_font_size=True))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Subtitle outline"):
+        store.save(AppSettings(subtitle_outline=7.0))
+    with pytest.raises(ValueError, match="Subtitle outline"):
+        store.save(AppSettings(subtitle_outline=float("nan")))
+    with pytest.raises(ValueError, match="Unsupported replaygain_mode"):
+        store.save(AppSettings(replaygain_mode="clip"))
+    assert not path.exists() or "schema_version" not in json.loads(path.read_text("utf-8"))

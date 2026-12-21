@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
-    QFont,
     QIcon,
     QMouseEvent,
     QPainter,
@@ -17,7 +16,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QSizePolicy, QSlider
 
 from .endfield import token_color
-from .paint_kit import widget_token
+from .paint_kit import ui_font, widget_token
 
 # The player is always dark; the stock glyph colour follows command_text.
 ICON_COLOR = token_color("command_text", "dark")
@@ -68,10 +67,7 @@ def _paint_icon(painter: QPainter, name: str, color: QColor) -> None:
         # Arrow head at the clockwise end of the arc (upper left).
         _fill_polygon(painter, color, [(3.2, 8.6), (3.2, 2.6), (9.2, 4.4)])
         painter.restore()
-        font = QFont("Segoe UI")
-        font.setPixelSize(8)
-        font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(ui_font(11, 700))
         painter.setPen(color)
         painter.drawText(QRectF(0.0, 1.0, 24.0, 22.0), Qt.AlignmentFlag.AlignCenter, "10")
     elif name == "replay":
@@ -79,6 +75,21 @@ def _paint_icon(painter: QPainter, name: str, color: QColor) -> None:
         painter.setPen(_pen(color, 1.8))
         painter.drawArc(QRectF(4.0, 4.0, 16.0, 16.0), 40 * 16, 295 * 16)
         _fill_polygon(painter, color, [(2.8, 9.0), (2.8, 3.4), (8.2, 5.2)])
+    elif name == "camera":
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(_pen(color, 1.8))
+        painter.drawRect(QRectF(3.0, 7.2, 18.0, 12.3))
+        painter.drawPolyline(
+            QPolygonF(
+                [
+                    QPointF(8.0, 7.2),
+                    QPointF(9.6, 4.8),
+                    QPointF(14.4, 4.8),
+                    QPointF(16.0, 7.2),
+                ]
+            )
+        )
+        painter.drawArc(QRectF(8.7, 10.0, 6.6, 6.6), 0, 360 * 16)
     elif name in {"volume", "volume_muted"}:
         _fill_polygon(
             painter,

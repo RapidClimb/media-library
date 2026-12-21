@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ....storage import DuplicateFinder, DuplicateReport
 from ....tasks.jobs import JobEvent, JobManager, JobSpec
+from ...dialog_scaffold import DialogHeader
 from ...endfield_polish import polish_endfield, set_text_tone
 from ...formatting import format_size
 
@@ -48,15 +49,15 @@ class DuplicatesDialog(QDialog):
     def _build_ui(self) -> None:
         t = self._t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(10)
-        title = QLabel(t("duplicates.dialog_title"), self)
-        title.setObjectName("dialogTitle")
-        layout.addWidget(title)
-        description = QLabel(t("duplicates.description"), self)
-        description.setWordWrap(True)
-        set_text_tone(description, "muted")
-        layout.addWidget(description)
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(12)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("duplicates.badge"),
+            title=t("duplicates.dialog_title"),
+            description=t("duplicates.description"),
+        )
+        self._header.add_to(layout)
         self.status_label = QLabel(t("duplicates.idle"), self)
         self.status_label.setObjectName("duplicatesStatus")
         self.status_label.setWordWrap(True)
@@ -112,7 +113,7 @@ class DuplicatesDialog(QDialog):
         def runner(ctx):
             return self._service.find(
                 is_cancelled=ctx.is_cancelled,
-                progress=lambda done, total, message: ctx.report_progress(done, total, message),
+                progress=ctx.report_progress,
             )
 
         if not self._jobs.start(

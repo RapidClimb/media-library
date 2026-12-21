@@ -14,6 +14,7 @@ from media_library.playback.lrc import (
     load_lrc_for,
     parse_lrc,
     parse_lrc_bytes,
+    parse_lrc_offset,
     read_lrc,
 )
 
@@ -73,7 +74,6 @@ def test_parse_lrc_ignores_metadata_blank_bad_and_textless_lines() -> None:
             "",
             "[ti:Title]",
             "[ar:Artist]",
-            "[offset:500]",
             "plain text without a timestamp",
             "[00:xx.00]bad stamp",
             "[00:61.00]invalid seconds",
@@ -94,6 +94,70 @@ def test_parse_lrc_empty_and_timestamp_free_input_yield_nothing() -> None:
     assert parse_lrc("\n\n   \n") == []
     assert parse_lrc("[ti:Only metadata]\n[ar:Nobody]") == []
     assert parse_lrc("no timestamps at all") == []
+
+
+def test_parse_lrc_positive_offset_shows_lyrics_earlier_and_clamps_at_zero() -> None:
+    text = "\n".join(
+        [
+            "[offset:+500]",
+            "[00:00.20]Early line",
+            "[00:02.00]Second line",
+            "[00:05.00][00:06.00]Third line",
+        ]
+    )
+    assert parse_lrc_offset(text) == 500
+    assert parse_lrc(text) == [
+        (0.0, "Early line"),
+        (1.5, "Second line"),
+        (4.5, "Third line"),
+        (5.5, "Third line"),
+    ]
+    # The offset is metadata, never a lyric line.
+    assert all("offset" not in line for _, line in parse_lrc(text))
+
+
+def test_parse_lrc_negative_offset_delays_lyrics() -> None:
+    text = "[offset:-500]\n[00:00.20]First\n[00:02.00]Second"
+    assert parse_lrc_offset(text) == -500
+    assert parse_lrc(text) == [(0.7, "First"), (2.5, "Second")]
+
+
+def test_parse_lrc_offset_uses_last_tag_and_accepts_spacing_and_case() -> None:
+    text = "\n".join(
+        [
+            "[ti:Title]",
+            "[offset:+1000]",
+            "  [ OFFset : -250 ]  ",
+            "[00:01.00]Line",
+        ]
+    )
+    assert parse_lrc_offset(text) == -250
+    assert parse_lrc(text) == [(1.25, "Line")]
+
+    # Malformed offset tags are ignored instead of breaking parsing.
+    assert parse_lrc_offset("[offset:abc]\n[offset:1.5]\n[offset:]") == 0
+    assert parse_lrc_offset("text [offset:500]") == 0
+    assert parse_lrc("[offset:abc]\n[00:01.00]Line") == [(1.0, "Line")]
+
+
+def test_parse_lrc_offset_is_clamped_and_applied_to_bytes() -> None:
+    huge_positive = "[offset:99999999]\n[01:30.00]Line"
+    assert parse_lrc_offset(huge_positive) == 3_600_000
+    assert parse_lrc(huge_positive) == [(0.0, "Line")]
+
+    huge_negative = "[offset:-99999999]\n[00:10.00]Line"
+    assert parse_lrc_offset(huge_negative) == -3_600_000
+    assert parse_lrc(huge_negative) == [(3610.0, "Line")]
+
+    data = "[offset:+250]\n[00:02.00]你好".encode("gb18030")
+    assert parse_lrc_bytes(data) == [(1.75, "你好")]
+
+
+def test_parse_lrc_offset_rounds_to_milliseconds_and_reorders() -> None:
+    text = "[offset:+250]\n[00:03.000]Third\n[00:01.500]First\n[00:02.000]Second"
+    parsed = parse_lrc(text)
+    assert parsed == [(1.25, "First"), (1.75, "Second"), (2.75, "Third")]
+    assert parse_lrc("[offset:+333]\n[00:01.00]Line") == [(0.667, "Line")]
 
 
 def test_parse_lrc_bytes_tries_utf8_bom_utf8_and_gb18030(tmp_path: Path) -> None:
@@ -216,6 +280,15 @@ class FakeEngine:
         self.ab_loop: tuple[float, float] | None = None
         self.tracks: list[dict[str, object]] = []
         FakeEngine.instances.append(self)
+        self.sub_delay = 0.0
+        self.subtitle_font_size = 44.0
+        self.subtitle_outline = 2.0
+        self.replaygain = "off"
+        self.chapters: list[object] = []
+        self.chapter_index: int | None = None
+        self.chapter_calls: list[int] = []
+        self.screenshot_calls: list[Path] = []
+        self._screenshot_counter = 0
 
     def load(self, media_path, timeout: float = 10.0) -> None:
         del timeout
@@ -274,6 +347,42 @@ class FakeEngine:
 
     def clear_ab_loop(self) -> None:
         self.ab_loop = None
+
+    def set_sub_delay(self, seconds: float) -> float:
+        value = max(-60.0, min(60.0, float(seconds)))
+        self.sub_delay = value
+        return value
+
+    def set_subtitle_font_size(self, size: float) -> float:
+        value = max(16.0, min(120.0, float(size)))
+        self.subtitle_font_size = value
+        return value
+
+    def set_subtitle_outline(self, size: float) -> float:
+        value = max(0.0, min(12.0, float(size)))
+        self.subtitle_outline = value
+        return value
+
+    def set_replaygain(self, mode: str) -> str:
+        if mode not in ("off", "track", "album"):
+            raise ValueError(f"Unsupported ReplayGain mode: {mode!r}")
+        self.replaygain = mode
+        return mode
+
+    def set_chapter(self, index: int) -> None:
+        self.chapter_calls.append(index)
+        if not 0 <= index < len(self.chapters):
+            raise ValueError(f"Chapter index out of range: {index!r}")
+        self.chapter_index = index
+
+    def save_screenshot(self, directory) -> Path:
+        target_dir = Path(directory)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        self._screenshot_counter += 1
+        target = target_dir / f"shot_{self._screenshot_counter}.png"
+        target.write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.screenshot_calls.append(target)
+        return target
 
     def stop(self) -> None:
         self.stop_calls += 1

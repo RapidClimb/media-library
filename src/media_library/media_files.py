@@ -31,7 +31,9 @@ VIDEO_EXTENSIONS = frozenset(
 AUDIO_EXTENSIONS = frozenset(
     {"mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "ape", "mka", "aiff", "aif"}
 )
-IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"})
+IMAGE_EXTENSIONS = frozenset(
+    {"png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif", "heic", "heif"}
+)
 
 CATEGORY_MEDIA_EXTENSIONS: dict[str, frozenset[str]] = {
     "anime": VIDEO_EXTENSIONS,

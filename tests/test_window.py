@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QLabel, QMessageBox, QScrollArea
 from media_library import __version__
 from media_library.app import bootstrap
 from media_library.settings import TMDB_CREDENTIAL_NAME, SettingsStore
+from media_library.ui.dialog_scaffold import WrappedLabel
 from media_library.ui.main_window import ALL_VIEW, NAV_ENTRIES, MainWindow
 from media_library.ui.settings_dialog import SettingsDialog
 from media_library.ui.theme import active_theme
@@ -46,7 +47,7 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window._delegate.thumbnails is window._context.thumbnails
     assert not hasattr(window, "_language_combo")
     assert window._search_input.isEnabled()
-    assert window._search_input.placeholderText() == "搜索馆藏标题或文件名…"
+    assert window._search_input.placeholderText() == "搜索标题、正文、合集或筛选方案…"
     assert window._scan_button.text() == "扫描媒体库"
     # The toolbar is search + continue watching + tools menu + scan; the other
     # tools live as actions in the tools menu.
@@ -66,7 +67,9 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
         "导入预览…",
         "合集…",
         "阅读器…",
+        "全文搜索…",
         "重复文件…",
+        "相似图片…",
     ]
     for removed in (
         "_manage_button",
@@ -110,10 +113,14 @@ def test_language_switch_retranslates_and_persists(
     )
     assert window._collections_action.text() == "Collections…"
     assert window._reader_action.text() == "Reader…"
+    assert window._fulltext_search_action.text() == "Full-text search…"
     assert window._duplicates_action.text() == "Duplicate files…"
+    assert window._similar_images_action.text() == "Similar images…"
     assert not hasattr(window, "_disk_usage_action")
     assert not hasattr(window, "_move_history_action")
-    assert window._search_input.placeholderText() == "Search titles or file names…"
+    assert window._search_input.placeholderText() == (
+        "Search titles, text, collections or filters…"
+    )
     assert window._search_input.accessibleName() == "Search library"
     assert window._results_label.text() == "Items: 0"
     assert window._empty_title.text() == "Your library is empty"
@@ -160,7 +167,7 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
-            "schema_version": 8,
+            "schema_version": 12,
             "language": "en",
             "theme": "dark",
             "proxy_mode": "system",
@@ -168,6 +175,14 @@ def test_settings_dialog_changes_language_and_theme_live(
             "metadata_cache_ttl_days": 30,
             "watch_folders": False,
             "auto_build_fingerprints": True,
+            "local_metadata_enabled": True,
+            "fulltext_search_enabled": True,
+            "subtitle_font_size": 44,
+            "subtitle_outline": 2.0,
+            "reader_font_size": 17,
+            "reader_line_height": 185,
+            "reader_measure": 640,
+            "replaygain_mode": "off",
             "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb", "dlsite"],
             "view_state": {
                 "category": "all",
@@ -400,9 +415,24 @@ def test_settings_about_version_summary_and_guide_dialog(
         qapp.processEvents()
         assert f"版本 v{__version__}" in dialog._about_version_label.text()
         assert "GPL-3.0-only" in dialog._about_version_label.text()
-        assert "数据库 schema v19" in dialog._about_summary_label.text()
+        assert "数据库 schema v23" in dialog._about_summary_label.text()
+        assert "设置 schema v12" in dialog._about_summary_label.text()
         assert dialog._guide_button.text() == "打开软件功能与使用指南"
         assert dialog.findChild(QScrollArea, "settingsScroll") is not None
+
+        # The About helper copy is capped to the 640 px measure and measured at
+        # that width, so every line gets its full height (no vertical clipping).
+        dialog._show_section("about")
+        qapp.processEvents()
+        for hint in (
+            dialog._about_summary_label,
+            dialog._about_guide_hint,
+            dialog._about_update_hint,
+        ):
+            assert isinstance(hint, WrappedLabel)
+            assert hint.maximumWidth() == 640
+            assert hint.heightForWidth(900) == hint.heightForWidth(640)
+            assert hint.height() >= hint.heightForWidth(hint.width())
 
         guide = GuideDialog(window._context, window)
         guide.show()
@@ -627,7 +657,7 @@ def test_settings_cache_statistics_failure_is_handled_in_the_ui(
 def test_tools_menu_maintenance_action_opens_the_collection_health_dialog(
     qapp, window: MainWindow, monkeypatch
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     calls: list[object] = []
 
@@ -648,7 +678,7 @@ def test_tools_menu_maintenance_action_opens_the_collection_health_dialog(
 def test_tools_menu_import_preview_action_opens_the_dialog_and_refreshes_after_close(
     qapp, window: MainWindow, monkeypatch
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     folder = window._paths.home / "imported-games"
     game = folder / "New Game"

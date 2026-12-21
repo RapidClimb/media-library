@@ -705,7 +705,159 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=20,
+        name="local_metadata_sources_and_covers",
+        statements=(
+            "ALTER TABLE item_metadata_fields RENAME TO item_metadata_fields_backup_v20",
+            """
+            CREATE TABLE item_metadata_fields (
+                item_id INTEGER NOT NULL,
+                field TEXT NOT NULL CHECK(field IN (
+                    'title', 'original_title', 'creator', 'release_date', 'description',
+                    'artists', 'voice_actors'
+                )),
+                origin TEXT NOT NULL CHECK(origin IN ('provider', 'manual', 'local')),
+                value TEXT NOT NULL,
+                provider_id TEXT,
+                source_detail TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(item_id, field, origin),
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            INSERT INTO item_metadata_fields
+                (item_id, field, origin, value, provider_id, source_detail, updated_at)
+            SELECT item_id, field, origin, value, provider_id, NULL, updated_at
+            FROM item_metadata_fields_backup_v20
+            """,
+            "DROP TABLE item_metadata_fields_backup_v20",
+            """
+            CREATE INDEX idx_item_metadata_fields_item
+            ON item_metadata_fields(item_id)
+            """,
+            """
+            CREATE TABLE item_manual_covers (
+                item_id INTEGER PRIMARY KEY,
+                stored_filename TEXT NOT NULL,
+                source_path TEXT,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE TABLE item_local_covers (
+                item_id INTEGER PRIMARY KEY,
+                relative_path TEXT NOT NULL,
+                detected_at TEXT NOT NULL,
+                FOREIGN KEY(item_id) REFERENCES library_items(id) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE TABLE metadata_derivation_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                target TEXT NOT NULL CHECK(target IN ('stem', 'name')),
+                pattern TEXT NOT NULL,
+                fields_json TEXT NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 100,
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+                builtin_key TEXT UNIQUE,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_metadata_derivation_rules_order
+            ON metadata_derivation_rules(enabled, priority, id)
+            """,
+        ),
+    ),
+    Migration(
+        version=21,
+        name="reading_positions_library_items",
+        statements=(
+            # Additive only: legacy rows opened through the file picker keep
+            # their absolute-path key with item_id NULL. Rows saved from a
+            # library item carry both the item id and the book path relative
+            # to that item, so a relocated root keeps its reading positions.
+            """
+            ALTER TABLE reading_positions
+            ADD COLUMN item_id INTEGER REFERENCES library_items(id) ON DELETE CASCADE
+            """,
+            """
+            ALTER TABLE reading_positions
+            ADD COLUMN relative_path TEXT NOT NULL DEFAULT ''
+            """,
+            """
+            CREATE UNIQUE INDEX idx_reading_positions_item_path
+            ON reading_positions(item_id, relative_path)
+            WHERE item_id IS NOT NULL
+            """,
+        ),
+    ),
+    Migration(
+        version=22,
+        name="fulltext_text_sources",
+        statements=(
+            # Rebuildable full-text cache: per-source status (bounded, incremental
+            # refresh) plus chunked FTS5 bodies. Both tables stay out of metadata
+            # exports and are rebuilt by FullTextIndex when missing or cleared.
+            """
+            CREATE TABLE text_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+                relative_path TEXT NOT NULL,
+                source_kind TEXT NOT NULL CHECK(source_kind IN (
+                    'txt', 'epub', 'subtitle', 'lrc', 'nfo'
+                )),
+                file_size INTEGER NOT NULL DEFAULT 0,
+                modified_ns INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL CHECK(status IN (
+                    'indexed', 'empty', 'too_large', 'unsupported', 'error'
+                )),
+                detail TEXT NOT NULL DEFAULT '',
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                indexed_at TEXT NOT NULL,
+                UNIQUE(item_id, relative_path)
+            )
+            """,
+            "CREATE INDEX idx_text_sources_item ON text_sources(item_id)",
+            "CREATE INDEX idx_text_sources_status ON text_sources(status)",
+            """
+            CREATE VIRTUAL TABLE library_text_search USING fts5(
+                source_id UNINDEXED,
+                item_id UNINDEXED,
+                source_kind UNINDEXED,
+                relative_path UNINDEXED,
+                chunk_index UNINDEXED,
+                text,
+                tokenize='trigram'
+            )
+            """,
+        ),
+    ),
+    Migration(
+        version=23,
+        name="text_source_chunk_offsets",
+        statements=(
+            # Character offset of every stored chunk in the normalized source
+            # text, so a hit can be mapped back into the reader.  Cache only:
+            # rows written before v23 carry an empty value and are re-indexed
+            # automatically on the next refresh.
+            """
+            ALTER TABLE text_sources
+            ADD COLUMN chunk_offsets_json TEXT NOT NULL DEFAULT ''
+            """,
+        ),
+    ),
 )
+
+
+def escape_like(value: str) -> str:
+    """Escape LIKE wildcards for queries using ``ESCAPE '\\'``."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _utc_now() -> str:
@@ -786,6 +938,14 @@ def apply_migrations(
             continue
         try:
             connection.execute("BEGIN IMMEDIATE")
+            # Another connection may have applied this migration while this
+            # one waited for the write lock; re-check before executing DDL.
+            already_applied = connection.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = ?", (migration.version,)
+            ).fetchone()
+            if already_applied is not None:
+                connection.commit()
+                continue
             for statement in migration.statements:
                 connection.execute(statement)
             connection.execute(

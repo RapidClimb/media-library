@@ -306,7 +306,7 @@ def test_metadata_dialog_applies_provider_fields_and_validates_manual(
 
 
 def test_metadata_button_opens_dialog(qapp, metadata_window, monkeypatch) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_detail as main_window_module
 
     win, _context, _home = metadata_window
     _select(win, qapp, "voice", "clip.mp3")

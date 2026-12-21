@@ -21,6 +21,7 @@ from ..metadata_health import (
     MetadataHealthRecord,
     collect_metadata_health,
 )
+from .dialog_scaffold import DialogHeader
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
@@ -51,21 +52,16 @@ class MetadataHealthDialog(QDialog):
     def _build_ui(self) -> None:
         t = self._t
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(26, 22, 26, 22)
+        outer.setContentsMargins(24, 24, 24, 24)
         outer.setSpacing(0)
-        badge = QLabel(t("health.badge"), self)
-        badge.setObjectName("eyebrow")
-        outer.addWidget(badge)
-        outer.addSpacing(2)
-        title = QLabel(t("health.title"), self)
-        title.setObjectName("playerHeaderTitle")
-        outer.addWidget(title)
-        outer.addSpacing(6)
-        intro = QLabel(t("health.intro"), self)
-        intro.setObjectName("metadataHint")
-        intro.setWordWrap(True)
-        outer.addWidget(intro)
-        outer.addSpacing(8)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("health.badge"),
+            title=t("health.title"),
+            description=t("health.intro"),
+        )
+        self._header.add_to(outer)
+        outer.addSpacing(16)
         self._summary_label = QLabel("", self)
         self._summary_label.setObjectName("metadataStatus")
         self._summary_label.setWordWrap(True)
@@ -99,13 +95,13 @@ class MetadataHealthDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         self._open_button = QPushButton(t("health.open_button"), self)
-        self._open_button.setObjectName("secondaryButton")
+        self._open_button.setObjectName("primaryButton")
         self._open_button.setEnabled(False)
         self._open_button.clicked.connect(self._open_selected)
         buttons.addWidget(self._open_button)
         buttons.addStretch(1)
         close = QPushButton(t("health.close"), self)
-        close.setObjectName("primaryButton")
+        close.setObjectName("secondaryButton")
         close.clicked.connect(self.accept)
         buttons.addWidget(close)
         outer.addLayout(buttons)
@@ -118,7 +114,7 @@ class MetadataHealthDialog(QDialog):
 
     def _refresh_list(self, *_args) -> None:
         t = self._t
-        counts = {issue: 0 for issue in HEALTH_ISSUES}
+        counts = dict.fromkeys(HEALTH_ISSUES, 0)
         for record in self._records:
             for issue in record.missing:
                 if issue in counts:
@@ -147,7 +143,13 @@ class MetadataHealthDialog(QDialog):
         else:
             for record in self._visible:
                 issues = " / ".join(t(f"health.issue.{issue}") for issue in record.missing)
-                item = QListWidgetItem(f"{record.item.effective_title} — {issues}")
+                category_key = f"library.cover.{record.item.category}"
+                category_label = t(category_key)
+                if category_label == category_key:
+                    category_label = record.item.category
+                item = QListWidgetItem(
+                    f"[{category_label}] {record.item.effective_title} — {issues}"
+                )
                 item.setData(Qt.ItemDataRole.UserRole, record.item.id)
                 item.setToolTip(record.item.full_path)
                 self._list.addItem(item)

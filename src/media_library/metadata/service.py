@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -37,6 +38,8 @@ def _validate_length(field_name: str, value: str) -> None:
 class ApplyResult:
     applied_fields: tuple[str, ...]
     preserved_manual_fields: tuple[str, ...]
+    preserved_local_fields: tuple[str, ...] = ()
+    skipped_fields: tuple[str, ...] = ()
 
 
 class MetadataService:
@@ -52,31 +55,51 @@ class MetadataService:
         ids = list(dict.fromkeys(int(item_id) for item_id in item_ids))
         if not ids:
             return {}
-        placeholders = ",".join("?" for _ in ids)
         with self.database.connection() as connection:
-            field_rows = connection.execute(
-                f"""
-                SELECT item_id, field, origin, value
-                FROM item_metadata_fields
-                WHERE item_id IN ({placeholders})
-                """,
-                ids,
-            ).fetchall()
-            link_rows = connection.execute(
-                f"""
-                SELECT item_id, provider_id, provider_item_id, source_url,
-                       confidence, reason, bound_at, updated_at
-                FROM item_metadata_links
-                WHERE item_id IN ({placeholders})
-                """,
-                ids,
-            ).fetchall()
+            field_rows: list[sqlite3.Row] = []
+            link_rows: list[sqlite3.Row] = []
+            for offset in range(0, len(ids), 500):
+                chunk = ids[offset : offset + 500]
+                chunk_placeholders = ",".join("?" for _ in chunk)
+                field_rows.extend(
+                    connection.execute(
+                        f"""
+                        SELECT item_id, field, origin, value, provider_id, source_detail
+                        FROM item_metadata_fields
+                        WHERE item_id IN ({chunk_placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                )
+                link_rows.extend(
+                    connection.execute(
+                        f"""
+                        SELECT item_id, provider_id, provider_item_id, source_url,
+                               confidence, reason, bound_at, updated_at
+                        FROM item_metadata_links
+                        WHERE item_id IN ({chunk_placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                )
         provider_values: dict[int, dict[str, str]] = {item_id: {} for item_id in ids}
         manual_values: dict[int, dict[str, str]] = {item_id: {} for item_id in ids}
+        local_values: dict[int, dict[str, str]] = {item_id: {} for item_id in ids}
+        details: dict[int, dict[str, dict[str, str]]] = {item_id: {} for item_id in ids}
         for row in field_rows:
             item_id = int(row["item_id"])
-            bucket = manual_values if row["origin"] == "manual" else provider_values
-            bucket.setdefault(item_id, {})[str(row["field"])] = str(row["value"])
+            origin = str(row["origin"])
+            field_name = str(row["field"])
+            if origin == "manual":
+                manual_values[item_id][field_name] = str(row["value"])
+                detail = ""
+            elif origin == "local":
+                local_values[item_id][field_name] = str(row["value"])
+                detail = str(row["source_detail"] or "")
+            else:
+                provider_values[item_id][field_name] = str(row["value"])
+                detail = str(row["source_detail"] or row["provider_id"] or "")
+            details[item_id].setdefault(field_name, {})[origin] = detail
         links: dict[int, MetadataLink] = {}
         for row in link_rows:
             links[int(row["item_id"])] = MetadataLink(
@@ -91,18 +114,33 @@ class MetadataService:
         result: dict[int, EffectiveMetadata] = {}
         for item_id in ids:
             provider = provider_values.get(item_id, {})
+            local = local_values.get(item_id, {})
             manual = manual_values.get(item_id, {})
+            item_details = details.get(item_id, {})
             merged: dict[str, str] = {}
             origins: dict[str, str] = {}
+            source_details: dict[str, str] = {}
             for field_name in METADATA_FIELDS:
+                chosen_origin: str | None = None
                 if field_name in manual:
                     merged[field_name] = manual[field_name]
-                    origins[field_name] = "manual"
+                    chosen_origin = "manual"
+                elif field_name in local:
+                    merged[field_name] = local[field_name]
+                    chosen_origin = "local"
                 elif field_name in provider:
                     merged[field_name] = provider[field_name]
-                    origins[field_name] = "provider"
+                    chosen_origin = "provider"
+                if chosen_origin is not None:
+                    origins[field_name] = chosen_origin
+                    source_details[field_name] = item_details.get(field_name, {}).get(
+                        chosen_origin, ""
+                    )
             result[item_id] = EffectiveMetadata(
-                fields=merged, origins=origins, link=links.get(item_id)
+                fields=merged,
+                origins=origins,
+                link=links.get(item_id),
+                source_details=source_details,
             )
         return result
 
@@ -119,6 +157,41 @@ class MetadataService:
         return {
             field_name: values[field_name] for field_name in METADATA_FIELDS if field_name in values
         }
+
+    def local_fields(self, item_id: int) -> dict[str, str]:
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT field, value FROM item_metadata_fields
+                WHERE item_id = ? AND origin = 'local'
+                """,
+                (item_id,),
+            ).fetchall()
+        values = {str(row["field"]): str(row["value"]) for row in rows}
+        return {
+            field_name: values[field_name] for field_name in METADATA_FIELDS if field_name in values
+        }
+
+    def field_values_by_origin(self, item_id: int) -> dict[str, dict[str, str]]:
+        """Return ``{field: {origin: value}}`` for conflict comparison views."""
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT field, origin, value FROM item_metadata_fields
+                WHERE item_id = ?
+                """,
+                (int(item_id),),
+            ).fetchall()
+        result: dict[str, dict[str, str]] = {}
+        for field_name in METADATA_FIELDS:
+            bucket = {
+                str(row["origin"]): str(row["value"])
+                for row in rows
+                if str(row["field"]) == field_name
+            }
+            if bucket:
+                result[field_name] = bucket
+        return result
 
     def set_manual_fields(self, item_id: int, values: Mapping[str, str | None]) -> dict[str, str]:
         """Upsert non-empty manual fields; empty/None values remove that override.
@@ -147,6 +220,7 @@ class MetadataService:
                         ON CONFLICT(item_id, field, origin) DO UPDATE SET
                             value = excluded.value,
                             provider_id = NULL,
+                            source_detail = NULL,
                             updated_at = excluded.updated_at
                         """,
                         (item_id, field_name, text, now),
@@ -183,6 +257,14 @@ class MetadataService:
                 (item_id,),
             ).fetchall()
             manual_fields = {str(row["field"]) for row in manual_rows}
+            local_rows = connection.execute(
+                """
+                SELECT field FROM item_metadata_fields
+                WHERE item_id = ? AND origin = 'local'
+                """,
+                (item_id,),
+            ).fetchall()
+            local_fields = {str(row["field"]) for row in local_rows}
             # Binding the same work again without new provider fields (for example the
             # local identifier-only candidate) must not wipe data fetched online.
             preserving_provider_fields = (
@@ -251,7 +333,122 @@ class MetadataService:
                 for field_name in METADATA_FIELDS
                 if field_name in values and field_name in manual_fields
             ),
+            preserved_local_fields=tuple(
+                field_name
+                for field_name in METADATA_FIELDS
+                if field_name in values and field_name in local_fields
+            ),
         )
+
+    def apply_local_fields(
+        self,
+        item_id: int,
+        values: Mapping[str, str],
+        *,
+        source_detail: str,
+        overwrite: bool = False,
+    ) -> ApplyResult:
+        """Write confirmed local fields; never touch manual or provider rows.
+
+        With ``overwrite=False`` only fields without an existing local value are
+        filled.  With ``overwrite=True`` an existing local row for a field in
+        ``values`` is replaced.  Manual values always stay effective because
+        the merge order is manual > local > provider.
+        """
+        unknown = set(values) - set(METADATA_FIELDS)
+        if unknown:
+            raise MetadataValidationError(f"Unknown metadata fields: {sorted(unknown)!r}")
+        cleaned: dict[str, str] = {}
+        for field_name in METADATA_FIELDS:
+            if field_name not in values:
+                continue
+            text = str(values[field_name]).strip()
+            if not text:
+                continue
+            _validate_length(field_name, text)
+            cleaned[field_name] = text
+        if not cleaned:
+            return ApplyResult(applied_fields=(), preserved_manual_fields=())
+        detail = str(source_detail or "").strip()[:300]
+        now = _utc_now()
+        applied: list[str] = []
+        skipped: list[str] = []
+        preserved_manual: list[str] = []
+        with self.database.connection() as connection:
+            manual_fields = {
+                str(row["field"])
+                for row in connection.execute(
+                    "SELECT field FROM item_metadata_fields "
+                    "WHERE item_id = ? AND origin = 'manual'",
+                    (item_id,),
+                ).fetchall()
+            }
+            existing_local = {
+                str(row["field"])
+                for row in connection.execute(
+                    "SELECT field FROM item_metadata_fields WHERE item_id = ? AND origin = 'local'",
+                    (item_id,),
+                ).fetchall()
+            }
+            for field_name, value in cleaned.items():
+                if field_name in existing_local and not overwrite:
+                    skipped.append(field_name)
+                    continue
+                if field_name in manual_fields:
+                    preserved_manual.append(field_name)
+                connection.execute(
+                    """
+                    INSERT INTO item_metadata_fields (
+                        item_id, field, origin, value, provider_id, source_detail, updated_at
+                    ) VALUES (?, ?, 'local', ?, NULL, ?, ?)
+                    ON CONFLICT(item_id, field, origin) DO UPDATE SET
+                        value = excluded.value,
+                        provider_id = NULL,
+                        source_detail = excluded.source_detail,
+                        updated_at = excluded.updated_at
+                    """,
+                    (item_id, field_name, value, detail, now),
+                )
+                applied.append(field_name)
+            sync_search_item(connection, item_id)
+            connection.commit()
+        logger.info(
+            "Local metadata fields applied: item=%s source=%s fields=%s skipped=%s",
+            item_id,
+            detail,
+            applied,
+            skipped,
+        )
+        return ApplyResult(
+            applied_fields=tuple(applied),
+            preserved_manual_fields=tuple(preserved_manual),
+            skipped_fields=tuple(skipped),
+        )
+
+    def clear_local_fields(self, item_id: int, fields: Iterable[str] | None = None) -> None:
+        """Remove local-origin fields (all fields when ``fields`` is omitted)."""
+        selected = list(dict.fromkeys(fields)) if fields is not None else None
+        if selected is not None:
+            unknown = set(selected) - set(METADATA_FIELDS)
+            if unknown:
+                raise MetadataValidationError(f"Unknown metadata fields: {sorted(unknown)!r}")
+        with self.database.connection() as connection:
+            if selected is None:
+                connection.execute(
+                    "DELETE FROM item_metadata_fields WHERE item_id = ? AND origin = 'local'",
+                    (item_id,),
+                )
+            elif selected:
+                placeholders = ",".join("?" for _ in selected)
+                connection.execute(
+                    f"""
+                    DELETE FROM item_metadata_fields
+                    WHERE item_id = ? AND origin = 'local' AND field IN ({placeholders})
+                    """,
+                    (item_id, *selected),
+                )
+            sync_search_item(connection, item_id)
+            connection.commit()
 
     def clear_binding(self, item_id: int) -> None:
         """Remove the provider link and its fields; manual fields are kept."""

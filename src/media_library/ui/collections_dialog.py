@@ -40,10 +40,11 @@ from ..collections import (
 from ..i18n import Translator
 from ..library import FOLDER_CATEGORIES, LibraryError
 from .dialog_base import CenteredDialog
+from .dialog_scaffold import DialogHeader, EmptyState
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield, set_text_tone
-from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_clock
+from .status_feedback import announce_status
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -98,38 +99,20 @@ class CollectionItemPickerDialog(CenteredDialog):
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
-    def _new_button(self, object_name: str, handler) -> QPushButton:
-        button = QPushButton(self)
-        button.setObjectName(object_name)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setAutoDefault(False)
-        button.clicked.connect(handler)
-        return button
-
     def _build_ui(self) -> None:
         t = self._t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        heading = QVBoxLayout()
-        heading.setSpacing(2)
-        badge = QLabel(t("collections.picker.badge"), self)
-        badge.setObjectName("eyebrow")
-        title = QLabel(t("collections.picker.title"), self)
-        title.setObjectName("dialogTitle")
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        layout.addLayout(heading)
-        layout.addSpacing(6)
-
-        description = QLabel(
-            self._description_override or t("collections.picker.description"), self
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("collections.picker.badge"),
+            title=t("collections.picker.title"),
+            description=self._description_override or t("collections.picker.description"),
         )
-        description.setObjectName("dialogDescription")
-        description.setWordWrap(True)
-        layout.addWidget(description)
-        layout.addSpacing(10)
+        self._header.add_to(layout)
+        layout.addSpacing(12)
 
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
@@ -140,9 +123,9 @@ class CollectionItemPickerDialog(CenteredDialog):
         self._search_edit.setClearButtonEnabled(True)
         self._search_edit.textChanged.connect(self._apply_filter)
         search_row.addWidget(self._search_edit, 1)
-        self._select_all_button = self._new_button("secondaryButton", self._select_all)
+        self._select_all_button = self._make_button("secondaryButton", self._select_all)
         search_row.addWidget(self._select_all_button)
-        self._select_none_button = self._new_button("secondaryButton", self._select_none)
+        self._select_none_button = self._make_button("secondaryButton", self._select_none)
         search_row.addWidget(self._select_none_button)
         layout.addLayout(search_row)
         layout.addSpacing(8)
@@ -152,7 +135,7 @@ class CollectionItemPickerDialog(CenteredDialog):
         self._count_label.setWordWrap(True)
         set_text_tone(self._count_label, "muted")
         layout.addWidget(self._count_label)
-        layout.addSpacing(6)
+        layout.addSpacing(8)
 
         self._items_list = QListWidget(self)
         self._items_list.setObjectName("collectionPickerItems")
@@ -170,14 +153,14 @@ class CollectionItemPickerDialog(CenteredDialog):
         self._message_label.setObjectName("collectionPickerMessage")
         self._message_label.setWordWrap(True)
         layout.addWidget(self._message_label)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
         footer.addStretch(1)
-        self._cancel_button = self._new_button("secondaryButton", self.reject)
+        self._cancel_button = self._make_button("secondaryButton", self.reject)
         footer.addWidget(self._cancel_button)
-        self._add_button = self._new_button("primaryButton", self.accept)
+        self._add_button = self._make_button("primaryButton", self.accept)
         self._add_button.setEnabled(False)
         footer.addWidget(self._add_button)
         layout.addLayout(footer)
@@ -365,19 +348,6 @@ class CollectionsDialog(CenteredDialog):
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
-    def _new_button(self, object_name: str, handler) -> QPushButton:
-        button = QPushButton(self)
-        button.setObjectName(object_name)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setAutoDefault(False)
-        button.clicked.connect(handler)
-        return button
-
-    def _new_section_heading(self, text: str) -> QLabel:
-        heading = QLabel(text, self)
-        heading.setObjectName("sectionHeading")
-        return heading
-
     def _new_list(
         self,
         object_name: str,
@@ -401,39 +371,33 @@ class CollectionsDialog(CenteredDialog):
     def _build_ui(self) -> None:
         t = self._t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(10)
-        heading = QVBoxLayout()
-        heading.setSpacing(2)
-        badge = QLabel(t("collections.badge"), self)
-        badge.setObjectName("eyebrow")
-        title = QLabel(t("collections.title"), self)
-        title.setObjectName("dialogTitle")
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        header.addLayout(heading, 1)
-        self._refresh_button = self._new_button("secondaryButton", self._on_refresh_clicked)
-        header.addWidget(self._refresh_button, 0, Qt.AlignmentFlag.AlignTop)
-        self._close_button = self._new_button("secondaryButton", self.close)
-        header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(6)
-
-        description = QLabel(t("collections.description"), self)
-        description.setObjectName("dialogDescription")
-        description.setWordWrap(True)
-        layout.addWidget(description)
-        layout.addSpacing(12)
+        self._refresh_button = self._make_button("secondaryButton", self._on_refresh_clicked)
+        self._close_button = self._make_button("secondaryButton", self.close)
+        side = QWidget(self)
+        side_layout = QHBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(8)
+        side_layout.addWidget(self._refresh_button)
+        side_layout.addWidget(self._close_button)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("collections.badge"),
+            title=t("collections.title"),
+            description=t("collections.description"),
+            trailing=side,
+        )
+        self._header.add_to(layout)
+        layout.addSpacing(16)
 
         body = QHBoxLayout()
-        body.setSpacing(22)
+        body.setSpacing(24)
 
         # Left column: create + collection list + delete.
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setSpacing(8)
         left.addWidget(self._new_section_heading(t("collections.new.heading")))
         create_row = QHBoxLayout()
         create_row.setSpacing(8)
@@ -444,7 +408,7 @@ class CollectionsDialog(CenteredDialog):
         self._new_name_edit.setClearButtonEnabled(True)
         self._new_name_edit.returnPressed.connect(self._on_create)
         create_row.addWidget(self._new_name_edit, 1)
-        self._create_button = self._new_button("primaryButton", self._on_create)
+        self._create_button = self._make_button("primaryButton", self._on_create)
         create_row.addWidget(self._create_button)
         left.addLayout(create_row)
         left.addSpacing(8)
@@ -468,16 +432,25 @@ class CollectionsDialog(CenteredDialog):
         delete_row = QHBoxLayout()
         delete_row.setSpacing(8)
         delete_row.addStretch(1)
-        self._delete_button = self._new_button("secondaryButton", self._on_delete)
+        self._delete_button = self._make_button("dangerButton", self._on_delete)
         delete_row.addWidget(self._delete_button)
         left.addLayout(delete_row)
         body.addLayout(left, 0)
 
-        # Right column: selected collection details + members.
-        right = QVBoxLayout()
-        right.setSpacing(6)
+        # Right column: selected collection details + members.  When no
+        # collection is selected the whole edit form is hidden and replaced
+        # by an empty-state block instead of a greyed-out disabled form.
+        right_outer = QVBoxLayout()
+        right_outer.setSpacing(8)
         self._detail_heading_label = self._new_section_heading(t("collections.detail.none"))
-        right.addWidget(self._detail_heading_label)
+        right_outer.addWidget(self._detail_heading_label)
+        self._detail_empty = EmptyState(parent=self)
+        right_outer.addWidget(self._detail_empty, 1)
+
+        self._detail_panel = QWidget(self)
+        right = QVBoxLayout(self._detail_panel)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(8)
         self._stats_label = QLabel(self)
         self._stats_label.setObjectName("collectionsStats")
         self._stats_label.setWordWrap(True)
@@ -520,7 +493,7 @@ class CollectionsDialog(CenteredDialog):
         save_row = QHBoxLayout()
         save_row.setSpacing(8)
         save_row.addStretch(1)
-        self._save_button = self._new_button("primaryButton", self._on_save)
+        self._save_button = self._make_button("primaryButton", self._on_save)
         save_row.addWidget(self._save_button)
         right.addLayout(save_row)
         right.addSpacing(8)
@@ -542,17 +515,18 @@ class CollectionsDialog(CenteredDialog):
         right.addWidget(self._cover_label)
         member_actions = QHBoxLayout()
         member_actions.setSpacing(8)
-        self._add_button = self._new_button("primaryButton", self._on_add_items)
+        self._add_button = self._make_button("primaryButton", self._on_add_items)
         member_actions.addWidget(self._add_button)
-        self._remove_button = self._new_button("secondaryButton", self._on_remove_selected)
+        self._remove_button = self._make_button("dangerButton", self._on_remove_selected)
         member_actions.addWidget(self._remove_button)
-        self._set_cover_button = self._new_button("secondaryButton", self._on_set_cover)
+        self._set_cover_button = self._make_button("secondaryButton", self._on_set_cover)
         member_actions.addWidget(self._set_cover_button)
-        self._clear_cover_button = self._new_button("secondaryButton", self._on_clear_cover)
+        self._clear_cover_button = self._make_button("secondaryButton", self._on_clear_cover)
         member_actions.addWidget(self._clear_cover_button)
         member_actions.addStretch(1)
         right.addLayout(member_actions)
-        body.addLayout(right, 1)
+        right_outer.addWidget(self._detail_panel, 1)
+        body.addLayout(right_outer, 1)
         layout.addLayout(body, 1)
         layout.addSpacing(8)
 
@@ -703,6 +677,11 @@ class CollectionsDialog(CenteredDialog):
         if record is None:
             self._clear_members_view()
             self._detail_heading_label.setText(t("collections.detail.none"))
+            self._detail_empty.set_text(
+                t("collections.detail.none"), t("collections.detail.empty_hint")
+            )
+            self._detail_empty.setVisible(True)
+            self._detail_panel.setVisible(False)
             self._hide_stats()
             self._name_edit.clear()
             self._description_edit.clear()
@@ -712,6 +691,8 @@ class CollectionsDialog(CenteredDialog):
             self._cover_label.setText(t("collections.cover.none_members"))
             self._update_action_state()
             return True
+        self._detail_empty.setVisible(False)
+        self._detail_panel.setVisible(True)
         stats: CollectionStats | None = None
         stats_error: Exception | None = None
         try:
@@ -974,5 +955,5 @@ class CollectionsDialog(CenteredDialog):
 
     # ------------------------------------------------------------------ messages
     def _show_status(self, text: str, *, error: bool = False) -> None:
-        self._status_label.setText(text)
+        announce_status(self._status_label, text, transient=not error)
         set_text_tone(self._status_label, "attention" if error else "ink")

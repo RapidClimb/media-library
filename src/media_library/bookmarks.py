@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 
 from PIL import Image, UnidentifiedImageError
 
-from .database import Database
+from .database import Database, escape_like
+from .image_plugins import register_image_plugins
 from .paths import AppPaths
 from .search_index import remove_entity, search_entity_ids, sync_bookmark
 from .tagging import ItemTag, TagError, TagService, descendant_tag_sets
@@ -57,10 +58,6 @@ class Bookmark:
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
-
-
-def _escape_like(query: str) -> str:
-    return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def normalize_bookmark_url(raw: str) -> str:
@@ -169,6 +166,7 @@ class BookmarkService:
                 "无法读取选择的图标文件。", code="bookmark.error.icon_invalid"
             ) from exc
         try:
+            register_image_plugins()
             with Image.open(source) as image:
                 image.verify()
             with Image.open(source) as source_image:
@@ -420,7 +418,7 @@ class BookmarkService:
                     else:
                         clauses.append("0")
                 else:
-                    pattern = f"%{_escape_like(text)}%"
+                    pattern = f"%{escape_like(text)}%"
                     clauses.append(
                         "(bookmarks.title LIKE ? ESCAPE '\\' OR bookmarks.url LIKE ? ESCAPE '\\' "
                         "OR bookmarks.description LIKE ? ESCAPE '\\' "

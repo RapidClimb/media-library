@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from .database import Database
+from .search_index import remove_entity, sync_saved_filter
 
 FILTER_NAME_MAX_LENGTH = 60
 FILTER_TEXT_MAX_LENGTH = 100
@@ -130,9 +131,13 @@ class LibraryFilterState:
         tags: list[int] = []
         if isinstance(tags_raw, (list, tuple)):
             for value in tags_raw:
-                if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                    if value not in tags:
-                        tags.append(value)
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value > 0
+                    and value not in tags
+                ):
+                    tags.append(value)
         tag_match = raw.get("tag_match", "any")
         # Use a tuple here: malformed JSON can carry an unhashable value
         # (e.g. a list), and membership in a tuple cannot raise TypeError.
@@ -202,8 +207,7 @@ class SavedFilterService:
         self.database = database
 
     def _connection(self) -> sqlite3.Connection:
-        connection = self.database.connect()
-        return connection
+        return self.database.connect()
 
     @staticmethod
     def _row_to_filter(row: sqlite3.Row) -> SavedFilter:
@@ -273,6 +277,7 @@ class SavedFilterService:
                 )
                 if cursor.rowcount == 0:
                     raise FilterError("这个筛选方案已经不存在。", code="filter.error.missing")
+            sync_saved_filter(connection, saved_id)
             connection.commit()
         except sqlite3.IntegrityError as exc:
             connection.rollback()
@@ -287,6 +292,8 @@ class SavedFilterService:
         connection = self._connection()
         try:
             cursor = connection.execute("DELETE FROM saved_filters WHERE id = ?", (int(filter_id),))
+            if cursor.rowcount > 0:
+                remove_entity(connection, "saved_filter", int(filter_id))
             connection.commit()
             return cursor.rowcount > 0
         finally:

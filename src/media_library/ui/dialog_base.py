@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QGuiApplication, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -79,6 +79,51 @@ class CenteredDialog(QDialog):
             geometry.moveCenter(parent.frameGeometry().center())
             self.move(geometry.topLeft())
 
+    def _make_button(self, object_name: str, handler) -> QPushButton:
+        button = QPushButton(self)
+        button.setObjectName(object_name)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setAutoDefault(False)
+        button.clicked.connect(handler)
+        return button
+
+    def _new_section_heading(self, text: str) -> QLabel:
+        heading = QLabel(text, self)
+        heading.setObjectName("sectionHeading")
+        return heading
+
+
+class WrappedListDialog(CenteredDialog):
+    """Centered dialog whose wrapping ``_list`` rows resize to fit their text."""
+
+    _list: QListWidget
+
+    def _wrapped_item_height(self, text: str) -> int:
+        metrics = self._list.fontMetrics()
+        width = max(160, self._list.viewport().width() - 32)
+        height = 0
+        wrap_flags = int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere)
+        for paragraph in text.split("\n") or [""]:
+            bounds = metrics.boundingRect(QRect(0, 0, width, 10000), wrap_flags, paragraph)
+            height += max(metrics.lineSpacing(), bounds.height())
+        return height + 12
+
+    def _refresh_item_heights(self) -> None:
+        if not hasattr(self, "_list"):
+            return
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            if item is not None:
+                item.setSizeHint(QSize(0, self._wrapped_item_height(item.text())))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._refresh_item_heights()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._refresh_item_heights()
+
 
 class ToolDialog(CenteredDialog):
     """Common widget/text helpers; cancellation semantics stay in subclasses.
@@ -107,11 +152,6 @@ class ToolDialog(CenteredDialog):
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(handler)
         return button
-
-    def _new_section_heading(self, text: str) -> QLabel:
-        heading = QLabel(text, self)
-        heading.setObjectName("sectionHeading")
-        return heading
 
     def _new_list(self, object_name: str, min_height: int) -> QListWidget:
         view = QListWidget(self)

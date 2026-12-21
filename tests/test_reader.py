@@ -5,24 +5,30 @@ from __future__ import annotations
 import os
 import zipfile
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from media_library.app import bootstrap
 from media_library.database import Database
 from media_library.reader import (
     BookChapter,
     BookContent,
+    ReadableFile,
     ReaderError,
     ReadingPosition,
     ReadingPositions,
+    TocEntry,
     comic_locator,
     decode_text,
+    discover_readable_files,
     find_reading_position,
     load_book,
     load_comic,
     load_epub,
     load_txt,
+    locate_in_book,
     normalize_reading_path,
     read_comic_page,
     save_reading_position,
@@ -86,6 +92,18 @@ def test_load_txt_empty_file_is_empty_content(tmp_path: Path) -> None:
 def test_load_txt_missing_file_raises_reader_error(tmp_path: Path) -> None:
     with pytest.raises(ReaderError):
         load_txt(tmp_path / "missing.txt")
+
+
+def test_load_txt_rejects_files_over_the_safety_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("media_library.reader.MAX_TXT_BYTES", 8)
+    path = tmp_path / "too-large.txt"
+    path.write_bytes(b"123456789")
+    with pytest.raises(ReaderError, match="安全读取上限"):
+        load_txt(path)
+    path.write_bytes(b"12345678")
+    assert load_txt(path).text == "12345678"
 
 
 # --------------------------------------------------------------------- EPUB
@@ -272,6 +290,58 @@ def test_load_epub_bad_zip_and_missing_parts_raise_reader_error(tmp_path: Path) 
         load_epub(broken_container)
 
 
+def test_archive_reads_reject_oversized_members(tmp_path: Path, monkeypatch) -> None:
+    import media_library.reader as reader_module
+
+    epub = _write_epub(
+        tmp_path / "oversized-chapter.epub",
+        spine='<itemref idref="ch1"/>',
+        chapters={
+            "OEBPS/chapter1.xhtml": ("<html><body><p>" + ("word " * 200) + "</p></body></html>")
+        },
+    )
+    monkeypatch.setattr(reader_module, "_MAX_EPUB_CHAPTER_BYTES", 64)
+    with pytest.raises(ReaderError):
+        load_epub(epub)
+
+    comic = _write_comic(tmp_path / "oversized-page.cbz", ["1.png"])
+    monkeypatch.setattr(reader_module, "_MAX_COMIC_PAGE_BYTES", 4)
+    with pytest.raises(ReaderError):
+        read_comic_page(comic, "1.png")
+
+
+def test_ncx_toc_parses_deep_nesting_without_recursion_errors(tmp_path: Path) -> None:
+    depth = 1200
+    opf = """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Deep</dc:title></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="c1"/></spine>
+</package>
+"""
+    opened = "".join(
+        f'<navPoint id="p{index}"><navLabel><text>L{index}</text></navLabel>'
+        f'<content src="chapter1.xhtml"/>'
+        for index in range(depth)
+    )
+    ncx = (
+        '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">'
+        f"<navMap>{opened}{'</navPoint>' * depth}</navMap></ncx>"
+    )
+    chapters = {
+        "OEBPS/toc.ncx": ncx.encode(),
+        "OEBPS/chapter1.xhtml": b"<html><body><p>Body</p></body></html>",
+    }
+    content = load_epub(_write_epub(tmp_path / "deep.epub", opf=opf, chapters=chapters))
+    assert len(content.toc) == 65  # parser stops descending after 64 nested levels
+    assert content.toc[0].title == "L0"
+    assert content.toc[-1].title == "L64"
+    assert content.toc[-1].level == 4
+
+
 def test_load_book_rejects_unsupported_extensions(tmp_path: Path) -> None:
     with pytest.raises(ReaderError):
         load_book(tmp_path / "archive.cbr")
@@ -359,7 +429,7 @@ def test_load_comic_rejects_empty_and_broken_archives(tmp_path: Path) -> None:
 
 def _database(tmp_path: Path) -> Database:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 19
+    assert database.initialize() == 23
     return database
 
 
@@ -408,7 +478,7 @@ def test_reading_positions_survive_a_new_database_instance(tmp_path: Path) -> No
     ReadingPositions(database).save(book, text_locator(0, 123), 50.0)
 
     reopened = Database(tmp_path / "library.db")
-    assert reopened.initialize() == 19
+    assert reopened.initialize() == 23
     found = ReadingPositions(reopened).get(book)
     assert found is not None
     assert found.locator == text_locator(0, 123)
@@ -471,3 +541,370 @@ def test_book_content_defaults_and_helpers() -> None:
     assert plain.is_empty is False
     assert text_locator(-3, -1) == '{"kind":"text","chapter":0,"char":0}'
     assert comic_locator(-2) == '{"kind":"comic","index":0}'
+
+
+# --------------------------------------------------------------------- EPUB TOC (v17)
+
+
+_NAV_OPF = """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>导航之书</dc:title></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="text/chapter2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>
+"""
+
+_NAV_DOC = """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<body>
+<nav epub:type="landmarks"><ol><li><a href="chapter1.xhtml">Landmark</a></li></ol></nav>
+<nav epub:type="toc"><ol>
+  <li><a href="chapter1.xhtml">第一章</a>
+    <ol><li><a href="chapter1.xhtml#s1">第一节</a></li></ol>
+  </li>
+  <li><a href="text/chapter2.xhtml">第二章</a></li>
+  <li><a href="missing.xhtml">找不到的目标</a></li>
+</ol></nav>
+</body></html>
+"""
+
+
+def _nav_chapters() -> dict[str, bytes]:
+    return {
+        "OEBPS/chapter1.xhtml": (
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>第一章</h1><p>甲</p></body></html>"
+        ).encode(),
+        "OEBPS/text/chapter2.xhtml": (
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第二章</h2><p>乙</p></body></html>"
+        ).encode(),
+        "OEBPS/nav.xhtml": _NAV_DOC.encode(),
+    }
+
+
+def test_load_epub_prefers_nav_document_toc_with_levels_and_fragments(tmp_path: Path) -> None:
+    path = _write_epub(tmp_path / "nav.epub", opf=_NAV_OPF, chapters=_nav_chapters())
+    content = load_epub(path)
+    assert content.toc == (
+        TocEntry(title="第一章", chapter=0, level=0),
+        TocEntry(title="第一节", chapter=0, level=1),
+        TocEntry(title="第二章", chapter=1, level=0),
+    )
+
+
+def test_load_epub_nav_falls_back_to_first_nav_with_entries(tmp_path: Path) -> None:
+    nav = (
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+        "<nav><ol><li><a href='chapter1.xhtml'>甲</a></li>"
+        "<li><a href='text/chapter2.xhtml'>乙</a></li></ol></nav>"
+        "</body></html>"
+    )
+    chapters = _nav_chapters()
+    chapters["OEBPS/nav.xhtml"] = nav.encode()
+    content = load_epub(_write_epub(tmp_path / "nav-plain.epub", opf=_NAV_OPF, chapters=chapters))
+    assert [(entry.title, entry.chapter) for entry in content.toc] == [("甲", 0), ("乙", 1)]
+
+
+def test_load_epub_reads_ncx_toc_when_no_nav_document_exists(tmp_path: Path) -> None:
+    opf = """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>旧书</dc:title></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="text/chapter2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>
+"""
+    ncx = """<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap>
+    <navPoint id="p1" playOrder="1"><navLabel><text>序章</text></navLabel>
+      <content src="chapter1.xhtml"/>
+      <navPoint id="p1a" playOrder="2"><navLabel><text>序章 一</text></navLabel>
+        <content src="chapter1.xhtml#a"/></navPoint>
+    </navPoint>
+    <navPoint id="p2" playOrder="3"><navLabel><text>终章</text></navLabel>
+      <content src="text/chapter2.xhtml"/></navPoint>
+  </navMap>
+</ncx>
+"""
+    chapters = _nav_chapters()
+    del chapters["OEBPS/nav.xhtml"]
+    chapters["OEBPS/toc.ncx"] = ncx.encode()
+    content = load_epub(_write_epub(tmp_path / "ncx.epub", opf=opf, chapters=chapters))
+    assert content.toc == (
+        TocEntry(title="序章", chapter=0, level=0),
+        TocEntry(title="序章 一", chapter=0, level=1),
+        TocEntry(title="终章", chapter=1, level=0),
+    )
+
+
+def test_load_epub_toc_falls_back_to_chapter_titles_or_stays_empty(tmp_path: Path) -> None:
+    multi = load_epub(_write_epub(tmp_path / "fallback.epub"))
+    # Spine order is ch2 then ch1; both have non-empty headings.
+    assert multi.toc == (
+        TocEntry(title="Chapter Two", chapter=0, level=0),
+        TocEntry(title="第一章", chapter=1, level=0),
+    )
+
+    single = load_epub(
+        _write_epub(
+            tmp_path / "single.epub",
+            spine='<itemref idref="ch1"/>',
+            chapters={
+                "OEBPS/chapter1.xhtml": (
+                    "<html><body><h1>唯一一章</h1><p>正文</p></body></html>"
+                ).encode()
+            },
+        )
+    )
+    assert single.toc == ()
+
+    txt = load_txt(_write_txt(tmp_path / "plain.txt", "一行"))
+    assert txt.toc == ()
+
+
+def _write_txt(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+# --------------------------------------------------------------------- readable files
+
+
+def _voice_context(tmp_path: Path):
+    home = tmp_path / "home"
+    root = home / "音声"
+    files = {
+        "合集/a.txt": "甲",
+        "合集/第2卷.epub": "x",
+        "合集/第10卷.epub": "x",
+        "合集/子目录/附录.cbz": "x",
+        "合集/子目录/插图.png": "x",
+        "合集/.hidden/隐藏.txt": "x",
+        "合集/__MACOSX/附带.txt": "x",
+        "单本.txt": "乙",
+    }
+    for relative, data in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(data, encoding="utf-8")
+    context = bootstrap(home, console_log=False)
+    context.library.scan(["voice"])
+    items = {item.name: item for item in context.library.list_items("voice")}
+    return context, root, items
+
+
+def test_discover_readable_files_for_file_and_folder_items(tmp_path: Path) -> None:
+    context, root, items = _voice_context(tmp_path)
+    single = items["单本.txt"]
+    assert single.kind == "txt"
+    assert discover_readable_files(single) == [
+        ReadableFile(path=root / "单本.txt", relative_path="单本.txt")
+    ]
+
+    folder = items["合集"]
+    assert folder.kind == "folder"
+    found = discover_readable_files(folder)
+    assert [entry.relative_path for entry in found] == [
+        "a.txt",
+        "子目录/附录.cbz",
+        "第2卷.epub",
+        "第10卷.epub",
+    ]
+    assert all(entry.path.is_file() for entry in found)
+    assert discover_readable_files(folder, limit=1) == found[:1]
+    assert discover_readable_files(folder, limit=2) == found[:2]
+    assert discover_readable_files(folder, limit=3) == found[:3]
+
+    missing = replace(single, availability="missing")
+    assert discover_readable_files(missing) == []
+    folder_path = root / "合集"
+    (folder_path / "a.txt").unlink()
+    (root / "单本.txt").unlink()
+    assert [entry.relative_path for entry in discover_readable_files(items["合集"])] == [
+        "子目录/附录.cbz",
+        "第2卷.epub",
+        "第10卷.epub",
+    ]
+    assert discover_readable_files(items["单本.txt"]) == []
+
+
+def test_discover_readable_files_skips_games_folders(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    game = home / "游戏" / "某游戏"
+    game.mkdir(parents=True)
+    (game / "readme.txt").write_text("说明", encoding="utf-8")
+    (game / "game.exe").write_text("x", encoding="utf-8")
+    context = bootstrap(home, console_log=False)
+    context.library.scan(["games"])
+    items = {item.name: item for item in context.library.list_items("games")}
+    assert discover_readable_files(items["某游戏"]) == []
+    assert discover_readable_files(items["某游戏"], limit=1) == []
+
+
+# --------------------------------------------------------------------- item-linked positions (v21)
+
+
+def _item_positions_context(tmp_path: Path):
+    context, root, items = _voice_context(tmp_path)
+    store = ReadingPositions(context.database)
+    return context, root, items, store
+
+
+def _stamp(context, path_key: str, stamp: str) -> None:
+    with closing(context.database.connect()) as connection:
+        connection.execute(
+            "UPDATE reading_positions SET updated_at = ? WHERE path_key = ?", (stamp, path_key)
+        )
+        connection.commit()
+
+
+def test_save_for_item_roundtrip_and_list_recent_joins_library_items(tmp_path: Path) -> None:
+    context, root, items, store = _item_positions_context(tmp_path)
+    folder = items["合集"]
+    single = items["单本.txt"]
+    book_in_folder = root / "合集" / "第2卷.epub"
+    book_file = root / "单本.txt"
+    standalone = tmp_path / "外面.txt"
+
+    folder_pos = store.save_for_item(
+        folder.id, "第2卷.epub", book_in_folder, text_locator(0, 10), 20.0
+    )
+    file_pos = store.save_for_item(single.id, "单本.txt", book_file, text_locator(0, 5), 60.0)
+    outside_pos = store.save(standalone, text_locator(0, 1), 5.0)
+    assert folder_pos.item_id == folder.id and folder_pos.relative_path == "第2卷.epub"
+    assert file_pos.item_id == single.id and file_pos.relative_path == "单本.txt"
+    assert outside_pos.item_id is None and outside_pos.relative_path == ""
+    assert folder_pos.is_library_item is True
+    assert outside_pos.is_library_item is False
+
+    found = store.get_for_item(folder.id, "第2卷.epub")
+    assert found is not None and found.path_key == _key(book_in_folder)
+    assert found.locator == text_locator(0, 10) and found.percent == 20.0
+    assert store.get(book_in_folder) == found
+    assert store.get_for_item(folder.id, "别的.epub") is None
+    assert store.get_for_item(folder.id, "") is None
+    assert store.get_for_item(True, "第2卷.epub") is None  # type: ignore[arg-type]
+    assert store.get_for_item("1", "第2卷.epub") is None  # type: ignore[arg-type]
+
+    _stamp(context, folder_pos.path_key, "2026-12-18T10:00:00+00:00")
+    _stamp(context, file_pos.path_key, "2026-12-18T11:00:00+00:00")
+    _stamp(context, _key(standalone), "2026-12-18T12:00:00+00:00")
+
+    recent = store.list_recent()
+    assert [row.path_key for row in recent] == [
+        _key(standalone),
+        _key(book_file),
+        _key(book_in_folder),
+    ]
+    outside, file_row, folder_row = recent
+    assert outside.title is None and outside.category is None and outside.root_id is None
+    assert outside.item_missing is False and outside.item_id is None
+
+    assert file_row.item_id == single.id
+    assert file_row.title == single.effective_title
+    assert file_row.category == "voice" and file_row.root_id == single.root_id
+    assert file_row.item_missing is False
+
+    assert folder_row.item_id == folder.id
+    assert folder_row.title == f"{folder.effective_title} / 第2卷"
+    assert folder_row.category == "voice" and folder_row.root_id == folder.root_id
+    assert folder_row.relative_path == "第2卷.epub"
+
+
+def _key(path: Path) -> str:
+    return normalize_reading_path(path)
+
+
+def test_save_for_item_adopts_existing_path_row_and_replaces_moved_path(tmp_path: Path) -> None:
+    context, root, items, store = _item_positions_context(tmp_path)
+    folder = items["合集"]
+    book = root / "合集" / "a.txt"
+    legacy = store.save(book, text_locator(0, 3), 33.0)
+    assert legacy.item_id is None
+
+    adopted = store.save_for_item(folder.id, "a.txt", book, text_locator(0, 4), 44.0)
+    assert adopted.item_id == folder.id and adopted.relative_path == "a.txt"
+    assert len(store.list_recent()) == 1
+    row = store.get(book)
+    assert row is not None and row.item_id == folder.id and row.locator == text_locator(0, 4)
+
+    # After the root moved, the same item + relative path saves at a new path
+    # and the stale absolute-path row is replaced instead of duplicated.
+    moved = tmp_path / "moved" / "合集" / "a.txt"
+    moved.parent.mkdir(parents=True)
+    moved.write_text("甲", encoding="utf-8")
+    moved_pos = store.save_for_item(folder.id, "a.txt", moved, text_locator(1, 2), 55.0)
+    assert moved_pos.path_key == normalize_reading_path(moved)
+    rows = store.list_recent()
+    assert [row.path_key for row in rows] == [normalize_reading_path(moved)]
+    assert store.get(book) is None
+    assert store.get_for_item(folder.id, "a.txt") is not None
+
+    store.clear_for_item(folder.id, "a.txt")
+    assert store.get_for_item(folder.id, "a.txt") is None
+    assert store.get(moved) is None
+
+
+def test_save_for_item_validates_arguments_and_cascades_on_item_delete(tmp_path: Path) -> None:
+    context, root, items, store = _item_positions_context(tmp_path)
+    single = items["单本.txt"]
+    book = root / "单本.txt"
+    with pytest.raises(ValueError):
+        store.save_for_item(True, "单本.txt", book, text_locator(0, 1), 1.0)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        store.save_for_item(single.id, "  ", book, text_locator(0, 1), 1.0)
+    with pytest.raises(ValueError):
+        store.save_for_item(single.id, "单本.txt", book, "  ", 1.0)
+    with pytest.raises(ValueError):
+        store.save_for_item(single.id, "单本.txt", book, text_locator(0, 1), float("nan"))
+    with pytest.raises(ValueError):
+        store.save_for_item(single.id, "单本.txt", book, text_locator(0, 1), True)
+    assert store.list_recent() == []
+
+    store.save_for_item(single.id, "单本.txt", book, text_locator(0, 1), 10.0)
+    with closing(context.database.connect()) as connection:
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        connection.execute("DELETE FROM library_items WHERE id = ?", (single.id,))
+        connection.commit()
+        assert connection.execute("SELECT COUNT(*) FROM reading_positions").fetchone()[0] == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_locate_in_book_maps_offsets_and_prefers_nearest_match() -> None:
+    from media_library.text_sources import normalize_text
+
+    first = "Alpha needle sits here."
+    second_norm = normalize_text("intro line\n\nneedle first\n\nfiller needle second")
+    second_raw = "intro line\n\nneedle first\n\nfiller needle second"
+    content = BookContent(
+        path=Path("book.epub"),
+        kind="epub",
+        title="Book",
+        chapters=(BookChapter("One", first), BookChapter("Two", second_raw)),
+    )
+    combined = normalize_text(first) + "\n\n" + normalize_text(second_raw)
+    assert combined.endswith(second_norm)
+    target = combined.casefold().rfind("needle")
+    located = locate_in_book(content, "NEEDLE", target)
+    assert located is not None
+    chapter, char = located
+    assert chapter == 1
+    assert second_raw.casefold().find("needle", char) == char
+    assert char == second_raw.casefold().rfind("needle")
+    assert locate_in_book(content, "needle") == (0, first.casefold().find("needle"))
+    out_of_range = locate_in_book(content, "needle", 10_000)
+    assert out_of_range is not None and out_of_range[0] == 1
+    assert locate_in_book(content, "", 5) is not None
+    assert locate_in_book(content, "", None) is None
+    comic = BookContent(path=Path("c.cbz"), kind="comic", title="C", pages=("1.png",))
+    assert locate_in_book(comic, "needle", 0) is None
+    empty = BookContent(
+        path=Path("e.epub"), kind="epub", title="E", chapters=(BookChapter("", "  "),)
+    )
+    assert locate_in_book(empty, "needle", 0) is None

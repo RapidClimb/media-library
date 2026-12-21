@@ -215,3 +215,96 @@ def test_invalid_plans_and_race_never_overwrite(tmp_path: Path) -> None:
     assert source.read_bytes() == b"source"
     assert plan.destination.read_bytes() == b"appeared meanwhile"
     assert context.mover.recent_history() == []
+
+
+def test_undo_move_restores_the_inbox_tree_and_verifies_content(tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    source = context.paths.inbox_dir / "Pack"
+    _write(source / "a.bin", b"abc")
+    _write(source / "sub" / "b.bin", b"defgh")
+    destination_dir = context.paths.home / "游戏"
+    plan = context.mover.plan_move(source, destination_dir, "games")
+    moved = context.mover.execute_move(plan)
+    assert moved.status == "completed"
+    record = context.mover.recent_history()[0]
+    assert context.mover.undo_block_reason(record) is None
+
+    undone = context.mover.undo_move(record.id)
+    assert undone.record_id == record.id
+    assert undone.restored_path == plan.source
+    assert undone.moved_from == plan.destination
+    assert undone.method == "rename"
+    assert undone.file_count == 2
+    assert undone.bytes_moved == 8
+    assert (plan.source / "a.bin").read_bytes() == b"abc"
+    assert (plan.source / "sub" / "b.bin").read_bytes() == b"defgh"
+    assert not plan.destination.exists()
+    # The original history row stays; a second undo is refused because the
+    # moved item is no longer at its recorded destination.
+    assert len(context.mover.recent_history()) == 1
+    assert context.mover.undo_block_reason(record) == "destination_missing"
+    with pytest.raises(MoveError):
+        context.mover.undo_move(record.id)
+
+
+def test_undo_move_never_overwrites_an_occupied_inbox_path(tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    source = context.paths.inbox_dir / "Clip.bin"
+    _write(source, b"original")
+    plan = context.mover.plan_move(source, context.paths.home / "视频", "videos")
+    context.mover.execute_move(plan)
+    record = context.mover.recent_history()[0]
+    _write(source, b"new arrival")
+
+    assert context.mover.undo_block_reason(record) == "source_occupied"
+    with pytest.raises(MoveError):
+        context.mover.undo_move(record.id)
+    assert source.read_bytes() == b"new arrival"
+    assert plan.destination.read_bytes() == b"original"
+
+
+def test_undo_move_restores_conflict_renamed_destination_to_original_name(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    destination_dir = context.paths.home / "视频"
+    _write(destination_dir / "Episode.mp4", b"old")
+    source = context.paths.inbox_dir / "Episode.mp4"
+    _write(source, b"new")
+    plan = context.mover.plan_move(source, destination_dir, "videos")
+    assert plan.conflict_renamed is True
+    moved = context.mover.execute_move(plan)
+    assert moved.status == "completed"
+    assert plan.destination.name == "Episode (2).mp4"
+    record = context.mover.recent_history()[0]
+    assert context.mover.undo_block_reason(record) is None
+
+    undone = context.mover.undo_move(record.id)
+    assert undone.restored_path == (context.paths.inbox_dir / "Episode.mp4").resolve()
+    assert (context.paths.inbox_dir / "Episode.mp4").read_bytes() == b"new"
+    assert not plan.destination.exists()
+    assert (destination_dir / "Episode.mp4").read_bytes() == b"old"
+
+
+def test_undo_move_supports_cross_volume_copy_verify_delete(tmp_path: Path, monkeypatch) -> None:
+    context = _context(tmp_path)
+    source = context.paths.inbox_dir / "Cross Undo"
+    _write(source / "a.bin", b"abc")
+    _write(source / "sub" / "b.bin", b"defgh")
+    plan = context.mover.plan_move(source, context.paths.home / "视频", "videos")
+    real_rename = os.rename
+
+    def fake_rename(src, dst):
+        if Path(src) == plan.destination and Path(dst) == plan.source:
+            raise OSError(errno.EXDEV, "simulated cross-device link")
+        return real_rename(src, dst)
+
+    moved = context.mover.execute_move(plan)
+    assert moved.status == "completed"
+    monkeypatch.setattr("media_library.moving.os.rename", fake_rename)
+    record = context.mover.recent_history()[0]
+    undone = context.mover.undo_move(record.id)
+    assert undone.method == "copy_verify_delete"
+    assert (plan.source / "a.bin").read_bytes() == b"abc"
+    assert (plan.source / "sub" / "b.bin").read_bytes() == b"defgh"
+    assert not plan.destination.exists()

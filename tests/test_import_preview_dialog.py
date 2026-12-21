@@ -202,6 +202,11 @@ def test_dialog_opens_with_defaults_and_zero_write_safety_hints(qapp, env, open_
     assert dialog._candidates_hint_label.text() == "在左侧选择一个根以查看它的候选。"
     assert dialog._roots_list.count() == 0
     assert dialog._candidates_list.count() == 0
+    # Empty previews show the designed empty state instead of a blank box.
+    assert dialog._roots_stack.currentWidget() is dialog._roots_empty
+    assert dialog._candidates_stack.currentWidget() is dialog._candidates_empty
+    assert dialog._roots_empty.title_label.text() == "还没有可导入的根"
+    assert dialog._candidates_empty.title_label.text() == "未选择根"
     assert dialog._analyze_button.text() == "分析预览"
     assert dialog._analyze_button.isEnabled() is True
     assert dialog._confirm_button.text() == "确认导入"
@@ -259,6 +264,7 @@ def test_analyze_lists_roots_candidates_and_checkbox_selection(
     assert preview is not None
     assert preview.root_count == 2
     assert dialog._roots_list.count() == 2
+    assert dialog._roots_stack.currentWidget() is dialog._roots_list
     root_a_row = _row_for_root(dialog, source / "typeA")
     root_b_row = _row_for_root(dialog, source / "typeB")
     assert (root_a_row, root_b_row) == (0, 1)
@@ -294,6 +300,7 @@ def test_analyze_lists_roots_candidates_and_checkbox_selection(
     # The first root is selected automatically and its candidates are shown.
     assert dialog._candidates_hint_label.text() == "「typeA」的候选：3 个（新增 3 / 已存在 0）"
     assert dialog._candidates_list.count() == 3
+    assert dialog._candidates_stack.currentWidget() is dialog._candidates_list
     texts = _candidate_texts(dialog)
     assert set(texts) == {"Alpha", "MarkerOnly", "Multi"}
 
@@ -313,7 +320,8 @@ def test_analyze_lists_roots_candidates_and_checkbox_selection(
 
     multi = texts["Multi"]
     assert multi.splitlines()[0] == "Multi / 需要选择主程序（needs_exe_choice）"
-    assert "建议 exe：—" in multi
+    assert "建议 exe：Config.exe" in multi
+    assert "排序理由：" in multi
     assert "需要选择主程序：2 个候选 exe（Config.exe, Start.exe）" in multi
 
     # Selecting the other root swaps the candidate list.
@@ -581,7 +589,9 @@ def test_existing_root_and_candidates_are_marked_and_reused(
     assert result.root_ids == (existing_root.id,)
     assert dialog._status_label.text() == (
         "导入完成：新增根 0，复用根 1；新增条目 0，已有条目 2（扫描刷新 2）；失败 0，跳过 0。"
+        "\n已为 2 个游戏写入默认启动方式。"
     )
+    assert result.game_actions_created == 2
     # The root is reused rather than added again (last_scan_at is refreshed).
     assert [(root.id, root.last_known_path) for root in roots_before] == [
         (root.id, root.last_known_path) for root in env.context.library.list_roots("games")
@@ -748,7 +758,7 @@ def test_a_failed_import_clears_the_previous_successful_result(
     qapp.processEvents()
     assert dialog._selected_root_paths() == [str((source / "typeA").resolve())]
 
-    def failing(_preview, _selected, _library):
+    def failing(_preview, _selected, _library, *, exe_choices=None):
         raise LibraryError("database is locked")
 
     monkeypatch.setattr(dialog_module, "apply_import", failing)
@@ -805,7 +815,7 @@ def test_import_errors_are_shown_in_the_status_label_and_the_dialog_can_retry(
     real_apply = dialog_module.apply_import
     _answer_questions(monkeypatch, QMessageBox.StandardButton.Yes)
 
-    def broken(_preview, _selected, _library):
+    def broken(_preview, _selected, _library, *, exe_choices=None):
         raise error
 
     monkeypatch.setattr(dialog_module, "apply_import", broken)
@@ -1065,11 +1075,12 @@ def test_confirmed_import_and_refresh_run_off_the_ui_thread(
     real_apply = dialog_module.apply_import
     real_preview = dialog_module.preview_import
 
-    def blocking_apply(preview, selected, library):
+    def blocking_apply(preview, selected, library, *, exe_choices=None):
         seen["apply_thread"] = threading.get_ident()
+        seen["exe_choices"] = exe_choices
         started.set()
         assert release.wait(5.0) is True
-        return real_apply(preview, selected, library)
+        return real_apply(preview, selected, library, exe_choices=exe_choices)
 
     def recording_preview(source_dir, category, library, *, container_depth=1, cancel=None):
         seen["preview_thread"] = threading.get_ident()
@@ -1159,3 +1170,45 @@ def test_closing_during_the_post_import_refresh_cancels_only_the_refresh(
     assert result is not None
     assert (result.added_roots, result.reused_roots) == (2, 0)
     assert dialog._import_worker is None
+
+
+def test_exe_combo_choice_is_used_for_the_default_game_action(
+    qapp, env, open_dialog, monkeypatch
+) -> None:
+    source = _make_sample(env)
+    dialog = open_dialog(env.context)
+    _analyze(qapp, dialog, source)
+    multi_row = next(
+        row
+        for row in range(dialog._candidates_list.count())
+        if dialog._candidates_list.item(row).text().startswith("Multi / ")
+    )
+    dialog._candidates_list.setCurrentRow(multi_row)
+    qapp.processEvents()
+    assert dialog._exe_row.isVisible() is True
+    assert [dialog._exe_combo.itemText(index) for index in range(dialog._exe_combo.count())] == [
+        "Config.exe",
+        "Start.exe",
+    ]
+    start_index = dialog._exe_combo.findText("Start.exe")
+    assert start_index >= 0
+    dialog._exe_combo.setCurrentIndex(start_index)
+    qapp.processEvents()
+    multi_item = dialog._candidates_list.item(multi_row)
+    assert "建议 exe：Start.exe" in multi_item.text()
+    assert "常见启动文件名" in multi_item.text()
+
+    _answer_questions(monkeypatch, QMessageBox.StandardButton.Yes)
+    dialog._confirm_button.click()
+    qapp.processEvents()
+    _wait_for_import(qapp, dialog)
+
+    result = dialog.last_result
+    assert result is not None
+    assert result.game_actions_created >= 1
+    multi_item_model = next(
+        item for item in env.context.library.list_items("games") if item.name == "Multi"
+    )
+    actions = env.context.games.list_actions(multi_item_model.id)
+    assert [action.executable_relative_path for action in actions] == ["Start.exe"]
+    assert actions[0].is_default is True

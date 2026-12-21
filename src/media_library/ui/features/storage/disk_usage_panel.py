@@ -97,7 +97,7 @@ class DiskUsagePanel(QWidget):
         def runner(ctx):
             return self._service.scan(
                 is_cancelled=ctx.is_cancelled,
-                progress=lambda done, total, message: ctx.report_progress(done, total, message),
+                progress=ctx.report_progress,
             )
 
         if not self._jobs.start(JobSpec("disk:usage", "disk_usage", runner, group="heavy_disk")):

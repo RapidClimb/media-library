@@ -31,8 +31,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..image_plugins import register_image_plugins
 from ..media_files import MediaFile
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
+from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .paint_kit import elide_middle, ui_font
@@ -46,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 def load_qimage(path: Path) -> QImage:
     """Decode an image with Pillow (EXIF orientation handled) into a QImage."""
+    register_image_plugins()
     with Image.open(path) as source_image:
         image = ImageOps.exif_transpose(source_image)
         image.load()
@@ -374,7 +377,7 @@ class ImageViewerDialog(CenteredDialog):
         self.resize(1120, 760)
         self._build_ui()
         polish_endfield(self)
-        self._zoom_label.setFont(ui_font(12, 400))
+        self._zoom_label.setFont(ui_font(13, 400))
         set_text_tone(self._zoom_label, "muted")
         if self._files:
             self._load_current()
@@ -407,54 +410,52 @@ class ImageViewerDialog(CenteredDialog):
     def _build_ui(self) -> None:
         t = self._t
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 20)
+        outer.setContentsMargins(0, 0, 0, 24)
         root = QWidget(self)
         root.setObjectName("root")
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 20, 26, 0)
+        layout.setContentsMargins(24, 24, 24, 0)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        heading = QVBoxLayout()
-        heading.setSpacing(3)
-        badge = QLabel(t("image.badge"), root)
-        badge.setObjectName("eyebrow")
-        title = QLabel(self._title, root)
-        title.setObjectName("playerHeaderTitle")
-        title.setWordWrap(True)
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        header.addLayout(heading, 1)
         self._header_counter_label = QLabel("", root)
         self._header_counter_label.setObjectName("imageHeaderCounter")
         self._header_counter_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        header.addWidget(self._header_counter_label, 0, Qt.AlignmentFlag.AlignTop)
         self._close_button = self._button(t("image.close"), root)
         self._close_button.clicked.connect(self.close)
-        header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
+        side = QWidget(root)
+        side_layout = QHBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(12)
+        side_layout.addWidget(self._header_counter_label)
+        side_layout.addWidget(self._close_button)
+        self._header = DialogHeader(
+            root,
+            eyebrow=t("image.badge"),
+            title=self._title,
+            trailing=side,
+        )
+        self._header.add_to(layout)
         layout.addSpacing(12)
 
         self._canvas = _ImageCanvas(root)
         layout.addWidget(self._canvas, 1)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         self._build_tools(root, layout)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         self._hint_label = QLabel(t("image.hint"), root)
         self._hint_label.setObjectName("hintLabel")
         self._hint_label.setWordWrap(True)
         layout.addWidget(self._hint_label)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         footer = QHBoxLayout()
-        footer.setSpacing(9)
+        footer.setSpacing(8)
         self._prev_button = self._button(t("image.prev"), root)
         self._prev_button.clicked.connect(lambda: self._go(-1))
         self._next_button = self._button(t("image.next"), root)
@@ -540,7 +541,7 @@ class ImageViewerDialog(CenteredDialog):
         for sequence, slot in bindings:
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-            shortcut.activated.connect(slot)  # type: ignore[arg-type]
+            shortcut.activated.connect(slot)
             self._shortcuts.append(shortcut)
 
     # ------------------------------------------------------------------ cache / loading

@@ -34,7 +34,7 @@ def _make_service(tmp_path: Path, resolver_class):
     paths = AppPaths.for_home(home)
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 19
+    assert database.initialize() == 23
     resolver = resolver_class({"VOL1": volume, "LOCAL1": tmp_path})
     return LibraryService(database, paths, resolver), resolver, volume, paths, database
 

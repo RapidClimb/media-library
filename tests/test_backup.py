@@ -59,7 +59,7 @@ def test_backup_database_is_consistent_unique_and_restorable(tmp_path: Path) -> 
         assert connection.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 2
     # The restored database has been migrated to the current schema before the connection closes.
     with closing(context.database.connect()) as connection:
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 19
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 23
 
 
 def test_export_metadata_json_contains_readable_tables(tmp_path: Path) -> None:
@@ -69,10 +69,31 @@ def test_export_metadata_json_contains_readable_tables(tmp_path: Path) -> None:
     assert path.parent == context.paths.data_dir / "exports"
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["format"] == "media-library-metadata"
-    assert payload["version"] == 1
+    assert payload["version"] == 2
     tables = payload["tables"]
-    assert {"library_items", "item_metadata_links", "tags", "item_tags", "bookmarks"} <= set(tables)
+    assert {
+        "library_items",
+        "item_metadata_links",
+        "item_manual_covers",
+        "item_local_covers",
+        "metadata_derivation_rules",
+        "library_item_fingerprints",
+        "saved_filters",
+        "tag_aliases",
+        "game_sessions",
+        "playback_sessions",
+        "mixed_collections",
+        "mixed_nodes",
+        "mixed_ignored_paths",
+        "move_history",
+        "maintenance_history",
+        "root_scan_rules",
+        "tags",
+        "item_tags",
+        "bookmarks",
+    } <= set(tables)
     assert "metadata_cache" not in tables
+    assert "disk_usage_snapshots" not in tables
     assert [row["title"] for row in tables["bookmarks"]] == ["Example"]
     assert [row["name"] for row in tables["tags"]] == ["Favorite"]
     assert next(row for row in tables["library_items"] if row["id"] == item.id)["name"] == "Pack"

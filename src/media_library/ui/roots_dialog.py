@@ -21,9 +21,13 @@ from PySide6.QtWidgets import (
 
 from ..i18n import Translator
 from ..library import FOLDER_CATEGORIES, LibraryError, LibraryService
+from .dialog_scaffold import DialogHeader
+from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
+from .list_rows import apply_two_line_row
 from .paint_kit import widget_token
+from .scan_rules_dialog import ScanRulesDialog
 from .widgets import LanguageComboBox
 
 logger = logging.getLogger(__name__)
@@ -45,6 +49,7 @@ class RootsDialog(QDialog):
         self._translator = translator
         self._t = translator.tr
         self._changed = False
+        self._rules_changed = False
         self._current_category = (
             initial_category if initial_category in FOLDER_CATEGORIES else FOLDER_CATEGORIES[0]
         )
@@ -63,24 +68,27 @@ class RootsDialog(QDialog):
         return self._changed
 
     @property
+    def rules_changed(self) -> bool:
+        return self._rules_changed
+
+    @property
     def current_category(self) -> str:
         return self._current_category
 
     def _build_ui(self) -> None:
         t = self._t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 24, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        title = QLabel(t("settings.roots.title"), self)
-        title.setObjectName("dialogTitle")
-        layout.addWidget(title)
-        layout.addSpacing(7)
-        description = QLabel(t("settings.roots.description"), self)
-        description.setObjectName("dialogDescription")
-        description.setWordWrap(True)
-        layout.addWidget(description)
-        layout.addSpacing(20)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("settings.roots.eyebrow"),
+            title=t("settings.roots.title"),
+            description=t("settings.roots.description"),
+        )
+        self._header.add_to(layout)
+        layout.addSpacing(24)
 
         selector_row = QHBoxLayout()
         selector_row.setSpacing(12)
@@ -96,7 +104,7 @@ class RootsDialog(QDialog):
         selector_row.addWidget(self._category_combo)
         selector_row.addStretch(1)
         layout.addLayout(selector_row)
-        layout.addSpacing(18)
+        layout.addSpacing(16)
 
         roots_heading = QLabel(t("settings.roots.list_heading"), self)
         roots_heading.setObjectName("sectionHeading")
@@ -113,26 +121,32 @@ class RootsDialog(QDialog):
         layout.addSpacing(12)
 
         button_row = QHBoxLayout()
-        button_row.setSpacing(9)
+        button_row.setSpacing(8)
         self._add_button = QPushButton(t("settings.roots.add"), self)
         self._add_button.setObjectName("primaryButton")
         self._add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._add_button.clicked.connect(self._on_add_folder)
         self._remove_button = QPushButton(t("settings.roots.remove"), self)
-        self._remove_button.setObjectName("secondaryButton")
+        self._remove_button.setObjectName("dangerButton")
         self._remove_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._remove_button.clicked.connect(self._on_remove_folder)
         self._remove_button.setEnabled(False)
+        self._rules_button = QPushButton(t("settings.roots.rules"), self)
+        self._rules_button.setObjectName("secondaryButton")
+        self._rules_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._rules_button.clicked.connect(self._on_scan_rules)
+        self._rules_button.setEnabled(False)
         self._done_button = QPushButton(t("settings.roots.done"), self)
         self._done_button.setObjectName("secondaryButton")
         self._done_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._done_button.clicked.connect(self.accept)
         button_row.addWidget(self._add_button)
         button_row.addWidget(self._remove_button)
+        button_row.addWidget(self._rules_button)
         button_row.addStretch(1)
         button_row.addWidget(self._done_button)
         layout.addLayout(button_row)
-        layout.addSpacing(14)
+        layout.addSpacing(16)
 
         hint = QLabel(t("settings.roots.hint"), self)
         hint.setObjectName("dialogHint")
@@ -159,14 +173,18 @@ class RootsDialog(QDialog):
                 else root.last_known_path
             )
             text = f"{online_text} / {path_text}"
+            primary_text = online_text
             if root.is_default:
-                text += f" / {t('settings.roots.default')}"
+                default_text = t("settings.roots.default")
+                text += f" / {default_text}"
+                primary_text += f" / {default_text}"
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, root.id)
             item.setToolTip(path_text)
             if not root.online:
                 item.setForeground(QBrush(widget_token(self, "ink2")))
             self._roots_list.addItem(item)
+            apply_two_line_row(self._roots_list, item, primary=primary_text, secondary=path_text)
             if root.id == select_root_id:
                 row_to_select = index
         if roots:
@@ -176,6 +194,16 @@ class RootsDialog(QDialog):
 
     def _update_remove_enabled(self, row: int) -> None:
         self._remove_button.setEnabled(row >= 0)
+        self._rules_button.setEnabled(row >= 0)
+
+    def _on_scan_rules(self) -> None:
+        root_id = self.selected_root_id()
+        if root_id is None:
+            return
+        dialog = ScanRulesDialog(self._service, self._translator, root_id, self)
+        exec_and_release(dialog)
+        if dialog.changed:
+            self._rules_changed = True
 
     def _on_add_folder(self) -> None:
         t = self._t

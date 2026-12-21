@@ -104,7 +104,7 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == (
             PREVIOUS
         )
-    # The old snapshot must not contain the v19 tables introduced by the new migration.
+    # The old snapshot has the v22 text cache but not the v23 chunk offsets column.
     with closing(sqlite3.connect(str(backup))) as connection:
         tables = {
             str(row[0])
@@ -112,8 +112,30 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
-    assert "mixed_collections" not in tables
-    assert "disk_usage_snapshots" not in tables
+        old_columns = [row[1] for row in connection.execute("PRAGMA table_info(reading_positions)")]
+        old_indexes = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            ).fetchall()
+        }
+        old_text_columns = [row[1] for row in connection.execute("PRAGMA table_info(text_sources)")]
+    assert "item_manual_covers" in tables
+    assert "item_local_covers" in tables
+    assert "metadata_derivation_rules" in tables
+    assert {"mixed_collections", "mixed_nodes", "disk_usage_snapshots"} <= tables
+    assert old_columns == [
+        "path_key",
+        "locator",
+        "percent",
+        "updated_at",
+        "item_id",
+        "relative_path",
+    ]
+    assert "idx_reading_positions_item_path" in old_indexes
+    assert "text_sources" in tables
+    assert "library_text_search" in tables
+    assert "chunk_offsets_json" not in old_text_columns
 
     # Now the real migration runs and keeps every row.
     assert Database(path).initialize() == LATEST
@@ -129,7 +151,18 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
-        assert {"mixed_collections", "mixed_nodes", "disk_usage_snapshots"} <= tables
+        assert {
+            "mixed_collections",
+            "mixed_nodes",
+            "disk_usage_snapshots",
+            "item_manual_covers",
+            "item_local_covers",
+            "metadata_derivation_rules",
+            "text_sources",
+            "library_text_search",
+        } <= tables
+        new_text_columns = [row[1] for row in connection.execute("PRAGMA table_info(text_sources)")]
+        assert "chunk_offsets_json" in new_text_columns
     # Nothing is pending anymore: no second backup.
     assert service.backup_before_migration() is None
 

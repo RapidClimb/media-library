@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QVBoxLayout,
@@ -24,15 +26,20 @@ from PySide6.QtWidgets import (
 from ..metadata import (
     METADATA_FIELD_MAX_LENGTHS,
     METADATA_FIELDS,
+    CoverError,
     MetadataCandidate,
     MetadataQuery,
     MetadataValidationError,
 )
 from ..metadata.providers import provider_available
 from .dialog_base import CenteredDialog
+from .dialog_scaffold import DialogHeader, WrappedLabel
+from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time
+from .local_metadata_dialog import LocalMetadataDialog
+from .status_feedback import announce_status
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -69,6 +76,8 @@ class MetadataDialog(CenteredDialog):
         self._t = context.translator.tr
         self._manual = self._metadata.manual_fields(item.id)
         self._effective = self._metadata.effective(item.id)
+        self._local_probe = context.local_metadata.probe(item)
+        self._cover_state = context.metadata_covers.describe(item)
         self._candidates: list[MetadataCandidate] = []
         self._search_generation = 0
         self._inputs: dict[str, QLineEdit | QPlainTextEdit] = {}
@@ -95,33 +104,41 @@ class MetadataDialog(CenteredDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        heading = QVBoxLayout()
-        heading.setSpacing(3)
-        badge = QLabel(t("metadata.badge"), root)
-        badge.setObjectName("eyebrow")
-        self._title_label = QLabel(self._item.effective_title, root)
-        self._title_label.setObjectName("playerHeaderTitle")
-        self._title_label.setWordWrap(True)
-        heading.addWidget(badge)
-        heading.addWidget(self._title_label)
-        header.addLayout(heading, 1)
-        close_button = QPushButton(t("metadata.close.button"), root)
+        trailing = QWidget(root)
+        trailing_layout = QHBoxLayout(trailing)
+        trailing_layout.setContentsMargins(0, 0, 0, 0)
+        trailing_layout.setSpacing(8)
+        self._local_button = QPushButton(trailing)
+        self._local_button.setObjectName("secondaryButton")
+        self._local_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._local_button.clicked.connect(self._open_local_metadata)
+        trailing_layout.addWidget(self._local_button)
+        self._cover_button = QPushButton(trailing)
+        self._cover_button.setObjectName("secondaryButton")
+        self._cover_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cover_button.clicked.connect(self._show_cover_menu)
+        trailing_layout.addWidget(self._cover_button)
+        close_button = QPushButton(t("metadata.close.button"), trailing)
         close_button.setObjectName("secondaryButton")
         close_button.setCursor(Qt.CursorShape.PointingHandCursor)
         close_button.clicked.connect(self.close)
-        header.addWidget(close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(8)
-        intro = QLabel(t("metadata.intro"), root)
+        trailing_layout.addWidget(close_button)
+        self._header = DialogHeader(
+            root,
+            eyebrow=t("metadata.badge"),
+            title=self._item.effective_title,
+            trailing=trailing,
+        )
+        self._title_label = self._header.title_label
+        self._header.add_to(layout)
+        layout.addSpacing(12)
+        intro = WrappedLabel(t("metadata.intro"), root)
         intro.setObjectName("metadataHint")
-        intro.setWordWrap(True)
         layout.addWidget(intro)
-        layout.addSpacing(14)
+        layout.addSpacing(16)
 
         columns = QHBoxLayout()
         columns.setSpacing(16)
@@ -136,18 +153,18 @@ class MetadataDialog(CenteredDialog):
         heading = QLabel(t("metadata.manual.heading"), parent)
         heading.setObjectName("sectionHeading")
         column.addWidget(heading)
-        column.addSpacing(5)
+        column.addSpacing(4)
         hint = QLabel(t("metadata.manual.hint"), parent)
         hint.setObjectName("metadataHint")
         hint.setWordWrap(True)
         column.addWidget(hint)
-        column.addSpacing(10)
+        column.addSpacing(12)
 
         for field_name in METADATA_FIELDS:
             label = QLabel(t(f"metadata.field.{field_name}"), parent)
             label.setObjectName("detailKey")
             column.addWidget(label)
-            column.addSpacing(3)
+            column.addSpacing(4)
             if field_name == "description":
                 widget = QPlainTextEdit(parent)
                 widget.setObjectName("metadataDescription")
@@ -160,7 +177,7 @@ class MetadataDialog(CenteredDialog):
             self._inputs[field_name] = widget
             column.addWidget(widget)
             column.addSpacing(8)
-        column.addSpacing(2)
+        column.addSpacing(4)
         self._status_label = QLabel("", parent)
         self._status_label.setObjectName("metadataStatus")
         self._status_label.setWordWrap(True)
@@ -180,19 +197,19 @@ class MetadataDialog(CenteredDialog):
         panel.setObjectName("metadataPanel")
         panel.setFixedWidth(410)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(15, 14, 15, 14)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(0)
         heading = QLabel(t("metadata.right.heading"), panel)
         heading.setObjectName("sectionHeading")
         layout.addWidget(heading)
-        layout.addSpacing(5)
+        layout.addSpacing(4)
         hint = QLabel(t("metadata.lookup.hint"), panel)
         hint.setObjectName("metadataHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addSpacing(8)
         source_row = QHBoxLayout()
-        source_row.setSpacing(6)
+        source_row.setSpacing(8)
         source_label = QLabel(t("metadata.source.label"), panel)
         source_label.setObjectName("detailKey")
         self._source_combo = QComboBox(panel)
@@ -212,9 +229,9 @@ class MetadataDialog(CenteredDialog):
         source_row.addWidget(source_label)
         source_row.addWidget(self._source_combo, 1)
         layout.addLayout(source_row)
-        layout.addSpacing(6)
+        layout.addSpacing(8)
         lookup_row = QHBoxLayout()
-        lookup_row.setSpacing(6)
+        lookup_row.setSpacing(8)
         self._lookup_input = QLineEdit(panel)
         self._lookup_input.setObjectName("metadataLookupInput")
         self._lookup_input.setPlaceholderText(t("metadata.lookup.placeholder"))
@@ -227,11 +244,11 @@ class MetadataDialog(CenteredDialog):
         self._lookup_button.clicked.connect(self._search_clicked)
         lookup_row.addWidget(self._lookup_button)
         layout.addLayout(lookup_row)
-        layout.addSpacing(9)
+        layout.addSpacing(8)
         candidates_heading = QLabel(t("metadata.candidates.heading"), panel)
         candidates_heading.setObjectName("sectionHeading")
         layout.addWidget(candidates_heading)
-        layout.addSpacing(5)
+        layout.addSpacing(4)
 
         self._candidate_list = QListWidget(panel)
         self._candidate_list.setObjectName("candidateList")
@@ -263,18 +280,18 @@ class MetadataDialog(CenteredDialog):
         bind_row.addWidget(self._unbind_button)
         bind_row.addStretch(1)
         layout.addLayout(bind_row)
-        layout.addSpacing(11)
+        layout.addSpacing(12)
 
         binding_heading = QLabel(t("metadata.binding.heading"), panel)
         binding_heading.setObjectName("sectionHeading")
         layout.addWidget(binding_heading)
-        layout.addSpacing(5)
+        layout.addSpacing(4)
         self._binding_label = QLabel(panel)
         self._binding_label.setObjectName("metadataBinding")
         self._binding_label.setWordWrap(True)
         self._binding_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._binding_label)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         self._providers_label = QLabel(panel)
         self._providers_label.setObjectName("metadataHint")
@@ -319,7 +336,7 @@ class MetadataDialog(CenteredDialog):
 
     def _refresh_inherited_hints(self) -> None:
         for field_name, widget in self._inputs.items():
-            if self._effective.origins.get(field_name) == "provider":
+            if self._effective.origins.get(field_name) in {"provider", "local"}:
                 inherited = self._effective.fields.get(field_name, "")
                 if isinstance(widget, QPlainTextEdit) and len(inherited) > 200:
                     inherited = inherited[:199] + "…"
@@ -352,9 +369,84 @@ class MetadataDialog(CenteredDialog):
         self._refresh_title()
         self._refresh_inherited_hints()
         self._refresh_binding()
+        self._refresh_local_button()
+        self._refresh_cover_button()
 
-    def _set_status(self, text: str) -> None:
-        self._status_label.setText(text)
+    def _refresh_local_button(self) -> None:
+        count = len(self._local_probe.candidates)
+        if not self._local_probe.enabled:
+            text = self._t("metadata.local.button")
+        elif count:
+            text = self._t("metadata.local.button_count", count=count)
+        else:
+            text = self._t("metadata.local.button")
+        self._local_button.setText(text)
+        self._local_button.setToolTip(self._t("metadata.local.button_tooltip"))
+
+    def _refresh_cover_button(self) -> None:
+        source = self._cover_state.source
+        self._cover_button.setText(self._t(f"metadata.cover.button.{source}"))
+        self._cover_button.setToolTip(
+            self._t(f"metadata.cover.tooltip.{source}", detail=self._cover_state.detail or "—")
+        )
+
+    def _set_status(self, text: str, *, transient: bool = True) -> None:
+        announce_status(self._status_label, text, transient=transient)
+
+    # ------------------------------------------------------------------ local sources and cover
+    def _open_local_metadata(self) -> None:
+        dialog = LocalMetadataDialog(self._context, self._item, self)
+        exec_and_release(dialog)
+        self._local_probe = self._context.local_metadata.probe(self._item)
+        self._effective = self._metadata.effective(self._item.id)
+        self._cover_state = self._context.metadata_covers.describe(self._item)
+        self._refresh_data_labels()
+
+    def _show_cover_menu(self) -> None:
+        record = self._context.metadata_covers.manual_cover_record(self._item.id)
+        menu = QMenu(self)
+        choose_action = menu.addAction(self._t("metadata.cover.choose"))
+        choose_action.triggered.connect(lambda _checked=False: self._choose_manual_cover())
+        clear_action = menu.addAction(self._t("metadata.cover.clear"))
+        clear_action.setEnabled(record is not None)
+        clear_action.triggered.connect(lambda _checked=False: self._clear_manual_cover())
+        menu.exec(self._cover_button.mapToGlobal(self._cover_button.rect().bottomLeft()))
+
+    def _choose_manual_cover(self) -> None:
+        path, _selected_filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("metadata.cover.choose"),
+            "",
+            self._t("metadata.cover.filter"),
+        )
+        if not path:
+            return
+        try:
+            self._context.metadata_covers.set_manual_cover(self._item.id, path)
+        except (CoverError, OSError):
+            title = self._t("metadata.cover.failed_title")
+            QMessageBox.warning(self, title, self._t("metadata.cover.failed"))
+            return
+        self._cover_state = self._context.metadata_covers.describe(self._item)
+        self._refresh_cover_button()
+        self._set_status(self._t("metadata.cover.success"))
+
+    def _clear_manual_cover(self) -> None:
+        if self._context.metadata_covers.manual_cover_record(self._item.id) is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            self._t("metadata.cover.clear_title"),
+            self._t("metadata.cover.clear_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._context.metadata_covers.clear_manual_cover(self._item.id)
+        self._cover_state = self._context.metadata_covers.describe(self._item)
+        self._refresh_cover_button()
+        self._set_status(self._t("metadata.cover.cleared"))
 
     # ------------------------------------------------------------------ manual fields
     def _save_manual(self) -> None:
@@ -447,6 +539,12 @@ class MetadataDialog(CenteredDialog):
             self._set_status(self._t("metadata.search.pending", source=self._source_name(source)))
             all_online = source == _ALL_ONLINE_SOURCE
 
+            def emit_finished(found: list[MetadataCandidate], error: str) -> None:
+                try:
+                    self.search_finished.emit(generation, found, error)
+                except RuntimeError:
+                    pass  # the dialog was already destroyed while the worker ran
+
             def work() -> None:
                 try:
                     if all_online:
@@ -460,9 +558,9 @@ class MetadataDialog(CenteredDialog):
                         error = ""
                 except Exception as exc:
                     logger.exception("Online metadata search failed")
-                    self.search_finished.emit(generation, [], str(exc))
+                    emit_finished([], str(exc))
                 else:
-                    self.search_finished.emit(generation, found, error)
+                    emit_finished(found, error)
 
             threading.Thread(target=work, daemon=True, name="metadata-search").start()
             return
@@ -494,14 +592,18 @@ class MetadataDialog(CenteredDialog):
                 # Some sources failed but others returned usable candidates:
                 # keep them bindable and make the partial failure visible.
                 self._apply_candidates(found)
-                self._set_status(self._t("metadata.search.partial", count=len(found), detail=error))
+                self._set_status(
+                    self._t("metadata.search.partial", count=len(found), detail=error),
+                    transient=False,
+                )
             else:
                 self._apply_candidates([])
                 self._set_status(
                     self._t(
                         "metadata.search.failed",
                         source=self._source_name(str(self._source_combo.currentData() or "")),
-                    )
+                    ),
+                    transient=False,
                 )
             return
         self._apply_candidates(found)
@@ -569,6 +671,7 @@ class MetadataDialog(CenteredDialog):
                     "Could not cache cover for candidate %s", candidate.provider_item_id
                 )
         self._effective = self._metadata.effective(self._item.id)
+        self._cover_state = self._context.metadata_covers.describe(self._item)
         self._refresh_data_labels()
         self._set_status(
             self._t(
@@ -592,5 +695,6 @@ class MetadataDialog(CenteredDialog):
             return
         self._metadata.clear_binding(self._item.id)
         self._effective = self._metadata.effective(self._item.id)
+        self._cover_state = self._context.metadata_covers.describe(self._item)
         self._refresh_data_labels()
         self._set_status(self._t("metadata.unbind.success"))

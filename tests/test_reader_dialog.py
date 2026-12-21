@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QFileDialog
 
@@ -17,11 +18,16 @@ from media_library.app import bootstrap
 from media_library.i18n import load_catalogs
 from media_library.reader import (
     ReadingPositions,
+    load_book,
+    locate_in_book,
+    normalize_reading_path,
     text_locator,
 )
 from media_library.ui import reader_dialog
+from media_library.ui.endfield import token_color
 from media_library.ui.main_window import MainWindow
 from media_library.ui.reader_dialog import ReaderDialog
+from media_library.ui.theme import apply_app_style
 
 # --------------------------------------------------------------------- helpers
 
@@ -95,6 +101,49 @@ def _write_epub(path: Path, *, title: str = "合成之书") -> Path:
         archive.writestr("mimetype", "application/epub+zip")
         archive.writestr("META-INF/container.xml", _CONTAINER)
         archive.writestr("OEBPS/content.opf", opf)
+        archive.writestr("OEBPS/chapter1.xhtml", chapter1)
+        archive.writestr("OEBPS/chapter2.xhtml", chapter2)
+    return path
+
+
+def _write_epub_with_toc(path: Path, *, title: str = "目录之书") -> Path:
+    """EPUB 3 with an explicit nav document (two top-level entries)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    opf = f"""<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>{title}</dc:title>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+</package>
+"""
+    nav = (
+        "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'>"
+        "<body><nav epub:type='toc'><ol>"
+        "<li><a href='chapter1.xhtml'>第一章 起点</a></li>"
+        "<li><a href='chapter2.xhtml'>第二章 终点</a></li>"
+        "</ol></nav></body></html>"
+    )
+    chapter1 = (
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>第一章</h1>"
+        + "".join(f"<p>第一章第 {n} 段内容。</p>" for n in range(1, _EPUB_PARAGRAPHS))
+        + "</body></html>"
+    )
+    chapter2 = (
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>第二章</h1>"
+        + "".join(f"<p>第二章第 {n} 段内容。</p>" for n in range(1, _EPUB_PARAGRAPHS))
+        + "</body></html>"
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr("META-INF/container.xml", _CONTAINER)
+        archive.writestr("OEBPS/content.opf", opf)
+        archive.writestr("OEBPS/nav.xhtml", nav)
         archive.writestr("OEBPS/chapter1.xhtml", chapter1)
         archive.writestr("OEBPS/chapter2.xhtml", chapter2)
     return path
@@ -698,10 +747,398 @@ def test_reader_translation_keys_exist_in_both_catalogs() -> None:
         "reader.error_title",
         "reader.error_message",
         "reader.empty",
+        "reader.open_button",
+        "reader.open_tooltip",
+        "reader.toc",
+        "reader.toc_accessible",
+        "reader.toc_toggle_tooltip",
+        "reader.toc_badge",
+        "reader.line_spacing",
+        "reader.line_spacing.tight",
+        "reader.line_spacing.normal",
+        "reader.line_spacing.loose",
+        "reader.line_spacing_tooltip",
+        "reader.measure",
+        "reader.measure.narrow",
+        "reader.measure.normal",
+        "reader.measure.wide",
+        "reader.measure_tooltip",
+        "reader.progress",
+        "reader.progress_accessible",
     }
     assert expected <= reader_keys
     assert reader_keys == {key for key in en if key.startswith("reader.")}
     assert all(zh[key].strip() and en[key].strip() for key in expected)
+
+
+# ------------------------------------------- contents, settings, progress, keys (phase 4)
+
+
+def test_epub_toc_toggle_jump_and_current_row_highlight(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "toc-home")
+    path = _write_epub_with_toc(tmp_path / "目录之书.epub")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._toc_button.isVisible() is True
+        assert dialog._toc_button.text() == "目录"
+        assert dialog._toc_button.accessibleName() == "目录"
+        assert dialog._toc_panel.isVisible() is False
+        assert dialog.toc_visible is False
+        assert dialog._toc_badge.text() == "// CONTENTS"
+        assert dialog._toc_title.text() == "目录"
+        assert dialog._toc_list.accessibleName() == "章节目录"
+        assert dialog._toc_list.count() == 2
+        first, second = dialog._toc_list.item(0), dialog._toc_list.item(1)
+        assert first.text() == "01  第一章 起点"
+        assert second.text() == "02  第二章 终点"
+        assert first.data(Qt.ItemDataRole.UserRole) == 0
+        assert second.data(Qt.ItemDataRole.UserRole) == 1
+        assert dialog._toc_list.currentRow() == 0
+        assert int(first.font().weight()) == 700
+        assert int(second.font().weight()) == 400
+
+        dialog._toc_button.click()
+        qapp.processEvents()
+        assert dialog.toc_visible is True
+        assert dialog._toc_button.isChecked() is True
+        assert dialog._toc_panel.isVisible() is True
+
+        dialog._toc_list.itemClicked.emit(second)
+        qapp.processEvents()
+        assert dialog.chapter_index == 1
+        assert dialog._chapter_title_label.text() == "第二章"
+        assert dialog._chapter_counter_label.text() == "第 2 / 2 章"
+        assert dialog._toc_list.currentRow() == 1
+        assert int(dialog._toc_list.item(0).font().weight()) == 400
+        assert int(dialog._toc_list.item(1).font().weight()) == 700
+        # Chapter two starts halfway through the book.
+        assert dialog.progress_percent == pytest.approx(50.0, abs=2.0)
+        assert dialog._text_progress_label.text() == f"已读 {dialog.progress_percent:.0f}%"
+
+        dialog._toc_button.click()
+        qapp.processEvents()
+        assert dialog.toc_visible is False
+        assert dialog._toc_panel.isVisible() is False
+        assert dialog._toc_button.isChecked() is False
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_toc_button_stays_hidden_without_two_entries(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "notoc-home")
+    txt = _write_txt(tmp_path / "单文件.txt", lines=30)
+    dialog = _show(ReaderDialog(context, txt), qapp)
+    try:
+        assert dialog._toc_button.isVisible() is False
+        assert dialog._toc_panel.isVisible() is False
+        assert dialog._toc_list.count() == 0
+        assert dialog.toc_visible is False
+    finally:
+        _dispose(dialog, qapp)
+
+    # EPUB without a nav/NCX still falls back to chapter headings: the same
+    # two-chapter book shows the TOC button, indented sub-entries stay at level 1.
+    epub = _write_epub(tmp_path / "合成之书.epub")
+    dialog = _show(ReaderDialog(context, epub), qapp)
+    try:
+        assert dialog._toc_button.isVisible() is True
+        assert dialog._toc_list.count() == 2
+        assert dialog._toc_list.item(0).text() == "01  第一章"
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_reading_settings_cycle_line_spacing_and_measure(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "settings-home")
+    path = _write_txt(tmp_path / "设置.txt", lines=200)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._line_spacing_button.text() == "行距：标准"
+        assert dialog._line_spacing_button.accessibleName() == "行距：标准"
+        assert dialog._line_spacing_button.toolTip() == "切换正文行距（紧凑 / 标准 / 宽松）"
+        assert dialog._measure_button.text() == "版心：标准"
+        assert dialog._measure_button.accessibleName() == "版心：标准"
+        assert dialog._measure_button.toolTip() == "切换正文版心宽度（窄 / 标准 / 宽）"
+        assert dialog.line_height_percent == ReaderDialog.LINE_HEIGHT_PERCENT == 185
+        assert dialog.measure_width == 640
+        assert dialog._text_column.maximumWidth() == 640 + 2 * ReaderDialog.MEASURE_PADDING
+
+        def first_block_line_height() -> int:
+            block = dialog._text_edit.document().firstBlock()
+            return int(round(block.blockFormat().lineHeight()))
+
+        assert first_block_line_height() == 185
+        dialog._line_spacing_button.click()
+        assert dialog.line_height_percent == 210
+        assert dialog._line_spacing_button.text() == "行距：宽松"
+        assert first_block_line_height() == 210
+        dialog._line_spacing_button.click()
+        assert dialog.line_height_percent == 160
+        assert dialog._line_spacing_button.text() == "行距：紧凑"
+        assert first_block_line_height() == 160
+        dialog._line_spacing_button.click()
+        assert dialog.line_height_percent == 185
+        assert dialog._line_spacing_button.text() == "行距：标准"
+        assert first_block_line_height() == 185
+
+        dialog._measure_button.click()
+        assert dialog.measure_width == 760
+        assert dialog._measure_button.text() == "版心：宽"
+        assert dialog._text_column.maximumWidth() == 760 + 2 * ReaderDialog.MEASURE_PADDING
+        dialog._measure_button.click()
+        assert dialog.measure_width == 520
+        assert dialog._measure_button.text() == "版心：窄"
+        assert dialog._text_column.maximumWidth() == 520 + 2 * ReaderDialog.MEASURE_PADDING
+        dialog._measure_button.click()
+        assert dialog.measure_width == 640
+        assert dialog._measure_button.text() == "版心：标准"
+
+        # The chosen measure still scales with the font size.
+        dialog._measure_button.click()  # wide: 760
+        dialog._font_larger_button.click()
+        larger = ReaderDialog.DEFAULT_FONT_SIZE + ReaderDialog.FONT_STEP
+        expected = int(round(760 * larger / ReaderDialog.DEFAULT_FONT_SIZE))
+        assert dialog._text_column.maximumWidth() == expected + 2 * ReaderDialog.MEASURE_PADDING
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_reading_preferences_are_saved_and_restored(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "prefs-home")
+    path = _write_txt(tmp_path / "偏好.txt", lines=120)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.font_size == ReaderDialog.DEFAULT_FONT_SIZE == 17
+        dialog._font_larger_button.click()
+        dialog._line_spacing_button.click()
+        dialog._measure_button.click()
+        assert (
+            context.settings.reader_font_size,
+            context.settings.reader_line_height,
+            context.settings.reader_measure,
+        ) == (19, 210, 760)
+        assert dialog.font_size == 19
+        assert dialog.line_height_percent == 210
+        assert dialog.measure_width == 760
+    finally:
+        _dispose(dialog, qapp)
+
+    reloaded = context.settings_store.load()
+    assert (reloaded.reader_font_size, reloaded.reader_line_height, reloaded.reader_measure) == (
+        19,
+        210,
+        760,
+    )
+
+    reopened = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert reopened.font_size == 19
+        assert reopened.line_height_percent == 210
+        assert reopened.measure_width == 760
+        assert reopened._line_spacing_button.text() == "行距：宽松"
+        assert reopened._measure_button.text() == "版心：宽"
+    finally:
+        _dispose(reopened, qapp)
+
+
+def test_reading_preferences_fall_back_when_values_are_invalid(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "prefs-invalid-home")
+    store = context.settings_store
+    store.save(context.settings)
+    raw = json.loads(store.path.read_text(encoding="utf-8"))
+    raw["reader_font_size"] = 999
+    raw["reader_line_height"] = 123
+    raw["reader_measure"] = 1
+    store.path.write_text(json.dumps(raw), encoding="utf-8")
+    context.settings = store.load()
+    assert (
+        context.settings.reader_font_size,
+        context.settings.reader_line_height,
+        context.settings.reader_measure,
+    ) == (17, 185, 640)
+    path = _write_txt(tmp_path / "非法偏好.txt", lines=20)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.font_size == 17
+        assert dialog.line_height_percent == 185
+        assert dialog.measure_width == 640
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_reader_text_colors_follow_the_app_theme(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "theme-home")
+    path = _write_txt(tmp_path / "主题.txt", lines=20)
+    try:
+        for theme in ("default", "dark"):
+            apply_app_style(qapp, theme)
+            dialog = _show(ReaderDialog(context, path), qapp)
+            try:
+                palette = dialog._text_edit.palette()
+                assert palette.color(QPalette.ColorRole.Base) == QColor(token_color("panel", theme))
+                assert palette.color(QPalette.ColorRole.Text) == QColor(token_color("ink", theme))
+                paper = dialog._text_column
+                assert paper.objectName() == "readerPaper"
+            finally:
+                _dispose(dialog, qapp)
+    finally:
+        apply_app_style(qapp, "default")
+
+
+def test_text_progress_label_tracks_scrolling_and_reopen(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "progress-home")
+    path = _write_txt(tmp_path / "进度.txt", lines=400)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._text_progress_label.text() == "已读 0%"
+        assert dialog._text_progress_label.accessibleName() == "阅读进度"
+        assert dialog.progress_percent == 0.0
+        bar = dialog._text_edit.verticalScrollBar()
+        assert bar.maximum() > bar.pageStep() > 0
+        bar.setValue(bar.maximum())
+        qapp.processEvents()
+        percent = dialog.progress_percent
+        assert 0.0 < percent < 100.0
+        assert dialog._text_progress_label.text() == f"已读 {percent:.0f}%"
+        bar.setValue(0)
+        qapp.processEvents()
+        assert dialog._text_progress_label.text() == "已读 0%"
+        bar.setValue(bar.maximum())
+        qapp.processEvents()
+    finally:
+        _dispose(dialog, qapp)
+
+    restored = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert restored.progress_percent == pytest.approx(percent, abs=1.5)
+        assert restored._text_progress_label.text() == f"已读 {restored.progress_percent:.0f}%"
+    finally:
+        _dispose(restored, qapp)
+
+
+def test_comic_progress_label_follows_pages(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-progress-home")
+    path = _write_cbz(tmp_path / "漫画.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._comic_progress_label.text() == "已读 33%"
+        assert dialog._comic_progress_label.accessibleName() == "阅读进度"
+        dialog._next_page_button.click()
+        qapp.processEvents()
+        assert dialog._comic_progress_label.text() == "已读 67%"
+        QTest.keyClick(dialog, Qt.Key.Key_End)
+        qapp.processEvents()
+        assert dialog._comic_progress_label.text() == "已读 100%"
+        assert dialog._text_progress_label.text() == "已读 100%"
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_text_keyboard_paging_crosses_chapter_edges(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "keys-home")
+    path = _write_epub_with_toc(tmp_path / "翻页.epub")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        bar = dialog._text_edit.verticalScrollBar()
+        assert bar.maximum() > bar.pageStep() > 0
+        step = bar.pageStep()
+
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_PageDown)
+        assert dialog.chapter_index == 0
+        assert bar.value() == min(bar.maximum(), step)
+
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_PageUp)
+        assert bar.value() == 0
+        assert dialog.chapter_index == 0
+
+        # Paging down at the very bottom continues into the next chapter.
+        bar.setValue(bar.maximum())
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_PageDown)
+        qapp.processEvents()
+        assert dialog.chapter_index == 1
+        assert dialog._chapter_title_label.text() == "第二章"
+        assert bar.value() == 0
+
+        # Paging up at the very top returns to the end of the previous chapter.
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_PageUp)
+        qapp.processEvents()
+        assert dialog.chapter_index == 0
+        assert bar.value() == bar.maximum() > 0
+
+        # Home / End jump inside the chapter; Space and arrows page as well.
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_Home)
+        assert bar.value() == 0
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_End)
+        assert bar.value() == bar.maximum()
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_Home)
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_Space)
+        assert bar.value() == min(bar.maximum(), step)
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_Home)
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_Right)
+        assert bar.value() == min(bar.maximum(), step)
+        QTest.keyClick(dialog._text_edit, Qt.Key.Key_Left)
+        assert bar.value() == 0
+
+        # With focus on the dialog itself the same keys still page.
+        bar.setValue(bar.maximum())
+        QTest.keyClick(dialog, Qt.Key.Key_PageDown)
+        qapp.processEvents()
+        assert dialog.chapter_index == 1
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_item_linked_position_survives_a_moved_path(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "item-pos-home")
+    home = tmp_path / "item-pos-home"
+    folder = home / "音声" / "合集"
+    book = _write_txt(folder / "卷一.txt", lines=300)
+    context.library.scan(["voice"])
+    item = next(entry for entry in context.library.list_items("voice") if entry.name == "合集")
+    store = ReadingPositions(context.database)
+
+    dialog = _show(ReaderDialog(context, book, item_id=item.id, relative_path="卷一.txt"), qapp)
+    try:
+        assert dialog.item_id == item.id and dialog.relative_path == "卷一.txt"
+        bar = dialog._text_edit.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        qapp.processEvents()
+        saved_char = dialog._current_text_char()
+        assert saved_char > 0
+    finally:
+        _dispose(dialog, qapp)
+
+    saved = store.get_for_item(item.id, "卷一.txt")
+    assert saved is not None
+    assert saved.item_id == item.id and saved.relative_path == "卷一.txt"
+    assert saved.path_key == normalize_reading_path(book)
+    assert json.loads(saved.locator)["char"] == saved_char
+    assert store.get(book) == saved
+    recent = store.list_recent()
+    assert len(recent) == 1
+    assert recent[0].title == f"{item.effective_title} / 卷一"
+    assert recent[0].category == "voice" and recent[0].root_id == item.root_id
+
+    # The same book at a new absolute path (root moved) still restores from the
+    # item + relative path pair, and saving there replaces the stale row.
+    moved = _write_txt(tmp_path / "moved" / "合集" / "卷一.txt", lines=300)
+    restored = _show(ReaderDialog(context, moved, item_id=item.id, relative_path="卷一.txt"), qapp)
+    try:
+        restored_bar = restored._text_edit.verticalScrollBar()
+        assert restored_bar.maximum() > 0
+        assert restored_bar.value() == restored_bar.maximum()
+        assert restored._current_text_char() == saved_char
+        assert restored.progress_percent > 50.0
+        restored_bar.setValue(0)
+        qapp.processEvents()
+    finally:
+        _dispose(restored, qapp)
+
+    after = store.list_recent()
+    assert [row.path_key for row in after] == [normalize_reading_path(moved)]
+    assert store.get_for_item(item.id, "卷一.txt") is not None
+    assert store.get_for_item(item.id, "卷一.txt").path_key == normalize_reading_path(moved)
+    assert store.get(book) is None
 
 
 # --------------------------------------------------------------------- main window entry
@@ -723,7 +1160,7 @@ def reader_window(qapp, tmp_path: Path, wait_for_scan):
 def test_main_window_reader_button_picks_file_and_opens_reader_dialog(
     qapp, tmp_path: Path, monkeypatch, reader_window
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     window, context = reader_window
     book = _write_txt(tmp_path / "书架" / "入口.txt", lines=5)
@@ -784,7 +1221,7 @@ def test_main_window_reader_button_picks_file_and_opens_reader_dialog(
 def test_main_window_reader_button_retranslates_with_language(
     qapp, monkeypatch, reader_window
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     window, _context = reader_window
     picks: list[tuple] = []
@@ -816,3 +1253,43 @@ def test_main_window_reader_button_retranslates_with_language(
     window._reader_action.trigger()
     qapp.processEvents()
     assert picks[-1][1] == "打开电子书或漫画"
+
+
+def test_reader_jump_locates_query_and_highlights_then_clears_on_chapter_change(
+    qapp, tmp_path: Path
+) -> None:
+    context = _context(tmp_path, "jump-home")
+    path = _write_epub_with_toc(tmp_path / "跳转.epub")
+    content = load_book(path)
+    query = "第二章第 20 段内容"
+    expected = locate_in_book(content, query)
+    assert expected is not None and expected[0] == 1
+    dialog = _show(ReaderDialog(context, path, jump_query=query, jump_char=None), qapp)
+    try:
+        assert dialog.chapter_index == 1
+        selections = dialog._text_edit.extraSelections()
+        assert len(selections) == 1
+        assert selections[0].format.background().color() == QColor(token_color("signal"))
+        assert selections[0].cursor.selectedText()
+        assert dialog._text_edit.verticalScrollBar().value() > 0
+        # Jumping in does not write a position before the user scrolls or closes.
+        assert _saved(context, path) is None
+        dialog._go_chapter_to(0)
+        qapp.processEvents()
+        assert dialog.chapter_index == 0
+        assert dialog._text_edit.extraSelections() == []
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_reader_jump_highlights_every_match_up_to_cap(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "jump-many-home")
+    path = tmp_path / "多命中.txt"
+    path.write_text("marker line\n" * 220, encoding="utf-8")
+    dialog = _show(ReaderDialog(context, path, jump_query="marker", jump_char=1200), qapp)
+    try:
+        selections = dialog._text_edit.extraSelections()
+        assert len(selections) == 220
+        assert dialog._text_edit.verticalScrollBar().value() > 0
+    finally:
+        _dispose(dialog, qapp)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -72,6 +73,23 @@ def test_manual_fields_and_effective_metadata(tmp_path: Path) -> None:
     assert (
         metadata.effective_many([item.id, 987654])[item.id].fields["release_date"] == "2026-12-01"
     )
+
+
+def test_effective_many_chunks_large_id_sets_below_sqlite_variable_limit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    context, item = _make_item(tmp_path)
+    context.metadata.set_manual_fields(item.id, {"title": "Chunked"})
+    original_connect = context.database.connect
+
+    def limited_connect():
+        connection = original_connect()
+        connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 550)
+        return connection
+
+    monkeypatch.setattr(context.database, "connect", limited_connect)
+    effective = context.metadata.effective_many([item.id, *range(10_000, 10_600)])
+    assert effective[item.id].fields["title"] == "Chunked"
 
 
 def test_apply_candidate_preserves_manual_and_replaces_provider_fields(

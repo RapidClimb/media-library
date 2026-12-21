@@ -12,7 +12,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from .database import Database
 
@@ -727,10 +727,11 @@ def is_game_launch_candidate(item: LibraryItem) -> bool:
 
 # ------------------------------------------------------------ Windows process tracking
 
+kernel32: Any
 try:  # Windows-only; importing the module elsewhere keeps the pure helpers usable.
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 except (AttributeError, OSError):
-    kernel32 = None  # type: ignore[assignment]
+    kernel32 = None
 
 
 class _STARTUPINFOW(ctypes.Structure):

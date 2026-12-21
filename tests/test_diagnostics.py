@@ -163,6 +163,12 @@ def test_bundle_contains_only_whitelisted_files_without_paths_or_secrets(
     assert database["available"] is True
     assert database["integrity_ok"] is True
     assert database["library_items"] == 0
+    assert database["library_item_fingerprints"] == 0
+    assert database["game_sessions"] == 0
+    assert database["move_history"] == 0
+    assert database["mixed_collections"] == 0
+    assert database["root_scan_rules"] == 0
+    assert database["maintenance_history"] == 0
     assert payload["log"]["redacted"] is True
     assert payload["log"]["lines"] == 8
 

@@ -16,11 +16,14 @@ def test_runtime_paths_live_under_the_home_directory(tmp_path: Path) -> None:
     assert paths.settings_path == paths.data_dir / "config.json"
     assert paths.covers_dir == paths.data_dir / "covers"
     assert paths.logs_dir == paths.data_dir / "logs"
+    assert paths.screenshots_dir == paths.data_dir / "screenshots"
+    assert paths.playback_volumes_path == paths.data_dir / "playback_volumes.json"
 
     paths.ensure_runtime_dirs()
 
     assert paths.data_dir.is_dir()
     assert paths.covers_dir.is_dir()
+    assert paths.screenshots_dir.is_dir()
     assert paths.logs_dir.is_dir()
 
     paths.ensure_writable()

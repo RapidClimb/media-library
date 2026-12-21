@@ -11,7 +11,7 @@ from PySide6.QtCore import QRect, QSize
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPalette
 from PySide6.QtWidgets import QScrollArea, QWidget
 
-import media_library.ui.main_window as main_window_module
+import media_library.ui.main_window_actions as main_window_module
 from media_library.app import bootstrap
 from media_library.ui.dialog_base import ToolDialog, fit_dialog_to_screen
 from media_library.ui.endfield import token_color
@@ -115,7 +115,9 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
         "导入预览…",
         "合集…",
         "阅读器…",
+        "全文搜索…",
         "重复文件…",
+        "相似图片…",
     ]
     assert actions == list(window._tool_actions)
     assert not hasattr(window, "_move_history_action")
@@ -390,7 +392,7 @@ def test_settings_catalogue_shows_one_flat_group_at_a_time(qapp, window: MainWin
         assert [button.text() for button in navs.values()] == [
             "01 界面",
             "02 元数据与网络",
-            "03 在线来源",
+            "03 来源与搜索",
             "04 存储与备份",
             "05 关于",
         ]
@@ -432,7 +434,7 @@ def test_settings_catalogue_shows_one_flat_group_at_a_time(qapp, window: MainWin
                 == {
                     "interface": "界面",
                     "network": "元数据与网络",
-                    "sources": "在线来源",
+                    "sources": "来源与搜索",
                     "storage": "存储与备份",
                     "about": "关于",
                 }[key]
@@ -448,7 +450,7 @@ def test_settings_catalogue_shows_one_flat_group_at_a_time(qapp, window: MainWin
         expected_eyebrows = {
             "interface": "// 01  INTERFACE",
             "network": "// 02  NETWORK & METADATA",
-            "sources": "// 03  SOURCES",
+            "sources": "// 03  SOURCES & SEARCH",
             "storage": "// 04  STORAGE & BACKUP",
             "about": "// 05  ABOUT",
         }
@@ -495,7 +497,7 @@ def test_settings_storage_controls_survive_navigation_and_language_switch(
         assert [button.text() for button in dialog._nav_buttons.values()] == [
             "01 Interface",
             "02 Metadata & network",
-            "03 Online sources",
+            "03 Sources & search",
             "04 Storage & backups",
             "05 About",
         ]

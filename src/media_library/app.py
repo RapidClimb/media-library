@@ -19,11 +19,20 @@ from .database import Database
 from .fingerprint_index import FingerprintIndex
 from .games import GameService
 from .i18n import Translator
+from .image_plugins import register_image_plugins
 from .images import ImageCatalogService
 from .inbox import InboxService
 from .library import LibraryService, VolumeResolver
 from .logging_setup import LOGGER_NAME, configure_logging
-from .metadata import DlsiteMetadataSync, MetadataMatcher, MetadataService, online_registry
+from .metadata import (
+    CoverService,
+    DlsiteMetadataSync,
+    LocalMetadataService,
+    MetadataMatcher,
+    MetadataRuleService,
+    MetadataService,
+    online_registry,
+)
 from .mixed import MixedCollectionService
 from .moving import MoveService
 from .online_cache import OnlineSearchCache
@@ -31,12 +40,20 @@ from .paths import AppPaths
 from .playback.completion import PlaybackCompletion
 from .playback.history import PlaybackHistory
 from .playback.positions import PlaybackPositions
+from .playback.volumes import PlaybackVolumeStore
 from .settings import AppSettings, SettingsStore
-from .storage import DiskUsageService, DuplicateFinder, StorageInventory
+from .storage import (
+    DiskUsageService,
+    DuplicateFinder,
+    SimilarImageFinder,
+    StorageInventory,
+)
 from .tagging import TagService
+from .text_index import FullTextIndex
 from .thumbnails import ThumbnailCache
 from .ui.main_window import MainWindow
 from .ui.theme import apply_app_style
+from .update_check import UpdateChecker
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +75,9 @@ class AppContext:
     thumbnails: ThumbnailCache
     games: GameService
     metadata: MetadataService
+    metadata_covers: CoverService
+    derivation_rules: MetadataRuleService
+    local_metadata: LocalMetadataService
     metadata_matcher: MetadataMatcher
     inbox: InboxService
     mover: MoveService
@@ -68,12 +88,16 @@ class AppContext:
     storage_inventory: StorageInventory
     disk_usage: DiskUsageService
     duplicates: DuplicateFinder
+    similar_images: SimilarImageFinder
     schema_version: int
     fingerprints: FingerprintIndex
     mixed: MixedCollectionService
+    text_index: FullTextIndex
     dlsite_sync: DlsiteMetadataSync | None = None
     online_cache: OnlineSearchCache | None = None
     pre_migration_backup: Path | None = None
+    playback_volumes: PlaybackVolumeStore | None = None
+    update_checker: UpdateChecker | None = None
 
 
 def bootstrap(
@@ -88,6 +112,7 @@ def bootstrap(
     paths.ensure_writable()
     configure_logging(paths.logs_dir, console=console_log)
     logger = logging.getLogger(LOGGER_NAME)
+    register_image_plugins()
     database = Database(paths.database_path)
     backup_service = BackupService(database, paths)
     # Protect an existing catalog before this version changes its schema. The
@@ -108,9 +133,20 @@ def bootstrap(
     history = PlaybackHistory(database)
     playback_positions = PlaybackPositions(database)
     playback_completion = PlaybackCompletion(database)
+    playback_volumes = PlaybackVolumeStore(paths.playback_volumes_path)
     thumbnails = ThumbnailCache(paths.thumbs_dir)
     games = GameService(database)
     metadata = MetadataService(database)
+    metadata_covers = CoverService(database, paths)
+    derivation_rules = MetadataRuleService(database)
+    derivation_rules.ensure_seeded(settings.language)
+    local_metadata = LocalMetadataService(
+        database,
+        paths,
+        derivation_rules,
+        metadata,
+        settings_supplier=settings_store.load,
+    )
     online_cache = OnlineSearchCache(database)
     metadata_matcher = MetadataMatcher(
         online_registry(settings_supplier=settings_store.load, cache_store=online_cache)
@@ -121,10 +157,12 @@ def bootstrap(
     tags = TagService(database)
     bookmarks = BookmarkService(database, paths, tags)
     collections = CollectionService(database)
+    text_index = FullTextIndex(database, library)
     images = ImageCatalogService(library, collections)
     storage_inventory = StorageInventory(library, paths)
     disk_usage = DiskUsageService(database, paths, library, inventory=storage_inventory)
     duplicates = DuplicateFinder(storage_inventory)
+    similar_images = SimilarImageFinder(storage_inventory)
     if online_metadata is None:
         online_metadata = os.environ.get("MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE", "").strip() not in {
             "1",
@@ -165,6 +203,9 @@ def bootstrap(
         thumbnails=thumbnails,
         games=games,
         metadata=metadata,
+        metadata_covers=metadata_covers,
+        derivation_rules=derivation_rules,
+        local_metadata=local_metadata,
         metadata_matcher=metadata_matcher,
         inbox=inbox,
         mover=mover,
@@ -175,12 +216,16 @@ def bootstrap(
         storage_inventory=storage_inventory,
         disk_usage=disk_usage,
         duplicates=duplicates,
+        similar_images=similar_images,
         schema_version=schema_version,
         fingerprints=fingerprints,
         mixed=mixed,
+        text_index=text_index,
         dlsite_sync=dlsite_sync,
         online_cache=online_cache,
         pre_migration_backup=pre_migration_backup,
+        playback_volumes=playback_volumes,
+        update_checker=UpdateChecker(settings_supplier=settings_store.load),
     )
 
 
@@ -220,7 +265,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
-    apply_app_style(app, context.settings.theme)
+    apply_app_style(app, context.settings.theme, context.settings.language)
     window = MainWindow(context)
     window.show()
     exit_code = app.exec()

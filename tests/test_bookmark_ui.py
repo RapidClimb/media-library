@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 from PySide6.QtWidgets import QMessageBox
 
-import media_library.ui.main_window as main_window_module
+import media_library.ui.main_window_filters as main_window_module
 from media_library.app import bootstrap
 from media_library.ui.bookmark_dialog import BookmarkDialog
 from media_library.ui.main_window import MainWindow

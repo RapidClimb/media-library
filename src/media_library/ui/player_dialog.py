@@ -8,9 +8,11 @@ volume control, a collapsible playlist and a small playback-record footer.
 from __future__ import annotations
 
 import logging
+import math
 import random
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,10 +21,12 @@ from PySide6.QtGui import QCloseEvent, QCursor, QKeyEvent, QKeySequence, QShortc
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QToolButton,
@@ -32,11 +36,20 @@ from PySide6.QtWidgets import (
 
 from ..media_files import AUDIO_EXTENSIONS, MediaFile
 from ..playback.completion import is_completed_position
-from ..playback.engine import MpvEngine
+from ..playback.engine import Chapter, MpvEngine
 from ..playback.history import PlaybackSessionTracker
 from ..playback.lrc import LyricsTimeline, find_lrc_file, read_lrc
-from ..playback.positions import RESUME_NEAR_END_SECONDS, is_resumable
+from ..playback.positions import is_resumable
 from ..playback.runtime import PlaybackError
+from ..playback.volumes import DEFAULT_VOLUME
+from ..settings import (
+    DEFAULT_REPLAYGAIN_MODE,
+    DEFAULT_SUBTITLE_FONT_SIZE,
+    DEFAULT_SUBTITLE_OUTLINE,
+    REPLAYGAIN_MODES,
+    SUBTITLE_FONT_SIZE_RANGE,
+    SUBTITLE_OUTLINE_RANGE,
+)
 from .dialog_base import CenteredDialog
 from .endfield import token_color
 from .endfield_polish import polish_endfield
@@ -52,6 +65,21 @@ if TYPE_CHECKING:
     from ..library import LibraryItem
 
 logger = logging.getLogger(__name__)
+
+
+def _clamp_int(value: object, low: int, high: int, default: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(low, min(high, value))
+
+
+def _clamp_float(value: object, low: float, high: float, default: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    number = float(value)
+    if not math.isfinite(number):
+        return default
+    return max(low, min(high, number))
 
 
 class PlayerDialog(CenteredDialog):
@@ -70,6 +98,17 @@ class PlayerDialog(CenteredDialog):
     PLAYBACK_SPEEDS = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
     AUDIO_PLAY_MODES = ("sequential", "shuffle", "repeat_one")
     LOOP_MIN_DURATION_SECONDS = 0.5
+    SUBTITLE_DELAY_STEP = 0.1
+    SUBTITLE_DELAY_LIMIT = 30.0
+    SUBTITLE_FONT_STEP = 4
+    SUBTITLE_OUTLINE_STEP = 0.5
+    REPLAYGAIN_ORDER = REPLAYGAIN_MODES
+    SLEEP_TIMER_MINUTES = (15, 30, 60, 90)
+    VOLUME_SAVE_DELAY_MS = 300
+    NOTICE_MS = 3500
+    CHAPTER_ROW_HEIGHT = 26
+    CHAPTER_LIST_MIN_HEIGHT = 56
+    CHAPTER_LIST_MAX_HEIGHT = 132
 
     def __init__(
         self,
@@ -121,6 +160,31 @@ class PlayerDialog(CenteredDialog):
         self._ended_handled = False
         self._lyrics = LyricsTimeline()
         self._active_lyric_index = -1
+        settings = getattr(context, "settings", None)
+        self._subtitle_font_size = _clamp_int(
+            getattr(settings, "subtitle_font_size", DEFAULT_SUBTITLE_FONT_SIZE),
+            *SUBTITLE_FONT_SIZE_RANGE,
+            DEFAULT_SUBTITLE_FONT_SIZE,
+        )
+        self._subtitle_outline = _clamp_float(
+            getattr(settings, "subtitle_outline", DEFAULT_SUBTITLE_OUTLINE),
+            *SUBTITLE_OUTLINE_RANGE,
+            DEFAULT_SUBTITLE_OUTLINE,
+        )
+        saved_replaygain = getattr(settings, "replaygain_mode", DEFAULT_REPLAYGAIN_MODE)
+        self._replaygain_mode = (
+            saved_replaygain if saved_replaygain in REPLAYGAIN_MODES else DEFAULT_REPLAYGAIN_MODE
+        )
+        self._subtitle_delay = 0.0
+        self._chapters: tuple[Chapter, ...] = ()
+        self._active_chapter_index = -1
+        self._sleep_minutes: int | None = None
+        self._sleep_deadline: float | None = None
+        self._sleep_status_text = ""
+        self._last_screenshot: Path | None = None
+        self._volume_store = getattr(context, "playback_volumes", None)
+        self._current_volume_path: Path | None = None
+        self._pending_volume_value: int | None = None
 
         self.setObjectName("playerDialog")
         self.setWindowTitle(self._t("player.window_title", title=item.effective_title))
@@ -138,6 +202,7 @@ class PlayerDialog(CenteredDialog):
             window_id=int(self._surface.winId()),
             extra_options={"volume": 80, "sub_auto": "fuzzy"},
         )
+        self._apply_engine_preferences()
         initial_volume = int(max(0, min(100, int(getattr(self._engine, "volume", 80) or 0))))
         self._volume_slider.blockSignals(True)
         self._volume_slider.setValue(initial_volume)
@@ -156,6 +221,14 @@ class PlayerDialog(CenteredDialog):
         self._control_hide_timer.setSingleShot(True)
         self._control_hide_timer.setInterval(self.FULLSCREEN_HIDE_MS)
         self._control_hide_timer.timeout.connect(self._hide_fullscreen_controls)
+        self._volume_save_timer = QTimer(self)
+        self._volume_save_timer.setSingleShot(True)
+        self._volume_save_timer.setInterval(self.VOLUME_SAVE_DELAY_MS)
+        self._volume_save_timer.timeout.connect(self._flush_volume_memory)
+        self._notice_timer = QTimer(self)
+        self._notice_timer.setSingleShot(True)
+        self._notice_timer.setInterval(self.NOTICE_MS)
+        self._notice_timer.timeout.connect(self._hide_notice)
         self._center_on_parent(parent)
 
     @property
@@ -261,7 +334,7 @@ class PlayerDialog(CenteredDialog):
         panel.setMouseTracking(True)
         self._controls_panel = panel
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(12, 3, 12, 5)
+        layout.setContentsMargins(12, 4, 12, 4)
         layout.setSpacing(0)
 
         self._progress = SeekBar(panel)
@@ -271,7 +344,7 @@ class PlayerDialog(CenteredDialog):
 
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(2)
+        row.setSpacing(4)
         self._play_button = self._icon_button(
             panel, "play", t("player.play"), self._toggle_playback, primary=True
         )
@@ -303,6 +376,11 @@ class PlayerDialog(CenteredDialog):
         row.addWidget(self._back_button)
         row.addWidget(self._forward_button)
         row.addWidget(self._replay_button)
+        self._screenshot_button = self._icon_button(
+            panel, "camera", t("player.screenshot"), self._take_screenshot
+        )
+        self._screenshot_button.setVisible(not self._audio_playlist)
+        row.addWidget(self._screenshot_button)
         row.addStretch(1)
 
         self._state_badge = BadgeLabel(t("player.state.ready"), panel)
@@ -313,6 +391,11 @@ class PlayerDialog(CenteredDialog):
         self._time_label = QLabel("--:-- / --:--", panel)
         self._time_label.setObjectName("timeLabel")
         row.addWidget(self._time_label)
+        row.addSpacing(8)
+        self._screenshot_notice = QLabel("", panel)
+        self._screenshot_notice.setObjectName("playerNotice")
+        self._screenshot_notice.setVisible(False)
+        row.addWidget(self._screenshot_notice)
         row.addStretch(1)
 
         self._mute_button = self._icon_button(panel, "volume", t("player.mute"), self._toggle_mute)
@@ -327,7 +410,7 @@ class PlayerDialog(CenteredDialog):
         self._volume_slider.setToolTip(t("player.volume"))
         self._volume_slider.valueChanged.connect(self._on_volume_changed)
         row.addWidget(self._volume_slider)
-        row.addSpacing(6)
+        row.addSpacing(8)
 
         self._playlist_button = self._icon_button(panel, "playlist", t("player.playlist"), None)
         self._playlist_button.setCheckable(True)
@@ -346,32 +429,71 @@ class PlayerDialog(CenteredDialog):
         panel = QFrame(parent)
         panel.setObjectName("playlistPanel")
         panel.setFixedWidth(310)
-        layout = QVBoxLayout(panel)
+        outer_layout = QVBoxLayout(panel)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        # Now-playing block: the fixed anchor of the side rail.  Without it
+        # the rail opened straight on the playlist heading and the user had
+        # to scan the list to know what was actually loaded.
+        now_block = QFrame(panel)
+        now_block.setObjectName("nowPlayingBlock")
+        now_layout = QVBoxLayout(now_block)
+        now_layout.setContentsMargins(16, 12, 16, 12)
+        now_layout.setSpacing(4)
+        now_eyebrow = QLabel(t("player.now_playing"), now_block)
+        now_eyebrow.setObjectName("eyebrow")
+        now_layout.addWidget(now_eyebrow)
+        self._now_title_label = QLabel(self._item.effective_title, now_block)
+        self._now_title_label.setObjectName("playerHeaderTitle")
+        self._now_title_label.setWordWrap(True)
+        now_layout.addWidget(self._now_title_label)
+        self._now_meta_label = QLabel(t("player.now_idle"), now_block)
+        self._now_meta_label.setObjectName("playerNowMeta")
+        now_layout.addWidget(self._now_meta_label)
+        outer_layout.addWidget(now_block)
+
+        # The rest of the rail scrolls vertically so the chapters, subtitle
+        # controls, loudness, sleep timer and record footer stay reachable at
+        # the minimum window height and at high-DPI text sizes.
+        scroll = QScrollArea(panel)
+        self._side_scroll = scroll
+        scroll.setObjectName("playerSideScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        content = QWidget()
+        content.setObjectName("playerSideContent")
+        self._side_content = content
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        scroll.setWidget(content)
+        outer_layout.addWidget(scroll, 1)
 
         header = QVBoxLayout()
-        header.setContentsMargins(14, 11, 14, 8)
-        header.setSpacing(2)
-        heading = QLabel(t("player.playlist"), panel)
+        header.setContentsMargins(16, 12, 16, 8)
+        header.setSpacing(4)
+        heading = QLabel(t("player.playlist"), content)
         heading.setObjectName("playlistTitle")
         header.addWidget(heading)
         count = len(self._files)
         context_key = "player.context_one" if count == 1 else "player.context_many"
         context = QLabel(
             t(context_key, category=t(f"nav.{self._item.category}"), count=count),
-            panel,
+            content,
         )
         context.setObjectName("playlistContext")
         header.addWidget(context)
         layout.addLayout(header)
 
-        self._track_list = QListWidget(panel)
+        self._track_list = QListWidget(content)
         self._track_list.setObjectName("trackList")
         self._track_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self._track_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._track_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._track_list.setMinimumHeight(140)
+        self._track_list.setMinimumHeight(112)
         self._track_list.blockSignals(True)
         for media in self._files:
             item = QListWidgetItem(media.relative_path)
@@ -380,18 +502,23 @@ class PlayerDialog(CenteredDialog):
         self._track_list.blockSignals(False)
         self._track_list.currentRowChanged.connect(self._on_track_row_changed)
         layout.addWidget(self._track_list, 1)
+
+        self._chapters_panel = self._build_chapters_panel(content)
+        self._chapters_panel.setVisible(False)
+        layout.addWidget(self._chapters_panel)
+
         self._side_layout = layout
-        self._lyrics_panel = self._build_lyrics_panel(panel)
+        self._lyrics_panel = self._build_lyrics_panel(content)
         layout.addWidget(self._lyrics_panel, 1)
         layout.setStretchFactor(self._lyrics_panel, 0)
-        layout.addWidget(self._build_playback_options(panel))
+        layout.addWidget(self._build_playback_options(content))
 
-        footer = QFrame(panel)
+        footer = QFrame(content)
         footer.setObjectName("playlistFooter")
         footer.setToolTip(t("player.hint"))
         footer_layout = QVBoxLayout(footer)
-        footer_layout.setContentsMargins(14, 10, 14, 12)
-        footer_layout.setSpacing(7)
+        footer_layout.setContentsMargins(16, 12, 16, 12)
+        footer_layout.setSpacing(8)
         record_heading = QLabel(t("player.record.heading"), footer)
         record_heading.setObjectName("footerHeading")
         footer_layout.addWidget(record_heading)
@@ -401,13 +528,42 @@ class PlayerDialog(CenteredDialog):
         layout.addWidget(footer)
         return panel
 
+    def _build_chapters_panel(self, parent: QWidget) -> QFrame:
+        t = self._t
+        panel = QFrame(parent)
+        panel.setObjectName("chaptersPanel")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(8)
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+        eyebrow = QLabel(t("player.chapters"), panel)
+        eyebrow.setObjectName("eyebrow")
+        header.addWidget(eyebrow)
+        header.addStretch(1)
+        self._chapter_count_label = QLabel("", panel)
+        self._chapter_count_label.setObjectName("playlistContext")
+        header.addWidget(self._chapter_count_label)
+        layout.addLayout(header)
+        self._chapter_list = QListWidget(panel)
+        self._chapter_list.setObjectName("chapterList")
+        self._chapter_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self._chapter_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._chapter_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._chapter_list.setMinimumHeight(self.CHAPTER_LIST_MIN_HEIGHT)
+        self._chapter_list.setMaximumHeight(self.CHAPTER_LIST_MAX_HEIGHT)
+        self._chapter_list.itemClicked.connect(self._on_chapter_clicked)
+        layout.addWidget(self._chapter_list)
+        return panel
+
     def _build_lyrics_panel(self, parent: QWidget) -> QFrame:
         t = self._t
         panel = QFrame(parent)
         panel.setObjectName("lyricsPanel")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(14, 8, 14, 9)
-        layout.setSpacing(6)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(8)
         heading = QLabel(t("player.lyrics.heading"), panel)
         heading.setObjectName("footerHeading")
         layout.addWidget(heading)
@@ -429,13 +585,126 @@ class PlayerDialog(CenteredDialog):
         panel.setVisible(self._audio_playlist)
         return panel
 
+    def _mini_button(
+        self, parent: QWidget, text: str, tooltip: str, slot, width: int
+    ) -> QPushButton:
+        button = QPushButton(text, parent)
+        button.setObjectName("miniButton")
+        button.setFixedSize(width, 28)
+        button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip)
+        button.clicked.connect(slot)
+        return button
+
+    def _build_subtitle_adjust(self, parent: QWidget) -> QFrame:
+        t = self._t
+        panel = QFrame(parent)
+        panel.setObjectName("subtitleAdjust")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(4)
+
+        def caption(text: str) -> QLabel:
+            label = QLabel(text, panel)
+            label.setObjectName("optionLabel")
+            return label
+
+        def value_label() -> QLabel:
+            label = QLabel("", panel)
+            label.setObjectName("playerOptionValue")
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setFixedWidth(56)
+            return label
+
+        grid.addWidget(caption(t("player.subtitle.size")), 0, 0)
+        self._subtitle_size_down = self._mini_button(
+            panel,
+            "−",
+            t("player.subtitle.size_down"),
+            lambda: self._adjust_subtitle_size(-self.SUBTITLE_FONT_STEP),
+            32,
+        )
+        self._subtitle_size_value = value_label()
+        self._subtitle_size_up = self._mini_button(
+            panel,
+            "+",
+            t("player.subtitle.size_up"),
+            lambda: self._adjust_subtitle_size(self.SUBTITLE_FONT_STEP),
+            32,
+        )
+        grid.addWidget(self._subtitle_size_down, 0, 1)
+        grid.addWidget(self._subtitle_size_value, 0, 2)
+        grid.addWidget(self._subtitle_size_up, 0, 3)
+
+        grid.addWidget(caption(t("player.subtitle.outline")), 1, 0)
+        self._subtitle_outline_down = self._mini_button(
+            panel,
+            "−",
+            t("player.subtitle.outline_down"),
+            lambda: self._adjust_subtitle_outline(-self.SUBTITLE_OUTLINE_STEP),
+            32,
+        )
+        self._subtitle_outline_value = value_label()
+        self._subtitle_outline_up = self._mini_button(
+            panel,
+            "+",
+            t("player.subtitle.outline_up"),
+            lambda: self._adjust_subtitle_outline(self.SUBTITLE_OUTLINE_STEP),
+            32,
+        )
+        grid.addWidget(self._subtitle_outline_down, 1, 1)
+        grid.addWidget(self._subtitle_outline_value, 1, 2)
+        grid.addWidget(self._subtitle_outline_up, 1, 3)
+
+        grid.addWidget(caption(t("player.subtitle.delay")), 2, 0)
+        self._subtitle_delay_back = self._mini_button(
+            panel,
+            "−0.1",
+            t("player.subtitle.delay_back"),
+            lambda: self._nudge_subtitle_delay(-self.SUBTITLE_DELAY_STEP),
+            48,
+        )
+        self._subtitle_delay_value = value_label()
+        self._subtitle_delay_forward = self._mini_button(
+            panel,
+            "+0.1",
+            t("player.subtitle.delay_forward"),
+            lambda: self._nudge_subtitle_delay(self.SUBTITLE_DELAY_STEP),
+            48,
+        )
+        self._subtitle_delay_reset = self._mini_button(
+            panel,
+            t("player.subtitle.delay_reset"),
+            t("player.subtitle.delay_reset_tip"),
+            self._reset_subtitle_delay,
+            46,
+        )
+        grid.addWidget(self._subtitle_delay_back, 2, 1)
+        grid.addWidget(self._subtitle_delay_value, 2, 2)
+        grid.addWidget(self._subtitle_delay_forward, 2, 3)
+        grid.addWidget(self._subtitle_delay_reset, 2, 4)
+        grid.setColumnStretch(5, 1)
+        layout.addLayout(grid)
+        self._subtitle_value_labels = (
+            self._subtitle_size_value,
+            self._subtitle_outline_value,
+            self._subtitle_delay_value,
+        )
+        self._update_subtitle_values()
+        panel.setVisible(not self._audio_playlist)
+        return panel
+
     def _build_playback_options(self, parent: QWidget) -> QFrame:
         t = self._t
         panel = QFrame(parent)
         panel.setObjectName("playbackOptions")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(14, 9, 14, 10)
-        layout.setSpacing(6)
+        layout.setContentsMargins(16, 8, 16, 12)
+        layout.setSpacing(8)
         heading = QLabel(t("player.options"), panel)
         heading.setObjectName("footerHeading")
         layout.addWidget(heading)
@@ -461,6 +730,9 @@ class PlayerDialog(CenteredDialog):
         subs_row.addWidget(self._subtitle_label)
         subs_row.addWidget(self._subtitle_combo, 1)
         layout.addLayout(subs_row)
+
+        self._subtitle_adjust_panel = self._build_subtitle_adjust(panel)
+        layout.addWidget(self._subtitle_adjust_panel)
 
         speed_row = QHBoxLayout()
         speed_row.setSpacing(8)
@@ -489,8 +761,41 @@ class PlayerDialog(CenteredDialog):
         self._play_mode_button.setVisible(self._audio_playlist)
         self._refresh_play_mode_button()
 
+        replaygain_row = QHBoxLayout()
+        replaygain_row.setSpacing(8)
+        self._replaygain_label = QLabel(t("player.replaygain"), panel)
+        self._replaygain_label.setObjectName("optionLabel")
+        self._replaygain_button = QPushButton("", panel)
+        self._replaygain_button.setObjectName("playerOptionButton")
+        self._replaygain_button.clicked.connect(self._cycle_replaygain)
+        replaygain_row.addWidget(self._replaygain_label)
+        replaygain_row.addWidget(self._replaygain_button)
+        replaygain_row.addStretch(1)
+        layout.addLayout(replaygain_row)
+        self._refresh_replaygain_button()
+
+        sleep_row = QHBoxLayout()
+        sleep_row.setSpacing(8)
+        self._sleep_label = QLabel(t("player.sleep"), panel)
+        self._sleep_label.setObjectName("optionLabel")
+        self._sleep_button = QPushButton("", panel)
+        self._sleep_button.setObjectName("playerOptionButton")
+        self._sleep_button.clicked.connect(self._cycle_sleep_timer)
+        sleep_row.addWidget(self._sleep_label)
+        sleep_row.addWidget(self._sleep_button)
+        sleep_row.addStretch(1)
+        layout.addLayout(sleep_row)
+        self._sleep_status_label = QLabel("", panel)
+        self._sleep_status_label.setObjectName("abLoopLabel")
+        self._sleep_status_label.setWordWrap(True)
+        self._sleep_status_label.setVisible(False)
+        layout.addWidget(self._sleep_status_label)
+        self._sleep_label.setVisible(self._audio_playlist)
+        self._sleep_button.setVisible(self._audio_playlist)
+        self._refresh_sleep_button()
+
         loop_row = QHBoxLayout()
-        loop_row.setSpacing(6)
+        loop_row.setSpacing(8)
         self._loop_label = QLabel(t("player.ab_loop"), panel)
         self._loop_label.setObjectName("optionLabel")
         self._loop_a_button = QPushButton(t("player.ab_a"), panel)
@@ -729,6 +1034,9 @@ class PlayerDialog(CenteredDialog):
             ("M", self._toggle_mute),
             ("S", self._stop_playback),
             ("F", self._toggle_fullscreen),
+            ("C", self._take_screenshot),
+            ("[", lambda: self._nudge_subtitle_delay(-self.SUBTITLE_DELAY_STEP)),
+            ("]", lambda: self._nudge_subtitle_delay(self.SUBTITLE_DELAY_STEP)),
             ("Esc", self._on_escape),
         ]
         self._shortcuts: list[QShortcut] = []
@@ -744,25 +1052,35 @@ class PlayerDialog(CenteredDialog):
         else:
             self.close()
 
-    _FOCUS_OWNED_KEYS = {
-        Qt.Key.Key_Space,
-        Qt.Key.Key_Left,
-        Qt.Key.Key_Right,
-        Qt.Key.Key_Up,
-        Qt.Key.Key_Down,
-        Qt.Key.Key_M,
-        Qt.Key.Key_S,
-        Qt.Key.Key_F,
-    }
+    _FOCUS_OWNED_KEYS: frozenset[Qt.Key] = frozenset(
+        {
+            Qt.Key.Key_Space,
+            Qt.Key.Key_Left,
+            Qt.Key.Key_Right,
+            Qt.Key.Key_Up,
+            Qt.Key.Key_Down,
+            Qt.Key.Key_M,
+            Qt.Key.Key_S,
+            Qt.Key.Key_F,
+            Qt.Key.Key_C,
+            Qt.Key.Key_BracketLeft,
+            Qt.Key.Key_BracketRight,
+        }
+    )
 
     def event(self, event) -> bool:  # noqa: ANN001, N802 - Qt override
         # Window shortcuts fire before the focused widget sees the key. Accept
         # ShortcutOverride for the interactive controls so arrows/space/letter
-        # search navigate the track/audio/subtitle lists instead of seeking,
-        # muting or closing over them.
+        # search navigate the track/audio/subtitle/chapter lists instead of
+        # seeking, muting or closing over them.
         if event.type() == QEvent.Type.ShortcutOverride and event.key() in self._FOCUS_OWNED_KEYS:
             focus = self.focusWidget()
-            if focus in (self._audio_combo, self._subtitle_combo, self._track_list):
+            if focus in (
+                self._audio_combo,
+                self._subtitle_combo,
+                self._track_list,
+                self._chapter_list,
+            ):
                 event.accept()
                 return True
         return super().event(event)
@@ -792,6 +1110,12 @@ class PlayerDialog(CenteredDialog):
             self._stop_playback()
         elif key == Qt.Key.Key_F:
             self._toggle_fullscreen()
+        elif key == Qt.Key.Key_C:
+            self._take_screenshot()
+        elif key == Qt.Key.Key_BracketLeft:
+            self._nudge_subtitle_delay(-self.SUBTITLE_DELAY_STEP)
+        elif key == Qt.Key.Key_BracketRight:
+            self._nudge_subtitle_delay(self.SUBTITLE_DELAY_STEP)
         elif key == Qt.Key.Key_Escape:
             self._on_escape()
         else:
@@ -845,6 +1169,25 @@ class PlayerDialog(CenteredDialog):
                     return index
         return 0
 
+    def _update_now_playing(self, index: int) -> None:
+        """Mirror the loaded track into the side-rail now-playing block."""
+        if not 0 <= index < len(self._files):
+            self._now_title_label.setText(self._item.effective_title)
+            self._now_meta_label.setText(self._t("player.now_idle"))
+            return
+        media = self._files[index]
+        kind = media.path.suffix.lstrip(".").upper() or "MEDIA"
+        self._now_title_label.setText(self._item.effective_title)
+        self._now_meta_label.setText(
+            self._t(
+                "player.now_meta",
+                index=f"{index + 1:03d}",
+                count=f"{len(self._files):02d}",
+                kind=kind,
+            )
+        )
+        self._now_title_label.setToolTip(media.relative_path)
+
     def _set_track_row(self, index: int) -> None:
         self._track_list.blockSignals(True)
         self._track_list.setCurrentRow(index)
@@ -858,6 +1201,8 @@ class PlayerDialog(CenteredDialog):
     def _play_track(self, index: int, *, allow_resume: bool = True) -> None:
         if self._engine is None or not 0 <= index < len(self._files):
             return
+        self._flush_volume_memory()
+        self._current_volume_path = None
         if self._tracker is not None and self._tracker.active:
             self._finish_session()
         self._error_message = None
@@ -866,6 +1211,7 @@ class PlayerDialog(CenteredDialog):
         self._ended_handled = False
         self._current_index = index
         self._set_track_row(index)
+        self._update_now_playing(index)
         if self._play_mode == "shuffle":
             if self._shuffle_remaining is None:
                 self._reset_shuffle_plan(exclude=index)
@@ -879,9 +1225,14 @@ class PlayerDialog(CenteredDialog):
             logger.exception("Player could not load %s", media.path)
             self._error_message = str(exc)
             self._ended_handled = True
+            self._clear_chapters()
             self._refresh_ui()
             return
         self._reset_ab_loop()
+        self._apply_volume_for(media.path)
+        self._set_subtitle_delay(0.0)
+        self._load_chapters()
+        self._clear_sleep_fired_notice()
         self._load_lyrics_for(media.path)
         if self._tracker is not None:
             self._tracker.start()
@@ -962,6 +1313,7 @@ class PlayerDialog(CenteredDialog):
         engine = self._engine
         if engine is None or engine.media_path is None or self._current_index < 0:
             return
+        self._flush_volume_memory()
         if self._tracker is not None and self._tracker.active:
             self._finish_session()
         try:
@@ -973,6 +1325,8 @@ class PlayerDialog(CenteredDialog):
         self._track_duration = None
         self._session_value.setText("00:00")
         self._reset_ab_loop()
+        self._clear_chapters()
+        self._cancel_sleep_timer()
         self._audio_combo.clear()
         self._audio_combo.setEnabled(False)
         self._subtitle_combo.clear()
@@ -1150,6 +1504,52 @@ class PlayerDialog(CenteredDialog):
         self._volume_slider.setToolTip(f"{self._t('player.volume')} / {int(value)}%")
         if hasattr(self, "_mute_button"):
             self._update_volume_button()
+        if self._current_volume_path is not None:
+            self._schedule_volume_memory(int(value))
+
+    def _schedule_volume_memory(self, value: int) -> None:
+        self._pending_volume_value = int(value)
+        timer = getattr(self, "_volume_save_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _flush_volume_memory(self) -> None:
+        timer = getattr(self, "_volume_save_timer", None)
+        if timer is not None:
+            timer.stop()
+        value, self._pending_volume_value = self._pending_volume_value, None
+        path = self._current_volume_path
+        if value is None or path is None or self._volume_store is None:
+            return
+        try:
+            self._volume_store.set(path, value)
+        except Exception:
+            logger.exception("Could not remember volume for %s", path)
+
+    def _apply_volume_for(self, media_path: Path) -> None:
+        target = DEFAULT_VOLUME
+        if self._volume_store is not None:
+            try:
+                remembered = self._volume_store.get(media_path)
+            except Exception:
+                logger.exception("Could not read remembered volume for %s", media_path)
+                remembered = None
+            if remembered is not None:
+                target = int(remembered)
+        target = max(0, min(100, target))
+        if self._engine is not None:
+            try:
+                self._engine.set_volume(target)
+            except Exception:
+                logger.exception("Could not apply remembered volume for %s", media_path)
+        self._volume_slider.blockSignals(True)
+        self._volume_slider.setValue(target)
+        self._volume_slider.blockSignals(False)
+        self._volume_slider.setToolTip(f"{self._t('player.volume')} / {target}%")
+        if hasattr(self, "_mute_button"):
+            self._update_volume_button()
+        self._current_volume_path = Path(media_path)
+        self._pending_volume_value = None
 
     def _change_volume(self, delta: int) -> None:
         target = max(0, min(100, self._volume_slider.value() + int(delta)))
@@ -1169,6 +1569,383 @@ class PlayerDialog(CenteredDialog):
         except Exception:
             logger.exception("Could not toggle mute")
         self._update_volume_button()
+
+    # ------------------------------------------------------------------ player experience
+    def _apply_engine_preferences(self) -> None:
+        engine = self._engine
+        if engine is None:
+            return
+        actions = (
+            ("subtitle delay", lambda: engine.set_sub_delay(0.0)),
+            (
+                "subtitle font size",
+                lambda: engine.set_subtitle_font_size(float(self._subtitle_font_size)),
+            ),
+            (
+                "subtitle outline",
+                lambda: engine.set_subtitle_outline(float(self._subtitle_outline)),
+            ),
+            ("ReplayGain", lambda: engine.set_replaygain(self._replaygain_mode)),
+        )
+        for label, action in actions:
+            try:
+                action()
+            except Exception:
+                logger.exception("Could not apply player %s", label)
+
+    def _persist_player_setting(self, **changes: object) -> None:
+        context = self._context
+        store = getattr(context, "settings_store", None)
+        settings = getattr(context, "settings", None)
+        if store is None or settings is None:
+            return
+        try:
+            candidate = replace(settings, **changes)
+            if candidate == settings:
+                return
+            store.save(candidate)
+            context.settings = candidate
+        except Exception:
+            logger.exception("Could not persist player setting")
+
+    def _update_subtitle_values(self) -> None:
+        if not hasattr(self, "_subtitle_size_value"):
+            return
+        self._subtitle_size_value.setText(str(self._subtitle_font_size))
+        self._subtitle_outline_value.setText(f"{self._subtitle_outline:.1f}")
+        self._subtitle_delay_value.setText(f"{self._subtitle_delay:+.1f}s")
+        self._subtitle_delay_reset.setEnabled(abs(self._subtitle_delay) > 1e-9)
+
+    def _set_subtitle_delay(self, seconds: float) -> None:
+        value = max(
+            -self.SUBTITLE_DELAY_LIMIT,
+            min(self.SUBTITLE_DELAY_LIMIT, float(seconds)),
+        )
+        value = round(value, 1)
+        if self._engine is not None:
+            try:
+                value = float(self._engine.set_sub_delay(value))
+            except Exception:
+                logger.exception("Could not set subtitle delay")
+        self._subtitle_delay = value
+        self._update_subtitle_values()
+
+    def _nudge_subtitle_delay(self, delta: float) -> None:
+        self._set_subtitle_delay(self._subtitle_delay + float(delta))
+
+    def _reset_subtitle_delay(self) -> None:
+        self._set_subtitle_delay(0.0)
+
+    def _adjust_subtitle_size(self, delta: int) -> None:
+        low, high = SUBTITLE_FONT_SIZE_RANGE
+        target = max(low, min(high, self._subtitle_font_size + int(delta)))
+        if target == self._subtitle_font_size:
+            return
+        self._subtitle_font_size = target
+        if self._engine is not None:
+            try:
+                self._engine.set_subtitle_font_size(float(target))
+            except Exception:
+                logger.exception("Could not set subtitle font size")
+        self._update_subtitle_values()
+        self._persist_player_setting(subtitle_font_size=target)
+        logger.info("Player subtitle font size set to %s", target)
+
+    def _adjust_subtitle_outline(self, delta: float) -> None:
+        low, high = SUBTITLE_OUTLINE_RANGE
+        target = round(max(low, min(high, self._subtitle_outline + float(delta))), 1)
+        if abs(target - self._subtitle_outline) < 1e-9:
+            return
+        self._subtitle_outline = target
+        if self._engine is not None:
+            try:
+                self._engine.set_subtitle_outline(float(target))
+            except Exception:
+                logger.exception("Could not set subtitle outline")
+        self._update_subtitle_values()
+        self._persist_player_setting(subtitle_outline=target)
+        logger.info("Player subtitle outline set to %.1f", target)
+
+    def _refresh_replaygain_button(self) -> None:
+        if not hasattr(self, "_replaygain_button"):
+            return
+        mode_text = self._t(f"player.replaygain.{self._replaygain_mode}")
+        tip = self._t("player.replaygain.tip", mode=mode_text)
+        self._replaygain_button.setText(mode_text)
+        self._replaygain_button.setToolTip(tip)
+        self._replaygain_button.setAccessibleName(tip)
+
+    def _cycle_replaygain(self) -> None:
+        order = self.REPLAYGAIN_ORDER
+        current = self._replaygain_mode if self._replaygain_mode in order else order[0]
+        self._set_replaygain_mode(order[(order.index(current) + 1) % len(order)])
+
+    def _set_replaygain_mode(self, mode: str, *, persist: bool = True) -> None:
+        if mode not in REPLAYGAIN_MODES:
+            return
+        self._replaygain_mode = mode
+        if self._engine is not None:
+            try:
+                self._engine.set_replaygain(mode)
+            except Exception:
+                logger.exception("Could not set ReplayGain mode %s", mode)
+        self._refresh_replaygain_button()
+        if persist:
+            self._persist_player_setting(replaygain_mode=mode)
+        logger.info("Player ReplayGain mode set to %s", mode)
+
+    def _refresh_sleep_button(self) -> None:
+        if not hasattr(self, "_sleep_button"):
+            return
+        if self._sleep_minutes is None:
+            mode_text = self._t("player.sleep.off")
+        else:
+            mode_text = self._t("player.sleep.minutes", minutes=self._sleep_minutes)
+        tip = self._t("player.sleep.tip", mode=mode_text)
+        self._sleep_button.setText(mode_text)
+        self._sleep_button.setToolTip(tip)
+        self._sleep_button.setAccessibleName(tip)
+
+    def _cycle_sleep_timer(self) -> None:
+        if not self._audio_playlist:
+            return
+        order: tuple[int | None, ...] = (None, *self.SLEEP_TIMER_MINUTES)
+        current = self._sleep_minutes if self._sleep_minutes in order else None
+        self._set_sleep_timer(order[(order.index(current) + 1) % len(order)])
+
+    def _set_sleep_timer(self, minutes: int | None) -> None:
+        if minutes is not None and minutes not in self.SLEEP_TIMER_MINUTES:
+            raise ValueError(f"Unsupported sleep timer length: {minutes!r}")
+        self._sleep_minutes = minutes
+        if minutes is None:
+            self._sleep_deadline = None
+            self._sleep_status_text = ""
+            if hasattr(self, "_sleep_status_label"):
+                self._sleep_status_label.setText("")
+                self._sleep_status_label.setVisible(False)
+            logger.info("Player sleep timer cleared")
+        else:
+            self._sleep_deadline = time.monotonic() + minutes * 60.0
+            self._update_sleep_status(force=True)
+            logger.info("Player sleep timer set to %s minutes", minutes)
+        self._refresh_sleep_button()
+
+    def _update_sleep_status(self, *, force: bool = False) -> None:
+        deadline = self._sleep_deadline
+        if deadline is None:
+            return
+        remaining = max(0.0, deadline - time.monotonic())
+        text = self._t("player.sleep.remaining", time=format_clock(int(math.ceil(remaining))))
+        if not force and text == self._sleep_status_text:
+            return
+        self._sleep_status_text = text
+        if hasattr(self, "_sleep_status_label"):
+            self._sleep_status_label.setText(text)
+            if self._audio_playlist:
+                self._sleep_status_label.setVisible(True)
+
+    def _update_sleep_timer(self) -> bool:
+        deadline = self._sleep_deadline
+        if deadline is None:
+            return False
+        if time.monotonic() >= deadline:
+            self._fire_sleep_timer()
+            return True
+        self._update_sleep_status()
+        return False
+
+    def _fire_sleep_timer(self) -> None:
+        logger.info("Player sleep timer reached; stopping playback")
+        self._sleep_minutes = None
+        self._sleep_deadline = None
+        self._refresh_sleep_button()
+        self._stop_playback()
+        self._sleep_status_text = self._t("player.sleep.fired")
+        if hasattr(self, "_sleep_status_label"):
+            self._sleep_status_label.setText(self._sleep_status_text)
+            self._sleep_status_label.setVisible(True)
+
+    def _cancel_sleep_timer(self) -> None:
+        if self._sleep_minutes is None and self._sleep_deadline is None:
+            return
+        self._sleep_minutes = None
+        self._sleep_deadline = None
+        self._sleep_status_text = ""
+        if hasattr(self, "_sleep_status_label"):
+            self._sleep_status_label.setText("")
+            self._sleep_status_label.setVisible(False)
+        self._refresh_sleep_button()
+
+    def _clear_sleep_fired_notice(self) -> None:
+        if self._sleep_deadline is not None:
+            return
+        if not hasattr(self, "_sleep_status_label"):
+            return
+        if not self._sleep_status_label.isHidden():
+            self._sleep_status_text = ""
+            self._sleep_status_label.setText("")
+            self._sleep_status_label.setVisible(False)
+
+    def _clear_chapters(self) -> None:
+        self._chapters = ()
+        self._active_chapter_index = -1
+        if not hasattr(self, "_chapter_list"):
+            return
+        self._chapter_list.blockSignals(True)
+        self._chapter_list.clear()
+        self._chapter_list.blockSignals(False)
+        self._chapter_count_label.setText("")
+        self._chapters_panel.setVisible(False)
+
+    def _load_chapters(self) -> None:
+        chapters: tuple[Chapter, ...] = ()
+        engine = self._engine
+        if engine is not None and not self._audio_playlist:
+            try:
+                chapters = tuple(getattr(engine, "chapters", ()) or ())
+            except Exception:
+                logger.exception("Could not read chapters for the loaded file")
+                chapters = ()
+        self._chapters = chapters
+        self._active_chapter_index = -1
+        self._chapter_list.blockSignals(True)
+        self._chapter_list.clear()
+        if chapters:
+            for position, chapter in enumerate(chapters, start=1):
+                title = chapter.title.strip() or self._t("player.chapters.unnamed", number=position)
+                item = QListWidgetItem(f"{position:02d}  {title}")
+                item.setToolTip(f"{format_clock(chapter.time)} / {self._t('player.chapters.tip')}")
+                item.setData(Qt.ItemDataRole.UserRole, chapter.index)
+                self._chapter_list.addItem(item)
+            count_key = (
+                "player.chapters.count_one" if len(chapters) == 1 else "player.chapters.count_many"
+            )
+            self._chapter_count_label.setText(self._t(count_key, count=len(chapters)))
+            height = min(
+                self.CHAPTER_LIST_MAX_HEIGHT,
+                max(
+                    self.CHAPTER_LIST_MIN_HEIGHT,
+                    len(chapters) * self.CHAPTER_ROW_HEIGHT + 16,
+                ),
+            )
+            self._chapter_list.setFixedHeight(height)
+        else:
+            self._chapter_count_label.setText("")
+        self._chapter_list.blockSignals(False)
+        self._chapters_panel.setVisible(bool(chapters))
+
+    def _on_chapter_clicked(self, item: QListWidgetItem) -> None:
+        raw_index = item.data(Qt.ItemDataRole.UserRole)
+        try:
+            index = int(raw_index)
+        except (TypeError, ValueError):
+            return
+        self._seek_chapter(index)
+
+    def _seek_chapter(self, index: int) -> None:
+        if self._engine is None or not 0 <= index < len(self._chapters):
+            return
+        setter = getattr(self._engine, "set_chapter", None)
+        if setter is None:
+            return
+        try:
+            setter(index)
+        except Exception:
+            logger.exception("Could not jump to chapter %s", index + 1)
+            return
+        self._refresh_ui()
+        self._set_active_chapter(index)
+
+    def _set_active_chapter(self, index: int | None) -> None:
+        target = -1 if index is None else int(index)
+        if target == self._active_chapter_index:
+            return
+        self._active_chapter_index = target
+        if not hasattr(self, "_chapter_list"):
+            return
+        self._chapter_list.blockSignals(True)
+        if 0 <= target < self._chapter_list.count():
+            self._chapter_list.setCurrentRow(target)
+            item = self._chapter_list.item(target)
+            if item is not None:
+                self._chapter_list.scrollToItem(item, QAbstractItemView.ScrollHint.EnsureVisible)
+        else:
+            self._chapter_list.setCurrentRow(-1)
+            self._chapter_list.clearSelection()
+        self._chapter_list.blockSignals(False)
+
+    def _refresh_chapter_highlight(self, state: str, position: float | None) -> None:
+        if not self._chapters:
+            return
+        if state not in {"playing", "paused"}:
+            self._set_active_chapter(-1)
+            return
+        current: int | None = None
+        try:
+            raw_index = getattr(self._engine, "chapter_index", None)
+        except Exception:
+            raw_index = None
+        if raw_index is not None:
+            try:
+                current = int(raw_index)
+            except (TypeError, ValueError):
+                current = None
+        if current is None and position is not None:
+            for chapter in self._chapters:
+                if chapter.time <= float(position) + 0.05:
+                    current = chapter.index
+                else:
+                    break
+        self._set_active_chapter(current)
+
+    def _take_screenshot(self) -> None:
+        if self._audio_playlist:
+            return
+        engine = self._engine
+        if engine is None or engine.media_path is None or self._error_message is not None:
+            return
+        paths = getattr(self._context, "paths", None)
+        screenshot_dir: Path | None = None
+        if paths is not None:
+            screenshot_dir = getattr(paths, "screenshots_dir", None)
+            if screenshot_dir is None:
+                data_dir = getattr(paths, "data_dir", None)
+                if data_dir is not None:
+                    screenshot_dir = Path(data_dir) / "screenshots"
+        if screenshot_dir is None:
+            return
+        try:
+            saved = Path(engine.save_screenshot(screenshot_dir))
+        except Exception:
+            logger.exception("Could not save player screenshot")
+            self._last_screenshot = None
+            self._show_notice(self._t("player.screenshot.failed"), "")
+            return
+        self._last_screenshot = saved
+        self._show_notice(self._t("player.screenshot.saved"), str(saved))
+        logger.info("Player screenshot saved to %s", saved)
+
+    def _show_notice(self, text: str, tooltip: str) -> None:
+        label = getattr(self, "_screenshot_notice", None)
+        if label is None:
+            return
+        label.setText(text)
+        label.setToolTip(tooltip)
+        label.setVisible(True)
+        timer = getattr(self, "_notice_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _hide_notice(self) -> None:
+        label = getattr(self, "_screenshot_notice", None)
+        if label is None:
+            return
+        timer = getattr(self, "_notice_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+        label.setText("")
+        label.setToolTip("")
+        label.setVisible(False)
 
     # ------------------------------------------------------------------ layout toggles
     def _set_playlist_visible(self, visible: bool) -> None:
@@ -1292,15 +2069,10 @@ class PlayerDialog(CenteredDialog):
             if position is None or duration is None or duration <= 0:
                 positions.clear(self._item.id)
                 return
-            # Finishing clears the resume point and remembers completion. The
-            # legacy near-end window (last 3s) only applies to media longer
-            # than that window; for shorter media it would cover the whole
-            # duration. Short media finish at >= 95% or when the engine ends.
-            near_end = (
-                duration > RESUME_NEAR_END_SECONDS
-                and position >= duration - RESUME_NEAR_END_SECONDS
-            )
-            if near_end or is_completed_position(position, duration):
+            # Finishing clears the resume point and remembers completion.  One
+            # threshold applies to every duration: >= 95% or the engine ended.
+            # Short clips therefore never count as finished far below the end.
+            if is_completed_position(position, duration):
                 positions.clear(self._item.id)
                 self._mark_completed()
                 return
@@ -1328,6 +2100,8 @@ class PlayerDialog(CenteredDialog):
     def _on_tick(self) -> None:
         engine = self._engine
         if engine is None:
+            return
+        if self._update_sleep_timer():
             return
         if engine.ended:
             if self._tracker is not None and self._tracker.active:
@@ -1419,17 +2193,24 @@ class PlayerDialog(CenteredDialog):
         next_ok = has_current and self._current_index < len(self._files) - 1
         self._prev_button.setEnabled(previous_ok)
         self._next_button.setEnabled(next_ok)
+        self._screenshot_button.setEnabled(scrubbable)
         self._sync_lyrics(state, pos if state in {"playing", "paused"} else None)
+        self._refresh_chapter_highlight(state, pos if state in {"playing", "paused"} else None)
 
     # ------------------------------------------------------------------ lifecycle
     def _shutdown(self) -> None:
         if self._shut_down:
             return
         self._shut_down = True
+        self._flush_volume_memory()
         if hasattr(self, "_timer"):
             self._timer.stop()
         if hasattr(self, "_control_hide_timer"):
             self._control_hide_timer.stop()
+        if hasattr(self, "_volume_save_timer"):
+            self._volume_save_timer.stop()
+        if hasattr(self, "_notice_timer"):
+            self._notice_timer.stop()
         if self._tracker is not None and self._tracker.active:
             self._finish_session()
         engine, self._engine = self._engine, None

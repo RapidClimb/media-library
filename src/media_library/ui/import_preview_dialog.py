@@ -16,15 +16,18 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidgetItem,
+    QScrollArea,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -42,6 +45,7 @@ from ..import_preview import (
 )
 from ..library import FOLDER_CATEGORIES
 from .dialog_base import ToolDialog
+from .dialog_scaffold import EmptyState, WrappedLabel
 from .endfield_polish import polish_endfield, set_text_tone
 from .widgets import LanguageComboBox
 
@@ -140,6 +144,7 @@ class ImportCommitWorker(QRunnable):
         selected_root_paths: list[str],
         library,
         *,
+        exe_choices: dict[str, Path] | None = None,
         cancel_event: threading.Event | None = None,
     ) -> None:
         super().__init__()
@@ -147,6 +152,7 @@ class ImportCommitWorker(QRunnable):
         self._preview = preview
         self._selected = tuple(selected_root_paths)
         self._library = library
+        self._exe_choices = dict(exe_choices or {})
         self._cancel_event = cancel_event if cancel_event is not None else threading.Event()
 
     def cancel(self) -> None:
@@ -159,7 +165,12 @@ class ImportCommitWorker(QRunnable):
     @Slot()
     def run(self) -> None:
         try:
-            result = apply_import(self._preview, self._selected, self._library)
+            result = apply_import(
+                self._preview,
+                self._selected,
+                self._library,
+                exe_choices=self._exe_choices or None,
+            )
         except Exception as exc:  # never let a worker exception escape the pool
             logger.warning("Could not apply the import preview: %s", exc)
             self.signals.failed.emit(str(exc) or type(exc).__name__)
@@ -201,6 +212,7 @@ class ImportPreviewDialog(ToolDialog):
         self._pending_check_states: dict[str, Qt.CheckState] = {}
         self._pending_root_key: str | None = None
         self._pending_selected: list[str] = []
+        self._exe_choices: dict[str, Path] = {}
         self._closing = False
 
         self.setObjectName("importPreviewDialog")
@@ -220,14 +232,26 @@ class ImportPreviewDialog(ToolDialog):
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
         t = self._t
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 20, 26, 22)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea(self)
+        scroll.setObjectName("importPreviewScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget(scroll)
+        content.setObjectName("importPreviewContent")
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
         header = QHBoxLayout()
-        header.setSpacing(10)
+        header.setSpacing(12)
         heading = QVBoxLayout()
-        heading.setSpacing(2)
+        heading.setSpacing(4)
         badge = QLabel(t("import_preview.badge"), self)
         badge.setObjectName("eyebrow")
         title = QLabel(t("import_preview.title"), self)
@@ -238,17 +262,15 @@ class ImportPreviewDialog(ToolDialog):
         self._close_button = self._new_button("secondaryButton", self.close)
         header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(header)
-        layout.addSpacing(6)
+        layout.addSpacing(8)
 
-        description = QLabel(t("import_preview.description"), self)
+        description = WrappedLabel(t("import_preview.description"), self)
         description.setObjectName("dialogDescription")
-        description.setWordWrap(True)
         layout.addWidget(description)
         layout.addSpacing(8)
 
-        semantics = QLabel(t("import_preview.scan_semantics"), self)
+        semantics = WrappedLabel(t("import_preview.scan_semantics"), self)
         semantics.setObjectName("dialogHint")
-        semantics.setWordWrap(True)
         layout.addWidget(semantics)
         layout.addSpacing(12)
 
@@ -282,12 +304,14 @@ class ImportPreviewDialog(ToolDialog):
             self._category_combo.addItem(t(f"nav.{category}"), category)
         self._category_combo.currentIndexChanged.connect(self._on_inputs_changed)
         options_row.addWidget(self._category_combo)
-        options_row.addSpacing(10)
+        options_row.addSpacing(12)
         self._depth_label = QLabel(t("import_preview.depth.label"), self)
         self._depth_label.setObjectName("fieldLabel")
         options_row.addWidget(self._depth_label)
         self._depth_spin = QSpinBox(self)
         self._depth_spin.setObjectName("importPreviewDepthSpin")
+        self._depth_spin.setFixedHeight(34)
+        self._depth_spin.setMinimumWidth(76)
         self._depth_spin.setRange(0, 4)
         self._depth_spin.setValue(1)
         self._depth_spin.setToolTip(t("import_preview.depth.tooltip"))
@@ -297,30 +321,40 @@ class ImportPreviewDialog(ToolDialog):
         self._analyze_button = self._new_button("primaryButton", self._on_analyze)
         options_row.addWidget(self._analyze_button)
         layout.addLayout(options_row)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         self._summary_label = QLabel(self)
         self._summary_label.setObjectName("importPreviewSummary")
         self._summary_label.setWordWrap(True)
         layout.addWidget(self._summary_label)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         body = QHBoxLayout()
-        body.setSpacing(22)
+        body.setSpacing(24)
 
         # Left column: proposed roots with checkable rows.
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setSpacing(8)
         left.addWidget(self._new_section_heading(t("import_preview.roots.heading")))
         roots_hint = QLabel(t("import_preview.roots.hint"), self)
         roots_hint.setObjectName("importPreviewRootsHint")
         roots_hint.setWordWrap(True)
         set_text_tone(roots_hint, "muted")
         left.addWidget(roots_hint)
-        self._roots_list = self._new_list("importPreviewRootsList", 220)
+        self._roots_list = self._new_list("importPreviewRootsList", 140)
         self._roots_list.currentRowChanged.connect(self._on_root_selected)
         self._roots_list.itemChanged.connect(self._on_root_item_changed)
-        left.addWidget(self._roots_list, 1)
+        self._roots_empty = EmptyState(
+            self._t("import_preview.roots.empty_title"),
+            self._t("import_preview.roots.empty_body"),
+            self,
+        )
+        self._roots_stack = QStackedWidget(self)
+        self._roots_stack.setObjectName("importPreviewRootsStack")
+        self._roots_stack.addWidget(self._roots_empty)
+        self._roots_stack.addWidget(self._roots_list)
+        self._roots_stack.setCurrentWidget(self._roots_empty)
+        left.addWidget(self._roots_stack, 1)
         root_actions = QHBoxLayout()
         root_actions.setSpacing(8)
         self._select_all_button = self._new_button("secondaryButton", self._on_select_all)
@@ -336,15 +370,45 @@ class ImportPreviewDialog(ToolDialog):
 
         # Right column: candidates of the selected root.
         right = QVBoxLayout()
-        right.setSpacing(6)
+        right.setSpacing(8)
         right.addWidget(self._new_section_heading(t("import_preview.candidates.heading")))
         self._candidates_hint_label = QLabel(self)
         self._candidates_hint_label.setObjectName("importPreviewCandidatesHint")
         self._candidates_hint_label.setWordWrap(True)
         set_text_tone(self._candidates_hint_label, "muted")
         right.addWidget(self._candidates_hint_label)
-        self._candidates_list = self._new_list("importPreviewCandidatesList", 220)
-        right.addWidget(self._candidates_list, 1)
+        self._candidates_list = self._new_list("importPreviewCandidatesList", 140)
+        self._candidates_list.currentRowChanged.connect(self._on_candidate_selected)
+        self._candidates_empty = EmptyState(
+            self._t("import_preview.candidates.empty_title"),
+            self._t("import_preview.candidates.empty_body"),
+            self,
+        )
+        self._candidates_stack = QStackedWidget(self)
+        self._candidates_stack.setObjectName("importPreviewCandidatesStack")
+        self._candidates_stack.addWidget(self._candidates_empty)
+        self._candidates_stack.addWidget(self._candidates_list)
+        self._candidates_stack.setCurrentWidget(self._candidates_empty)
+        right.addWidget(self._candidates_stack, 1)
+        self._exe_row = QWidget(self)
+        exe_layout = QHBoxLayout(self._exe_row)
+        exe_layout.setContentsMargins(0, 0, 0, 0)
+        exe_layout.setSpacing(8)
+        self._exe_label = QLabel(self._exe_row)
+        self._exe_label.setObjectName("fieldLabel")
+        exe_layout.addWidget(self._exe_label)
+        self._exe_combo = LanguageComboBox(self._exe_row)
+        self._exe_combo.setObjectName("importPreviewExeCombo")
+        self._exe_combo.setMinimumWidth(200)
+        self._exe_combo.currentIndexChanged.connect(self._on_exe_combo_changed)
+        exe_layout.addWidget(self._exe_combo)
+        exe_layout.addStretch(1)
+        self._exe_reason_label = QLabel(self._exe_row)
+        self._exe_reason_label.setObjectName("importPreviewExeReason")
+        set_text_tone(self._exe_reason_label, "muted")
+        exe_layout.addWidget(self._exe_reason_label)
+        self._exe_row.hide()
+        right.addWidget(self._exe_row)
         body.addLayout(right, 1)
         layout.addLayout(body, 1)
         layout.addSpacing(8)
@@ -417,7 +481,13 @@ class ImportPreviewDialog(ToolDialog):
             path=str(root.path),
         )
 
-    def _candidate_text(self, candidate: ImportCandidate) -> str:
+    def _reason_texts(self, reasons: tuple[str, ...]) -> str:
+        return " / ".join(self._t(f"import_preview.exe_reason.{reason}") for reason in reasons)
+
+    def _chosen_exe(self, candidate: ImportCandidate) -> Path | None:
+        return self._exe_choices.get(str(candidate.path)) or candidate.suggested_exe
+
+    def _candidate_text(self, candidate: ImportCandidate, chosen_exe: Path | None = None) -> str:
         t = self._t
         lines = [
             t(
@@ -445,12 +515,22 @@ class ImportPreviewDialog(ToolDialog):
                     )
                 )
         if candidate.engine is not None or candidate.exe_candidates:
+            display_exe = chosen_exe or candidate.suggested_exe
             exe = (
-                candidate.suggested_exe.name
-                if candidate.suggested_exe is not None
+                display_exe.name
+                if display_exe is not None
                 else t("import_preview.candidate.exe_none")
             )
             lines.append(t("import_preview.candidate.suggested_exe", exe=exe))
+            if display_exe is not None:
+                reasons = candidate.reasons_for_exe(display_exe)
+                if reasons:
+                    lines.append(
+                        t(
+                            "import_preview.candidate.exe_reasons",
+                            reasons=self._reason_texts(reasons),
+                        )
+                    )
             if candidate.needs_exe_choice:
                 lines.append(
                     t(
@@ -509,6 +589,17 @@ class ImportPreviewDialog(ToolDialog):
         self._clear_preview()
         self._show_status(self._t("import_preview.inputs_changed"))
 
+    def _sync_empty_states(self) -> None:
+        """Show the designed empty state while a preview list has no rows."""
+        if not hasattr(self, "_roots_stack"):
+            return
+        self._roots_stack.setCurrentWidget(
+            self._roots_list if self._roots_list.count() else self._roots_empty
+        )
+        self._candidates_stack.setCurrentWidget(
+            self._candidates_list if self._candidates_list.count() else self._candidates_empty
+        )
+
     def _clear_preview(self, *, keep_result: bool = False) -> None:
         self._preview = None
         if not keep_result:
@@ -517,11 +608,14 @@ class ImportPreviewDialog(ToolDialog):
         self._roots_list.clear()
         self._roots_list.blockSignals(False)
         self._candidates_list.clear()
+        self._exe_choices.clear()
+        self._exe_row.hide()
         self._candidates_hint_label.setText(self._t("import_preview.candidates.hint_none"))
         self._summary_label.setText(self._t("import_preview.summary.none"))
         self._selected_roots_label.setText(
             self._t("import_preview.roots.selected", selected=0, total=0)
         )
+        self._sync_empty_states()
         self._update_action_buttons()
 
     # ------------------------------------------------------------------ analysis worker
@@ -597,6 +691,39 @@ class ImportPreviewDialog(ToolDialog):
         self._update_action_buttons()
 
     # ------------------------------------------------------------------ populating lists
+    def _wrapped_item_height(self, view, text: str) -> int:
+        metrics = view.fontMetrics()
+        width = max(160, view.viewport().width() - 32)
+        height = 0
+        wrap_flags = int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere)
+        for paragraph in text.split("\n") or [""]:
+            bounds = metrics.boundingRect(QRect(0, 0, width, 10000), wrap_flags, paragraph)
+            height += max(metrics.lineSpacing(), bounds.height())
+        return height + 12
+
+    def _apply_item_height(self, view, item: QListWidgetItem) -> None:
+        item.setSizeHint(QSize(0, self._wrapped_item_height(view, item.text())))
+
+    def _refresh_item_heights(self) -> None:
+        for row in range(self._roots_list.count()):
+            item = self._roots_list.item(row)
+            if item is not None:
+                self._apply_item_height(self._roots_list, item)
+        for row in range(self._candidates_list.count()):
+            item = self._candidates_list.item(row)
+            if item is not None:
+                self._apply_item_height(self._candidates_list, item)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        if hasattr(self, "_roots_list"):
+            self._refresh_item_heights()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if hasattr(self, "_roots_list"):
+            self._refresh_item_heights()
+
     def _populate_roots(
         self,
         *,
@@ -625,6 +752,7 @@ class ImportPreviewDialog(ToolDialog):
                 item.setData(Qt.ItemDataRole.UserRole, key)
                 item.setToolTip(str(root.path))
                 item.setCheckState(state)
+                self._apply_item_height(self._roots_list, item)
                 self._roots_list.addItem(item)
                 if select_key is not None and key == select_key:
                     row_to_select = index
@@ -635,6 +763,7 @@ class ImportPreviewDialog(ToolDialog):
         self._roots_list.setCurrentRow(row)
         if row < 0:
             self._on_root_selected(-1)
+        self._sync_empty_states()
         self._update_selected_count()
         self._update_action_buttons()
 
@@ -643,6 +772,7 @@ class ImportPreviewDialog(ToolDialog):
         if root is None:
             self._candidates_list.clear()
             self._candidates_hint_label.setText(self._t("import_preview.candidates.hint_none"))
+            self._sync_empty_states()
             return
         self._populate_candidates(root)
 
@@ -651,11 +781,14 @@ class ImportPreviewDialog(ToolDialog):
         self._candidates_list.blockSignals(True)
         self._candidates_list.clear()
         for candidate in root.candidates:
-            item = QListWidgetItem(self._candidate_text(candidate))
+            item = QListWidgetItem(self._candidate_text(candidate, self._chosen_exe(candidate)))
             item.setData(Qt.ItemDataRole.UserRole, candidate.relative_path)
             item.setToolTip(str(candidate.path))
+            self._apply_item_height(self._candidates_list, item)
             self._candidates_list.addItem(item)
         self._candidates_list.blockSignals(False)
+        self._sync_empty_states()
+        self._on_candidate_selected(-1)
         if root.candidates:
             self._candidates_hint_label.setText(
                 t(
@@ -668,6 +801,56 @@ class ImportPreviewDialog(ToolDialog):
             )
         else:
             self._candidates_hint_label.setText(t("import_preview.candidates.empty"))
+
+    def _on_candidate_selected(self, row: int) -> None:
+        root = self._selected_root()
+        if root is None or not 0 <= row < len(root.candidates):
+            self._exe_row.hide()
+            return
+        candidate = root.candidates[row]
+        if not candidate.exe_candidates:
+            self._exe_row.hide()
+            return
+        self._exe_label.setText(self._t("import_preview.candidate.choose_exe"))
+        self._exe_combo.blockSignals(True)
+        self._exe_combo.clear()
+        selected_index = 0
+        chosen = self._chosen_exe(candidate)
+        for index, executable in enumerate(candidate.exe_candidates):
+            self._exe_combo.addItem(executable.name, str(executable))
+            if chosen is not None and executable == chosen:
+                selected_index = index
+        self._exe_combo.setCurrentIndex(selected_index)
+        self._exe_combo.setAccessibleName(self._t("import_preview.candidate.choose_exe"))
+        self._exe_combo.setToolTip(self._t("import_preview.candidate.choose_exe_tooltip"))
+        self._exe_combo.blockSignals(False)
+        self._update_exe_reason(candidate, candidate.exe_candidates[selected_index])
+        self._exe_row.show()
+
+    def _update_exe_reason(self, candidate: ImportCandidate, executable: Path) -> None:
+        reasons = candidate.reasons_for_exe(executable)
+        self._exe_reason_label.setText(
+            self._t("import_preview.candidate.exe_reasons", reasons=self._reason_texts(reasons))
+            if reasons
+            else ""
+        )
+
+    def _on_exe_combo_changed(self, index: int) -> None:
+        root = self._selected_root()
+        row = self._candidates_list.currentRow()
+        if root is None or not 0 <= row < len(root.candidates):
+            return
+        candidate = root.candidates[row]
+        data = self._exe_combo.itemData(index)
+        if not isinstance(data, str):
+            return
+        executable = Path(data)
+        self._exe_choices[str(candidate.path)] = executable
+        item = self._candidates_list.item(row)
+        if item is not None:
+            item.setText(self._candidate_text(candidate, executable))
+            self._apply_item_height(self._candidates_list, item)
+        self._update_exe_reason(candidate, executable)
 
     def _on_root_item_changed(self, _item: QListWidgetItem) -> None:
         self._update_selected_count()
@@ -797,7 +980,9 @@ class ImportPreviewDialog(ToolDialog):
         self._last_result = None
         self._import_applied = False
         self._importing = True
-        worker = ImportCommitWorker(preview, selected, self._library)
+        worker = ImportCommitWorker(
+            preview, selected, self._library, exe_choices=dict(self._exe_choices)
+        )
         self._import_worker = worker
         worker.signals.applied.connect(self._on_import_applied)
         worker.signals.finished.connect(self._on_import_finished)
@@ -909,14 +1094,16 @@ class ImportPreviewDialog(ToolDialog):
                 skipped_roots=result.skipped_roots,
             )
         ]
-        for failure in result.failures:
-            lines.append(
-                t(
-                    "import_preview.failure.detail",
-                    path=failure.root_path or "—",
-                    message=failure.message,
-                )
+        if result.game_actions_created:
+            lines.append(t("import_preview.done.game_actions", count=result.game_actions_created))
+        lines.extend(
+            t(
+                "import_preview.failure.detail",
+                path=failure.root_path or "—",
+                message=failure.message,
             )
+            for failure in result.failures
+        )
         self._show_status("\n".join(lines), error=bool(result.failures))
 
     # ------------------------------------------------------------------ closing

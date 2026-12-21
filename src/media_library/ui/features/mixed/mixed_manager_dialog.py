@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from ....mixed import MixedCollection, MixedCollectionError, MixedMembershipError
 from ...collections_dialog import CollectionItemPickerDialog
+from ...dialog_scaffold import DialogHeader
 from ...dialog_utils import exec_and_release
 from ...endfield_polish import polish_endfield, set_text_tone
 from ...endfield_widgets import ChamferButton as QPushButton
@@ -55,15 +56,15 @@ class MixedCollectionsManagerDialog(QDialog):
     def _build_ui(self) -> None:
         t = self._t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(10)
-        title = QLabel(t("mixed.manager.title"), self)
-        title.setObjectName("dialogTitle")
-        layout.addWidget(title)
-        description = QLabel(t("mixed.manager.description"), self)
-        description.setWordWrap(True)
-        set_text_tone(description, "muted")
-        layout.addWidget(description)
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(12)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("mixed.manager.badge"),
+            title=t("mixed.manager.title"),
+            description=t("mixed.manager.description"),
+        )
+        self._header.add_to(layout)
         splitter = QSplitter(self)
         left = QWidget(splitter)
         left_layout = QVBoxLayout(left)

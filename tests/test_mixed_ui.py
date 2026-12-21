@@ -115,3 +115,36 @@ def test_mixed_manager_lists_empty_and_members(qapp, tmp_path: Path) -> None:
         page.close()
         page.deleteLater()
         qapp.processEvents()
+
+
+def test_mixed_linked_game_shows_shared_game_playtime(qapp, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    context = bootstrap(home, console_log=False)
+    game_dir = home / "游戏" / "Quest"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    (game_dir / "Quest.exe").write_bytes(b"game")
+    context.library.scan(["games"])
+    game_item = next(item for item in context.library.list_items("games") if item.name == "Quest")
+    collection = context.mixed.create_collection("混合")
+    assert context.mixed.add_library_items(collection.id, [game_item.id]) == 1
+    context.games.record_session(
+        game_item.id,
+        "2026-12-19T10:00:00.000000+00:00",
+        "2026-12-19T10:02:05.000000+00:00",
+        125.0,
+        "Quest.exe",
+        0,
+    )
+    page = MixedCollectionsPage(context)
+    try:
+        page.open_collection(collection.id)
+        game_member = next(
+            member for member in page._members.values() if member.category == "games"
+        )
+        assert game_member.source_kind != "managed"
+        subtitle = page._member_subtitle(game_member)
+        assert "02:05" in subtitle
+    finally:
+        page.close()
+        page.deleteLater()
+        qapp.processEvents()

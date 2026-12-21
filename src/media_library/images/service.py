@@ -367,13 +367,16 @@ class ImageCatalogService:
 
     def open_entry(self, entry: ImageRootEntry) -> AlbumView:
         if entry.kind == "collection":
-            assert entry.collection_id is not None
+            if entry.collection_id is None:
+                raise ValueError("Collection entry is missing its collection id.")
             return self.open_collection(entry.collection_id)
         if entry.kind == "image_folder":
-            assert entry.folder_path is not None
+            if entry.folder_path is None:
+                raise ValueError("Image folder entry is missing its folder path.")
             return self.open_folder(entry.folder_path, title=entry.title, item_id=entry.item_id)
         if entry.kind == "image":
-            assert entry.folder_path is not None
+            if entry.folder_path is None:
+                raise ValueError("Image entry is missing its folder path.")
             name = Path(entry.folder_path).name
             return AlbumView(
                 ref=AlbumRef(kind="image", path=entry.folder_path, item_id=entry.item_id),

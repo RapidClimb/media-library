@@ -727,7 +727,7 @@ def test_collection_errors_are_shown_in_the_status_label(
 def test_main_window_collections_button_opens_dialog_and_refreshes_after_close(
     qapp, tmp_path, wait_for_scan, monkeypatch
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     context = bootstrap(tmp_path / "home", console_log=False)
     window = MainWindow(context)

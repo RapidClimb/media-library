@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import QLabel, QWidget
 from media_library.ui.endfield import endfield_tokens
 from media_library.ui.endfield_polish import (
     _LABEL_FONTS,
+    _MUTED,
     _TONE_COLOR,
     polish_endfield,
     set_text_tone,
@@ -34,7 +36,7 @@ def test_label_roles_and_spacing_use_the_shared_scale() -> None:
 
 def test_ui_locales_use_slash_or_bar_instead_of_middle_dot() -> None:
     locales = Path(__file__).resolve().parents[1] / "src" / "media_library" / "locales"
-    for name in ("zh_CN.json", "en.json"):
+    for name in ("zh_CN.json", "en.json", "ja.json"):
         assert "·" not in (locales / name).read_text(encoding="utf-8")
 
 
@@ -56,6 +58,25 @@ def test_tabular_figures_keep_changing_numbers_from_shifting(qapp) -> None:
     font = ui_font(14, 600)
     widths = {_advance(font, digit * 5) for digit in "0123456789"}
     assert len(widths) == 1
+
+
+def test_language_font_stack_uses_japanese_gothic_fallback(qapp) -> None:
+    from media_library.ui.paint_kit import set_ui_language, ui_families
+
+    set_ui_language("ja")
+    try:
+        assert ui_families() == [
+            "Saira",
+            "Segoe UI",
+            "Yu Gothic UI",
+            "Meiryo UI",
+            "Microsoft YaHei UI",
+        ]
+        assert ui_font(13, 500).families()[:3] == ["Saira", "Segoe UI", "Yu Gothic UI"]
+        assert contains_cjk("コピー") is True
+    finally:
+        set_ui_language("zh_CN")
+    assert ui_font(13, 600).families()[:3] == ["Saira", "Segoe UI", "Microsoft YaHei UI"]
 
 
 def test_button_font_uses_regular_weight_for_dense_cjk_button_labels(qapp) -> None:
@@ -135,3 +156,92 @@ def test_archive_palette_contrast_rules() -> None:
         else:
             assert tokens["trace"] == tokens["signal"]
             assert _contrast(tokens["trace"], tokens["paper"]) >= 10.0
+
+
+def _label_object_names() -> dict[str, set[str]]:
+    """Static label objectNames declared in ``ui/`` (name -> files)."""
+    ui_dir = Path(__file__).resolve().parents[1] / "src" / "media_library" / "ui"
+    pattern = re.compile(r"(\w+)\s*=\s*(?:[\w.]+\.)?(?:QLabel|ElidedLabel|WrappedLabel)\(")
+    found: dict[str, set[str]] = {}
+    for path in sorted(ui_dir.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for match in pattern.finditer(text):
+            var = match.group(1)
+            tail = text[match.end() : match.end() + 1800]
+            named = re.search(
+                rf"{re.escape(var)}\.setObjectName\(\s*[\"']([^\"']+)[\"']",
+                tail,
+            )
+            if named:
+                found.setdefault(named.group(1), set()).add(path.name)
+    return found
+
+
+def test_every_static_label_has_a_typography_role() -> None:
+    # New dialogs must register label objectNames in ``_LABEL_FONTS`` instead
+    # of silently falling back to 13/400 ink.
+    names = _label_object_names()
+    assert len(names) >= 90
+    missing = {name: sorted(files) for name, files in names.items() if name not in _LABEL_FONTS}
+    assert missing == {}
+    for name in names:
+        assert name in _LABEL_FONTS
+
+
+def test_secondary_dialog_copy_registers_as_muted() -> None:
+    muted = {
+        "collectionsCoverLabel",
+        "collectionsEmpty",
+        "collectionsListHint",
+        "collectionsMembersHint",
+        "collectionsStats",
+        "collectionsStatus",
+        "collectionPickerCount",
+        "collectionPickerMessage",
+        "duplicatesStatus",
+        "duplicatesSummary",
+        "similarStatus",
+        "similarSummary",
+        "gameActionTrackingHint",
+        "gameActionsStatus",
+        "imageBreadcrumb",
+        "imageWrapHint",
+        "importPreviewRootsHint",
+        "importPreviewCandidatesHint",
+        "importPreviewExeReason",
+        "importPreviewSummary",
+        "importPreviewStatus",
+        "maintenanceMissingHint",
+        "maintenanceCandidateHint",
+        "maintenanceFingerprintStatus",
+        "maintenanceStatus",
+        "moveHistoryStatus",
+    }
+    assert muted <= _MUTED
+
+
+def test_all_text_background_token_pairs_meet_contrast() -> None:
+    normal_pairs = (
+        ("ink", "paper"),
+        ("ink", "panel"),
+        ("ink", "chip"),
+        ("ink2", "paper"),
+        ("ink2", "panel"),
+        ("ink2", "chip"),
+        ("danger", "paper"),
+        ("danger", "panel"),
+        ("on_signal", "signal"),
+        ("command_text", "command"),
+        ("command_text", "command_hover"),
+        ("command_muted", "command"),
+        ("command_muted", "command_hover"),
+    )
+    for theme in ("default", "dark"):
+        tokens = endfield_tokens(theme)
+        for foreground, background in normal_pairs:
+            ratio = _contrast(tokens[foreground], tokens[background])
+            assert ratio >= 4.5, f"{theme}: {foreground} on {background} = {ratio:.2f}"
+        # The trace line only needs 3:1 as a non-text indicator, but the
+        # archive palette actually clears 10:1 in both themes.
+        assert _contrast(tokens["trace"], tokens["paper"]) >= 3.0
+        assert _contrast(tokens["trace"], tokens["panel"]) >= 3.0

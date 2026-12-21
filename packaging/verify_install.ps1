@@ -95,6 +95,17 @@ if ($exit -ne 0) { $failures.Add("Silent install failed with exit $exit") }
 $appExe = Join-Path $TestRoot 'app\MediaLibrary.exe'
 Check-Path $appExe $true 'Installed exe'
 Check-Path (Join-Path $TestRoot 'app\libmpv\libmpv-2.dll') $true 'Installed libmpv'
+$internalDir = Join-Path $TestRoot 'app\_internal'
+Check-Path (Join-Path $internalDir 'media_library\locales\ja.json') $true 'Installed Japanese locale'
+if (Test-Path -LiteralPath $internalDir) {
+    $nativeHeif = @(Get-ChildItem -LiteralPath $internalDir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like '_pillow_heif*.pyd' -or $_.Name -like 'libheif-*.dll' -or $_.Name -like 'libde265-*.dll' })
+    if ($nativeHeif.Count -lt 3) {
+        $failures.Add("Installed HEIF native files missing under app\_internal (found $($nativeHeif.Count))")
+    } else {
+        Write-Host "OK   Installed HEIF native files: $($nativeHeif.Count)"
+    }
+}
 foreach ($dir in @('data', '待整理', '游戏', '番剧', '视频', '图片', '音声')) {
     Check-Path (Join-Path $TestRoot $dir) $true "Installed folder $dir"
 }
@@ -118,6 +129,10 @@ if (Test-Path -LiteralPath $reportPath) {
     if (-not $report.ok) { $failures.Add('self-check report not ok') }
     if (-not $report.frozen) { $failures.Add('self-check did not run from frozen exe') }
     if (-not $report.checks.libmpv_loaded) { $failures.Add('self-check libmpv not loaded') }
+    foreach ($pluginCheck in @('image_avif', 'image_heif')) {
+        if (-not $report.checks.$pluginCheck) { $failures.Add("self-check $pluginCheck not ok") }
+    }
+    if (-not $report.checks.translation_keys.ja) { $failures.Add('self-check ja translation keys missing') }
 } else {
     $failures.Add('self-check report missing')
 }

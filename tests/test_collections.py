@@ -164,7 +164,7 @@ def _assert_empty_stats(stats: CollectionStats) -> None:
 @pytest.fixture
 def env(tmp_path: Path) -> SimpleNamespace:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 19
+    assert database.initialize() == 23
     _execute(
         database,
         """
@@ -182,14 +182,14 @@ def env(tmp_path: Path) -> SimpleNamespace:
 # ------------------------------------------------------------------ schema
 def test_schema_v14_has_collection_tables_columns_keys_and_indexes(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 19
+    assert database.initialize() == 23
 
     with closing(database.connect()) as connection:
-        assert Database.schema_version(connection) == 19
+        assert Database.schema_version(connection) == 23
         latest = connection.execute(
             "SELECT version, name FROM schema_migrations ORDER BY version DESC LIMIT 1"
         ).fetchone()
-        assert tuple(latest) == (19, "mixed_collections_and_disk_snapshots")
+        assert tuple(latest) == (23, "text_source_chunk_offsets")
         v14 = connection.execute("SELECT name FROM schema_migrations WHERE version = 14").fetchone()
         assert v14["name"] == "virtual_collections"
         tables = {
@@ -283,7 +283,7 @@ def test_repeated_initialize_keeps_collections_and_members(env: SimpleNamespace)
     assert env.service.add_items(created.id, [1, 3]) == 2
 
     for _ in range(2):
-        assert env.database.initialize() == 19
+        assert env.database.initialize() == 23
 
     loaded = env.service.get_collection(created.id)
     assert (loaded.name, loaded.description, loaded.rating, loaded.item_count) == (
@@ -293,7 +293,7 @@ def test_repeated_initialize_keeps_collections_and_members(env: SimpleNamespace)
         2,
     )
     assert [member.item_id for member in env.service.list_members(created.id)] == [1, 3]
-    assert _scalar(env.database, "SELECT COUNT(*) FROM schema_migrations") == 19
+    assert _scalar(env.database, "SELECT COUNT(*) FROM schema_migrations") == 23
     assert _scalar(env.database, "SELECT COUNT(*) FROM collection_items") == 2
 
 

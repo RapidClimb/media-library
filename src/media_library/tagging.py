@@ -386,7 +386,7 @@ class TagService:
         name: str | None = None,
         kind: str | None = None,
         color: str | None = None,
-        parent_id: int | None | _Unset = _UNSET,
+        parent_id: int | _Unset | None = _UNSET,
     ) -> Tag:
         current = self.get_tag(tag_id)
         cleaned_name = validate_tag_name(name) if name is not None else current.name
@@ -394,15 +394,17 @@ class TagService:
         cleaned_color = validate_tag_color(color) if color is not None else current.color
         try:
             with self.database.connection() as connection:
-                if cleaned_name.casefold() != current.name.casefold():
-                    if connection.execute(
+                if (
+                    cleaned_name.casefold() != current.name.casefold()
+                    and connection.execute(
                         "SELECT 1 FROM tag_aliases WHERE alias_key = ?",
                         (cleaned_name.casefold(),),
-                    ).fetchone():
-                        raise TagError(
-                            "已经有同名标签别名；请换一个名称。",
-                            code="tag.error.duplicate",
-                        )
+                    ).fetchone()
+                ):
+                    raise TagError(
+                        "已经有同名标签别名；请换一个名称。",
+                        code="tag.error.duplicate",
+                    )
                 if cleaned_kind != current.kind:
                     if current.parent_id is not None:
                         parent_row = connection.execute(
@@ -487,13 +489,10 @@ class TagService:
             raise TagError("这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate")
         try:
             with self.database.connection() as connection:
-                if current is None or name_key != current.name.casefold():
-                    if connection.execute(
-                        "SELECT 1 FROM tag_aliases WHERE alias_key = ?", (name_key,)
-                    ).fetchone():
-                        raise TagError(
-                            "已经有同名标签别名；请换一个名称。", code="tag.error.duplicate"
-                        )
+                if (current is None or name_key != current.name.casefold()) and connection.execute(
+                    "SELECT 1 FROM tag_aliases WHERE alias_key = ?", (name_key,)
+                ).fetchone():
+                    raise TagError("已经有同名标签别名；请换一个名称。", code="tag.error.duplicate")
                 if requested:
                     keys = tuple(requested)
                     marks = ",".join("?" for _ in keys)
@@ -741,6 +740,12 @@ class TagService:
         )
 
     # ------------------------------------------------------------------ item links
+    def item_ids_with_any_tag(self) -> set[int]:
+        """Return ids of items that currently have at least one tag link."""
+        with self.database.connection() as connection:
+            rows = connection.execute("SELECT DISTINCT item_id FROM item_tags").fetchall()
+        return {int(row["item_id"]) for row in rows}
+
     def tags_for_item(self, item_id: int) -> list[ItemTag]:
         with self.database.connection() as connection:
             rows = connection.execute(

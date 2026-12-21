@@ -18,9 +18,15 @@ from PySide6.QtWidgets import QWidget
 from .endfield import token_color
 
 UI_FAMILIES = ["Saira", "Segoe UI", "Microsoft YaHei UI"]
+_UI_FAMILY_STACKS: dict[str, tuple[str, ...]] = {
+    "zh_CN": tuple(UI_FAMILIES),
+    "en": tuple(UI_FAMILIES),
+    "ja": ("Saira", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Microsoft YaHei UI"),
+}
+_ui_families: tuple[str, ...] = _UI_FAMILY_STACKS["zh_CN"]
 UI_BASE_WIDTH = 112.0
 LABEL_WIDTH = 125.0
-_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 # One compact desktop scale shared by painted chrome, roles and labels.
 # Values are logical pixels; do not add one-off sizes outside this table.
@@ -41,6 +47,33 @@ SPACE_SCALE: dict[str, int] = {
     "xl": 24,
     "xxl": 32,
 }
+
+# Dialog shell rhythm. Every dialog uses these aliases instead of one-off
+# 26/22/20/18/14/10 literals so the whole tool-window family shares one scale.
+DIALOG_PAD_X = SPACE_SCALE["xl"]  # 24: outer left/right margin
+DIALOG_PAD_Y = SPACE_SCALE["xl"]  # 24: outer top/bottom margin
+DIALOG_SECTION_GAP = SPACE_SCALE["xl"]  # 24: between major blocks
+DIALOG_FIELD_GAP = SPACE_SCALE["lg"]  # 16: between fields / rows
+DIALOG_INLINE_GAP = SPACE_SCALE["sm"]  # 8: between controls on one row
+DIALOG_TIGHT_GAP = SPACE_SCALE["xs"]  # 4: eyebrow-to-title and similar pairs
+DIALOG_MARGINS = (DIALOG_PAD_X, DIALOG_PAD_Y, DIALOG_PAD_X, DIALOG_PAD_Y)
+# Reading measure for helper copy inside dialogs (~40 CJK glyphs at 16px).
+DIALOG_DESCRIPTION_WIDTH = 640
+
+
+def ui_families(language: str | None = None) -> list[str]:
+    """Return a copy of the font stack for *language* (or the active stack)."""
+    stack = _UI_FAMILY_STACKS.get(language or "", _ui_families)
+    return list(stack)
+
+
+def set_ui_language(language: str) -> None:
+    """Switch the CJK fallback stack used by all subsequent font lookups."""
+    global _ui_families
+    stack = _UI_FAMILY_STACKS.get(language, _UI_FAMILY_STACKS["zh_CN"])
+    if stack != _ui_families:
+        _ui_families = stack
+        ui_font.cache_clear()
 
 
 def configure_font(font: QFont, *, width: float = UI_BASE_WIDTH, tabular: bool = True) -> QFont:
@@ -76,7 +109,7 @@ def ui_font(
     painters ask for the same handful of fonts on every repaint.
     """
     font = QFont()
-    font.setFamilies(UI_FAMILIES)
+    font.setFamilies(list(_ui_families))
     font.setPixelSize(pixel_size)
     font.setWeight(QFont.Weight(weight))
     return configure_font(font, width=width, tabular=tabular)

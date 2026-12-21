@@ -21,9 +21,11 @@ from ..inbox import InboxEntry, suggest_categories
 from ..library import FOLDER_CATEGORIES
 from ..moving import MovePlan, MoveResult, MoveService
 from .dialog_base import CenteredDialog
+from .dialog_scaffold import DialogHeader, WrappedLabel
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_size
+from .status_feedback import announce_status
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -83,38 +85,32 @@ class MoveDialog(CenteredDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        heading = QVBoxLayout()
-        heading.setSpacing(3)
-        badge = QLabel(t("inbox.move.badge"), root)
-        badge.setObjectName("eyebrow")
-        self._title_label = QLabel(self._entry.title, root)
-        self._title_label.setObjectName("playerHeaderTitle")
-        self._title_label.setWordWrap(True)
-        heading.addWidget(badge)
-        heading.addWidget(self._title_label)
-        header.addLayout(heading, 1)
         self._cancel_button = QPushButton(t("inbox.move.close"), root)
         self._cancel_button.setObjectName("secondaryButton")
         self._cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cancel_button.clicked.connect(self.reject)
-        header.addWidget(self._cancel_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(8)
-        hint = QLabel(t("inbox.move.hint"), root)
+        header = DialogHeader(
+            root,
+            eyebrow=t("inbox.move.badge"),
+            title=self._entry.title,
+            trailing=self._cancel_button,
+        )
+        self._header = header
+        self._title_label = header.title_label
+        header.add_to(layout)
+        layout.addSpacing(12)
+        hint = WrappedLabel(t("inbox.move.hint"), root)
         hint.setObjectName("metadataHint")
-        hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addSpacing(12)
 
         source_panel = QFrame(root)
         source_panel.setObjectName("metadataPanel")
         source_layout = QVBoxLayout(source_panel)
-        source_layout.setContentsMargins(14, 10, 14, 10)
+        source_layout.setContentsMargins(16, 12, 16, 12)
         source_layout.setSpacing(4)
         self._source_label = QLabel(root)
         self._source_label.setObjectName("detailValue")
@@ -137,7 +133,7 @@ class MoveDialog(CenteredDialog):
         suggestions_heading = QLabel(t("inbox.move.suggestions_heading"), root)
         suggestions_heading.setObjectName("sectionHeading")
         layout.addWidget(suggestions_heading)
-        layout.addSpacing(5)
+        layout.addSpacing(4)
         self._suggestion_label = QLabel(root)
         self._suggestion_label.setObjectName("metadataHint")
         self._suggestion_label.setWordWrap(True)
@@ -148,10 +144,10 @@ class MoveDialog(CenteredDialog):
         destination_heading = QLabel(t("inbox.move.destination_heading"), root)
         destination_heading.setObjectName("sectionHeading")
         layout.addWidget(destination_heading)
-        layout.addSpacing(7)
+        layout.addSpacing(8)
 
         category_row = QHBoxLayout()
-        category_row.setSpacing(10)
+        category_row.setSpacing(12)
         category_label = QLabel(t("inbox.move.category_label"), root)
         category_label.setObjectName("detailKey")
         category_label.setFixedWidth(110)
@@ -176,7 +172,7 @@ class MoveDialog(CenteredDialog):
         layout.addSpacing(8)
 
         root_row = QHBoxLayout()
-        root_row.setSpacing(10)
+        root_row.setSpacing(12)
         root_label = QLabel(t("inbox.move.root_label"), root)
         root_label.setObjectName("detailKey")
         root_label.setFixedWidth(110)
@@ -312,7 +308,7 @@ class MoveDialog(CenteredDialog):
 
     def _set_status(self, text: str, *, tone: str = "ok") -> None:
         set_text_tone(self._status_label, "attention" if tone == "error" else "ink")
-        self._status_label.setText(text)
+        announce_status(self._status_label, text, transient=tone != "error")
 
     def _set_busy(self, busy: bool) -> None:
         if busy:

@@ -1,12 +1,15 @@
-"""History of inbox moves: method, conflict handling, outcome, and paths."""
+"""History of inbox moves: method, conflict handling, outcome, paths, and undo."""
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -15,17 +18,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .dialog_base import CenteredDialog
+from .dialog_base import WrappedListDialog
+from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time, format_size
 
 if TYPE_CHECKING:
     from ..app import AppContext
-    from ..moving import MoveService
+    from ..moving import MoveRecord, MoveService
+
+logger = logging.getLogger(__name__)
 
 
-class MoveHistoryDialog(CenteredDialog):
+class MoveHistoryDialog(WrappedListDialog):
     def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._context = context
@@ -36,6 +42,9 @@ class MoveHistoryDialog(CenteredDialog):
         self.setModal(True)
         self.setMinimumSize(720, 460)
         self.resize(980, 640)
+        self._records: list[MoveRecord] = []
+        self._undo_reasons: list[str | None] = []
+        self.undo_performed = False
         self._build_ui()
         polish_endfield(self)
         self._populate()
@@ -50,27 +59,22 @@ class MoveHistoryDialog(CenteredDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        heading = QVBoxLayout()
-        heading.setSpacing(3)
-        badge = QLabel(t("inbox.history.badge"), root)
-        badge.setObjectName("eyebrow")
-        title = QLabel(t("inbox.history.window_title"), root)
-        title.setObjectName("playerHeaderTitle")
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        header.addLayout(heading, 1)
         close_button = QPushButton(t("inbox.history.close"), root)
         close_button.setObjectName("secondaryButton")
         close_button.setCursor(Qt.CursorShape.PointingHandCursor)
         close_button.clicked.connect(self.close)
-        header.addWidget(close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(10)
+        header = DialogHeader(
+            root,
+            eyebrow=t("inbox.history.badge"),
+            title=t("inbox.history.window_title"),
+            trailing=close_button,
+        )
+        self._header = header
+        header.add_to(layout)
+        layout.addSpacing(12)
 
         self._summary_label = QLabel(root)
         self._summary_label.setObjectName("playerContext")
@@ -79,16 +83,36 @@ class MoveHistoryDialog(CenteredDialog):
 
         self._list = QListWidget(root)
         self._list.setObjectName("trackList")
-        self._list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self._list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._list.setWordWrap(True)
         self._list.setTextElideMode(Qt.TextElideMode.ElideNone)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.currentRowChanged.connect(self._on_selection_changed)
         layout.addWidget(self._list, 1)
+        layout.addSpacing(8)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self._status_label = QLabel(root)
+        self._status_label.setObjectName("moveHistoryStatus")
+        self._status_label.setWordWrap(True)
+        footer.addWidget(self._status_label, 1)
+        self._undo_button = QPushButton(t("inbox.undo.button"), root)
+        self._undo_button.setObjectName("secondaryButton")
+        self._undo_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._undo_button.setEnabled(False)
+        self._undo_button.clicked.connect(self._on_undo_clicked)
+        footer.addWidget(self._undo_button)
+        layout.addLayout(footer)
 
     def _populate(self) -> None:
         records = self._mover.recent_history(limit=200)
+        self._records = records
+        self._undo_reasons = [self._mover.undo_block_reason(record) for record in records]
+        self._list.clear()
         if not records:
             self._summary_label.setText(self._t("inbox.history.empty"))
+            self._undo_button.setEnabled(False)
             self._list.hide()
             return
         self._summary_label.setText(self._t("inbox.history.summary", count=len(records)))
@@ -119,7 +143,63 @@ class MoveHistoryDialog(CenteredDialog):
                 lines.append(self._t("inbox.history.entry_renamed", final=record.final_name))
             if record.message:
                 lines.append(self._t("inbox.history.entry_message", message=record.message))
-            item = QListWidgetItem("\n".join(lines))
+            text = "\n".join(lines)
+            item = QListWidgetItem(text)
+            item.setSizeHint(QSize(0, self._wrapped_item_height(text)))
             item.setToolTip(record.destination_path)
             self._list.addItem(item)
         self._list.show()
+        self._on_selection_changed(self._list.currentRow())
+
+    def _selected_record(self) -> tuple[MoveRecord, str | None] | None:
+        row = self._list.currentRow()
+        if not 0 <= row < len(self._records):
+            return None
+        return self._records[row], self._undo_reasons[row]
+
+    def _on_selection_changed(self, _row: int = -1) -> None:
+        selected = self._selected_record()
+        if selected is None:
+            self._undo_button.setEnabled(False)
+            self._undo_button.setToolTip(self._t("inbox.undo.select_hint"))
+            return
+        _, reason = selected
+        self._undo_button.setEnabled(reason is None)
+        self._undo_button.setToolTip(
+            self._t("inbox.undo.ready")
+            if reason is None
+            else self._t(f"inbox.undo.reason.{reason}")
+        )
+
+    def _on_undo_clicked(self) -> None:
+        selected = self._selected_record()
+        if selected is None:
+            return
+        record, reason = selected
+        if reason is not None:
+            self._status_label.setText(self._t(f"inbox.undo.reason.{reason}"))
+            return
+        if not self._confirm(
+            self._t("inbox.undo.confirm_title"),
+            self._t(
+                "inbox.undo.confirm_text",
+                name=record.original_name,
+                destination=record.destination_path,
+                source=record.source_path,
+            ),
+        ):
+            return
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
+        try:
+            result = self._mover.undo_move(record.id)
+        except Exception as exc:
+            logger.exception("Could not undo move record %s", record.id)
+            QApplication.restoreOverrideCursor()
+            self._status_label.setText(self._t("inbox.undo.failed", detail=str(exc)))
+            return
+        QApplication.restoreOverrideCursor()
+        self.undo_performed = True
+        self._populate()
+        self._status_label.setText(
+            self._t("inbox.undo.done", name=record.original_name, path=str(result.restored_path))
+        )

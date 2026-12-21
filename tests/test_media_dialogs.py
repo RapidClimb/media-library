@@ -79,6 +79,15 @@ class FakeEngine:
             },
         ]
         FakeEngine.instances.append(self)
+        self.sub_delay = 0.0
+        self.subtitle_font_size = 44.0
+        self.subtitle_outline = 2.0
+        self.replaygain = "off"
+        self.chapters: list[object] = []
+        self.chapter_index: int | None = None
+        self.chapter_calls: list[int] = []
+        self.screenshot_calls: list[Path] = []
+        self._screenshot_counter = 0
 
     def load(self, media_path, timeout: float = 10.0) -> None:
         del timeout
@@ -144,6 +153,42 @@ class FakeEngine:
 
     def clear_ab_loop(self) -> None:
         self.ab_loop = None
+
+    def set_sub_delay(self, seconds: float) -> float:
+        value = max(-60.0, min(60.0, float(seconds)))
+        self.sub_delay = value
+        return value
+
+    def set_subtitle_font_size(self, size: float) -> float:
+        value = max(16.0, min(120.0, float(size)))
+        self.subtitle_font_size = value
+        return value
+
+    def set_subtitle_outline(self, size: float) -> float:
+        value = max(0.0, min(12.0, float(size)))
+        self.subtitle_outline = value
+        return value
+
+    def set_replaygain(self, mode: str) -> str:
+        if mode not in ("off", "track", "album"):
+            raise ValueError(f"Unsupported ReplayGain mode: {mode!r}")
+        self.replaygain = mode
+        return mode
+
+    def set_chapter(self, index: int) -> None:
+        self.chapter_calls.append(index)
+        if not 0 <= index < len(self.chapters):
+            raise ValueError(f"Chapter index out of range: {index!r}")
+        self.chapter_index = index
+
+    def save_screenshot(self, directory) -> Path:
+        target_dir = Path(directory)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        self._screenshot_counter += 1
+        target = target_dir / f"shot_{self._screenshot_counter}.png"
+        target.write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.screenshot_calls.append(target)
+        return target
 
     def stop(self) -> None:
         self.stop_calls += 1
@@ -735,5 +780,640 @@ def test_player_audio_subtitle_speed_and_ab_loop_controls(qapp, tmp_path: Path, 
         fake.position = 3.0
         dialog._mark_loop_point("b")
         assert dialog._loop_status_label.text() == "请先设置 A 点"
+    finally:
+        dialog.close()
+
+
+def test_player_subtitle_adjust_controls_shortcuts_and_persistence(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        assert fake.sub_delay == 0.0
+        assert fake.subtitle_font_size == 44.0
+        assert fake.subtitle_outline == 2.0
+        assert fake.replaygain == "off"
+        assert dialog._subtitle_adjust_panel.isHidden() is False
+        assert dialog._subtitle_size_value.text() == "44"
+        assert dialog._subtitle_outline_value.text() == "2.0"
+        assert dialog._subtitle_delay_value.text() == "+0.0s"
+        assert dialog._subtitle_delay_reset.isEnabled() is False
+
+        dialog._play_track(0)
+        dialog._subtitle_size_up.click()
+        qapp.processEvents()
+        assert dialog._subtitle_font_size == 48
+        assert dialog._subtitle_size_value.text() == "48"
+        assert fake.subtitle_font_size == 48.0
+        assert context.settings.subtitle_font_size == 48
+        assert context.settings_store.load().subtitle_font_size == 48
+
+        dialog._subtitle_size_down.click()
+        qapp.processEvents()
+        assert dialog._subtitle_font_size == 44
+        assert fake.subtitle_font_size == 44.0
+        dialog._adjust_subtitle_size(-100)
+        assert dialog._subtitle_font_size == 24
+        assert fake.subtitle_font_size == 24.0
+        dialog._adjust_subtitle_size(4)
+        assert dialog._subtitle_font_size == 28
+        dialog._adjust_subtitle_size(100)
+        assert dialog._subtitle_font_size == 72
+        assert dialog._subtitle_size_value.text() == "72"
+
+        dialog._subtitle_outline_up.click()
+        qapp.processEvents()
+        assert dialog._subtitle_outline == 2.5
+        assert dialog._subtitle_outline_value.text() == "2.5"
+        assert fake.subtitle_outline == 2.5
+        assert context.settings.subtitle_outline == 2.5
+        assert context.settings_store.load().subtitle_outline == 2.5
+        dialog._adjust_subtitle_outline(99.0)
+        assert dialog._subtitle_outline == 6.0
+        dialog._adjust_subtitle_outline(-99.0)
+        assert dialog._subtitle_outline == 0.0
+        assert dialog._subtitle_outline_value.text() == "0.0"
+        assert fake.subtitle_outline == 0.0
+
+        dialog._subtitle_delay_forward.click()
+        dialog._subtitle_delay_forward.click()
+        dialog._subtitle_delay_forward.click()
+        assert dialog._subtitle_delay == 0.3
+        assert fake.sub_delay == pytest.approx(0.3)
+        assert dialog._subtitle_delay_value.text() == "+0.3s"
+        assert dialog._subtitle_delay_reset.isEnabled() is True
+        dialog._subtitle_delay_back.click()
+        assert dialog._subtitle_delay == 0.2
+
+        def press(key: Qt.Key) -> None:
+            event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+            dialog.keyPressEvent(event)
+
+        press(Qt.Key.Key_BracketLeft)
+        assert dialog._subtitle_delay == 0.1
+        assert fake.sub_delay == pytest.approx(0.1)
+        press(Qt.Key.Key_BracketRight)
+        assert dialog._subtitle_delay == 0.2
+        dialog._set_subtitle_delay(500.0)
+        assert dialog._subtitle_delay == 30.0
+        assert fake.sub_delay == 30.0
+        dialog._set_subtitle_delay(-500.0)
+        assert dialog._subtitle_delay == -30.0
+        dialog._set_subtitle_delay(29.9)
+        dialog._nudge_subtitle_delay(0.1)
+        assert dialog._subtitle_delay == 30.0
+        dialog._subtitle_delay_reset.click()
+        qapp.processEvents()
+        assert dialog._subtitle_delay == 0.0
+        assert fake.sub_delay == 0.0
+        assert dialog._subtitle_delay_value.text() == "+0.0s"
+        assert dialog._subtitle_delay_reset.isEnabled() is False
+
+        dialog._set_subtitle_delay(0.7)
+        dialog._play_track(1)
+        assert dialog._subtitle_delay == 0.0
+        assert fake.sub_delay == 0.0
+        assert dialog._subtitle_delay_value.text() == "+0.0s"
+    finally:
+        dialog.close()
+
+
+def test_player_applies_saved_player_settings_and_survives_save_failure(
+    qapp, tmp_path: Path, fake_mpv, monkeypatch
+) -> None:
+    from dataclasses import replace
+
+    from media_library.settings import AppSettings
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    saved = replace(
+        context.settings,
+        subtitle_font_size=60,
+        subtitle_outline=4.5,
+        replaygain_mode="album",
+    )
+    context.settings_store.save(saved)
+    context.settings = saved
+
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        assert fake.subtitle_font_size == 60.0
+        assert fake.subtitle_outline == 4.5
+        assert fake.replaygain == "album"
+        assert dialog._subtitle_size_value.text() == "60"
+        assert dialog._subtitle_outline_value.text() == "4.5"
+        assert dialog._replaygain_button.text() == "专辑"
+        assert "专辑" in dialog._replaygain_button.toolTip()
+
+        def fail_save(_candidate: AppSettings) -> None:
+            raise OSError("read only")
+
+        monkeypatch.setattr(context.settings_store, "save", fail_save)
+        dialog._subtitle_size_up.click()
+        qapp.processEvents()
+        assert dialog._subtitle_font_size == 64
+        assert fake.subtitle_font_size == 64.0
+        assert dialog._subtitle_size_value.text() == "64"
+        assert context.settings.subtitle_font_size == 60
+    finally:
+        dialog.close()
+
+
+def test_player_subtitle_delay_space_owned_by_chapter_list(qapp, tmp_path: Path, fake_mpv) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from media_library.playback.engine import Chapter
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        fake.chapters = [
+            Chapter(index=0, title="One", time=0.0),
+            Chapter(index=1, title="Two", time=3.0),
+        ]
+        dialog._play_track(0)
+        dialog.show()
+        qapp.processEvents()
+        dialog._chapter_list.setFocus()
+        qapp.processEvents()
+        assert dialog.focusWidget() is dialog._chapter_list
+
+        # The chapter list keeps its own arrow/space handling instead of the
+        # global shortcut firing.
+        event = QKeyEvent(
+            QEvent.Type.ShortcutOverride, Qt.Key.Key_BracketRight, Qt.KeyboardModifier.NoModifier
+        )
+        assert dialog.event(event) is True
+        assert event.isAccepted() is True
+    finally:
+        dialog.close()
+
+
+def test_player_chapters_panel_visibility_navigation_and_stop(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from PySide6.QtCore import Qt
+
+    from media_library.playback.engine import Chapter
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        assert dialog._chapters_panel.isHidden() is True
+        assert dialog._chapter_list.count() == 0
+        assert dialog._chapter_list.minimumHeight() == 56
+        assert dialog._chapter_list.maximumHeight() == 132
+
+        fake.chapters = [
+            Chapter(index=0, title="Opening", time=0.0),
+            Chapter(index=1, title="", time=3.0),
+            Chapter(index=2, title="Ending", time=6.0),
+        ]
+        dialog._play_track(0)
+        qapp.processEvents()
+        assert dialog._chapters_panel.isHidden() is False
+        assert dialog._chapter_list.count() == 3
+        assert [dialog._chapter_list.item(i).text() for i in range(3)] == [
+            "01  Opening",
+            "02  章节 2",
+            "03  Ending",
+        ]
+        assert dialog._chapter_count_label.text() == "3 章"
+        assert dialog._chapter_list.maximumHeight() == 94
+        assert dialog._chapter_list.minimumHeight() == 94
+        assert dialog._chapter_list.item(1).data(Qt.ItemDataRole.UserRole) == 1
+        assert "00:03" in dialog._chapter_list.item(1).toolTip()
+        assert dialog._chapter_list.currentRow() == 0
+
+        dialog._chapter_list.itemClicked.emit(dialog._chapter_list.item(2))
+        qapp.processEvents()
+        assert fake.chapter_calls == [2]
+        assert fake.chapter_index == 2
+        assert dialog._active_chapter_index == 2
+        assert dialog._chapter_list.currentRow() == 2
+
+        fake.chapter_index = None
+        dialog._refresh_chapter_highlight("playing", 3.4)
+        assert dialog._active_chapter_index == 1
+        assert dialog._chapter_list.currentRow() == 1
+        dialog._refresh_chapter_highlight("playing", 7.5)
+        assert dialog._active_chapter_index == 2
+        dialog._refresh_chapter_highlight("ready", 7.5)
+        assert dialog._active_chapter_index == -1
+        assert dialog._chapter_list.currentRow() == -1
+
+        dialog._stop_playback()
+        assert dialog._chapters == ()
+        assert dialog._chapter_list.count() == 0
+        assert dialog._chapter_count_label.text() == ""
+        assert dialog._chapters_panel.isHidden() is True
+
+        # Single chapter hits the minimum row height, many chapters cap out.
+        fake.chapters = [Chapter(index=0, title="Solo", time=0.0)]
+        dialog._play_track(0)
+        assert dialog._chapter_count_label.text() == "1 章"
+        assert dialog._chapter_list.minimumHeight() == 56
+        assert dialog._chapter_list.maximumHeight() == 56
+        fake.chapters = [Chapter(index=i, title=f"C{i}", time=i * 10.0) for i in range(10)]
+        dialog._play_track(0)
+        assert dialog._chapter_list.maximumHeight() == 132
+        assert dialog._chapter_list.count() == 10
+    finally:
+        dialog.close()
+
+
+def test_player_audio_only_hides_video_controls_and_lists_no_chapters(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from media_library.playback.engine import Chapter
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item = _scanned_item(
+        tmp_path, "voice", "Audio Album", {"01.mp3": b"one", "02.mp3": b"two"}
+    )
+    files = discover_media_files(item)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        assert dialog._audio_playlist is True
+        assert dialog._subtitle_adjust_panel.isHidden() is True
+        assert dialog._screenshot_button.isHidden() is True
+        assert dialog._sleep_label.isHidden() is False
+        assert dialog._sleep_button.isHidden() is False
+        assert dialog._replaygain_label.isHidden() is False
+        assert dialog._chapters_panel.isHidden() is True
+
+        fake.chapters = [Chapter(index=0, title="Ignored", time=0.0)]
+        dialog._play_track(0)
+        qapp.processEvents()
+        assert dialog._chapters_panel.isHidden() is True
+        assert dialog._chapters == ()
+        assert dialog._subtitle_adjust_panel.isHidden() is True
+        dialog._take_screenshot()
+        assert fake.screenshot_calls == []
+    finally:
+        dialog.close()
+
+
+def test_player_replaygain_cycles_and_persists(qapp, tmp_path: Path, fake_mpv) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        button = dialog._replaygain_button
+        assert button.text() == "关闭"
+        assert dialog._replaygain_label.text() == "响度均衡"
+        button.click()
+        assert dialog._replaygain_mode == "track"
+        assert button.text() == "音轨"
+        assert fake.replaygain == "track"
+        assert context.settings.replaygain_mode == "track"
+        assert context.settings_store.load().replaygain_mode == "track"
+        button.click()
+        assert dialog._replaygain_mode == "album"
+        assert button.text() == "专辑"
+        assert fake.replaygain == "album"
+        assert "专辑" in button.toolTip()
+        button.click()
+        assert dialog._replaygain_mode == "off"
+        assert button.text() == "关闭"
+        assert fake.replaygain == "off"
+        assert context.settings_store.load().replaygain_mode == "off"
+        dialog._set_replaygain_mode("bogus")
+        assert dialog._replaygain_mode == "off"
+    finally:
+        dialog.close()
+
+    # A fresh dialog applies the persisted mode to its engine.
+    from dataclasses import replace
+
+    stored = replace(context.settings_store.load(), replaygain_mode="track")
+    context.settings_store.save(stored)
+    context.settings = stored
+    second = PlayerDialog(context, item, files)
+    try:
+        assert fake_mpv.instances[-1].replaygain == "track"
+        assert second._replaygain_button.text() == "音轨"
+    finally:
+        second.close()
+
+
+def test_player_sleep_timer_only_for_audio_and_fires_once(qapp, tmp_path: Path, fake_mpv) -> None:
+    context, item = _scanned_item(
+        tmp_path, "voice", "Sleep Album", {"01.mp3": b"one", "02.mp3": b"two"}
+    )
+    files = discover_media_files(item)
+    from media_library.ui.player_dialog import PlayerDialog
+
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        button = dialog._sleep_button
+        assert dialog._sleep_label.text() == "定时停止"
+        assert button.text() == "关闭"
+        assert dialog._sleep_status_label.isHidden() is True
+        for label, minutes in (("15 分钟", 15), ("30 分钟", 30), ("60 分钟", 60), ("90 分钟", 90)):
+            button.click()
+            assert dialog._sleep_minutes == minutes
+            assert button.text() == label
+            assert dialog._sleep_deadline is not None
+            if minutes == 15:
+                assert dialog._sleep_status_label.isHidden() is False
+                assert dialog._sleep_status_label.text().startswith("剩余 ")
+        button.click()
+        assert dialog._sleep_minutes is None
+        assert dialog._sleep_deadline is None
+        assert button.text() == "关闭"
+        assert dialog._sleep_status_label.isHidden() is True
+
+        with pytest.raises(ValueError, match="Unsupported sleep timer"):
+            dialog._set_sleep_timer(12)
+        dialog._set_sleep_timer(30)
+        assert dialog._sleep_status_label.isHidden() is False
+        dialog._play_track(0)
+        assert dialog._sleep_minutes == 30
+        fake.position = 1.0
+        dialog._on_tick()
+        assert dialog._state == "playing"
+
+        dialog._sleep_deadline = time.monotonic() - 1.0
+        dialog._on_tick()
+        qapp.processEvents()
+        assert fake.stop_calls == 1
+        assert dialog._state == "ready"
+        assert dialog._stop_button.isEnabled() is False
+        assert dialog._sleep_minutes is None
+        assert dialog._sleep_deadline is None
+        assert button.text() == "关闭"
+        assert dialog._sleep_status_label.isHidden() is False
+        assert dialog._sleep_status_label.text() == "已到点停止播放"
+
+        dialog._play_track(1)
+        assert dialog._sleep_status_label.isHidden() is True
+        assert dialog._sleep_status_label.text() == ""
+        assert dialog._sleep_minutes is None
+
+        dialog._set_sleep_timer(15)
+        dialog._stop_playback()
+        assert dialog._sleep_minutes is None
+        assert dialog._sleep_deadline is None
+        assert dialog._sleep_status_label.isHidden() is True
+        assert button.text() == "关闭"
+    finally:
+        dialog.close()
+
+    # Sleep controls are not offered for video playlists.
+    video_context, video_item, video_files = _player_case(tmp_path / "video")
+    video_dialog = PlayerDialog(video_context, video_item, video_files)
+    try:
+        assert video_dialog._sleep_label.isHidden() is True
+        assert video_dialog._sleep_button.isHidden() is True
+        video_dialog._cycle_sleep_timer()
+        assert video_dialog._sleep_minutes is None
+    finally:
+        video_dialog.close()
+
+
+def test_player_remembers_volume_per_file_and_flushes_on_switch_stop_close(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from PySide6.QtTest import QTest
+
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    store = context.playback_volumes
+    assert store is not None
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        assert dialog._volume_slider.value() == 80
+        assert store.get(files[0].path) is None
+
+        dialog._play_track(0)
+        assert dialog._current_volume_path == files[0].path
+        assert dialog._volume_slider.value() == 80
+        assert fake.volume == 80
+
+        dialog._volume_slider.setValue(35)
+        assert fake.volume == 35
+        assert dialog._pending_volume_value == 35
+        assert dialog._volume_save_timer.isActive() is True
+        assert dialog._volume_save_timer.interval() == 300
+        # Debounced: the store is not touched until the timer fires.
+        assert store.get(files[0].path) is None
+        QTest.qWait(400)
+        qapp.processEvents()
+        assert store.get(files[0].path) == 35
+        assert dialog._volume_save_timer.isActive() is False
+
+        # Switching files flushes the edit against the file that was loaded.
+        dialog._volume_slider.setValue(60)
+        assert dialog._volume_save_timer.isActive() is True
+        dialog._play_track(1)
+        assert store.get(files[0].path) == 60
+        assert store.get(files[1].path) is None
+        assert dialog._current_volume_path == files[1].path
+        assert dialog._volume_slider.value() == 80
+        assert fake.volume == 80
+        assert dialog._pending_volume_value is None
+
+        # Track 0 comes back at its remembered 60; file 1 gets its own value.
+        dialog._volume_slider.setValue(70)
+        dialog._play_track(0)
+        assert store.get(files[1].path) == 70
+        assert dialog._volume_slider.value() == 60
+        assert fake.volume == 60
+        dialog._volume_slider.setValue(45)
+        dialog._stop_playback()
+        assert store.get(files[0].path) == 45
+        assert dialog._pending_volume_value is None
+
+        # Zero is a real preference, not "unknown".
+        dialog._play_track(1)
+        assert dialog._volume_slider.value() == 70
+        dialog._volume_slider.setValue(0)
+        dialog._flush_volume_memory()
+        assert store.get(files[1].path) == 0
+        dialog._play_track(1, allow_resume=False)
+        assert dialog._volume_slider.value() == 0
+        assert fake.volume == 0
+
+        # Closing flushes a pending change too.
+        dialog._volume_slider.setValue(55)
+        assert dialog._volume_save_timer.isActive() is True
+        dialog.close()
+        assert store.get(files[1].path) == 55
+        assert dialog._volume_save_timer.isActive() is False
+    finally:
+        dialog.close()
+
+    reopened = PlayerDialog(context, item, files)
+    try:
+        fake2 = fake_mpv.instances[-1]
+        reopened._play_track(0)
+        assert reopened._volume_slider.value() == 45
+        assert fake2.volume == 45
+        reopened._play_track(1)
+        assert reopened._volume_slider.value() == 55
+        assert fake2.volume == 55
+    finally:
+        reopened.close()
+
+
+def test_player_volume_unknown_file_defaults_to_80(qapp, tmp_path: Path, fake_mpv) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    assert context.playback_volumes is not None
+    context.playback_volumes.set(files[0].path, 37)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        dialog._play_track(0)
+        assert dialog._volume_slider.value() == 37
+        assert fake.volume == 37
+        dialog._play_track(1)
+        assert dialog._volume_slider.value() == 80
+        assert fake.volume == 80
+    finally:
+        dialog.close()
+
+
+def test_player_side_rail_scrolls_vertically_without_horizontal_overflow(
+    qapp, tmp_path: Path, fake_mpv
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFrame
+
+    from media_library.playback.engine import Chapter
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        fake.chapters = [
+            Chapter(index=i, title=f"Chapter {i + 1}", time=i * 60.0) for i in range(6)
+        ]
+        dialog.resize(960, 600)
+        dialog.show()
+        qapp.processEvents()
+        dialog._play_track(0)
+        qapp.processEvents()
+        scroll = dialog._side_scroll
+        assert scroll.objectName() == "playerSideScroll"
+        assert scroll.widget() is dialog._side_content
+        assert scroll.widgetResizable() is True
+        assert scroll.frameShape() == QFrame.Shape.NoFrame
+        assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert scroll.objectName() != ""
+        # The fixed now-playing block stays outside the scroll area.
+        assert scroll.parentWidget() is dialog._side_panel
+        assert dialog._now_title_label.parentWidget() is not scroll.widget()
+        # The options/footer live inside the scrolled content and are reachable.
+        options_panel = dialog._subtitle_adjust_panel.parentWidget()
+        assert options_panel is not None and options_panel.parentWidget() is dialog._side_content
+        assert dialog._replaygain_button.parentWidget() is options_panel
+        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+        qapp.processEvents()
+    finally:
+        dialog.close()
+
+
+def test_player_screenshot_saves_into_data_folder_shows_notice_and_hides(
+    qapp, tmp_path: Path, fake_mpv, monkeypatch
+) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    dialog = PlayerDialog(context, item, files)
+    try:
+        fake = fake_mpv.instances[-1]
+        assert dialog._screenshot_button.isHidden() is False
+        assert dialog._screenshot_button.isEnabled() is False
+        assert dialog._screenshot_notice.isHidden() is True
+        assert dialog._screenshot_button.toolTip() == "截图 (C)"
+
+        def press(key: Qt.Key) -> None:
+            event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+            dialog.keyPressEvent(event)
+
+        # No media loaded: shortcut is a no-op.
+        press(Qt.Key.Key_C)
+        assert fake.screenshot_calls == []
+        assert dialog._last_screenshot is None
+
+        dialog._play_track(0)
+        qapp.processEvents()
+        assert dialog._screenshot_button.isEnabled() is True
+        expected_dir = context.paths.screenshots_dir
+        assert expected_dir == context.paths.data_dir / "screenshots"
+        assert expected_dir.is_dir()
+
+        press(Qt.Key.Key_C)
+        qapp.processEvents()
+        assert len(fake.screenshot_calls) == 1
+        saved = fake.screenshot_calls[0]
+        assert saved.parent == expected_dir
+        assert saved.is_file()
+        assert dialog._last_screenshot == saved
+        assert dialog._screenshot_notice.isHidden() is False
+        assert dialog._screenshot_notice.text() == "截图已保存"
+        assert dialog._screenshot_notice.toolTip() == str(saved)
+        assert dialog._notice_timer.isActive() is True
+        assert dialog._notice_timer.interval() == 3500
+
+        dialog._screenshot_button.click()
+        qapp.processEvents()
+        assert len(fake.screenshot_calls) == 2
+        second = fake.screenshot_calls[1]
+        assert second != saved
+        assert dialog._last_screenshot == second
+        assert dialog._screenshot_notice.toolTip() == str(second)
+
+        dialog._hide_notice()
+        assert dialog._screenshot_notice.isHidden() is True
+        assert dialog._screenshot_notice.text() == ""
+        assert dialog._screenshot_notice.toolTip() == ""
+        assert dialog._notice_timer.isActive() is False
+
+        def fail_screenshot(_directory) -> Path:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(fake, "save_screenshot", fail_screenshot)
+        press(Qt.Key.Key_C)
+        qapp.processEvents()
+        assert dialog._last_screenshot is None
+        assert dialog._screenshot_notice.isHidden() is False
+        assert dialog._screenshot_notice.text() == "截图保存失败"
+        assert dialog._screenshot_notice.toolTip() == ""
+        assert dialog._notice_timer.isActive() is True
+
+        # A failed load leaves screenshot unavailable.
+        fake.fail_on = files[1].path.name
+        dialog._play_track(1)
+        qapp.processEvents()
+        assert dialog._state == "error"
+        assert dialog._screenshot_button.isEnabled() is False
     finally:
         dialog.close()

@@ -36,6 +36,10 @@ def test_translator_switches_live_and_emits_once(qapp) -> None:
 
     assert observed == ["en"]
     assert translator.native_name("zh_CN") == "简体中文"
+    assert translator.native_name("ja") == "日本語"
+    translator.set_language("ja")
+    assert translator.tr("app.name") == "メディアライブラリ"
+    assert translator.tr("update.title") == "アップデートを確認"
 
 
 def test_translator_formats_values_and_handles_missing_keys(qapp) -> None:
@@ -49,16 +53,51 @@ def test_translator_formats_values_and_handles_missing_keys(qapp) -> None:
 
 def test_locales_directory_contains_expected_files() -> None:
     locales = Path(__file__).resolve().parents[1] / "src" / "media_library" / "locales"
-    assert sorted(path.name for path in locales.glob("*.json")) == ["en.json", "zh_CN.json"]
+    assert sorted(path.name for path in locales.glob("*.json")) == [
+        "en.json",
+        "ja.json",
+        "zh_CN.json",
+    ]
 
 
 def test_placeholders_match_across_catalogs() -> None:
     catalogs = load_catalogs()
     placeholder = re.compile(r"\{[^{}]+\}")
-    for key, value in catalogs["en"].items():
-        assert set(placeholder.findall(value)) == set(
-            placeholder.findall(catalogs["zh_CN"][key])
-        ), key
+    for language, catalog in catalogs.items():
+        for key, value in catalogs["en"].items():
+            assert set(placeholder.findall(value)) == set(placeholder.findall(catalog[key])), (
+                language,
+                key,
+            )
+
+
+def test_japanese_catalog_is_complete_and_really_translated() -> None:
+    catalogs = load_catalogs()
+    japanese = catalogs["ja"]
+    assert len(japanese) == len(catalogs["en"])
+    locales = Path(__file__).resolve().parents[1] / "src" / "media_library" / "locales"
+    assert "·" not in (locales / "ja.json").read_text(encoding="utf-8")
+    japanese_script = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+    samples = (
+        "app.name",
+        "settings.title",
+        "library.search.placeholder",
+        "update.title",
+        "guide.settings.body",
+    )
+    for key in samples:
+        assert japanese_script.search(japanese[key]), key
+        assert japanese[key] != catalogs["zh_CN"][key], key
+        assert japanese[key] != catalogs["en"][key], key
+    badge_keys = [
+        key
+        for key in japanese
+        if (key.endswith(".badge") or key.endswith(".eyebrow"))
+        and not key.startswith(("stage.badge", "hero.eyebrow", "settings.eyebrow.", "image.page."))
+    ]
+    assert badge_keys
+    for key in badge_keys:
+        assert japanese[key] == catalogs["zh_CN"][key] == catalogs["en"][key], key
 
 
 def test_single_file_player_context_uses_singular_copy(qapp) -> None:

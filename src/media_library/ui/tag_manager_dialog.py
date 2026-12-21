@@ -30,10 +30,12 @@ from ..tagging import (
     TagMergeResult,
     order_tag_tree,
 )
+from .dialog_scaffold import DialogHeader
 from .dialog_utils import exec_and_release
 from .endfield import token_color
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
+from .status_feedback import announce_status
 from .tag_common import (
     color_display_name,
     group_tags_by_kind,
@@ -93,19 +95,15 @@ class TagEditorDialog(QDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        badge = QLabel(t("tag.editor.badge"), root)
-        badge.setObjectName("eyebrow")
-        layout.addWidget(badge)
-        layout.addSpacing(2)
-        title = QLabel(
-            t("tag.editor.edit_title" if self._tag is not None else "tag.editor.new_title"),
+        self._header = DialogHeader(
             root,
+            eyebrow=t("tag.editor.badge"),
+            title=t("tag.editor.edit_title" if self._tag is not None else "tag.editor.new_title"),
         )
-        title.setObjectName("playerHeaderTitle")
-        layout.addWidget(title)
+        self._header.add_to(layout)
         layout.addSpacing(12)
 
         name_label = QLabel(t("tag.editor.name"), root)
@@ -119,7 +117,7 @@ class TagEditorDialog(QDialog):
         self._name_input.setAccessibleName(t("tag.editor.name"))
         self._name_input.returnPressed.connect(self._submit)
         layout.addWidget(self._name_input)
-        layout.addSpacing(11)
+        layout.addSpacing(12)
 
         kind_label = QLabel(t("tag.editor.kind"), root)
         kind_label.setObjectName("detailKey")
@@ -136,7 +134,7 @@ class TagEditorDialog(QDialog):
         self._kind_source_label = QLabel(root)
         self._kind_source_label.setObjectName("metadataHint")
         layout.addWidget(self._kind_source_label)
-        layout.addSpacing(11)
+        layout.addSpacing(12)
 
         parent_label = QLabel(t("tag.editor.parent"), root)
         parent_label.setObjectName("detailKey")
@@ -146,7 +144,7 @@ class TagEditorDialog(QDialog):
         self._parent_combo.setObjectName("categoryCombo")
         self._parent_combo.setAccessibleName(t("tag.editor.parent"))
         layout.addWidget(self._parent_combo)
-        layout.addSpacing(11)
+        layout.addSpacing(12)
 
         color_label = QLabel(t("tag.editor.color"), root)
         color_label.setObjectName("detailKey")
@@ -162,7 +160,7 @@ class TagEditorDialog(QDialog):
                 value,
             )
         layout.addWidget(self._color_combo)
-        layout.addSpacing(11)
+        layout.addSpacing(12)
 
         aliases_label = QLabel(t("tag.editor.aliases"), root)
         aliases_label.setObjectName("detailKey")
@@ -173,7 +171,7 @@ class TagEditorDialog(QDialog):
         self._aliases_input.setPlaceholderText(t("tag.editor.aliases_placeholder"))
         self._aliases_input.setAccessibleName(t("tag.editor.aliases"))
         layout.addWidget(self._aliases_input)
-        layout.addSpacing(11)
+        layout.addSpacing(12)
 
         hint = QLabel(t("tag.editor.hint"), root)
         hint.setObjectName("metadataHint")
@@ -332,18 +330,16 @@ class MergeTagDialog(QDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        badge = QLabel(t("tag.merge.badge"), root)
-        badge.setObjectName("eyebrow")
-        layout.addWidget(badge)
-        layout.addSpacing(2)
-        heading = QLabel(self._source.name, root)
-        heading.setObjectName("playerHeaderTitle")
-        heading.setWordWrap(True)
-        layout.addWidget(heading)
-        layout.addSpacing(10)
+        self._header = DialogHeader(
+            root,
+            eyebrow=t("tag.merge.badge"),
+            title=self._source.name,
+        )
+        self._header.add_to(layout)
+        layout.addSpacing(12)
 
         source_label = QLabel(t("tag.merge.source", name=self._source.name), root)
         source_label.setObjectName("metadataHint")
@@ -456,33 +452,22 @@ class TagManagerDialog(QDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        heading = QVBoxLayout()
-        heading.setSpacing(3)
-        badge = QLabel(t("tag.manage.badge"), root)
-        badge.setObjectName("eyebrow")
-        title = QLabel(t("tag.manage.window_title"), root)
-        title.setObjectName("playerHeaderTitle")
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        header.addLayout(heading, 1)
         close_button = QPushButton(t("tag.manage.close"), root)
         close_button.setObjectName("secondaryButton")
         close_button.setCursor(Qt.CursorShape.PointingHandCursor)
         close_button.clicked.connect(self.accept)
-        header.addWidget(close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(8)
-
-        intro = QLabel(t("tag.manage.intro"), root)
-        intro.setObjectName("metadataHint")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        layout.addSpacing(8)
+        self._header = DialogHeader(
+            root,
+            eyebrow=t("tag.manage.badge"),
+            title=t("tag.manage.window_title"),
+            description=t("tag.manage.intro"),
+            trailing=close_button,
+        )
+        self._header.add_to(layout)
+        layout.addSpacing(12)
         self._summary_label = QLabel("", root)
         self._summary_label.setObjectName("resultsLabel")
         layout.addWidget(self._summary_label)
@@ -497,7 +482,7 @@ class TagManagerDialog(QDialog):
         self._list.currentItemChanged.connect(self._on_current_changed)
         self._list.itemDoubleClicked.connect(self._on_item_activated)
         layout.addWidget(self._list, 1)
-        layout.addSpacing(7)
+        layout.addSpacing(8)
 
         self._status_label = QLabel("", root)
         self._status_label.setObjectName("metadataStatus")
@@ -523,7 +508,7 @@ class TagManagerDialog(QDialog):
         self._merge_button.clicked.connect(self._on_merge)
         actions.addWidget(self._merge_button)
         self._delete_button = QPushButton(t("tag.manage.delete"), root)
-        self._delete_button.setObjectName("secondaryButton")
+        self._delete_button.setObjectName("dangerButton")
         self._delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._delete_button.clicked.connect(self._on_delete)
         actions.addWidget(self._delete_button)
@@ -627,7 +612,7 @@ class TagManagerDialog(QDialog):
 
     def _set_status(self, text: str, *, error: bool = False) -> None:
         set_text_tone(self._status_label, "attention" if error else "ink")
-        self._status_label.setText(text)
+        announce_status(self._status_label, text, transient=not error)
 
     def _on_new(self) -> None:
         self._set_status("")

@@ -1,0 +1,34 @@
+{
+  "version": "1.17.0",
+  "description": "Local-first Windows desktop library for games, anime, videos, images, audio works and website bookmarks, with built-in playback, reading and optional full-text search.",
+  "homepage": "https://github.com/RapidClimb/media-library",
+  "license": "GPL-3.0-only",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/RapidClimb/media-library/releases/download/v1.17.0/MediaLibrary-1.17.0-portable.zip",
+      "hash": "4b5bd9593cdb71b76ef9dabe9cecc7eceee5c9888164839e2172ac98d6ccd18f",
+      "extract_dir": "app"
+    }
+  },
+  "shortcuts": [
+    [
+      "MediaLibrary.exe",
+      "Media Library"
+    ]
+  ],
+  "checkver": {
+    "github": "https://github.com/RapidClimb/media-library"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/RapidClimb/media-library/releases/download/v$version/MediaLibrary-$version-portable.zip",
+        "hash": {
+          "url": "https://github.com/RapidClimb/media-library/releases/download/v$version/SHA256SUMS.txt",
+          "find": "(?m)^([a-fA-F0-9]{64})\\s+MediaLibrary-$version-portable\\.zip$"
+        }
+      }
+    }
+  },
+  "notes": "Portable build. Builds are currently unsigned, so Windows SmartScreen may show an unknown publisher; verify the SHA-256 against the GitHub release."
+}

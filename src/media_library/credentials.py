@@ -29,6 +29,16 @@ class CredentialStore(Protocol):
     def delete(self, name: str) -> None: ...
 
 
+class _CredentialApi(Protocol):
+    """Low-level backend used by :class:`WindowsCredentialStore`."""
+
+    def read(self, target: str) -> str | None: ...
+
+    def write(self, target: str, secret: str) -> None: ...
+
+    def delete(self, target: str) -> None: ...
+
+
 class MemoryCredentialStore:
     """Process-local backend used by tests and non-Windows development."""
 
@@ -156,15 +166,23 @@ if sys.platform == "win32":
                     return
                 raise CredentialError(error, "CredDeleteW failed")
 
+    def _new_win_cred_api() -> _CredentialApi:
+        return _WinCredApi()
+
+else:
+
+    def _new_win_cred_api() -> _CredentialApi:
+        raise CredentialError("Windows Credential Manager is only available on Windows")
+
 
 class WindowsCredentialStore:
     """Store generic credentials for the current Windows user."""
 
-    def __init__(self, prefix: str = _DEFAULT_PREFIX, *, api: object | None = None) -> None:
+    def __init__(self, prefix: str = _DEFAULT_PREFIX, *, api: _CredentialApi | None = None) -> None:
         if sys.platform != "win32":
             raise CredentialError("Windows Credential Manager is only available on Windows")
         self._prefix = prefix
-        self._api = api if api is not None else _WinCredApi()
+        self._api: _CredentialApi = api if api is not None else _new_win_cred_api()
 
     def _target(self, name: str) -> str:
         if not isinstance(name, str) or not name.strip():
@@ -172,7 +190,7 @@ class WindowsCredentialStore:
         return f"{self._prefix}{name}"
 
     def get(self, name: str) -> str | None:
-        secret = self._api.read(self._target(name))  # type: ignore[attr-defined]
+        secret = self._api.read(self._target(name))
         if not secret:
             return None
         return secret
@@ -183,10 +201,10 @@ class WindowsCredentialStore:
             raise ValueError("Stored credential must be a non-empty string")
         if len(value.encode("utf-16-le")) > _CRED_MAX_CREDENTIAL_BLOB_SIZE:
             raise CredentialError("Credential is too large for Windows Credential Manager")
-        self._api.write(target, value)  # type: ignore[attr-defined]
+        self._api.write(target, value)
 
     def delete(self, name: str) -> None:
-        self._api.delete(self._target(name))  # type: ignore[attr-defined]
+        self._api.delete(self._target(name))
 
 
 _DEFAULT_STORE: CredentialStore | None = None

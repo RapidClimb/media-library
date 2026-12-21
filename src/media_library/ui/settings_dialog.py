@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -37,11 +38,15 @@ from ..settings import (
     normalize_proxy_url,
 )
 from .dialog_base import fit_dialog_to_screen
+from .dialog_scaffold import WrappedLabel
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_widgets import AccentTitle, CommandRail, Hairline
 from .endfield_widgets import ChamferButton as QPushButton
+from .formatting import format_local_time
 from .guide_dialog import GuideDialog
+from .status_feedback import announce_status
+from .update_check_dialog import UpdateCheckDialog
 from .widgets import LanguageComboBox
 
 logger = logging.getLogger(__name__)
@@ -73,6 +78,7 @@ class SettingsDialog(QDialog):
         self._section_eyebrows: dict[str, QLabel] = {}
         self._current_section = "interface"
         self._sources_status_key = ""
+        self._fulltext_message_key = ""
         self.setObjectName("settingsDialog")
         self.setModal(True)
         self.setMinimumSize(860, 640)
@@ -84,6 +90,9 @@ class SettingsDialog(QDialog):
         self._show_section("interface")
         fit_dialog_to_screen(self)
         context.translator.language_changed.connect(self._on_external_language)
+        signal = getattr(host, "text_index_changed", None)
+        if signal is not None:
+            signal.connect(self._on_text_index_changed)
         self.finished.connect(self._detach_translator)
 
     # ------------------------------------------------------------------ UI construction
@@ -94,6 +103,12 @@ class SettingsDialog(QDialog):
             label.setText(text)
         return label
 
+    def _new_hint_label(self, parent: QWidget) -> WrappedLabel:
+        """Capped, word-wrapped helper copy whose height follows its real width."""
+        label = WrappedLabel("", parent)
+        label.setObjectName("settingsHint")
+        return label
+
     def _new_button(self, parent: QWidget, object_name: str, handler) -> QPushButton:
         button = QPushButton(parent)
         button.setObjectName(object_name)
@@ -102,12 +117,26 @@ class SettingsDialog(QDialog):
         return button
 
     def _new_section(
-        self, parent: QWidget, title_attr: str, hint_attr: str | None
+        self,
+        parent: QWidget,
+        title_attr: str,
+        hint_attr: str | None,
+        *,
+        show_title: bool = True,
     ) -> tuple[QWidget, QVBoxLayout]:
+        """Create a flat settings section.
+
+        ``show_title=False`` keeps the title label on the dialog (retranslation
+        still updates it) but leaves it out of the layout, used when the
+        section title would repeat the page title directly above it.
+        """
         section, layout = self._make_section(parent)
         title = self._new_label(section, "settingsSectionTitle")
-        layout.addWidget(title)
         setattr(self, title_attr, title)
+        if show_title:
+            layout.addWidget(title)
+        else:
+            title.setVisible(False)
         if hint_attr is not None:
             hint = self._new_label(section, "settingsHint")
             hint.setWordWrap(True)
@@ -131,13 +160,13 @@ class SettingsDialog(QDialog):
     def _build_sidebar(self, root: QWidget) -> QFrame:
         sidebar = CommandRail(root)
         sidebar.setObjectName("settingsSidebar")
-        sidebar.setFixedWidth(188)
+        sidebar.setFixedWidth(240)
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(18, 22, 16, 20)
-        sidebar_layout.setSpacing(6)
+        sidebar_layout.setContentsMargins(16, 24, 16, 24)
+        sidebar_layout.setSpacing(8)
         self._sidebar_title = self._new_label(sidebar, "settingsSidebarTitle")
         sidebar_layout.addWidget(self._sidebar_title)
-        sidebar_layout.addSpacing(14)
+        sidebar_layout.addSpacing(16)
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         for key in _SECTION_ORDER:
@@ -149,7 +178,7 @@ class SettingsDialog(QDialog):
             self._nav_group.addButton(button)
             self._nav_buttons[key] = button
             sidebar_layout.addWidget(button)
-            sidebar_layout.addSpacing(2)
+            sidebar_layout.addSpacing(4)
         # The original single "interface" entry remains as an alias for tests
         # and callers that still reach for it.
         self._nav_interface_button = self._nav_buttons["interface"]
@@ -162,7 +191,7 @@ class SettingsDialog(QDialog):
         content = QWidget(root)
         content.setObjectName("settingsContent")
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(32, 26, 32, 26)
+        layout.setContentsMargins(32, 24, 32, 24)
         layout.setSpacing(0)
 
         header = QHBoxLayout()
@@ -177,7 +206,7 @@ class SettingsDialog(QDialog):
         self._intro_label.setWordWrap(True)
         layout.addSpacing(4)
         layout.addWidget(self._intro_label)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
         layout.addWidget(Hairline(content))
         layout.addSpacing(16)
 
@@ -187,7 +216,14 @@ class SettingsDialog(QDialog):
         groups = (
             ("interface", (self._build_language_card, self._build_theme_card)),
             ("network", (self._build_network_card,)),
-            ("sources", (self._build_online_sources_card,)),
+            (
+                "sources",
+                (
+                    self._build_local_metadata_card,
+                    self._build_fulltext_card,
+                    self._build_online_sources_card,
+                ),
+            ),
             ("storage", (self._build_storage_card,)),
             ("about", (self._build_about_card,)),
         )
@@ -196,9 +232,9 @@ class SettingsDialog(QDialog):
             self._section_frames[key] = frame
             layout.addWidget(frame)
 
-        layout.addSpacing(14)
+        layout.addSpacing(16)
         layout.addWidget(Hairline(content))
-        layout.addSpacing(10)
+        layout.addSpacing(12)
         self._footer_hint = self._new_label(content, "settingsHint")
         self._footer_hint.setWordWrap(True)
         layout.addWidget(self._footer_hint)
@@ -224,12 +260,12 @@ class SettingsDialog(QDialog):
         eyebrow = self._new_label(frame, "eyebrow", text=self._t(f"settings.eyebrow.{key}"))
         group_layout.addWidget(eyebrow)
         self._section_eyebrows[key] = eyebrow
-        group_layout.addSpacing(6)
+        group_layout.addSpacing(8)
         for index, builder in enumerate(builders):
             if index:
-                group_layout.addSpacing(18)
+                group_layout.addSpacing(16)
                 group_layout.addWidget(Hairline(frame))
-                group_layout.addSpacing(18)
+                group_layout.addSpacing(16)
             group_layout.addWidget(builder(frame))
         return frame
 
@@ -290,11 +326,13 @@ class SettingsDialog(QDialog):
         return card
 
     def _build_network_card(self, content: QWidget) -> QWidget:
-        card, layout = self._new_section(content, "_network_title", "_network_hint")
+        card, layout = self._new_section(
+            content, "_network_title", "_network_hint", show_title=False
+        )
         layout.addSpacing(4)
 
         mode_row = QHBoxLayout()
-        mode_row.setSpacing(10)
+        mode_row.setSpacing(12)
         self._proxy_mode_label = self._new_label(card, "settingsHint")
         self._proxy_mode_label.setMinimumWidth(88)
         self._proxy_mode_combo = QComboBox(card)
@@ -309,7 +347,7 @@ class SettingsDialog(QDialog):
         layout.addLayout(mode_row)
 
         url_row = QHBoxLayout()
-        url_row.setSpacing(10)
+        url_row.setSpacing(12)
         self._proxy_url_label = self._new_label(card, "settingsHint")
         self._proxy_url_label.setMinimumWidth(88)
         self._proxy_url_edit = QLineEdit(card)
@@ -322,7 +360,7 @@ class SettingsDialog(QDialog):
         layout.addLayout(url_row)
 
         actions = QHBoxLayout()
-        actions.setSpacing(10)
+        actions.setSpacing(12)
         self._test_connection_button = self._new_button(
             card, "secondaryButton", self._on_test_connection_clicked
         )
@@ -338,7 +376,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._network_status_label)
 
         cache_row = QHBoxLayout()
-        cache_row.setSpacing(10)
+        cache_row.setSpacing(12)
         self._cache_label = self._new_label(card, "settingsHint")
         self._cache_label.setWordWrap(True)
         self._clear_cache_button = self._new_button(
@@ -348,7 +386,7 @@ class SettingsDialog(QDialog):
         cache_row.addWidget(self._clear_cache_button, 0)
         layout.addLayout(cache_row)
         online_cache_row = QHBoxLayout()
-        online_cache_row.setSpacing(10)
+        online_cache_row.setSpacing(12)
         self._online_cache_label = self._new_label(card, "settingsHint")
         self._online_cache_label.setWordWrap(True)
         self._clear_online_cache_button = self._new_button(
@@ -364,11 +402,67 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._watch_checkbox)
         return card
 
+    def _build_local_metadata_card(self, content: QWidget) -> QWidget:
+        card, layout = self._new_section(content, "_local_metadata_title", "_local_metadata_hint")
+        layout.addSpacing(4)
+        self._local_metadata_checkbox = QCheckBox(card)
+        self._local_metadata_checkbox.setObjectName("settingsCheck")
+        self._local_metadata_checkbox.toggled.connect(self._on_local_metadata_toggled)
+        layout.addWidget(self._local_metadata_checkbox)
+        self._local_metadata_top_level_hint = self._new_hint_label(card)
+        layout.addWidget(self._local_metadata_top_level_hint)
+        return card
+
+    def _build_fulltext_card(self, content: QWidget) -> QWidget:
+        card, layout = self._new_section(content, "_fulltext_title", "_fulltext_hint")
+        layout.addSpacing(4)
+        self._fulltext_checkbox = QCheckBox(card)
+        self._fulltext_checkbox.setObjectName("settingsCheck")
+        self._fulltext_checkbox.toggled.connect(self._on_fulltext_toggled)
+        layout.addWidget(self._fulltext_checkbox)
+        self._fulltext_status_label = self._new_label(card, "settingsHint")
+        self._fulltext_status_label.setWordWrap(True)
+        layout.addWidget(self._fulltext_status_label)
+        self._fulltext_progress = QProgressBar(card)
+        self._fulltext_progress.setObjectName("fulltextProgress")
+        self._fulltext_progress.setTextVisible(False)
+        self._fulltext_progress.setFixedHeight(8)
+        self._fulltext_progress.setMinimumWidth(180)
+        self._fulltext_progress.setRange(0, 1)
+        self._fulltext_progress.setValue(0)
+        self._fulltext_progress.hide()
+        layout.addWidget(self._fulltext_progress)
+        actions = QHBoxLayout()
+        actions.setSpacing(12)
+        self._fulltext_start_button = self._new_button(
+            card, "primaryButton", self._on_fulltext_start_clicked
+        )
+        self._fulltext_cancel_button = self._new_button(
+            card, "secondaryButton", self._on_fulltext_cancel_clicked
+        )
+        self._fulltext_clear_button = self._new_button(
+            card, "secondaryButton", self._on_fulltext_clear_clicked
+        )
+        self._fulltext_rebuild_button = self._new_button(
+            card, "secondaryButton", self._on_fulltext_rebuild_clicked
+        )
+        actions.addWidget(self._fulltext_start_button)
+        actions.addWidget(self._fulltext_cancel_button)
+        actions.addWidget(self._fulltext_clear_button)
+        actions.addWidget(self._fulltext_rebuild_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        self._fulltext_message_label = self._new_label(card, "settingsHint")
+        self._fulltext_message_label.setWordWrap(True)
+        self._fulltext_message_label.hide()
+        layout.addWidget(self._fulltext_message_label)
+        return card
+
     def _build_online_sources_card(self, content: QWidget) -> QWidget:
         card, layout = self._new_section(content, "_sources_title", "_sources_hint")
-        layout.addSpacing(2)
+        layout.addSpacing(4)
         source_row = QHBoxLayout()
-        source_row.setSpacing(18)
+        source_row.setSpacing(16)
         self._source_checkboxes: dict[str, QCheckBox] = {}
         for source in ONLINE_METADATA_SOURCE_IDS:
             checkbox = QCheckBox(card)
@@ -378,10 +472,10 @@ class SettingsDialog(QDialog):
             source_row.addWidget(checkbox)
         source_row.addStretch(1)
         layout.addLayout(source_row)
-        layout.addSpacing(6)
+        layout.addSpacing(8)
 
         key_row = QHBoxLayout()
-        key_row.setSpacing(10)
+        key_row.setSpacing(12)
         self._tmdb_api_key_label = self._new_label(card, "settingsHint")
         self._tmdb_api_key_label.setMinimumWidth(156)
         self._tmdb_api_key_edit = QLineEdit(card)
@@ -401,7 +495,7 @@ class SettingsDialog(QDialog):
         layout.addSpacing(4)
 
         actions = QHBoxLayout()
-        actions.setSpacing(10)
+        actions.setSpacing(12)
         self._save_sources_button = self._new_button(
             card, "primaryButton", self._on_save_sources_clicked
         )
@@ -417,13 +511,15 @@ class SettingsDialog(QDialog):
         return card
 
     def _build_storage_card(self, content: QWidget) -> QWidget:
-        card, layout = self._new_section(content, "_storage_title", "_storage_hint")
+        card, layout = self._new_section(
+            content, "_storage_title", "_storage_hint", show_title=False
+        )
         self._auto_fingerprints_checkbox = QCheckBox(card)
         self._auto_fingerprints_checkbox.setObjectName("settingsCheck")
         self._auto_fingerprints_checkbox.toggled.connect(self._on_auto_fingerprints_toggled)
         layout.addWidget(self._auto_fingerprints_checkbox)
         actions = QHBoxLayout()
-        actions.setSpacing(10)
+        actions.setSpacing(12)
         self._backup_button = self._new_button(card, "secondaryButton", self._on_backup_clicked)
         self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
         self._restore_button = self._new_button(card, "secondaryButton", self._on_restore_clicked)
@@ -442,9 +538,9 @@ class SettingsDialog(QDialog):
         self._storage_status_label.hide()
         layout.addWidget(self._storage_status_label)
         # Disk usage is shown inline in the lower half; no extra dialog button.
-        layout.addSpacing(18)
+        layout.addSpacing(16)
         layout.addWidget(Hairline(card))
-        layout.addSpacing(14)
+        layout.addSpacing(16)
         self._disk_usage_title = self._new_label(card, "settingsSectionTitle")
         layout.addWidget(self._disk_usage_title)
         self._disk_usage_hint = self._new_label(card, "settingsHint")
@@ -460,19 +556,21 @@ class SettingsDialog(QDialog):
         card, layout = self._new_section(content, "_about_title", None)
         self._about_version_label = self._new_label(card, "aboutVersionLabel")
         layout.addWidget(self._about_version_label)
-        self._about_summary_label = self._new_label(card, "settingsHint")
-        self._about_summary_label.setWordWrap(True)
+        self._about_summary_label = self._new_hint_label(card)
         layout.addWidget(self._about_summary_label)
         actions = QHBoxLayout()
-        actions.setSpacing(10)
+        actions.setSpacing(12)
         self._guide_button = self._new_button(card, "primaryButton", self._open_guide)
         actions.addWidget(self._guide_button)
+        self._update_button = self._new_button(card, "secondaryButton", self._open_update_check)
+        actions.addWidget(self._update_button)
         actions.addStretch(1)
         layout.addSpacing(4)
         layout.addLayout(actions)
-        self._about_guide_hint = self._new_label(card, "settingsHint")
-        self._about_guide_hint.setWordWrap(True)
+        self._about_guide_hint = self._new_hint_label(card)
         layout.addWidget(self._about_guide_hint)
+        self._about_update_hint = self._new_hint_label(card)
+        layout.addWidget(self._about_update_hint)
         return card
 
     def _make_section(self, parent: QWidget) -> tuple[QWidget, QVBoxLayout]:
@@ -481,7 +579,7 @@ class SettingsDialog(QDialog):
         section.setObjectName("settingsSection")
         section_layout = QVBoxLayout(section)
         section_layout.setContentsMargins(0, 0, 0, 0)
-        section_layout.setSpacing(6)
+        section_layout.setSpacing(8)
         return section, section_layout
 
     # ------------------------------------------------------------------ state / events
@@ -509,6 +607,9 @@ class SettingsDialog(QDialog):
         self._auto_fingerprints_checkbox.blockSignals(True)
         self._auto_fingerprints_checkbox.setChecked(self._context.settings.auto_build_fingerprints)
         self._auto_fingerprints_checkbox.blockSignals(False)
+        self._local_metadata_checkbox.blockSignals(True)
+        self._local_metadata_checkbox.setChecked(self._context.settings.local_metadata_enabled)
+        self._local_metadata_checkbox.blockSignals(False)
         enabled_sources = set(self._context.settings.online_metadata_sources)
         for source, checkbox in self._source_checkboxes.items():
             checkbox.blockSignals(True)
@@ -520,6 +621,7 @@ class SettingsDialog(QDialog):
         self._show_api_key_checkbox.blockSignals(False)
         self._tmdb_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self._refresh_cache_label()
+        self._refresh_fulltext_ui()
 
     def _on_language_combo_changed(self, index: int) -> None:
         language = self._language_combo.itemData(index)
@@ -530,11 +632,10 @@ class SettingsDialog(QDialog):
         self._sync_controls()
 
     def _on_theme_button_clicked(self, theme: str) -> None:
-        if theme != self._context.settings.theme:
-            if self._host.set_theme(theme):
-                polish_endfield(self)
-                for widget in self.findChildren(QWidget):
-                    widget.update()
+        if theme != self._context.settings.theme and self._host.set_theme(theme):
+            polish_endfield(self)
+            for widget in self.findChildren(QWidget):
+                widget.update()
         self._sync_controls()
 
     def _on_proxy_mode_changed(self, _index: int | None = None) -> None:
@@ -551,7 +652,11 @@ class SettingsDialog(QDialog):
             try:
                 url = normalize_proxy_url(url)
             except ValueError:
-                self._network_status_label.setText(self._t("settings.network.invalid_proxy"))
+                announce_status(
+                    self._network_status_label,
+                    self._t("settings.network.invalid_proxy"),
+                    transient=False,
+                )
                 return None
         return mode, url
 
@@ -561,7 +666,7 @@ class SettingsDialog(QDialog):
             return
         mode, url = fields
         if self._host.set_network_settings(mode, url):
-            self._network_status_label.setText(self._t("settings.network.saved"))
+            announce_status(self._network_status_label, self._t("settings.network.saved"))
             self._sync_controls()
 
     def _on_show_api_key_toggled(self, checked: bool) -> None:
@@ -606,7 +711,9 @@ class SettingsDialog(QDialog):
             return
         mode, url = fields
         self._test_connection_button.setEnabled(False)
-        self._network_status_label.setText(self._t("settings.network.testing"))
+        announce_status(
+            self._network_status_label, self._t("settings.network.testing"), transient=False
+        )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         QApplication.processEvents()
         try:
@@ -620,7 +727,7 @@ class SettingsDialog(QDialog):
             text = self._t("settings.network.test_ok", detail=detail)
         else:
             text = self._t("settings.network.test_failed", detail=detail)
-        self._network_status_label.setText(text)
+        announce_status(self._network_status_label, text, transient=False)
 
     def _refresh_cache_label(self) -> None:
         self._refresh_online_cache_label()
@@ -676,11 +783,15 @@ class SettingsDialog(QDialog):
             cache.clear()
         except Exception:
             logger.exception("Could not clear the online metadata cache")
-            self._network_status_label.setText(self._t("settings.cache.online_clear_failed"))
+            announce_status(
+                self._network_status_label,
+                self._t("settings.cache.online_clear_failed"),
+                transient=False,
+            )
             self._refresh_online_cache_label()
             return
         self._refresh_online_cache_label()
-        self._network_status_label.setText(self._t("settings.cache.online_cleared"))
+        announce_status(self._network_status_label, self._t("settings.cache.online_cleared"))
 
     def _on_clear_cache_clicked(self) -> None:
         sync = self._context.dlsite_sync
@@ -690,11 +801,15 @@ class SettingsDialog(QDialog):
             sync.cache.clear()
         except Exception:
             logger.exception("Could not clear the DLsite metadata cache")
-            self._network_status_label.setText(self._t("settings.cache.clear_failed"))
+            announce_status(
+                self._network_status_label,
+                self._t("settings.cache.clear_failed"),
+                transient=False,
+            )
             self._refresh_cache_label()
             return
         self._refresh_cache_label()
-        self._network_status_label.setText(self._t("settings.cache.cleared"))
+        announce_status(self._network_status_label, self._t("settings.cache.cleared"))
 
     def _on_watch_toggled(self, checked: bool) -> None:
         if checked == self._context.settings.watch_folders:
@@ -707,6 +822,124 @@ class SettingsDialog(QDialog):
             return
         if not self._host.set_auto_build_fingerprints(checked):
             self._sync_controls()
+
+    def _on_local_metadata_toggled(self, checked: bool) -> None:
+        if checked == self._context.settings.local_metadata_enabled:
+            return
+        if not self._host.set_local_metadata_enabled(checked):
+            self._sync_controls()
+
+    def _on_fulltext_toggled(self, checked: bool) -> None:
+        self._fulltext_message_key = ""
+        if checked == self._context.settings.fulltext_search_enabled:
+            self._refresh_fulltext_ui()
+            return
+        if not self._host.set_fulltext_search_enabled(checked):
+            self._sync_controls()
+            return
+        self._refresh_fulltext_ui()
+
+    def _on_fulltext_start_clicked(self) -> None:
+        if self._host.start_text_index():
+            self._fulltext_message_key = "settings.fulltext.started"
+        elif self._host.text_index_active():
+            self._fulltext_message_key = ""
+        else:
+            self._fulltext_message_key = "settings.fulltext.start_pending"
+        self._refresh_fulltext_ui()
+
+    def _on_fulltext_cancel_clicked(self) -> None:
+        if self._host.cancel_text_index():
+            self._fulltext_message_key = "settings.fulltext.cancelling"
+        self._refresh_fulltext_ui()
+
+    def _on_fulltext_rebuild_clicked(self) -> None:
+        if self._host.start_text_index(force=True):
+            self._fulltext_message_key = "settings.fulltext.rebuild_started"
+        else:
+            self._fulltext_message_key = "settings.fulltext.start_pending"
+        self._refresh_fulltext_ui()
+
+    def _on_fulltext_clear_clicked(self) -> None:
+        if self._host.clear_text_index():
+            self._fulltext_message_key = "settings.fulltext.cleared"
+        else:
+            self._fulltext_message_key = "settings.fulltext.clear_failed"
+        self._refresh_fulltext_ui()
+
+    def _on_text_index_changed(self) -> None:
+        if not self._closed:
+            self._refresh_fulltext_ui()
+
+    def _refresh_fulltext_ui(self) -> None:
+        if not hasattr(self, "_fulltext_checkbox"):
+            return
+        t = self._t
+        enabled = bool(self._context.settings.fulltext_search_enabled)
+        self._fulltext_checkbox.blockSignals(True)
+        self._fulltext_checkbox.setChecked(enabled)
+        self._fulltext_checkbox.blockSignals(False)
+        active = bool(self._host.text_index_active())
+        try:
+            stats = self._context.text_index.stats()
+        except Exception:
+            logger.exception("Could not read full-text index statistics")
+            stats = None
+        progress = self._host.text_index_progress() or (0, 0)
+        done, total = int(progress[0]), int(progress[1])
+        show_progress = enabled and active and total > 0
+        self._fulltext_progress.setVisible(show_progress)
+        if show_progress:
+            self._fulltext_progress.setRange(0, max(1, total))
+            self._fulltext_progress.setValue(min(max(0, done), max(1, total)))
+        if not enabled:
+            status_text = t("settings.fulltext.status.disabled")
+            tooltip = ""
+        elif active:
+            if total > 0:
+                status_text = t("settings.fulltext.status.running", done=done, total=total)
+            else:
+                status_text = t("settings.fulltext.status.preparing")
+            tooltip = self._host.text_index_progress_message()
+        elif self._host.text_index_error() is not None:
+            status_text = t(
+                "settings.fulltext.status.failed", detail=self._host.text_index_error() or ""
+            )
+            tooltip = ""
+        elif self._host.text_index_was_cancelled():
+            status_text = t("settings.fulltext.status.cancelled")
+            tooltip = ""
+        elif stats is None:
+            status_text = t("settings.fulltext.status.unavailable")
+            tooltip = ""
+        elif stats.total == 0 and stats.last_indexed_at is None:
+            status_text = t("settings.fulltext.status.empty")
+            tooltip = ""
+        else:
+            last_time = format_local_time(stats.last_indexed_at) if stats.last_indexed_at else ""
+            status_text = t(
+                "settings.fulltext.status.ready",
+                total=stats.total,
+                indexed=stats.indexed,
+                chunks=stats.chunks,
+                skipped=stats.skipped,
+                time=last_time,
+            )
+            tooltip = t("settings.fulltext.last_indexed", time=last_time) if last_time else ""
+        self._fulltext_status_label.setText(status_text)
+        self._fulltext_status_label.setToolTip(tooltip)
+        self._fulltext_start_button.setEnabled(enabled and not active)
+        self._fulltext_cancel_button.setVisible(active)
+        self._fulltext_cancel_button.setEnabled(active)
+        has_cache = bool(stats is not None and (stats.total > 0 or stats.chunks > 0))
+        self._fulltext_clear_button.setEnabled(not active and has_cache)
+        self._fulltext_rebuild_button.setEnabled(enabled and not active)
+        if self._fulltext_message_key:
+            self._fulltext_message_label.setText(t(self._fulltext_message_key))
+            self._fulltext_message_label.show()
+        else:
+            self._fulltext_message_label.setText("")
+            self._fulltext_message_label.hide()
 
     def _set_storage_status(self, text: str) -> None:
         self._storage_status_label.setText(text)
@@ -808,6 +1041,10 @@ class SettingsDialog(QDialog):
         dialog = GuideDialog(self._context, self)
         exec_and_release(dialog)
 
+    def _open_update_check(self) -> None:
+        dialog = UpdateCheckDialog(self._context, self)
+        exec_and_release(dialog)
+
     def _on_external_language(self, _language: str | None = None) -> None:
         if self._closed:
             return
@@ -857,8 +1094,27 @@ class SettingsDialog(QDialog):
         self._auto_fingerprints_checkbox.setText(t("settings.auto_fingerprints.label"))
         self._auto_fingerprints_checkbox.setToolTip(t("settings.auto_fingerprints.hint"))
         if not self._network_status_label.text():
-            self._network_status_label.setText(t("settings.network.env_note"))
+            announce_status(
+                self._network_status_label, t("settings.network.env_note"), transient=False
+            )
         self._refresh_cache_label()
+        self._local_metadata_title.setText(t("settings.local_metadata.title"))
+        self._local_metadata_hint.setText(t("settings.local_metadata.hint"))
+        self._local_metadata_checkbox.setText(t("settings.local_metadata.toggle"))
+        self._local_metadata_checkbox.setToolTip(t("settings.local_metadata.toggle_hint"))
+        self._local_metadata_top_level_hint.setText(t("settings.local_metadata.top_level_hint"))
+        self._fulltext_title.setText(t("settings.fulltext.title"))
+        self._fulltext_hint.setText(t("settings.fulltext.hint"))
+        self._fulltext_checkbox.setText(t("settings.fulltext.toggle"))
+        self._fulltext_checkbox.setToolTip(t("settings.fulltext.toggle_hint"))
+        self._fulltext_start_button.setText(t("settings.fulltext.start"))
+        self._fulltext_start_button.setToolTip(t("settings.fulltext.start_tooltip"))
+        self._fulltext_cancel_button.setText(t("settings.fulltext.cancel"))
+        self._fulltext_clear_button.setText(t("settings.fulltext.clear"))
+        self._fulltext_clear_button.setToolTip(t("settings.fulltext.clear_tooltip"))
+        self._fulltext_rebuild_button.setText(t("settings.fulltext.rebuild"))
+        self._fulltext_rebuild_button.setToolTip(t("settings.fulltext.rebuild_tooltip"))
+        self._refresh_fulltext_ui()
         self._sources_title.setText(t("settings.sources.title"))
         self._sources_hint.setText(t("settings.sources.hint"))
         for source, checkbox in self._source_checkboxes.items():
@@ -896,6 +1152,8 @@ class SettingsDialog(QDialog):
         )
         self._guide_button.setText(t("settings.about.guide_button"))
         self._about_guide_hint.setText(t("settings.about.guide_hint"))
+        self._update_button.setText(t("settings.about.update_button"))
+        self._about_update_hint.setText(t("settings.about.update_hint"))
         self._footer_hint.setText(t("settings.footer_hint"))
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
@@ -916,3 +1174,9 @@ class SettingsDialog(QDialog):
             self._context.translator.language_changed.disconnect(self._on_external_language)
         except (RuntimeError, TypeError):
             pass
+        signal = getattr(self._host, "text_index_changed", None)
+        if signal is not None:
+            try:
+                signal.disconnect(self._on_text_index_changed)
+            except (RuntimeError, TypeError):
+                pass

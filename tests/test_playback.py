@@ -214,3 +214,136 @@ def test_reloading_without_subtitles_clears_external_tracks(
     assert not engine.subtitle_text
     assert engine.paused is False
     assert wait_until(lambda: (engine.time_pos or 0.0) > 0.1, timeout=2.0)
+
+
+def test_subtitle_adjustments_and_replaygain(mpv_engine: MpvEngine) -> None:
+    engine = mpv_engine
+    assert engine.set_sub_delay(2.5) == 2.5
+    assert engine.sub_delay == pytest.approx(2.5, abs=0.01)
+    assert engine.set_sub_delay(-90.0) == -60.0
+    assert engine.sub_delay == pytest.approx(-60.0, abs=0.01)
+    assert engine.set_sub_delay(90.0) == 60.0
+    assert engine.set_sub_delay(0.0) == 0.0
+    with pytest.raises(ValueError, match="finite"):
+        engine.set_sub_delay(float("nan"))
+    with pytest.raises(ValueError, match="finite"):
+        engine.set_sub_delay(float("inf"))
+
+    assert engine.set_subtitle_font_size(52.0) == 52.0
+    assert engine.subtitle_font_size == pytest.approx(52.0, abs=0.01)
+    assert engine.set_subtitle_font_size(500.0) == 120.0
+    assert engine.set_subtitle_font_size(1.0) == 16.0
+    assert engine.set_subtitle_font_size(44.0) == 44.0
+    with pytest.raises(ValueError, match="finite"):
+        engine.set_subtitle_font_size(float("nan"))
+
+    assert engine.set_subtitle_outline(3.5) == 3.5
+    assert engine.subtitle_outline == pytest.approx(3.5, abs=0.01)
+    assert engine.set_subtitle_outline(99.0) == 12.0
+    assert engine.set_subtitle_outline(0.0) == 0.0
+    assert engine.set_subtitle_outline(2.0) == 2.0
+    with pytest.raises(ValueError, match="finite"):
+        engine.set_subtitle_outline(float("inf"))
+
+    assert engine.replaygain in ("off", "track", "album")
+    for mode in ("track", "album", "off"):
+        assert engine.set_replaygain(mode) == mode
+        assert engine.replaygain == mode
+    with pytest.raises(ValueError, match="Unsupported ReplayGain mode"):
+        engine.set_replaygain("clip")
+
+
+def test_save_screenshot_writes_unique_png_files(
+    mpv_engine: MpvEngine, validation_media, tmp_path: Path
+) -> None:
+    engine = mpv_engine
+    with pytest.raises(PlaybackError):
+        engine.save_screenshot(tmp_path / "before-load")
+
+    engine.load(validation_media.video)
+    assert wait_until(lambda: (engine.time_pos or 0.0) > 0.3, timeout=4.0)
+    engine.pause()
+
+    target_dir = tmp_path / "screenshots"
+    first = engine.save_screenshot(target_dir)
+    assert first.parent == target_dir
+    assert first.suffix == ".png"
+    assert first.name.startswith(validation_media.video.stem + "_")
+    assert first.is_file() and first.stat().st_size > 1000
+    assert first.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    second = engine.save_screenshot(target_dir)
+    assert second != first
+    assert second.is_file() and second.stat().st_size > 1000
+    assert len(list(target_dir.glob("*.png"))) == 2
+
+
+def test_mkv_chapters_are_listed_and_selectable(
+    mpv_engine: MpvEngine, validation_media, tmp_path: Path
+) -> None:
+    if importlib.util.find_spec("imageio_ffmpeg") is None:
+        pytest.skip("imageio-ffmpeg is not installed")
+    import subprocess
+
+    import imageio_ffmpeg
+
+    metadata = tmp_path / "chapters.txt"
+    metadata.write_text(
+        ";FFMETADATA1\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=3000\ntitle=Opening\n\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=3000\nEND=6000\ntitle=Middle Act\n\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=8000\ntitle=Ending\n",
+        encoding="utf-8",
+    )
+    chaptered = tmp_path / "chaptered.mkv"
+    result = subprocess.run(
+        [
+            imageio_ffmpeg.get_ffmpeg_exe(),
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-i",
+            str(validation_media.video),
+            "-i",
+            str(metadata),
+            "-map_metadata",
+            "1",
+            "-map",
+            "0:v",
+            "-map",
+            "0:a",
+            "-c",
+            "copy",
+            "-f",
+            "matroska",
+            str(chaptered),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0 or not chaptered.is_file():
+        pytest.skip(f"ffmpeg could not build chaptered mkv: {result.stderr[-200:]}")
+
+    engine = mpv_engine
+    engine.load(chaptered)
+    assert wait_until(lambda: len(engine.chapters) == 3, timeout=3.0)
+    chapters = engine.chapters
+    assert [chapter.index for chapter in chapters] == [0, 1, 2]
+    assert [chapter.title for chapter in chapters] == ["Opening", "Middle Act", "Ending"]
+    assert [round(chapter.time) for chapter in chapters] == [0, 3, 6]
+
+    engine.pause()
+    engine.set_chapter(2)
+    assert wait_until(lambda: engine.time_pos is not None and engine.time_pos >= 5.8, timeout=2.0)
+    assert wait_until(lambda: engine.chapter_index == 2, timeout=1.0)
+    engine.set_chapter(0)
+    assert wait_until(lambda: engine.chapter_index == 0, timeout=1.0)
+    with pytest.raises(ValueError, match="out of range"):
+        engine.set_chapter(3)
+    with pytest.raises(ValueError, match="out of range"):
+        engine.set_chapter(-1)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,12 +17,24 @@ from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from .json_store import write_json_atomic
 
 logger = logging.getLogger(__name__)
-SETTINGS_SCHEMA_VERSION = 8
+SETTINGS_SCHEMA_VERSION = 12
 TMDB_CREDENTIAL_NAME = "tmdb-api-key"
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
 PROXY_MODES: tuple[str, ...] = ("system", "none", "custom")
 DEFAULT_CACHE_TTL_DAYS = 30
+DEFAULT_SUBTITLE_FONT_SIZE = 44
+SUBTITLE_FONT_SIZE_RANGE: tuple[int, int] = (24, 72)
+DEFAULT_SUBTITLE_OUTLINE = 2.0
+SUBTITLE_OUTLINE_RANGE: tuple[float, float] = (0.0, 6.0)
+DEFAULT_READER_FONT_SIZE = 17
+READER_FONT_SIZE_RANGE: tuple[int, int] = (11, 36)
+DEFAULT_READER_LINE_HEIGHT = 185
+READER_LINE_HEIGHTS: tuple[int, ...] = (160, 185, 210)
+DEFAULT_READER_MEASURE = 640
+READER_MEASURES: tuple[int, ...] = (520, 640, 760)
+REPLAYGAIN_MODES: tuple[str, ...] = ("off", "track", "album")
+DEFAULT_REPLAYGAIN_MODE = "off"
 # "dlsite" is appended last: the older sources keep their order and the DLsite
 # switch only controls online metadata fetching, never local RJ recognition.
 ONLINE_METADATA_SOURCE_IDS: tuple[str, ...] = ("steam", "bangumi", "vndb", "tmdb", "dlsite")
@@ -90,6 +103,14 @@ class AppSettings:
     online_metadata_sources: tuple[str, ...] = ONLINE_METADATA_SOURCE_IDS
     tmdb_api_key: str = ""
     auto_build_fingerprints: bool = True
+    local_metadata_enabled: bool = True
+    fulltext_search_enabled: bool = True
+    subtitle_font_size: int = DEFAULT_SUBTITLE_FONT_SIZE
+    subtitle_outline: float = DEFAULT_SUBTITLE_OUTLINE
+    reader_font_size: int = DEFAULT_READER_FONT_SIZE
+    reader_line_height: int = DEFAULT_READER_LINE_HEIGHT
+    reader_measure: int = DEFAULT_READER_MEASURE
+    replaygain_mode: str = DEFAULT_REPLAYGAIN_MODE
 
 
 class SettingsStore:
@@ -237,6 +258,68 @@ class SettingsStore:
                 "Invalid auto_build_fingerprints setting; building fingerprints by default"
             )
             auto_build_fingerprints = True
+        local_metadata_enabled = raw.get("local_metadata_enabled", True)
+        if not isinstance(local_metadata_enabled, bool):
+            logger.warning(
+                "Invalid local_metadata_enabled setting; reading local metadata by default"
+            )
+            local_metadata_enabled = True
+        fulltext_search_enabled = raw.get("fulltext_search_enabled", True)
+        if not isinstance(fulltext_search_enabled, bool):
+            logger.warning(
+                "Invalid fulltext_search_enabled setting; enabling full-text search by default"
+            )
+            fulltext_search_enabled = True
+        raw_font_size = raw.get("subtitle_font_size", DEFAULT_SUBTITLE_FONT_SIZE)
+        font_low, font_high = SUBTITLE_FONT_SIZE_RANGE
+        if (
+            isinstance(raw_font_size, bool)
+            or not isinstance(raw_font_size, int)
+            or not font_low <= raw_font_size <= font_high
+        ):
+            logger.warning("Invalid subtitle_font_size in settings; using default")
+            raw_font_size = DEFAULT_SUBTITLE_FONT_SIZE
+        raw_outline = raw.get("subtitle_outline", DEFAULT_SUBTITLE_OUTLINE)
+        outline_low, outline_high = SUBTITLE_OUTLINE_RANGE
+        if (
+            isinstance(raw_outline, bool)
+            or not isinstance(raw_outline, (int, float))
+            or not math.isfinite(float(raw_outline))
+            or not outline_low <= float(raw_outline) <= outline_high
+        ):
+            logger.warning("Invalid subtitle_outline in settings; using default")
+            subtitle_outline = DEFAULT_SUBTITLE_OUTLINE
+        else:
+            subtitle_outline = float(raw_outline)
+        replaygain_mode = raw.get("replaygain_mode", DEFAULT_REPLAYGAIN_MODE)
+        if not isinstance(replaygain_mode, str) or replaygain_mode not in REPLAYGAIN_MODES:
+            logger.warning("Invalid replaygain_mode in settings; using off")
+            replaygain_mode = DEFAULT_REPLAYGAIN_MODE
+        raw_reader_font = raw.get("reader_font_size", DEFAULT_READER_FONT_SIZE)
+        reader_low, reader_high = READER_FONT_SIZE_RANGE
+        if (
+            isinstance(raw_reader_font, bool)
+            or not isinstance(raw_reader_font, int)
+            or not reader_low <= raw_reader_font <= reader_high
+        ):
+            logger.warning("Invalid reader_font_size in settings; using default")
+            raw_reader_font = DEFAULT_READER_FONT_SIZE
+        reader_line_height = raw.get("reader_line_height", DEFAULT_READER_LINE_HEIGHT)
+        if (
+            isinstance(reader_line_height, bool)
+            or not isinstance(reader_line_height, int)
+            or reader_line_height not in READER_LINE_HEIGHTS
+        ):
+            logger.warning("Invalid reader_line_height in settings; using default")
+            reader_line_height = DEFAULT_READER_LINE_HEIGHT
+        reader_measure = raw.get("reader_measure", DEFAULT_READER_MEASURE)
+        if (
+            isinstance(reader_measure, bool)
+            or not isinstance(reader_measure, int)
+            or reader_measure not in READER_MEASURES
+        ):
+            logger.warning("Invalid reader_measure in settings; using default")
+            reader_measure = DEFAULT_READER_MEASURE
         return AppSettings(
             language=language,
             theme=theme,
@@ -248,6 +331,14 @@ class SettingsStore:
             online_metadata_sources=online_sources,
             tmdb_api_key=tmdb_api_key,
             auto_build_fingerprints=auto_build_fingerprints,
+            local_metadata_enabled=local_metadata_enabled,
+            fulltext_search_enabled=fulltext_search_enabled,
+            subtitle_font_size=raw_font_size,
+            subtitle_outline=subtitle_outline,
+            reader_font_size=raw_reader_font,
+            reader_line_height=reader_line_height,
+            reader_measure=reader_measure,
+            replaygain_mode=replaygain_mode,
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -270,6 +361,48 @@ class SettingsStore:
             raise ValueError("watch_folders must be a boolean")
         if not isinstance(settings.auto_build_fingerprints, bool):
             raise ValueError("auto_build_fingerprints must be a boolean")
+        if not isinstance(settings.local_metadata_enabled, bool):
+            raise ValueError("local_metadata_enabled must be a boolean")
+        if not isinstance(settings.fulltext_search_enabled, bool):
+            raise ValueError("fulltext_search_enabled must be a boolean")
+        font_low, font_high = SUBTITLE_FONT_SIZE_RANGE
+        if (
+            isinstance(settings.subtitle_font_size, bool)
+            or not isinstance(settings.subtitle_font_size, int)
+            or not font_low <= settings.subtitle_font_size <= font_high
+        ):
+            raise ValueError(f"Subtitle font size must be between {font_low} and {font_high}")
+        outline_low, outline_high = SUBTITLE_OUTLINE_RANGE
+        if (
+            isinstance(settings.subtitle_outline, bool)
+            or not isinstance(settings.subtitle_outline, (int, float))
+            or not math.isfinite(float(settings.subtitle_outline))
+            or not outline_low <= float(settings.subtitle_outline) <= outline_high
+        ):
+            raise ValueError(f"Subtitle outline must be between {outline_low} and {outline_high}")
+        if settings.replaygain_mode not in REPLAYGAIN_MODES:
+            raise ValueError(f"Unsupported replaygain_mode: {settings.replaygain_mode!r}")
+        reader_low, reader_high = READER_FONT_SIZE_RANGE
+        if (
+            isinstance(settings.reader_font_size, bool)
+            or not isinstance(settings.reader_font_size, int)
+            or not reader_low <= settings.reader_font_size <= reader_high
+        ):
+            raise ValueError(f"Reader font size must be between {reader_low} and {reader_high}")
+        if (
+            isinstance(settings.reader_line_height, bool)
+            or settings.reader_line_height not in READER_LINE_HEIGHTS
+        ):
+            raise ValueError(
+                f"Reader line height must be one of {', '.join(map(str, READER_LINE_HEIGHTS))}"
+            )
+        if (
+            isinstance(settings.reader_measure, bool)
+            or settings.reader_measure not in READER_MEASURES
+        ):
+            raise ValueError(
+                f"Reader measure must be one of {', '.join(map(str, READER_MEASURES))}"
+            )
         if not isinstance(settings.view_state, LibraryFilterState):
             raise ValueError("view_state must be a LibraryFilterState")
         online_sources = normalize_online_metadata_sources(settings.online_metadata_sources)
@@ -283,6 +416,14 @@ class SettingsStore:
             "metadata_cache_ttl_days": settings.metadata_cache_ttl_days,
             "watch_folders": settings.watch_folders,
             "auto_build_fingerprints": settings.auto_build_fingerprints,
+            "local_metadata_enabled": settings.local_metadata_enabled,
+            "fulltext_search_enabled": settings.fulltext_search_enabled,
+            "subtitle_font_size": settings.subtitle_font_size,
+            "subtitle_outline": float(settings.subtitle_outline),
+            "reader_font_size": settings.reader_font_size,
+            "reader_line_height": settings.reader_line_height,
+            "reader_measure": settings.reader_measure,
+            "replaygain_mode": settings.replaygain_mode,
             "view_state": settings.view_state.to_dict(),
             "online_metadata_sources": list(online_sources),
         }

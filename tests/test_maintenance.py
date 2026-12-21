@@ -39,7 +39,7 @@ def _make_library(tmp_path: Path, resolver_class) -> SimpleNamespace:
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 19
+    assert database.initialize() == 23
     resolver = resolver_class({"VOL1": drive_a, "VOL2": drive_b})
     library = LibraryService(database, paths, resolver)
     maintenance = MaintenanceService(database, resolver, library=library)
@@ -753,6 +753,26 @@ def _add_candidate_user_data(env: SimpleNamespace, item_id: int, feature: str) -
             service = CollectionService(env.database)
             collection = service.create_collection("Members Only")
             service.add_items(collection.id, [item_id])
+        elif feature == "mixed_member":
+            cursor = connection.execute(
+                """
+                INSERT INTO mixed_collections (
+                    name, source_kind, source_relpath, source_key,
+                    ordering_mode, created_at, updated_at
+                ) VALUES ('Mixed Shelf', 'folder', 'Mixed Shelf', 'mixed shelf', 'natural', ?, ?)
+                """,
+                (_STAMP, _STAMP),
+            )
+            connection.execute(
+                """
+                INSERT INTO mixed_nodes (
+                    collection_id, source_kind, library_item_id,
+                    relative_path, path_key, name, category, kind,
+                    sort_order, added_at, updated_at
+                ) VALUES (?, 'library', ?, '', '', 'Game', 'games', 'folder', 0, ?, ?)
+                """,
+                (int(cursor.lastrowid), item_id, _STAMP, _STAMP),
+            )
         elif feature == "collection_cover":
             CollectionService(env.database).create_collection("Cover Only", cover_item_id=item_id)
         else:  # pragma: no cover - guards the parameter list below
@@ -1110,6 +1130,7 @@ def test_relink_item_keeps_source_id_and_user_data_and_records_history(
         "game_action",
         "playback_completion",
         "collection_member",
+        "mixed_member",
         "collection_cover",
     ],
 )

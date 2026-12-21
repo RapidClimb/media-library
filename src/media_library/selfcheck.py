@@ -7,9 +7,26 @@ import platform
 import sys
 import traceback
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 
 from . import __version__
+from .image_plugins import register_image_plugins
+
+
+def _image_format_round_trip(image_format: str) -> bool:
+    """Encode and decode a tiny image to prove the bundled codec really works."""
+    try:
+        from PIL import Image
+
+        buffer = BytesIO()
+        Image.new("RGB", (16, 16), (40, 120, 200)).save(buffer, format=image_format)
+        buffer.seek(0)
+        with Image.open(buffer) as decoded:
+            decoded.load()
+            return decoded.size == (16, 16)
+    except Exception:
+        return False
 
 
 def run_self_check() -> int:
@@ -32,7 +49,7 @@ def run_self_check() -> int:
     checks: dict[str, object] = {}
     try:
         from .app import bootstrap
-        from .i18n import Translator, load_catalogs
+        from .i18n import SUPPORTED_LANGUAGES, Translator, load_catalogs
         from .paths import AppPaths
         from .playback import runtime
         from .settings import SETTINGS_SCHEMA_VERSION
@@ -41,6 +58,9 @@ def run_self_check() -> int:
         paths = AppPaths.discover()
         paths.ensure_writable()
         context = bootstrap(paths.home, console_log=False)
+        plugin_status = register_image_plugins()
+        checks["image_avif"] = bool(plugin_status.get("avif")) and _image_format_round_trip("AVIF")
+        checks["image_heif"] = bool(plugin_status.get("heif")) and _image_format_round_trip("HEIF")
         checks["schema"] = context.schema_version
         checks["schema_at_least_9"] = context.schema_version >= 9
         checks["schema_at_least_10"] = context.schema_version >= 10
@@ -68,7 +88,7 @@ def run_self_check() -> int:
         ) and all(all(value.strip() for value in catalog.values()) for catalog in catalogs.values())
         checks["translation_key_count"] = len(key_sets[0]) if key_sets else 0
         translation_keys = {
-            language: bool(Translator(language).tr("app.name")) for language in ("zh_CN", "en")
+            language: bool(Translator(language).tr("app.name")) for language in SUPPORTED_LANGUAGES
         }
         checks["translation_keys"] = translation_keys
         checks["default_roots"] = len(context.library.list_roots())
@@ -105,6 +125,8 @@ def run_self_check() -> int:
             "schema_at_least_18",
             "database_integrity_ok",
             "translations_complete",
+            "image_avif",
+            "image_heif",
             "libmpv_found",
             "libmpv_loaded",
             "data_writable",

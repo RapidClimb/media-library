@@ -396,7 +396,7 @@ def test_dialog_surfaces_load_errors_without_crashing(qapp, game_window, monkeyp
 
 
 def test_main_window_launch_options_button_opens_dialog(qapp, game_window, monkeypatch) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _tmp_path = game_window
     item = _select(win, qapp, "Star Quest")
@@ -486,7 +486,7 @@ def test_choose_exe_button_still_updates_only_the_default_action(
 def test_launch_uses_default_action_options_and_original_process_tracking(
     qapp, game_window, monkeypatch
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _tmp_path = game_window
     item = _select(win, qapp, "Star Quest")
@@ -556,7 +556,7 @@ def test_launch_uses_default_action_options_and_original_process_tracking(
 def test_directory_tracking_keeps_the_session_alive_while_folder_processes_run(
     qapp, game_window, monkeypatch, tmp_path: Path
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _ = game_window
     item = _select(win, qapp, "Star Quest")
@@ -629,7 +629,7 @@ def test_directory_tracking_keeps_the_session_alive_while_folder_processes_run(
 def test_process_name_tracking_counts_system_wide_processes_with_that_exe_name(
     qapp, game_window, monkeypatch, tmp_path: Path
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_games as main_window_module
 
     win, context, _ = game_window
     item = _select(win, qapp, "Star Quest")

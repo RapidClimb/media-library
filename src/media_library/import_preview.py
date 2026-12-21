@@ -37,10 +37,11 @@ Design notes
   root (that is how :meth:`LibraryService.scan` works), so ``added_items`` in
   an :class:`ImportCommitResult` is the authoritative number of new catalog
   rows and can be larger than the number of previewed candidates.
-* ``apply_import`` never chooses or stores a main executable: ``game_targets``
-  is untouched.  Executable selection is intentionally a separate, explicit
-  step for a later milestone.  ``root_scan_rules`` is also unused in this
-  round; preview rules are not persisted yet.
+* ``apply_import`` can write the selected main executable as the default
+  ``game_actions`` row for every imported game folder (the first action also
+  mirrors into ``game_targets``).  Existing default actions are never replaced.
+  ``root_scan_rules`` records the import category/depth for each selected root
+  and is honoured by later scans for the built-in ignore-name/extension fields.
 
 Failure policy for :func:`apply_import`
 ---------------------------------------
@@ -62,10 +63,12 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
+from .games import DEFAULT_ACTION_NAME, GameError, GameService
 from .library import (
     CATEGORY_FOLDER_NAMES,
     FOLDER_CATEGORIES,
@@ -75,6 +78,7 @@ from .library import (
     RootScanResult,
     is_ignored_name,
 )
+from .scan_rules import ScanRulesError
 
 ENGINE_UNITY = "unity"
 ENGINE_RENPY = "renpy"
@@ -83,6 +87,7 @@ ENGINE_ELECTRON = "electron"
 ENGINE_UNREAL = "unreal"
 ENGINE_RPGMAKER = "rpgmaker"
 ENGINE_GAMEMAKER = "gamemaker"
+ENGINE_GODOT = "godot"
 ENGINE_UNKNOWN = "unknown"
 
 ENGINES: tuple[str, ...] = (
@@ -93,6 +98,7 @@ ENGINES: tuple[str, ...] = (
     ENGINE_UNREAL,
     ENGINE_RPGMAKER,
     ENGINE_GAMEMAKER,
+    ENGINE_GODOT,
     ENGINE_UNKNOWN,
 )
 
@@ -180,6 +186,8 @@ class ImportCandidate:
     engine: str | None = None
     engine_markers: tuple[str, ...] = ()
     exe_candidates: tuple[Path, ...] = ()
+    exe_scores: tuple[int, ...] = ()
+    exe_reasons: tuple[tuple[str, ...], ...] = ()
     excluded_exes: tuple[Path, ...] = ()
     suggested_exe: Path | None = None
     needs_exe_choice: bool = False
@@ -190,6 +198,19 @@ class ImportCandidate:
     @property
     def has_exe_candidates(self) -> bool:
         return bool(self.exe_candidates)
+
+    @property
+    def suggested_exe_reasons(self) -> tuple[str, ...]:
+        """Reason codes for the top-ranked executable, if any."""
+        return self.exe_reasons[0] if self.exe_reasons else ()
+
+    def reasons_for_exe(self, executable: Path | str) -> tuple[str, ...]:
+        """Return the ranking reason codes for one candidate executable."""
+        target = _path_key(executable)
+        for index, candidate in enumerate(self.exe_candidates):
+            if _path_key(candidate) == target and index < len(self.exe_reasons):
+                return self.exe_reasons[index]
+        return ()
 
     @property
     def status(self) -> str:
@@ -333,6 +354,8 @@ class ImportCommitResult:
     reused_root_ids: tuple[int, ...] = ()
     scan_results: tuple[RootScanResult, ...] = ()
     failures: tuple[ImportFailure, ...] = ()
+    game_actions_created: int = 0
+    game_action_item_ids: tuple[int, ...] = ()
 
     @property
     def added_roots(self) -> int:
@@ -569,9 +592,9 @@ def _detect_engine(
         if not _entry_is_file(entry):
             continue
         lowered = entry.name.casefold()
-        if lowered.startswith("rgss") and lowered.endswith(".dll"):
-            rpgmaker_markers.append(entry.name)
-        elif lowered.endswith((".rgss3a", ".rgssad", ".rgss2a", ".rgssaic")):
+        if (lowered.startswith("rgss") and lowered.endswith(".dll")) or lowered.endswith(
+            (".rgss3a", ".rgssad", ".rgss2a", ".rgssaic")
+        ):
             rpgmaker_markers.append(entry.name)
     if rpgmaker_markers:
         return ENGINE_RPGMAKER, tuple(rpgmaker_markers)
@@ -579,6 +602,13 @@ def _detect_engine(
     # GameMaker Studio: data.win at the top level.
     if top.is_file("data.win"):
         return ENGINE_GAMEMAKER, ("data.win",)
+
+    # Godot: project.godot (editor/exported source) or an exported .pck next to the exe.
+    if top.is_file("project.godot"):
+        return ENGINE_GODOT, ("project.godot",)
+    for entry in top.entries:
+        if _entry_is_file(entry) and entry.name.casefold().endswith(".pck"):
+            return ENGINE_GODOT, (entry.name,)
 
     return ENGINE_UNKNOWN, ()
 
@@ -590,6 +620,77 @@ def _is_helper_exe(name: str) -> bool:
     if lowered in _HELPER_EXE_NAMES:
         return True
     return lowered.startswith(_HELPER_EXE_PREFIXES)
+
+
+_GENERIC_LAUNCH_STEMS = frozenset(
+    {"game", "start", "launch", "play", "main", "startgame", "playgame", "启动游戏", "开始游戏"}
+)
+
+
+def _name_key(text: str) -> str:
+    """Fold a folder or executable stem to lowercase alphanumerics only."""
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def _common_prefix_length(left: str, right: str) -> int:
+    length = 0
+    for first, second in zip(left, right, strict=False):
+        if first != second:
+            break
+        length += 1
+    return length
+
+
+def _rank_exe_candidates(
+    folder_name: str, candidates: list[Path]
+) -> tuple[list[Path], list[int], list[tuple[str, ...]]]:
+    """Order top-level executables by transparent, explainable signals.
+
+    Signals are advisory and deterministic: an executable whose stem matches
+    the game folder ranks first, then name similarity, then a unique largest
+    file, then generic launcher names.  Every candidate keeps its reasons so
+    the preview can explain why one was suggested.
+    """
+    sizes: dict[Path, int] = {}
+    for candidate in candidates:
+        try:
+            sizes[candidate] = int(candidate.stat().st_size)
+        except OSError:
+            sizes[candidate] = 0
+    positive_sizes = [size for size in sizes.values() if size > 0]
+    unique_largest: int | None = None
+    if positive_sizes:
+        highest = max(positive_sizes)
+        if sum(1 for size in positive_sizes if size == highest) == 1:
+            unique_largest = highest
+    folder_key = _name_key(folder_name)
+    scored: list[tuple[Path, int, tuple[str, ...]]] = []
+    for candidate in candidates:
+        stem_key = _name_key(candidate.stem)
+        reasons: list[str] = []
+        score = 0
+        if stem_key and folder_key and stem_key == folder_key:
+            score += 100
+            reasons.append("name_match")
+        elif stem_key and folder_key and (stem_key in folder_key or folder_key in stem_key):
+            score += 50
+            reasons.append("name_similar")
+        elif stem_key and folder_key and _common_prefix_length(stem_key, folder_key) >= 4:
+            score += 20
+            reasons.append("name_prefix")
+        if unique_largest is not None and sizes.get(candidate) == unique_largest:
+            score += 10
+            reasons.append("largest")
+        if candidate.stem.casefold() in _GENERIC_LAUNCH_STEMS:
+            score += 5
+            reasons.append("generic_launch")
+        scored.append((candidate, score, tuple(reasons)))
+    scored.sort(key=lambda item: (-item[1], item[0].name.casefold(), item[0].name))
+    return (
+        [item[0] for item in scored],
+        [item[1] for item in scored],
+        [item[2] for item in scored],
+    )
 
 
 def _classify_game_folder(
@@ -634,9 +735,9 @@ def _classify_game_folder(
         # No plausible top-level executable and no engine marker: not a game.
         return None
 
-    candidates.sort(key=lambda path: (path.name.casefold(), path.name))
+    candidates, scores, reasons = _rank_exe_candidates(name, candidates)
     excluded.sort(key=lambda path: (path.name.casefold(), path.name))
-    suggested = candidates[0] if len(candidates) == 1 else None
+    suggested = candidates[0] if candidates else None
     return ImportCandidate(
         path=folder,
         name=name,
@@ -645,6 +746,8 @@ def _classify_game_folder(
         engine=engine,
         engine_markers=markers,
         exe_candidates=tuple(candidates),
+        exe_scores=tuple(scores),
+        exe_reasons=tuple(reasons),
         excluded_exes=tuple(excluded),
         suggested_exe=suggested,
         needs_exe_choice=len(candidates) > 1,
@@ -708,15 +811,24 @@ def _discover_game_roots(
 
 
 # --------------------------------------------------------------------------- preview
-def _validate_source(source_dir: Path | str) -> Path:
-    if not isinstance(source_dir, (str, os.PathLike)):
-        raise ImportPreviewError("The source folder must be a path.")
+def _coerce_path_text(value: object, *, non_path: str, empty: str) -> str:
+    if not isinstance(value, (str, os.PathLike)):
+        raise ImportPreviewError(non_path)
     try:
-        raw = os.fspath(source_dir)
+        raw = os.fspath(value)
     except TypeError as exc:  # pragma: no cover - guarded by the isinstance check
-        raise ImportPreviewError("The source folder must be a path.") from exc
+        raise ImportPreviewError(non_path) from exc
     if isinstance(raw, bytes) or not raw.strip():
-        raise ImportPreviewError("The source folder path must not be empty.")
+        raise ImportPreviewError(empty)
+    return raw
+
+
+def _validate_source(source_dir: object) -> Path:
+    raw = _coerce_path_text(
+        source_dir,
+        non_path="The source folder must be a path.",
+        empty="The source folder path must not be empty.",
+    )
     try:
         candidate = Path(raw).expanduser()
         if not candidate.exists():
@@ -754,21 +866,24 @@ def _existing_items_by_root(
     ids = sorted(set(root_ids))
     if not ids:
         return {}
-    placeholders = ", ".join("?" for _ in ids)
+    result: dict[int, dict[str, int]] = {}
     connection = library.database.connect()
     try:
-        rows = connection.execute(
-            "SELECT id, root_id, relative_path FROM library_items "
-            f"WHERE root_id IN ({placeholders})",
-            ids,
-        ).fetchall()
+        # Stay below SQLite's bound-variable limit for large root selections.
+        for offset in range(0, len(ids), 500):
+            chunk = ids[offset : offset + 500]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = connection.execute(
+                "SELECT id, root_id, relative_path FROM library_items "
+                f"WHERE root_id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            for row in rows:
+                result.setdefault(int(row["root_id"]), {})[str(row["relative_path"]).casefold()] = (
+                    int(row["id"])
+                )
     finally:
         connection.close()
-    result: dict[int, dict[str, int]] = {}
-    for row in rows:
-        result.setdefault(int(row["root_id"]), {})[str(row["relative_path"]).casefold()] = int(
-            row["id"]
-        )
     return result
 
 
@@ -890,10 +1005,120 @@ def preview_import(
 
 
 # --------------------------------------------------------------------------- apply
+def _normalize_exe_choices(
+    preview: ImportPreview, exe_choices: Mapping[Any, Any] | None
+) -> dict[str, Path]:
+    """Validate explicit per-candidate executable choices before any write."""
+    if exe_choices is None:
+        return {}
+    if not isinstance(exe_choices, Mapping):
+        raise ImportPreviewError("exe_choices must be a mapping of candidate path to executable.")
+    candidates = {_path_key(candidate.path): candidate for candidate in preview.candidates}
+    normalized: dict[str, Path] = {}
+    for raw_key, raw_value in exe_choices.items():
+        key_text = _coerce_path_text(
+            raw_key,
+            non_path="exe_choices keys must be candidate paths.",
+            empty="exe_choices keys must be candidate paths.",
+        )
+        key = _path_key(key_text)
+        candidate = candidates.get(key)
+        if candidate is None:
+            raise ImportPreviewError(f"Not a previewed candidate folder: {key_text}")
+        if not candidate.exe_candidates:
+            raise ImportPreviewError(
+                f"The candidate has no top-level executable to choose: {candidate.path}"
+            )
+        value_text = _coerce_path_text(
+            raw_value,
+            non_path="exe_choices values must be executable paths or file names.",
+            empty="exe_choices values must be executable paths or file names.",
+        )
+        value = Path(value_text)
+        if not value.is_absolute():
+            value = candidate.path / value
+        matched = next(
+            (
+                executable
+                for executable in candidate.exe_candidates
+                if _path_key(executable) == _path_key(value)
+            ),
+            None,
+        )
+        if matched is None:
+            raise ImportPreviewError(
+                f"The executable {value} is not a top-level candidate of {candidate.path}."
+            )
+        normalized[key] = matched
+    return normalized
+
+
+def _create_default_game_actions(
+    library: LibraryService,
+    selected: list[RootProposal],
+    root_ids_by_key: dict[str, int],
+    scan_results: tuple[RootScanResult, ...],
+    exe_choices: dict[str, Path],
+    failures: list[ImportFailure],
+) -> tuple[list[int], list[int]]:
+    """Create default launch actions for imported game folders without one."""
+    scanned_roots = {result.root_id for result in scan_results if result.status == "scanned"}
+    root_ids = sorted(scanned_roots)
+    if not root_ids:
+        return [], []
+    items_by_root = _existing_items_by_root(library, root_ids)
+    items_by_id = library.get_items_by_ids(
+        [item_id for items in items_by_root.values() for item_id in items.values()]
+    )
+    created_ids: list[int] = []
+    service = GameService(library.database)
+    for proposal in selected:
+        root_id = root_ids_by_key.get(_path_key(proposal.path))
+        if root_id is None or root_id not in scanned_roots:
+            continue
+        items = items_by_root.get(root_id, {})
+        for candidate in proposal.candidates:
+            if not candidate.exe_candidates:
+                continue
+            executable = exe_choices.get(_path_key(candidate.path)) or candidate.suggested_exe
+            if executable is None:
+                continue
+            item_id = items.get(candidate.relative_path.casefold())
+            if item_id is None:
+                continue
+            item = items_by_id.get(item_id)
+            if item is None or item.kind != "folder":
+                continue
+            try:
+                actions = service.list_actions(item.id)
+                if any(action.is_default for action in actions):
+                    # Never replace a launch configuration the user already has.
+                    continue
+                service.create_action(
+                    item,
+                    name=DEFAULT_ACTION_NAME,
+                    executable_path=executable,
+                    is_default=True,
+                )
+            except (GameError, OSError, sqlite3.Error) as exc:
+                failures.append(
+                    ImportFailure(
+                        str(proposal.path),
+                        f"Default launch action for {candidate.name}: {exc}",
+                        root_id=root_id,
+                    )
+                )
+                continue
+            created_ids.append(item.id)
+    return created_ids, sorted(set(created_ids))
+
+
 def apply_import(
     preview: ImportPreview,
     selected_root_paths: Iterable[Path | str],
     library: LibraryService,
+    *,
+    exe_choices: Mapping[str, Path | str] | None = None,
 ) -> ImportCommitResult:
     """Register and scan the selected preview roots; nothing else is imported.
 
@@ -904,8 +1129,13 @@ def apply_import(
     then scanned.  All successfully prepared roots are scanned together with
     ``library.scan(root_ids=...)``.
 
+    ``exe_choices`` maps a previewed candidate folder path to one of its
+    top-level executables.  The chosen executable (or the ranked suggestion
+    when omitted) becomes the default ``game_actions`` row for that game folder
+    after a successful scan.  Existing default actions are left untouched.
+    Each selected root also records import metadata in ``root_scan_rules``.
+
     Per-root failures are returned in ``failures`` while other roots continue.
-    No ``game_targets`` or ``root_scan_rules`` rows are written.
     """
     category = preview.category
     if not isinstance(category, str) or category not in FOLDER_CATEGORIES:
@@ -914,6 +1144,7 @@ def apply_import(
         )
     if isinstance(selected_root_paths, (str, bytes, os.PathLike)):
         raise ImportPreviewError("selected_root_paths must be an iterable of root paths.")
+    normalized_exe_choices = _normalize_exe_choices(preview, exe_choices)
 
     root_by_key: dict[str, RootProposal] = {}
     for root in preview.roots:
@@ -950,6 +1181,23 @@ def apply_import(
     reused_root_ids: list[int] = []
     failures: list[ImportFailure] = []
     root_paths_by_id: dict[int, str] = {}
+    root_ids_by_key: dict[str, int] = {}
+    import_metadata = {
+        "category": category,
+        "source": str(preview.source_dir),
+        "container_depth": preview.container_depth,
+    }
+
+    def record_scan_rules(root_id: int, proposal: RootProposal) -> None:
+        try:
+            library.merge_scan_rules(
+                root_id,
+                {"import": {**import_metadata, "container_depth": proposal.container_depth}},
+            )
+        except (LibraryError, ScanRulesError, sqlite3.Error) as exc:
+            failures.append(
+                ImportFailure(str(proposal.path), f"Scan rules: {exc}", root_id=root_id)
+            )
 
     for proposal in selected:
         key = _path_key(proposal.path)
@@ -958,6 +1206,8 @@ def apply_import(
             reused_root_ids.append(existing.id)
             root_ids.append(existing.id)
             root_paths_by_id[existing.id] = str(proposal.path)
+            root_ids_by_key[key] = existing.id
+            record_scan_rules(existing.id, proposal)
             continue
         try:
             record = library.add_root(category, proposal.path)
@@ -967,6 +1217,8 @@ def apply_import(
         added_root_ids.append(record.id)
         root_ids.append(record.id)
         root_paths_by_id[record.id] = str(proposal.path)
+        root_ids_by_key[key] = record.id
+        record_scan_rules(record.id, proposal)
 
     scan_results: tuple[RootScanResult, ...] = ()
     if root_ids:
@@ -986,6 +1238,18 @@ def apply_import(
                 )
             )
 
+    action_item_ids: list[int] = []
+    unique_action_ids: list[int] = []
+    if category == "games" and normalized_exe_choices is not None:
+        action_item_ids, unique_action_ids = _create_default_game_actions(
+            library,
+            selected,
+            root_ids_by_key,
+            scan_results,
+            normalized_exe_choices,
+            failures,
+        )
+
     return ImportCommitResult(
         category=category,
         selected_root_paths=selected_text,
@@ -995,6 +1259,8 @@ def apply_import(
         reused_root_ids=tuple(reused_root_ids),
         scan_results=scan_results,
         failures=tuple(failures),
+        game_actions_created=len(action_item_ids),
+        game_action_item_ids=tuple(unique_action_ids),
     )
 
 
@@ -1002,6 +1268,7 @@ __all__ = [
     "ARCHIVE_EXTENSIONS",
     "ENGINE_ELECTRON",
     "ENGINE_GAMEMAKER",
+    "ENGINE_GODOT",
     "ENGINE_RENPY",
     "ENGINE_RPGMAKER",
     "ENGINE_RPG_MAKER_MV_MZ",

@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 
 from .database import Database
 from .library.models import item_is_missing
+from .search_index import remove_entity, sync_collection
 
 logger = logging.getLogger(__name__)
 
@@ -347,6 +348,7 @@ class CollectionService:
                 (cleaned_name, cleaned_description, cover_key, cleaned_rating, now, now),
             )
             row = self._require_collection(connection, int(cursor.lastrowid))
+            sync_collection(connection, int(cursor.lastrowid))
         record = self._collection_from_row(row)
         logger.info("Created collection id=%s (%s)", record.id, record.name)
         return record
@@ -393,6 +395,7 @@ class CollectionService:
                 ),
             )
             row = self._require_collection(connection, collection_key)
+            sync_collection(connection, collection_key)
         return self._collection_from_row(row)
 
     def delete_collection(self, collection_id: int) -> None:
@@ -401,6 +404,7 @@ class CollectionService:
         with self._transaction() as connection:
             self._require_collection(connection, collection_key)
             connection.execute("DELETE FROM collections WHERE id = ?", (collection_key,))
+            remove_entity(connection, "collection", collection_key)
         logger.info("Deleted collection id=%s (library items untouched)", collection_key)
 
     # ------------------------------------------------------------------ membership

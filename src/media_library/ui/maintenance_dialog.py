@@ -19,10 +19,14 @@ from PySide6.QtCore import Qt, QThreadPool, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
     QListWidgetItem,
     QProgressBar,
+    QScrollArea,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -42,6 +46,7 @@ from ..maintenance import (
 )
 from ..tasks import FingerprintWorker
 from .dialog_base import ToolDialog
+from .dialog_scaffold import DialogHeader, EmptyState
 from .endfield_polish import polish_endfield, set_text_tone
 from .formatting import format_local_time, format_size
 
@@ -94,38 +99,59 @@ class MaintenanceDialog(ToolDialog):
         self.fit_to_available_screen()
 
     # ------------------------------------------------------------------ UI construction
+    def _wrap_list_with_empty_state(
+        self, view: QListWidget, title: str, hint: str
+    ) -> tuple[QStackedWidget, EmptyState]:
+        """Place the list in a stack with a centred empty-state page."""
+        stack = QStackedWidget(self)
+        stack.addWidget(view)
+        empty = EmptyState(title, hint, stack)
+        stack.addWidget(empty)
+        stack.setCurrentWidget(view)
+        return stack, empty
+
+    @staticmethod
+    def _sync_list_stack(stack: QStackedWidget, view: QListWidget, empty: EmptyState) -> None:
+        stack.setCurrentWidget(view if view.count() else empty)
+
     def _build_ui(self) -> None:
         t = self._t
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 20, 26, 22)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea(self)
+        scroll.setObjectName("maintenanceScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget(scroll)
+        content.setObjectName("maintenanceContent")
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setSpacing(10)
-        heading = QVBoxLayout()
-        heading.setSpacing(2)
-        badge = QLabel(t("maintenance.badge"), self)
-        badge.setObjectName("eyebrow")
-        title = QLabel(t("maintenance.title"), self)
-        title.setObjectName("dialogTitle")
-        heading.addWidget(badge)
-        heading.addWidget(title)
-        header.addLayout(heading, 1)
         self._refresh_button = self._new_button("secondaryButton", self._on_refresh_clicked)
-        header.addWidget(self._refresh_button, 0, Qt.AlignmentFlag.AlignTop)
         self._close_button = self._new_button("secondaryButton", self.close)
-        header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(6)
-
-        description = QLabel(t("maintenance.description"), self)
-        description.setObjectName("dialogDescription")
-        description.setWordWrap(True)
-        layout.addWidget(description)
-        layout.addSpacing(10)
+        side = QWidget(self)
+        side_layout = QHBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(8)
+        side_layout.addWidget(self._refresh_button)
+        side_layout.addWidget(self._close_button)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t("maintenance.badge"),
+            title=t("maintenance.title"),
+            description=t("maintenance.description"),
+            trailing=side,
+        )
+        self._header.add_to(layout)
+        layout.addSpacing(16)
 
         overview = QHBoxLayout()
-        overview.setSpacing(20)
+        overview.setSpacing(24)
         self._roots_summary_label = QLabel(self)
         self._roots_summary_label.setObjectName("maintenanceRootsSummary")
         self._missing_summary_label = QLabel(self)
@@ -137,18 +163,23 @@ class MaintenanceDialog(ToolDialog):
         overview.addWidget(self._fingerprint_summary_label)
         overview.addStretch(1)
         layout.addLayout(overview)
-        layout.addSpacing(10)
+        layout.addSpacing(12)
 
         body = QHBoxLayout()
-        body.setSpacing(22)
+        body.setSpacing(24)
 
         # Left column: roots and missing items.
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setSpacing(8)
         left.addWidget(self._new_section_heading(t("maintenance.roots.heading")))
         self._roots_list = self._new_list("maintenanceRootsList", 120)
         self._roots_list.currentRowChanged.connect(self._on_root_selected)
-        left.addWidget(self._roots_list, 2)
+        self._roots_stack, self._roots_empty = self._wrap_list_with_empty_state(
+            self._roots_list,
+            t("maintenance.roots.empty_title"),
+            t("maintenance.roots.empty_hint"),
+        )
+        left.addWidget(self._roots_stack, 2)
         root_actions = QHBoxLayout()
         root_actions.addStretch(1)
         self._relocate_button = self._new_button("secondaryButton", self._on_relocate_root)
@@ -158,7 +189,12 @@ class MaintenanceDialog(ToolDialog):
         left.addWidget(self._new_section_heading(t("maintenance.missing.heading")))
         self._missing_list = self._new_list("maintenanceMissingList", 140)
         self._missing_list.currentRowChanged.connect(self._on_missing_selected)
-        left.addWidget(self._missing_list, 3)
+        self._missing_stack, self._missing_empty = self._wrap_list_with_empty_state(
+            self._missing_list,
+            t("maintenance.missing.empty_title"),
+            t("maintenance.missing.empty_hint"),
+        )
+        left.addWidget(self._missing_stack, 3)
         missing_actions = QHBoxLayout()
         self._missing_hint_label = QLabel(self)
         self._missing_hint_label.setObjectName("maintenanceMissingHint")
@@ -171,7 +207,7 @@ class MaintenanceDialog(ToolDialog):
 
         # Right column: candidates, fingerprints, history.
         right = QVBoxLayout()
-        right.setSpacing(6)
+        right.setSpacing(8)
         right.addWidget(self._new_section_heading(t("maintenance.candidates.heading")))
         self._candidate_hint_label = QLabel(self)
         self._candidate_hint_label.setObjectName("maintenanceCandidateHint")
@@ -179,7 +215,12 @@ class MaintenanceDialog(ToolDialog):
         right.addWidget(self._candidate_hint_label)
         self._candidates_list = self._new_list("maintenanceCandidateList", 110)
         self._candidates_list.currentRowChanged.connect(self._on_candidate_selected)
-        right.addWidget(self._candidates_list, 2)
+        self._candidates_stack, self._candidates_empty = self._wrap_list_with_empty_state(
+            self._candidates_list,
+            t("maintenance.candidates.empty_title"),
+            "",
+        )
+        right.addWidget(self._candidates_stack, 2)
         relink_actions = QHBoxLayout()
         relink_actions.addStretch(1)
         self._relink_button = self._new_button("primaryButton", self._on_relink)
@@ -219,7 +260,12 @@ class MaintenanceDialog(ToolDialog):
         right.addWidget(self._new_section_heading(t("maintenance.history.heading")))
         self._history_list = self._new_list("maintenanceHistoryList", 100)
         self._history_list.currentRowChanged.connect(self._on_history_selected)
-        right.addWidget(self._history_list, 2)
+        self._history_stack, self._history_empty = self._wrap_list_with_empty_state(
+            self._history_list,
+            t("maintenance.history.empty_title"),
+            t("maintenance.history.empty_hint"),
+        )
+        right.addWidget(self._history_stack, 2)
         history_actions = QHBoxLayout()
         history_actions.addStretch(1)
         self._undo_button = self._new_button("secondaryButton", self._on_undo)
@@ -327,6 +373,7 @@ class MaintenanceDialog(ToolDialog):
         if row_to_select >= 0:
             self._roots_list.setCurrentRow(row_to_select)
         self._roots_list.blockSignals(False)
+        self._sync_list_stack(self._roots_stack, self._roots_list, self._roots_empty)
 
     def _populate_missing(self, *, select_missing_id: int | None) -> None:
         t = self._t
@@ -358,6 +405,7 @@ class MaintenanceDialog(ToolDialog):
         if row_to_select >= 0:
             self._missing_list.setCurrentRow(row_to_select)
         self._missing_list.blockSignals(False)
+        self._sync_list_stack(self._missing_stack, self._missing_list, self._missing_empty)
         self._on_missing_selected(self._missing_list.currentRow())
 
     def _history_kind_text(self, kind: str) -> str:
@@ -415,6 +463,7 @@ class MaintenanceDialog(ToolDialog):
         if row_to_select >= 0:
             self._history_list.setCurrentRow(row_to_select)
         self._history_list.blockSignals(False)
+        self._sync_list_stack(self._history_stack, self._history_list, self._history_empty)
 
     def _collect_fingerprint_stats(self) -> tuple[int, int, int]:
         """Return ``(stored, total, pending)`` fingerprint counts from the catalog.
@@ -581,6 +630,7 @@ class MaintenanceDialog(ToolDialog):
         self._candidates_list.clear()
         self._candidates_list.setCurrentRow(-1)
         self._candidates_list.blockSignals(False)
+        self._sync_list_stack(self._candidates_stack, self._candidates_list, self._candidates_empty)
         self._candidate_hint_label.setText(self._t("maintenance.missing.find_hint"))
         self._update_action_buttons()
 
@@ -616,6 +666,7 @@ class MaintenanceDialog(ToolDialog):
             self._candidates_list.addItem(entry)
         self._candidates_list.setCurrentRow(-1)
         self._candidates_list.blockSignals(False)
+        self._sync_list_stack(self._candidates_stack, self._candidates_list, self._candidates_empty)
         if item is None:
             self._candidate_hint_label.setText(t("maintenance.missing.find_hint"))
         elif self._candidates:

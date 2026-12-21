@@ -97,11 +97,17 @@ class MetadataLink:
 
 @dataclass(frozen=True, slots=True)
 class EffectiveMetadata:
-    """Effective values after manual fields override bound-provider fields."""
+    """Effective values after ``manual > local > provider`` field merging.
+
+    ``origins`` records which layer supplied each effective field; when that
+    layer is ``local`` the matching ``source_details`` entry names the sidecar
+    file or derivation rule that supplied the value.
+    """
 
     fields: Mapping[str, str] = field(default_factory=dict)
     origins: Mapping[str, str] = field(default_factory=dict)
     link: MetadataLink | None = None
+    source_details: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def has_any(self) -> bool:

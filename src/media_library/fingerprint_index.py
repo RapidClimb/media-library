@@ -379,7 +379,7 @@ class FingerprintIndex:
             selected_ids = list(dict.fromkeys(self._coerce_item_id(value) for value in item_ids))
         rows: list[sqlite3.Row] = []
         if selected_ids is None or selected_ids:
-            sql = """
+            base_sql = """
                 SELECT li.id AS item_id,
                        li.root_id AS root_id,
                        li.relative_path AS item_relative_path,
@@ -398,15 +398,21 @@ class FingerprintIndex:
                 JOIN library_roots AS lr ON lr.id = li.root_id
                 LEFT JOIN library_item_fingerprints AS f ON f.item_id = li.id
             """
-            parameters: list[int] = []
-            if selected_ids is not None:
-                placeholders = ", ".join("?" for _ in selected_ids)
-                sql += f" WHERE li.id IN ({placeholders})"
-                parameters.extend(selected_ids)
-            sql += " ORDER BY li.id"
             with self.database.connection() as connection:
                 try:
-                    rows = connection.execute(sql, parameters).fetchall()
+                    if selected_ids is None:
+                        rows = connection.execute(base_sql + " ORDER BY li.id").fetchall()
+                    else:
+                        for offset in range(0, len(selected_ids), 500):
+                            chunk = selected_ids[offset : offset + 500]
+                            placeholders = ", ".join("?" for _ in chunk)
+                            rows.extend(
+                                connection.execute(
+                                    base_sql + f" WHERE li.id IN ({placeholders}) ORDER BY li.id",
+                                    chunk,
+                                ).fetchall()
+                            )
+                        rows.sort(key=lambda row: int(row["item_id"]))
                 except sqlite3.Error as exc:
                     raise FingerprintIndexError(f"Could not read the library items: {exc}") from exc
 

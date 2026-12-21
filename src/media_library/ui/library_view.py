@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections import OrderedDict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
     QAbstractListModel,
@@ -24,6 +25,9 @@ from .paint_kit import cut_path, draw_corner_brackets, elide, widget_theme
 from .paint_kit import text_width as measure_text
 from .paint_kit import ui_font as _font
 from .theme import card_palette
+
+if TYPE_CHECKING:
+    from ..thumbnails import ThumbnailCache
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +226,13 @@ class LibraryListModel(QAbstractListModel):
             return self._items[row]
         return None
 
+    def replace_item(self, row: int, item: LibraryItem) -> None:
+        """Swap one row in place and repaint it without resetting the model."""
+        if 0 <= row < len(self._items):
+            self._items[row] = item
+            index = self.index(row, 0)
+            self.dataChanged.emit(index, index)
+
     def items(self) -> tuple[LibraryItem, ...]:
         return tuple(self._items)
 
@@ -241,7 +252,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         self.cover_labels: dict[str, str] = {}
         self.status_labels: dict[str, str] = {}
         self.folder_label = "Folder"
-        self.thumbnails = None
+        self.thumbnails: ThumbnailCache | None = None
         self._cell_width = CELL_WIDTH
         # Decoded + scaled cover art is cached per delegate (small LRU). Without
         # it every selection-animation frame re-decoded every visible cover.
@@ -353,7 +364,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
             elide(item.effective_title, title_font, title_rect.width()),
         )
 
-        meta_font = _font(10, 600)
+        meta_font = _font(11, 600)
         painter.setFont(meta_font)
         # Ink on the signal band: never grey or yellow text on a coloured fill.
         meta_color = QColor(palette["title_selected"] if selected else palette["meta_text"])
@@ -367,7 +378,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         category_label = self.category_labels.get(item.category, item.category)
         left_text = f"No.{index.row() + 1:03d} / {category_label}"
         kind_label = self.folder_label if item.kind == "folder" else item.kind.upper()
-        kind_font = _font(10, 600, width=125)
+        kind_font = _font(11, 600, width=125)
         kind_width = min(
             measure_text(kind_label, kind_font),
             meta_rect.width() * 0.42,
@@ -440,7 +451,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
             return
 
         # Placeholder: large file number as a drafting watermark, plus category.
-        number_font = _font(34, 800)
+        number_font = _font(38, 800)
         painter.setFont(number_font)
         watermark = QColor(palette["cover_ink"])
         watermark.setAlpha(44)
@@ -459,7 +470,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.drawLine(
             QPointF(cover.left(), cover.bottom() - 16), QPointF(cover.left() + 44, cover.bottom())
         )
-        cover_font = _font(14, 800, width=125)
+        cover_font = _font(15, 800, width=125)
         painter.setFont(cover_font)
         painter.setPen(QColor(palette["cover_ink"]))
         caption = self.cover_labels.get(item.category, item.category.upper())
@@ -518,7 +529,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         selected: bool,
     ) -> None:
         """Paint compact collection membership badges in the cover's top-left."""
-        font = _font(9, 700, width=125)
+        font = _font(11, 700, width=125)
         measure_font = font
         painter.save()
         painter.setClipRect(cover)
@@ -526,7 +537,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         y = cover.top() + 8.0
         for text in item.badges[:2]:
             width = min(cover.width() - 16.0, measure_text(text, measure_font) + 14.0)
-            rect = QRectF(x, y, width, 18.0)
+            rect = QRectF(x, y, width, 20.0)
             painter.fillRect(
                 rect,
                 QColor(palette["selected_bg"] if selected else palette["title_selected"]),
@@ -554,7 +565,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         scrim.setAlpha(150)
         painter.fillRect(cover, scrim)
         status_text = self.status_labels.get(item.availability, item.availability)
-        status_font = _font(12, 700)
+        status_font = _font(13, 700)
         painter.setFont(status_font)
         pill_width = measure_text(status_text, status_font) + 26
         pill = QRectF(

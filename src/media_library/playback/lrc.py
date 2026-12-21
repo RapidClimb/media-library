@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 # ``[mm:ss.xx]``, ``[mm:ss.xxx]`` and ``[mm:ss]``; a colon may also separate
 # the fractional part, as some writers emit ``[mm:ss:xx]``.
 _TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+# ``[offset:+500]`` is a whole-file timing correction in milliseconds. Per the
+# LRC convention a positive offset shows lyrics earlier, so parsing subtracts
+# it from every timestamp.
+_OFFSET_TAG = re.compile(r"\[\s*offset\s*:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
+_OFFSET_LIMIT_MS = 3_600_000
 # Tried in order; UTF-8 (with or without BOM) first, then GB18030.
 _TEXT_ENCODINGS = ("utf-8-sig", "gb18030")
 
@@ -34,10 +39,36 @@ def decode_lrc_bytes(data: bytes) -> str | None:
     return None
 
 
+def parse_lrc_offset(text: str) -> int:
+    """Return the ``[offset:]`` adjustment in milliseconds (last tag wins).
+
+    Positive values make lyrics appear earlier, matching the LRC convention
+    "+ shifts time up". Missing or malformed tags yield ``0``.
+    """
+    if not text:
+        return 0
+    offset = 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip().lstrip("\ufeff")
+        match = _OFFSET_TAG.fullmatch(line)
+        if match is not None:
+            try:
+                offset = int(match.group(1))
+            except ValueError:
+                continue
+    return max(-_OFFSET_LIMIT_MS, min(_OFFSET_LIMIT_MS, offset))
+
+
 def parse_lrc(text: str) -> list[LrcLine]:
-    """Return ``(seconds, text)`` lines ordered by timestamp (stable for ties)."""
+    """Return ``(seconds, text)`` lines ordered by timestamp (stable for ties).
+
+    A leading ``[offset:+/-ms]`` tag shifts every timestamp: positive values
+    subtract from the timestamp so the lyric appears earlier, negative values
+    add to it. Shifted timestamps never fall below zero.
+    """
     if not text:
         return []
+    offset_seconds = parse_lrc_offset(text) / 1000.0
     entries: list[tuple[float, str, int]] = []
     order = 0
     for raw_line in text.splitlines():
@@ -58,7 +89,7 @@ def parse_lrc(text: str) -> list[LrcLine]:
             value = int(minutes) * 60 + whole_seconds
             if fraction:
                 value += int(fraction) / (10 ** len(fraction))
-            timestamp = float(value)
+            timestamp = round(max(0.0, float(value) - offset_seconds), 3)
             if timestamp not in timestamps:
                 # A duplicated tag such as [00:01.00][00:01.00] is one cue.
                 timestamps.append(timestamp)

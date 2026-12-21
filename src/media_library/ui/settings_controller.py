@@ -85,9 +85,8 @@ class SettingsController(QObject):
         normalized_url = normalize_proxy_url(raw_url) if proxy_mode == "custom" or raw_url else ""
         candidate = replace(self._settings, proxy_mode=proxy_mode, proxy_url=normalized_url)
         old_settings = self._settings
-        if candidate != self._settings:
-            if not self._save(candidate, "error.save_network"):
-                return False
+        if candidate != self._settings and not self._save(candidate, "error.save_network"):
+            return False
         sync = self._context.dlsite_sync
         if sync is not None:
             try:
@@ -130,6 +129,30 @@ class SettingsController(QObject):
         if not self._save(candidate, "error.save_auto_fingerprints"):
             return False
         logger.info("Automatic fingerprint building enabled=%s", enabled)
+        return True
+
+    def set_local_metadata_enabled(self, enabled: bool) -> bool:
+        """Persist whether local sidecar metadata and derivation rules are read."""
+        if not isinstance(enabled, bool):
+            raise ValueError("local_metadata_enabled must be a boolean")
+        if enabled == self._settings.local_metadata_enabled:
+            return True
+        candidate = replace(self._settings, local_metadata_enabled=enabled)
+        if not self._save(candidate, "error.save_local_metadata"):
+            return False
+        logger.info("Local metadata reading enabled=%s", enabled)
+        return True
+
+    def set_fulltext_search_enabled(self, enabled: bool) -> bool:
+        """Persist whether the rebuildable full-text source cache is used."""
+        if not isinstance(enabled, bool):
+            raise ValueError("fulltext_search_enabled must be a boolean")
+        if enabled == self._settings.fulltext_search_enabled:
+            return True
+        candidate = replace(self._settings, fulltext_search_enabled=enabled)
+        if not self._save(candidate, "error.save_fulltext"):
+            return False
+        logger.info("Full-text search enabled=%s", enabled)
         return True
 
     def set_view_state(self, view_state: LibraryFilterState) -> bool:

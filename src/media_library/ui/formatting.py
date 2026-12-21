@@ -40,4 +40,6 @@ def format_local_time(timestamp: str | None) -> str:
         return timestamp
     if parsed.tzinfo is not None:
         parsed = parsed.astimezone()
-    return parsed.strftime("%Y-%m-%d %H:%M")
+    # Endfield archive convention: calendar dots (2026.10.12) rather than
+    # ISO dashes, with a 24-hour clock appended for record timestamps.
+    return parsed.strftime("%Y.%m.%d %H:%M")

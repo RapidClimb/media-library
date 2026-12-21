@@ -50,7 +50,7 @@ def _set_position_time(context, item_id: int, stamp: str) -> None:
 
 def test_schema_15_exposes_completion_store_and_table(tmp_path: Path) -> None:
     context, _items = _home_with_videos(tmp_path)
-    assert context.schema_version == 19
+    assert context.schema_version == 23
     assert isinstance(context.playback_completion, PlaybackCompletion)
     with closing(context.database.connect()) as connection:
         columns = [
@@ -262,6 +262,15 @@ class FakeEngine:
         self.seek_calls: list[float] = []
         self.closed = False
         FakeEngine.instances.append(self)
+        self.sub_delay = 0.0
+        self.subtitle_font_size = 44.0
+        self.subtitle_outline = 2.0
+        self.replaygain = "off"
+        self.chapters: list[object] = []
+        self.chapter_index: int | None = None
+        self.chapter_calls: list[int] = []
+        self.screenshot_calls: list[Path] = []
+        self._screenshot_counter = 0
 
     @property
     def time_pos(self) -> float | None:
@@ -314,6 +323,42 @@ class FakeEngine:
 
     def clear_ab_loop(self) -> None:
         pass
+
+    def set_sub_delay(self, seconds: float) -> float:
+        value = max(-60.0, min(60.0, float(seconds)))
+        self.sub_delay = value
+        return value
+
+    def set_subtitle_font_size(self, size: float) -> float:
+        value = max(16.0, min(120.0, float(size)))
+        self.subtitle_font_size = value
+        return value
+
+    def set_subtitle_outline(self, size: float) -> float:
+        value = max(0.0, min(12.0, float(size)))
+        self.subtitle_outline = value
+        return value
+
+    def set_replaygain(self, mode: str) -> str:
+        if mode not in ("off", "track", "album"):
+            raise ValueError(f"Unsupported ReplayGain mode: {mode!r}")
+        self.replaygain = mode
+        return mode
+
+    def set_chapter(self, index: int) -> None:
+        self.chapter_calls.append(index)
+        if not 0 <= index < len(self.chapters):
+            raise ValueError(f"Chapter index out of range: {index!r}")
+        self.chapter_index = index
+
+    def save_screenshot(self, directory) -> Path:
+        target_dir = Path(directory)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        self._screenshot_counter += 1
+        target = target_dir / f"shot_{self._screenshot_counter}.png"
+        target.write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.screenshot_calls.append(target)
+        return target
 
     def stop(self) -> None:
         self.media_path = None
@@ -410,7 +455,7 @@ def test_player_marks_completion_when_engine_reports_ended(qapp, tmp_path: Path,
         qapp.processEvents()
 
 
-def test_player_marks_completion_at_legacy_near_end_below_95_percent(
+def test_player_uses_one_95_percent_threshold_for_every_duration(
     qapp, tmp_path: Path, fake_mpv
 ) -> None:
     from media_library.ui.player_dialog import PlayerDialog
@@ -421,7 +466,14 @@ def test_player_marks_completion_at_legacy_near_end_below_95_percent(
         fake = fake_mpv.instances[-1]
         dialog._play_track(0)
         fake.duration = 10.0
-        fake.position = 8.0  # 80%, but inside the old duration - 3s window
+        # 80% is no longer treated as finished just because it is inside 3s of the end.
+        fake.position = 8.0
+        dialog._save_position()
+        saved = context.playback_positions.get(item.id)
+        assert saved is not None and saved.position_seconds == 8.0
+        assert context.playback_completion.is_completed(item.id) is False
+
+        fake.position = 9.5
         dialog._save_position()
         assert context.playback_positions.get(item.id) is None
         assert context.playback_completion.is_completed(item.id) is True
@@ -443,7 +495,7 @@ def test_player_short_media_keeps_resume_point_until_95_percent_or_ended(
     try:
         fake = fake_mpv.instances[-1]
         dialog._play_track(0)
-        fake.duration = 2.5  # shorter than the legacy 3s near-end window
+        fake.duration = 2.5
 
         # 0.5s into a 2.5s clip is nowhere near finished: keep the position.
         fake.position = 0.5
@@ -459,7 +511,7 @@ def test_player_short_media_keeps_resume_point_until_95_percent_or_ended(
         assert saved is not None and saved.position_seconds == 0.0
         assert completion.is_completed(item.id) is False
 
-        # 92% of 2.5s: inside the old near-end window but still unfinished.
+        # 92% of 2.5s is still unfinished under the unified threshold.
         fake.position = 2.3
         dialog._save_position()
         saved = positions.get(item.id)
@@ -472,7 +524,7 @@ def test_player_short_media_keeps_resume_point_until_95_percent_or_ended(
         assert positions.get(item.id) is None
         assert completion.is_completed(item.id) is True
 
-        # Exactly 3s also skips the legacy window (it is only for longer media).
+        # Exactly 3s follows the same 95% rule.
         fake.position = 0.0  # replaying must not re-save the finished old track
         dialog._play_track(0, allow_resume=False)
         completion.clear_completed(item.id)

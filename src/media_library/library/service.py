@@ -5,13 +5,16 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-from ..database import Database
-from ..metadata.covers import cover_filename
+from ..database import Database, escape_like
+from ..metadata.covers import resolve_cover_source
+from ..metadata.local_sources import discover_local_cover
 from ..paths import AppPaths
+from ..scan_rules import ScanRules, ScanRulesError
 from ..search_index import rebuild_database_index, search_entity_ids
 from ..tagging import descendant_tag_sets
 from .models import (
@@ -44,18 +47,28 @@ LIBRARY_SORTS = (
 )
 _ITEM_SELECT = """
     SELECT library_items.*,
-           COALESCE(manual_title.value, provider_title.value) AS metadata_title,
+           COALESCE(manual_title.value, local_title.value, provider_title.value)
+               AS metadata_title,
            metadata_link.provider_id AS metadata_provider_id,
-           metadata_link.provider_item_id AS metadata_provider_item_id
+           metadata_link.provider_item_id AS metadata_provider_item_id,
+           manual_cover.stored_filename AS manual_cover_filename,
+           local_cover.relative_path AS local_cover_relative
     FROM library_items
     LEFT JOIN item_metadata_fields AS manual_title
         ON manual_title.item_id = library_items.id
         AND manual_title.field = 'title' AND manual_title.origin = 'manual'
+    LEFT JOIN item_metadata_fields AS local_title
+        ON local_title.item_id = library_items.id
+        AND local_title.field = 'title' AND local_title.origin = 'local'
     LEFT JOIN item_metadata_fields AS provider_title
         ON provider_title.item_id = library_items.id
         AND provider_title.field = 'title' AND provider_title.origin = 'provider'
     LEFT JOIN item_metadata_links AS metadata_link
         ON metadata_link.item_id = library_items.id
+    LEFT JOIN item_manual_covers AS manual_cover
+        ON manual_cover.item_id = library_items.id
+    LEFT JOIN item_local_covers AS local_cover
+        ON local_cover.item_id = library_items.id
 """
 
 
@@ -68,10 +81,6 @@ def _require_lastrowid(cursor: sqlite3.Cursor, message: str) -> int:
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-def _escape_like(query: str) -> str:
-    return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class LibraryService:
@@ -237,6 +246,50 @@ class LibraryService:
             online=resolved is not None,
         )
 
+    # ------------------------------------------------------------------ per-root scan rules
+    def get_scan_rules(self, root_id: int) -> ScanRules:
+        """Return the extra scan rules stored for one root (empty when none)."""
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT rules_json FROM root_scan_rules WHERE root_id = ?", (int(root_id),)
+            ).fetchone()
+        if row is None:
+            return ScanRules()
+        try:
+            return ScanRules.from_json(str(row["rules_json"]))
+        except ScanRulesError:
+            logger.warning("Ignoring malformed scan rules for root %s", root_id, exc_info=True)
+            return ScanRules()
+
+    def set_scan_rules(self, root_id: int, rules: ScanRules | Mapping[str, Any]) -> ScanRules:
+        """Validate and replace one root's scan rules; returns the stored value."""
+        validated = rules if isinstance(rules, ScanRules) else ScanRules.from_mapping(rules)
+        now = _utc_now()
+        with self.database.connection() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM library_roots WHERE id = ?", (int(root_id),)
+            ).fetchone()
+            if exists is None:
+                raise LibraryError(f"Library root does not exist: {root_id}")
+            connection.execute(
+                """
+                INSERT INTO root_scan_rules (root_id, rules_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(root_id) DO UPDATE SET
+                    rules_json = excluded.rules_json,
+                    updated_at = excluded.updated_at
+                """,
+                (int(root_id), validated.to_json(), now),
+            )
+            connection.commit()
+        return validated
+
+    def merge_scan_rules(self, root_id: int, updates: Mapping[str, Any]) -> ScanRules:
+        """Merge top-level keys into the root's stored rules without losing others."""
+        merged = self.get_scan_rules(root_id).to_mapping()
+        merged.update({str(key): value for key, value in updates.items()})
+        return self.set_scan_rules(root_id, ScanRules.from_mapping(merged))
+
     # ------------------------------------------------------------------ scanning
     def scan(
         self,
@@ -252,7 +305,6 @@ class LibraryService:
             if unknown:
                 raise LibraryError(f"Unknown folder categories: {sorted(unknown)}")
         selected_ids = set(root_ids) if root_ids is not None else None
-        results: list[RootScanResult] = []
         with self.database.connection() as connection:
             rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
             targets = [
@@ -262,8 +314,7 @@ class LibraryService:
                 and (selected_ids is None or int(row["id"]) in selected_ids)
             ]
             targets.sort(key=lambda row: (CATEGORY_ORDER.get(str(row["category"]), 99), row["id"]))
-            for row in targets:
-                results.append(self._scan_root(connection, row))
+            results = [self._scan_root(connection, row) for row in targets]
         rebuild_database_index(self.database)
         report = ScanReport(tuple(results))
         logger.info(
@@ -288,6 +339,11 @@ class LibraryService:
             connection.commit()
             logger.info("Library folder offline; history retained: %s", row["last_known_path"])
             return RootScanResult(root_id, category, "offline", None, 0, 0)
+        rules = self.get_scan_rules(root_id)
+
+        def ignored(name: str) -> bool:
+            return is_ignored_name(name) or rules.ignores(name)
+
         try:
             entries = list(os.scandir(root_dir))
             connection.execute("BEGIN IMMEDIATE")
@@ -302,11 +358,11 @@ class LibraryService:
             existing: dict[str, sqlite3.Row] = {}
             for old_row in old_rows:
                 relative = str(old_row["relative_path"])
-                if not is_ignored_name(relative):
+                if not ignored(relative):
                     existing[relative.casefold()] = old_row
             new_item_ids: list[int] = []
             for old_row in old_rows:
-                if is_ignored_name(str(old_row["relative_path"])):
+                if ignored(str(old_row["relative_path"])):
                     connection.execute(
                         "DELETE FROM library_items WHERE id = ?", (int(old_row["id"]),)
                     )
@@ -323,7 +379,7 @@ class LibraryService:
             )
             indexed = 0
             for entry in entries:
-                if is_ignored_name(entry.name):
+                if ignored(entry.name):
                     continue
                 try:
                     is_directory = entry.is_dir()
@@ -341,6 +397,7 @@ class LibraryService:
                 size_bytes = None if is_directory else int(stat.st_size)
                 match = existing.get(name.casefold())
                 if match is not None:
+                    item_id = int(match["id"])
                     connection.execute(
                         """
                         UPDATE library_items SET
@@ -358,7 +415,7 @@ class LibraryService:
                             size_bytes,
                             int(stat.st_mtime_ns),
                             now,
-                            int(match["id"]),
+                            item_id,
                         ),
                     )
                 else:
@@ -381,9 +438,16 @@ class LibraryService:
                             now,
                         ),
                     )
-                    new_item_ids.append(
-                        _require_lastrowid(cursor, "Could not index the library item.")
-                    )
+                    item_id = _require_lastrowid(cursor, "Could not index the library item.")
+                    new_item_ids.append(item_id)
+                self._sync_local_cover(
+                    connection,
+                    item_id,
+                    Path(entry.path),
+                    is_directory=is_directory,
+                    category=category,
+                    detected_at=now,
+                )
                 indexed += 1
             missing_row = connection.execute(
                 "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND "
@@ -419,14 +483,46 @@ class LibraryService:
             logger.exception("Could not scan library folder %s", root_dir)
             return RootScanResult(root_id, category, "error", str(root_dir), 0, 0, message)
 
+    @staticmethod
+    def _sync_local_cover(
+        connection: sqlite3.Connection,
+        item_id: int,
+        item_path: Path,
+        *,
+        is_directory: bool,
+        category: str,
+        detected_at: str,
+    ) -> None:
+        """Persist the read-only local cover path found during a scan."""
+        try:
+            relative = discover_local_cover(item_path, is_folder=is_directory, category=category)
+        except Exception:
+            logger.exception("Could not discover local cover for %s", item_path)
+            return
+        if relative is None:
+            connection.execute("DELETE FROM item_local_covers WHERE item_id = ?", (item_id,))
+            return
+        connection.execute(
+            """
+            INSERT INTO item_local_covers (item_id, relative_path, detected_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(item_id) DO UPDATE SET
+                relative_path = excluded.relative_path,
+                detected_at = excluded.detected_at
+            """,
+            (item_id, relative, detected_at),
+        )
+
     # ------------------------------------------------------------------ catalog queries
     @staticmethod
     def _effective_field_sql(field_name: str) -> str:
-        """SQL expression for the effective metadata value (manual wins)."""
+        """SQL expression for the effective metadata value (manual > local > provider)."""
         return (
             "COALESCE("
             "(SELECT value FROM item_metadata_fields "
             f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'manual'), "
+            "(SELECT value FROM item_metadata_fields "
+            f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'local'), "
             "(SELECT value FROM item_metadata_fields "
             f"WHERE item_id = library_items.id AND field = '{field_name}' AND origin = 'provider'))"
         )
@@ -445,14 +541,17 @@ class LibraryService:
             else Path(root_record.last_known_path)
         )
         full_path = base_root / str(row["relative_path"])
-        cover_path: str | None = None
-        if row["metadata_provider_id"] and row["metadata_provider_item_id"]:
-            candidate_cover = self.paths.covers_dir / cover_filename(
-                str(row["metadata_provider_id"]),
-                str(row["metadata_provider_item_id"]),
-            )
-            if candidate_cover.is_file():
-                cover_path = str(candidate_cover)
+        cover_state = resolve_cover_source(
+            self.paths.covers_dir,
+            manual_filename=row["manual_cover_filename"],
+            provider_id=row["metadata_provider_id"],
+            provider_item_id=row["metadata_provider_item_id"],
+            local_relative=row["local_cover_relative"],
+            item_path=full_path,
+            is_folder=str(row["kind"]) == "folder",
+            available=item_availability == "available",
+        )
+        cover_path = cover_state.path
         return LibraryItem(
             id=int(row["id"]),
             root_id=int(row["root_id"]),
@@ -521,12 +620,17 @@ class LibraryService:
         availability: str = "all",
         completion: str = "all",
         include_mixed_hidden: bool = False,
+        include_text: bool = True,
     ) -> list[LibraryItem]:
         """Return catalog items filtered by category, text, tags and metadata.
 
         ``completion`` filters on the playback finished state stored in
         ``playback_completion``: ``all``, ``finished`` (watched to the end or
         marked manually), or ``unfinished`` (never finished).
+
+        ``include_text`` merges chunk hits from the rebuildable full-text cache
+        (TXT/EPUB bodies, subtitles, LRC, NFO).  Callers that respect the
+        "full-text search" setting pass ``False`` when it is switched off.
 
         Category listings omit items assigned to a mixed collection by default.
         ``include_mixed_hidden=True`` keeps them so composite views can apply
@@ -571,17 +675,22 @@ class LibraryService:
                     "WHERE mixed_hidden.library_item_id = library_items.id)"
                 )
         text = query.strip()
+        fts_allowed: set[int] | None = None
         if text:
-            pattern = f"%{_escape_like(text)}%"
+            pattern = f"%{escape_like(text)}%"
             with self.database.connection() as connection:
-                fts_ids = search_entity_ids(connection, text, "item")
+                fts_ids = search_entity_ids(connection, text, "item", include_text=include_text)
             if fts_ids is not None:
-                if fts_ids:
+                if not fts_ids:
+                    clauses.append("0")
+                elif len(fts_ids) <= 500:
                     placeholders = ", ".join("?" for _ in fts_ids)
                     clauses.append(f"library_items.id IN ({placeholders})")
                     parameters.extend(sorted(fts_ids))
                 else:
-                    clauses.append("0")
+                    # Very common search terms can match more rows than SQLite's
+                    # bound-variable limit; filter the candidate rows in Python.
+                    fts_allowed = fts_ids
             else:
                 # Short queries (trigram needs 3+ characters) and FTS failures
                 # keep the original LIKE behavior, extended to metadata/tags.
@@ -597,6 +706,16 @@ class LibraryService:
                         "voice_actors",
                     )
                 )
+                body_clause = ""
+                if include_text:
+                    body_clause = (
+                        " OR EXISTS (SELECT 1 FROM library_text_search AS chunk "
+                        "JOIN text_sources AS src "
+                        "ON src.id = chunk.source_id "
+                        "WHERE chunk.item_id = library_items.id "
+                        "AND src.status = 'indexed' "
+                        "AND chunk.text LIKE ? ESCAPE '\\')"
+                    )
                 clauses.append(
                     "(library_items.title LIKE ? ESCAPE '\\' "
                     "OR library_items.name LIKE ? ESCAPE '\\' "
@@ -607,11 +726,19 @@ class LibraryService:
                     "OR EXISTS (SELECT 1 FROM item_tags JOIN tag_aliases "
                     "ON tag_aliases.tag_id = item_tags.tag_id "
                     "WHERE item_tags.item_id = library_items.id "
-                    "AND tag_aliases.alias LIKE ? ESCAPE '\\'))"
+                    "AND tag_aliases.alias LIKE ? ESCAPE '\\')"
+                    f"{body_clause})"
                 )
-                parameters.extend(
-                    (pattern, pattern, *(pattern for _ in range(7)), pattern, pattern)
-                )
+                fallback_parameters: list[object] = [
+                    pattern,
+                    pattern,
+                    *(pattern for _ in range(7)),
+                    pattern,
+                    pattern,
+                ]
+                if include_text:
+                    fallback_parameters.append(pattern)
+                parameters.extend(fallback_parameters)
         if selected_tag_ids:
             with self.database.connection() as connection:
                 descendant_sets = descendant_tag_sets(connection, selected_tag_ids)
@@ -655,7 +782,7 @@ class LibraryService:
         ):
             term = term_text.strip()
             if term:
-                pattern = f"%{_escape_like(term)}%"
+                pattern = f"%{escape_like(term)}%"
                 clauses.append(self._effective_field_sql(field_name) + " LIKE ? ESCAPE '\\'")
                 parameters.append(pattern)
         release_expr = self._effective_field_sql("release_date")
@@ -685,7 +812,9 @@ class LibraryService:
             item = self._item_from_row(row, roots)
             if item is None:
                 continue
-            if availability != "all" and item.availability != availability:
+            if fts_allowed is not None and item.id not in fts_allowed:
+                continue
+            if availability not in ("all", item.availability):
                 continue
             items.append(item)
 
@@ -746,7 +875,7 @@ class LibraryService:
         return bool(favorite)
 
     def counts_by_category(self) -> dict[str, int]:
-        counts: dict[str, int] = {category: 0 for category in FOLDER_CATEGORIES}
+        counts: dict[str, int] = dict.fromkeys(FOLDER_CATEGORIES, 0)
         with self.database.connection() as connection:
             rows = connection.execute(
                 """

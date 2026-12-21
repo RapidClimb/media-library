@@ -63,6 +63,18 @@ class MoveRecord:
     finished_at: str
 
 
+@dataclass(frozen=True, slots=True)
+class UndoMoveResult:
+    """Outcome of moving one completed inbox move back to its original path."""
+
+    record_id: int
+    restored_path: Path
+    moved_from: Path
+    method: str
+    file_count: int
+    bytes_moved: int
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
@@ -379,6 +391,137 @@ class MoveService:
             connection.commit()
             return int(cast(int, cursor.lastrowid))
 
+    def _record_from_row(self, row) -> MoveRecord:
+        return MoveRecord(
+            id=int(row["id"]),
+            source_path=str(row["source_path"]),
+            destination_path=str(row["destination_path"]),
+            original_name=str(row["original_name"]),
+            final_name=str(row["final_name"]),
+            category=str(row["destination_category"]),
+            method=str(row["method"]),
+            conflict_renamed=bool(row["conflict_renamed"]),
+            status=str(row["status"]),
+            file_count=int(row["file_count"]),
+            bytes_moved=int(row["bytes_moved"]),
+            message=row["message"],
+            started_at=str(row["started_at"]),
+            finished_at=str(row["finished_at"]),
+        )
+
+    def get_record(self, record_id: int) -> MoveRecord | None:
+        """Return one move-history row, or ``None`` when it does not exist."""
+        with self.database.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT id, source_path, destination_path, original_name, final_name,
+                       destination_category, method, conflict_renamed, status,
+                       file_count, bytes_moved, message, started_at, finished_at
+                FROM move_history WHERE id = ?
+                """,
+                (int(record_id),),
+            ).fetchone()
+        return self._record_from_row(row) if row is not None else None
+
+    def undo_block_reason(self, record: MoveRecord) -> str | None:
+        """Return a stable reason code when ``record`` cannot be undone safely."""
+        if record.status != "completed":
+            return "status"
+        if record.category not in FOLDER_CATEGORIES:
+            return "category"
+        source = Path(record.source_path)
+        destination = Path(record.destination_path)
+        try:
+            inbox = self.inbox_dir.resolve()
+            if source.name != record.original_name or source.parent.resolve() != inbox:
+                return "outside_inbox"
+            if not os.path.lexists(destination):
+                return "destination_missing"
+            if os.path.lexists(source):
+                return "source_occupied"
+            if destination.is_symlink() or destination.is_junction() or not destination.exists():
+                return "unsupported"
+            if not destination.parent.is_dir():
+                return "destination_missing"
+        except OSError:
+            return "unavailable"
+        return None
+
+    def undo_move(self, record_id: int) -> UndoMoveResult:
+        """Move a completed inbox move back, verifying every byte afterwards.
+
+        Undo never overwrites: the original inbox path must be free and the
+        moved item must still exist at the recorded destination.  A copy-based
+        undo stages the copy beside the inbox and removes the destination only
+        after the manifest matches.
+        """
+        record = self.get_record(record_id)
+        if record is None:
+            raise MoveError("The move history record does not exist.")
+        reason = self.undo_block_reason(record)
+        if reason is not None:
+            raise MoveError(f"This move cannot be undone ({reason}).")
+        source = Path(record.destination_path)
+        destination = Path(record.source_path)
+        started_at = _utc_now()
+        try:
+            before_manifest, file_count, total_bytes = _manifest(source)
+        except (OSError, MoveError) as exc:
+            raise MoveError(f"Could not inspect the moved item: {exc}") from exc
+        inverse = MovePlan(
+            category=record.category,
+            source=source,
+            destination_dir=destination.parent,
+            destination=destination,
+            conflict_renamed=False,
+            original_name=source.name,
+            final_name=destination.name,
+        )
+        method = "rename"
+        try:
+            try:
+                os.rename(source, destination)
+            except OSError as exc:
+                if not _is_cross_device(exc):
+                    raise
+                method = "copy_verify_delete"
+                status, message, file_count, total_bytes = self._copy_verify_move(inverse)
+                if status != "completed":
+                    raise MoveError(message or "Copy-based undo did not finish cleanly.") from exc
+            after_manifest, after_files, after_bytes = _manifest(destination)
+            if (
+                after_manifest != before_manifest
+                or after_files != file_count
+                or after_bytes != total_bytes
+                or os.path.lexists(source)
+            ):
+                raise MoveError(
+                    "Post-move verification failed; inspect both folders before retrying."
+                )
+        except MoveError:
+            logger.exception("Undo of move %s failed", record_id)
+            raise
+        except Exception as exc:
+            logger.exception("Undo of move %s failed", record_id)
+            raise MoveError(f"Undo failed: {type(exc).__name__}: {exc}") from exc
+        logger.info(
+            "Inbox move undone: %s -> %s (%s, %s files, %s bytes, started %s)",
+            source,
+            destination,
+            method,
+            file_count,
+            total_bytes,
+            started_at,
+        )
+        return UndoMoveResult(
+            record_id=record.id,
+            restored_path=destination,
+            moved_from=source,
+            method=method,
+            file_count=file_count,
+            bytes_moved=total_bytes,
+        )
+
     def recent_history(self, limit: int = 100) -> list[MoveRecord]:
         safe_limit = max(1, min(int(limit), 500))
         with self.database.connection() as connection:
@@ -393,22 +536,4 @@ class MoveService:
                 """,
                 (safe_limit,),
             ).fetchall()
-        return [
-            MoveRecord(
-                id=int(row["id"]),
-                source_path=str(row["source_path"]),
-                destination_path=str(row["destination_path"]),
-                original_name=str(row["original_name"]),
-                final_name=str(row["final_name"]),
-                category=str(row["destination_category"]),
-                method=str(row["method"]),
-                conflict_renamed=bool(row["conflict_renamed"]),
-                status=str(row["status"]),
-                file_count=int(row["file_count"]),
-                bytes_moved=int(row["bytes_moved"]),
-                message=row["message"],
-                started_at=str(row["started_at"]),
-                finished_at=str(row["finished_at"]),
-            )
-            for row in rows
-        ]
+        return [self._record_from_row(row) for row in rows]

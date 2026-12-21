@@ -81,7 +81,7 @@ def test_grid_selection_search_and_category_navigation(qapp, populated) -> None:
     assert win._detail_values["root"].toolTip() == str(home / "游戏" / "Alpha Quest")
     assert win._open_folder_button.isHidden() is False
     assert win._detail_values["root"].text() == str(home / "游戏")
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", win._detail_values["indexed"].text())
+    assert re.fullmatch(r"\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}", win._detail_values["indexed"].text())
 
     win._search_input.setText("quest")
     qapp.processEvents()
@@ -229,7 +229,7 @@ def test_detail_actions_and_playback_activity(qapp, populated) -> None:
 
 def test_open_media_dispatches_to_player_or_viewer(qapp, populated, monkeypatch) -> None:
     import media_library.ui.features.images.image_page as image_page_module
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     win, _context, home = populated
     calls: list[tuple] = []
@@ -303,7 +303,7 @@ def test_scan_formats_size_and_local_time_helpers() -> None:
     assert format_size(1024 * 1024 * 3) == "3.0 MB"
     assert format_local_time("not-a-timestamp") == "not-a-timestamp"
     assert re.fullmatch(
-        r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", format_local_time("2026-12-14T15:00:00+00:00")
+        r"\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}", format_local_time("2026-12-14T15:00:00+00:00")
     )
 
 

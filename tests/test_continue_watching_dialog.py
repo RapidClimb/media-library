@@ -67,13 +67,16 @@ def test_continue_watching_dialog_lists_entries_and_reports_selection(qapp, tmp_
         first = dialog._list.item(0).text()
         assert "Beta" in first
         assert "50%" in first and "01:40" in first and "03:20" in first
-        assert "2026-12-17" in first
+        assert "2026.12.17" in first
         second = dialog._list.item(1).text()
         assert "Alpha" in second and "25%" in second and "00:50" in second
         assert dialog._summary_label.text().startswith("2 个可续播条目")
         assert dialog._open_button.isEnabled() is True
         assert dialog.windowTitle() == "继续观看"
         assert dialog._list.currentRow() == 0
+        line = dialog._list.fontMetrics().lineSpacing()
+        assert dialog._list.item(0).sizeHint().height() >= 2 * line
+        assert dialog._list.item(1).sizeHint().height() >= 2 * line
 
         # Selecting another row and activating the primary button reports that id.
         dialog._list.setCurrentRow(1)
@@ -306,7 +309,7 @@ def test_main_window_completion_filter_summary_and_persistence(qapp, window, mon
 def test_main_window_continue_watching_button_opens_item_and_clears_filters(
     qapp, window, monkeypatch
 ) -> None:
-    import media_library.ui.main_window as main_window_module
+    import media_library.ui.main_window_actions as main_window_module
 
     win, items = window
     calls: list[object] = []

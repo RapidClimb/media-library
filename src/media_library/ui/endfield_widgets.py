@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import ClassVar
 
 from PySide6.QtCore import (
     QAbstractAnimation,
@@ -74,9 +75,9 @@ __all__ = [
 class ChamferButton(QPushButton):
     """A button painted as a cut-corner block; the role comes from objectName."""
 
-    _NAV = {"navButton", "settingsSidebarButton", "settingsNavButton"}
-    _CHOICE = {"themeChoiceButton"}
-    _WIPE = {"primary", "secondary", "mini"}
+    _NAV: ClassVar[set[str]] = {"navButton", "settingsSidebarButton", "settingsNavButton"}
+    _CHOICE: ClassVar[set[str]] = {"themeChoiceButton"}
+    _WIPE: ClassVar[set[str]] = {"primary", "secondary", "mini"}
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -103,6 +104,8 @@ class ChamferButton(QPushButton):
             return "primary"
         if name == "miniButton":
             return "mini"
+        if name == "dangerButton":
+            return "danger"
         return "secondary"
 
     def _measure_font(self, text: str = ""):
@@ -238,6 +241,15 @@ class ChamferButton(QPushButton):
         def tok(key: str) -> QColor:
             return _widget_token(self, key)
 
+        if kind == "danger":
+            # Red is reserved for destructive actions: paper face, danger
+            # hairline and label; hover / press fill with danger and switch
+            # the label to the paper colour for contrast.
+            if not enabled:
+                return tok("paper"), tok("ink2"), tok("rule"), 5.0
+            if pressed or hovered:
+                return tok("danger"), tok("paper"), tok("danger"), 5.0
+            return tok("paper"), tok("danger"), tok("danger"), 5.0
         if kind == "primary":
             if not enabled:
                 return tok("chip"), tok("ink2"), tok("chip"), 8.0
@@ -435,7 +447,7 @@ class ChamferButton(QPushButton):
         foreground: QColor,
         checked: bool,
     ) -> None:
-        font = button_font(text, size=14, weight=700)
+        font = button_font(text, size=13, weight=700)
         painter.setFont(font)
         painter.setPen(foreground)
         text_rect = QRectF(rect.left() + 18, rect.top(), rect.width() - 46, rect.height())
@@ -1092,8 +1104,8 @@ class AccentTitle(QLabel):
 class BadgeLabel(QLabel):
     """Small painted status badge (replaces QSS dynamic-property rules)."""
 
-    _FLAG_STATES = {"offline", "missing", "error"}
-    _ALERT_STATES = {
+    _FLAG_STATES: ClassVar[set[str]] = {"offline", "missing", "error"}
+    _ALERT_STATES: ClassVar[set[str]] = {
         "offline",
         "missing",
         "staged",
@@ -1228,13 +1240,17 @@ class ElidedLabel(QLabel):
 class ThemedFrame(QFrame):
     """Flat surface frame for the player; role comes from its objectName."""
 
-    _SURFACES: dict[str, tuple[str, str | None, str | None]] = {
+    _SURFACES: ClassVar[dict[str, tuple[str, str | None, str | None]]] = {
         "playerControls": ("command", "top", "rule"),
         "playlistPanel": ("panel", "left", "rule"),
+        "nowPlayingBlock": ("paper", "bottom", "rule"),
         "playlistFooter": ("paper", "top", "rule"),
         "playbackOptions": ("paper", "top", "rule"),
+        "chaptersPanel": ("panel", "top", "rule"),
         "transportBar": ("panel", "top", "rule"),
         "sidePanel": ("panel", "left", "rule"),
+        "readerPaper": ("panel", "all", "rule"),
+        "readerToc": ("panel", "right", "rule"),
     }
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
@@ -1253,6 +1269,14 @@ class ThemedFrame(QFrame):
                 painter.drawLine(rect.left(), rect.top(), rect.right(), rect.top())
             elif edge == "left":
                 painter.drawLine(rect.left(), rect.top(), rect.left(), rect.bottom())
+            elif edge == "right":
+                painter.drawLine(rect.right(), rect.top(), rect.right(), rect.bottom())
+            elif edge == "all":
+                pen = QPen(QColor(_widget_token(self, edge_color_key)), 1.0)
+                pen.setCosmetic(True)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(rect.adjusted(0, 0, -1, -1))
         painter.end()
 
 

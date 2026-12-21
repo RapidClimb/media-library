@@ -1,0 +1,182 @@
+"""High-DPI layout regression audit across dialogs, three languages and sizes.
+
+The Windows 150 % "About" clipping bug passed every offscreen DPR-1 check.
+These tests walk the rendered widget tree with ``tests/ui_layout_audit.py``
+and assert that no wrapped label, button or child widget is clipped.  The same
+scenario runs on the real Windows platform through ``scripts/ui_layout_smoke.py``.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+from ui_layout_audit import (
+    AUDIT_DIALOG_NAMES,
+    AUDIT_DIALOG_SIZES,
+    AUDIT_LANGUAGES,
+    AUDIT_WINDOW_SIZES,
+    SETTINGS_SECTIONS,
+    audit_layout,
+    create_audit_env,
+    create_audit_window,
+    dialog_factories,
+    format_findings,
+    seed_audit_home,
+)
+
+from media_library.ui.dialog_scaffold import WrappedLabel
+from media_library.ui.settings_dialog import SettingsDialog
+
+
+def _settle(app: QApplication, budget_ms: int = 30) -> None:
+    deadline = time.monotonic() + budget_ms / 1000.0
+    while time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.002)
+    app.processEvents()
+
+
+@pytest.fixture(scope="module")
+def audit_env(tmp_path_factory):
+    home = tmp_path_factory.mktemp("layout-audit") / "home"
+    seed_audit_home(home)
+    return create_audit_env(home)
+
+
+@pytest.fixture(scope="module")
+def audit_window(qapp, audit_env):
+    window = create_audit_window(qapp, audit_env)
+    yield window
+    window.close()
+    qapp.processEvents()
+
+
+def _audit_sizes(app: QApplication, target: QWidget) -> None:
+    name = f"{type(target).__name__}({target.objectName()})"
+    for requested_width, requested_height in AUDIT_DIALOG_SIZES:
+        width = max(requested_width, target.minimumWidth())
+        height = max(requested_height, target.minimumHeight())
+        target.resize(width, height)
+        _settle(app)
+        findings = audit_layout(target)
+        assert findings == [], format_findings(f"{name} at {width}x{height}", findings)
+
+
+def test_audit_helpers_detect_clipped_wrapped_label(qapp) -> None:
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    label = WrappedLabel("这是一段必须换行显示的说明文字。" * 12, host)
+    layout.addWidget(label)
+    host.resize(320, 40)
+    host.show()
+    qapp.processEvents()
+    label.setFixedHeight(12)
+    qapp.processEvents()
+    kinds = {finding.kind for finding in audit_layout(host)}
+    assert "wrapped-label-clipped" in kinds
+    host.close()
+
+
+@pytest.mark.parametrize("dialog_name", AUDIT_DIALOG_NAMES)
+def test_dialog_layout_audit_across_languages_and_sizes(
+    qapp, audit_env, audit_window, dialog_name: str
+) -> None:
+    factories = dialog_factories(audit_env, audit_window)
+    for language in AUDIT_LANGUAGES:
+        assert audit_window.set_language(language) is True
+        _settle(qapp)
+        dialog = factories[dialog_name]()
+        try:
+            dialog.show()
+            _settle(qapp, 40)
+            if dialog_name == "settings":
+                for section in SETTINGS_SECTIONS:
+                    dialog._show_section(section)
+                    _settle(qapp)
+                    _audit_sizes(qapp, dialog)
+            else:
+                _audit_sizes(qapp, dialog)
+        finally:
+            dialog.close()
+            _settle(qapp, 10)
+    assert audit_window.set_language("zh_CN") is True
+    _settle(qapp)
+
+
+def test_main_window_layout_audit_across_languages_and_sizes(qapp, audit_env, audit_window) -> None:
+    window = audit_window
+    for language in AUDIT_LANGUAGES:
+        assert window.set_language(language) is True
+        _settle(qapp)
+        for width, height in AUDIT_WINDOW_SIZES:
+            window.resize(width, height)
+            _settle(qapp, 40)
+            if window._model.rowCount() > 0:
+                window._list_view.setCurrentIndex(window._model.index(0, 0))
+                _settle(qapp)
+            findings = audit_layout(window)
+            assert findings == [], format_findings(
+                f"MainWindow at {window.width()}x{window.height()} [{language}]",
+                findings,
+            )
+    assert window.set_language("zh_CN") is True
+    _settle(qapp)
+
+
+def test_detail_primary_actions_stay_visible_at_minimum_size(qapp, audit_env, audit_window) -> None:
+    # The 1120x680 layout leaves the detail dossier only ~250px tall. Primary
+    # actions live in a pinned footer so starting and favouriting never fall
+    # below the scroll fold in any supported language.
+    window = audit_window
+    try:
+        for language in AUDIT_LANGUAGES:
+            assert window.set_language(language) is True
+            _settle(qapp)
+            for width, height in AUDIT_WINDOW_SIZES:
+                window.resize(width, height)
+                _settle(qapp, 30)
+                row = next(
+                    index
+                    for index, item in enumerate(window._model.items())
+                    if item.id == audit_env.game_item.id
+                )
+                window._list_view.setCurrentIndex(window._model.index(row, 0))
+                _settle(qapp, 30)
+                assert window._detail_stack.currentIndex() == 1
+                panel = window._detail_panel
+                for button in (window._play_button, window._favorite_button):
+                    assert button.isVisible()
+                    top_left = button.mapTo(panel, button.rect().topLeft())
+                    assert top_left.y() >= 0
+                    assert top_left.y() + button.height() <= panel.height()
+    finally:
+        assert window.set_language("zh_CN") is True
+        window.resize(1280, 800)
+        _settle(qapp)
+
+
+def test_wrapped_labels_are_never_capped_below_measure(qapp, audit_env, audit_window) -> None:
+    # Guard the specific class of the About-page regression: every visible
+    # WrappedLabel in Settings -> About must fit at every supported size.
+    dialog = SettingsDialog(audit_env.context, audit_window)
+    try:
+        dialog.show()
+        _settle(qapp, 40)
+        dialog._show_section("about")
+        _settle(qapp)
+        for width, height in AUDIT_DIALOG_SIZES:
+            dialog.resize(width, height)
+            _settle(qapp)
+            labels = [
+                label
+                for label in dialog.findChildren(QLabel)
+                if isinstance(label, WrappedLabel) and label.isVisible()
+            ]
+            assert labels
+            for label in labels:
+                assert label.height() >= label.heightForWidth(label.width())
+    finally:
+        dialog.close()
+        _settle(qapp)

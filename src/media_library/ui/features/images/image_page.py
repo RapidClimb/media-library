@@ -7,7 +7,7 @@ import os
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -175,6 +175,45 @@ class ImageBrowserWidget(LibraryCardsPage):
             self.detailItemChanged.emit(None)
             return
         self.detailItemChanged.emit(self._detail_item_for_key(self._grid_row_keys[current.row()]))
+
+    def current_card_key(self) -> str | None:
+        """Return the key of the selected card, or ``None`` when nothing is selected."""
+        index = self.grid.currentIndex()
+        row = index.row()
+        if index.isValid() and 0 <= row < len(self._grid_row_keys):
+            return self._grid_row_keys[row]
+        return None
+
+    def select_card(self, key: str) -> bool:
+        """Select the card for ``key`` in the current grid and refresh its dossier.
+
+        Used after a selection-preserving rebuild (rating, favourite, metadata
+        refresh) so the right-hand detail panel follows the same card instead
+        of closing. Returns ``False`` when the rebuilt grid has no such card.
+        """
+        row = self._grid_row_index.get(key)
+        if row is None:
+            return False
+        index = self._grid_model.index(row, 0)
+        selection = self.grid.selectionModel()
+        already_current = self.grid.currentIndex() == index
+        self.grid.setCurrentIndex(index)
+        if not selection.isSelected(index):
+            selection.select(
+                index,
+                QItemSelectionModel.SelectionFlag.ClearAndSelect
+                | QItemSelectionModel.SelectionFlag.Rows,
+            )
+        self.grid.scrollTo(index)
+        if already_current:
+            # A model reset can leave the same row current, in which case
+            # setCurrentIndex() is a no-op and currentChanged never fires.
+            self.detailItemChanged.emit(self._detail_item_for_key(key))
+        return True
+
+    def invalidate_library_lookup(self) -> None:
+        """Rebuild the borrowed library rows on the next dossier lookup."""
+        self._library_lookup_fresh = False
 
     @staticmethod
     def _path_key(path: str | Path) -> str:
@@ -578,7 +617,7 @@ class AlbumBrowserDialog(QDialog):
         self.resize(1080, 720)
         self.setMinimumSize(720, 480)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(24, 16, 24, 16)
         self.browser = ImageBrowserWidget(context, self)
         layout.addWidget(self.browser, 1)
         polish_endfield(self)

@@ -10,6 +10,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .image_plugins import register_image_plugins
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_THUMBNAIL_WIDTH = 480
@@ -48,6 +50,7 @@ class ThumbnailCache:
             return target
         temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
+            register_image_plugins()
             with Image.open(source) as source_image:
                 image = ImageOps.exif_transpose(source_image).convert("RGB")
                 image.thumbnail(

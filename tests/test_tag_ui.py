@@ -400,7 +400,7 @@ def test_tag_editor_validation_and_english_dialog_texts(qapp, tag_window) -> Non
         editor_en = TagEditorDialog(context)
         assert editor_en.windowTitle() == "New tag"
         manager_en = TagManagerDialog(context)
-        assert "TAG MANAGEMENT" in [
+        assert "// TAG MANAGEMENT" in [
             label.text() for label in manager_en.findChildren(type(manager_en._summary_label))
         ]
         manager_en.close()

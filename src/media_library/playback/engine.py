@@ -3,15 +3,43 @@
 from __future__ import annotations
 
 import logging
+import math
+import re
 import threading
+import time
 from collections import deque
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .runtime import PlaybackError, PlaybackUnavailable, load_mpv_module
 
 logger = logging.getLogger(__name__)
+
+SUBTITLE_DELAY_LIMIT_SECONDS = 60.0
+SUBTITLE_FONT_SIZE_RANGE = (16.0, 120.0)
+SUBTITLE_OUTLINE_RANGE = (0.0, 12.0)
+REPLAYGAIN_MODES: tuple[str, ...] = ("off", "track", "album")
+_REPLAYGAIN_TO_MPV = {"off": "no", "track": "track", "album": "album"}
+_UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+SCREENSHOT_WAIT_SECONDS = 2.0
+
+
+@dataclass(frozen=True, slots=True)
+class Chapter:
+    """One chapter entry reported by libmpv's ``chapter-list`` property."""
+
+    index: int
+    title: str
+    time: float
+
+
+def _safe_stem(stem: str) -> str:
+    cleaned = _UNSAFE_FILENAME.sub("_", stem).strip(" .")
+    return cleaned[:80] or "screenshot"
+
 
 _WINDOWS_TO_LOGGING = {
     "fatal": logging.ERROR,
@@ -195,6 +223,86 @@ class MpvEngine:
             return None
         return str(value) if value is not None else None
 
+    @property
+    def sub_delay(self) -> float:
+        """Subtitle delay in seconds (positive shows subtitles later)."""
+        if self._closed or self._player is None:
+            return 0.0
+        try:
+            value = self._player.sub_delay
+        except Exception:
+            return 0.0
+        return float(value) if value is not None else 0.0
+
+    @property
+    def subtitle_font_size(self) -> float:
+        if self._closed or self._player is None:
+            return 0.0
+        try:
+            value = self._player.sub_font_size
+        except Exception:
+            return 0.0
+        return float(value) if value is not None else 0.0
+
+    @property
+    def subtitle_outline(self) -> float:
+        if self._closed or self._player is None:
+            return 0.0
+        try:
+            value = self._player.sub_border_size
+        except Exception:
+            return 0.0
+        return float(value) if value is not None else 0.0
+
+    @property
+    def replaygain(self) -> str:
+        if self._closed or self._player is None:
+            return "off"
+        try:
+            value = self._player.replaygain
+        except Exception:
+            return "off"
+        if value in (None, False, "no", "off", "false", "False"):
+            return "off"
+        text = str(value).lower()
+        return text if text in REPLAYGAIN_MODES else "off"
+
+    @property
+    def chapters(self) -> tuple[Chapter, ...]:
+        """Chapters reported for the loaded file, in playback order."""
+        if self._closed or self._player is None:
+            return ()
+        try:
+            raw = self._player.chapter_list
+        except Exception:
+            return ()
+        chapters: list[Chapter] = []
+        for entry in raw or ():
+            if not isinstance(entry, Mapping):
+                continue
+            try:
+                start = max(0.0, float(entry.get("time", 0.0) or 0.0))
+            except (TypeError, ValueError):
+                continue
+            title = str(entry.get("title") or "").strip()
+            chapters.append(Chapter(index=len(chapters), title=title, time=start))
+        return tuple(chapters)
+
+    @property
+    def chapter_index(self) -> int | None:
+        if self._closed or self._player is None:
+            return None
+        try:
+            value = self._player.chapter
+        except Exception:
+            return None
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
     def _require_player(self):
         if self._closed or self._player is None:
             raise PlaybackError("The playback engine is closed.")
@@ -320,6 +428,89 @@ class MpvEngine:
         player = self._require_player()
         player.ab_loop_a = "no"
         player.ab_loop_b = "no"
+
+    def set_sub_delay(self, seconds: float) -> float:
+        """Shift subtitle timing within ±60 s and return the clamped value."""
+        player = self._require_player()
+        value = float(seconds)
+        if not math.isfinite(value):
+            raise ValueError("Subtitle delay must be a finite number")
+        clamped = max(-SUBTITLE_DELAY_LIMIT_SECONDS, min(SUBTITLE_DELAY_LIMIT_SECONDS, value))
+        player.sub_delay = clamped
+        return clamped
+
+    def set_subtitle_font_size(self, size: float) -> float:
+        """Set the plain-text subtitle font size (16–120) and return the clamped value."""
+        player = self._require_player()
+        value = float(size)
+        if not math.isfinite(value):
+            raise ValueError("Subtitle font size must be a finite number")
+        low, high = SUBTITLE_FONT_SIZE_RANGE
+        clamped = max(low, min(high, value))
+        player.sub_font_size = clamped
+        return clamped
+
+    def set_subtitle_outline(self, size: float) -> float:
+        """Set the subtitle outline width (0–12) and return the clamped value."""
+        player = self._require_player()
+        value = float(size)
+        if not math.isfinite(value):
+            raise ValueError("Subtitle outline must be a finite number")
+        low, high = SUBTITLE_OUTLINE_RANGE
+        clamped = max(low, min(high, value))
+        player.sub_border_size = clamped
+        return clamped
+
+    def set_replaygain(self, mode: str) -> str:
+        """Apply ReplayGain processing: ``off``, ``track`` or ``album``."""
+        if mode not in REPLAYGAIN_MODES:
+            raise ValueError(f"Unsupported ReplayGain mode: {mode!r}")
+        player = self._require_player()
+        player.replaygain = _REPLAYGAIN_TO_MPV[mode]
+        return mode
+
+    def set_chapter(self, index: int) -> None:
+        """Jump to the chapter at *index* (zero-based)."""
+        chapters = self.chapters
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(chapters):
+            raise ValueError(f"Chapter index out of range: {index!r}")
+        player = self._require_player()
+        try:
+            player.chapter = index
+        except Exception as exc:
+            raise PlaybackError(f"Could not switch to chapter {index + 1}: {exc}") from exc
+
+    def save_screenshot(self, directory: Path | str) -> Path:
+        """Write a PNG of the current video frame (with subtitles) into *directory*."""
+        if self._media_path is None:
+            raise PlaybackError("No media is loaded.")
+        player = self._require_player()
+        target_dir = Path(directory).expanduser()
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise PlaybackError(f"Could not create screenshot folder: {exc}") from exc
+        stem = _safe_stem(self._media_path.stem)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = target_dir / f"{stem}_{stamp}.png"
+        counter = 2
+        while target.exists():
+            target = target_dir / f"{stem}_{stamp}_{counter}.png"
+            counter += 1
+        try:
+            player.command("screenshot-to-file", str(target), "subtitles")
+        except Exception as exc:
+            raise PlaybackError(f"Could not save screenshot: {exc}") from exc
+        deadline = time.monotonic() + SCREENSHOT_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                if target.is_file() and target.stat().st_size > 0:
+                    logger.info("Screenshot saved: %s", target)
+                    return target
+            except OSError:
+                pass
+            time.sleep(0.02)
+        raise PlaybackError("Could not save screenshot: no image was written.")
 
     def seek(self, seconds: float) -> None:
         """Seek to an absolute timestamp, clamped to the clip duration."""

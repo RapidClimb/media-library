@@ -61,6 +61,14 @@ class AppPaths:
         return self.data_dir / "thumbs"
 
     @property
+    def screenshots_dir(self) -> Path:
+        return self.data_dir / "screenshots"
+
+    @property
+    def playback_volumes_path(self) -> Path:
+        return self.data_dir / "playback_volumes.json"
+
+    @property
     def inbox_dir(self) -> Path:
         return self.home / INBOX_DIR_NAME
 
@@ -82,11 +90,18 @@ class AppPaths:
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.covers_dir.mkdir(parents=True, exist_ok=True)
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
+        self.screenshots_dir.mkdir(parents=True, exist_ok=True)
 
     def ensure_writable(self) -> None:
         """Ensure the data folders exist and accept a real write/delete probe."""
         self.ensure_runtime_dirs()
-        for directory in (self.data_dir, self.logs_dir, self.covers_dir, self.thumbs_dir):
+        for directory in (
+            self.data_dir,
+            self.logs_dir,
+            self.covers_dir,
+            self.thumbs_dir,
+            self.screenshots_dir,
+        ):
             probe = directory / f".media-library-write-test-{os.getpid()}.tmp"
             try:
                 probe.write_text("write probe", encoding="utf-8")

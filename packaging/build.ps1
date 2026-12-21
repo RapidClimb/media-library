@@ -12,7 +12,8 @@ param(
     [switch]$SkipInstaller,
     [switch]$SkipPortable,
     [switch]$SkipLibmpvHashCheck,
-    [string]$InnoCompiler = ''
+    [string]$InnoCompiler = '',
+    [string]$DistDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +40,13 @@ if (-not $SkipLibmpvHashCheck -and $actualHash -ne $expectedHash) {
     throw "libmpv SHA-256 mismatch: $actualHash (expected $expectedHash). Use -SkipLibmpvHashCheck only after recording a new verified runtime in docs\THIRD_PARTY.md."
 }
 
-$distDir = Join-Path $projectRoot 'dist'
+$distDir = if ([string]::IsNullOrWhiteSpace($DistDir)) {
+    Join-Path $projectRoot 'dist'
+} elseif ([IO.Path]::IsPathRooted($DistDir)) {
+    [IO.Path]::GetFullPath($DistDir)
+} else {
+    [IO.Path]::GetFullPath((Join-Path $projectRoot $DistDir))
+}
 $workDir = Join-Path $projectRoot 'build\pyinstaller'
 $appDir = Join-Path $distDir 'MediaLibrary'
 $installerDir = Join-Path $distDir 'installer'
@@ -66,6 +73,39 @@ foreach ($name in @('libmpv-2.dll', 'LICENSE.LGPL', 'build-details.md')) {
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\THIRD_PARTY.md') -Destination (Join-Path $appDir 'THIRD_PARTY.md') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $appDir 'LICENSE') -Force
+
+Write-Host '== Copy Pillow plugin license notices =='
+# The venv may expose several site paths; ask Python where pillow_heif is installed.
+$sitePackages = (& $python -c "import pathlib, pillow_heif; print(pathlib.Path(pillow_heif.__file__).resolve().parent.parent)").Trim()
+if (-not (Test-Path -LiteralPath $sitePackages)) { throw "Could not locate site-packages: $sitePackages" }
+$licenseDir = Join-Path $appDir 'licenses'
+New-Item -ItemType Directory -Path $licenseDir -Force | Out-Null
+foreach ($licenseSpec in @(
+    @{ Pattern = 'pillow_avif_plugin-*.dist-info'; Name = 'pillow-avif-plugin' },
+    @{ Pattern = 'pillow_heif-*.dist-info'; Name = 'pillow-heif' }
+)) {
+    $dist = Get-ChildItem -LiteralPath $sitePackages -Directory -Filter $licenseSpec.Pattern | Select-Object -First 1
+    if (-not $dist) { throw "Missing license metadata for $($licenseSpec.Name)" }
+    $sourceLicense = Join-Path $dist.FullName 'licenses'
+    $targetLicense = Join-Path $licenseDir $licenseSpec.Name
+    New-Item -ItemType Directory -Path $targetLicense -Force | Out-Null
+    $licenseFiles = @()
+    if (Test-Path -LiteralPath $sourceLicense) {
+        $licenseFiles = @(Get-ChildItem -LiteralPath $sourceLicense -File)
+    }
+    if ($licenseFiles.Count -eq 0) {
+        $candidate = Join-Path $dist.FullName 'LICENSE'
+        if (Test-Path -LiteralPath $candidate) {
+            Copy-Item -LiteralPath $candidate -Destination (Join-Path $targetLicense 'LICENSE') -Force
+        } else {
+            throw "No license files found for $($licenseSpec.Name) in $($dist.FullName)"
+        }
+    } else {
+        foreach ($file in $licenseFiles) {
+            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $targetLicense $file.Name) -Force
+        }
+    }
+}
 $markerText = @(
     'Managed by Media Library installer. This app folder may be replaced on upgrade.',
     'Do not store user data here; data and media folders live one level above app.',
