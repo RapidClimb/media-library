@@ -12,7 +12,8 @@ from media_library import __version__
 from media_library.app import bootstrap
 from media_library.settings import TMDB_CREDENTIAL_NAME, SettingsStore
 from media_library.ui.dialog_scaffold import WrappedLabel
-from media_library.ui.main_window import ALL_VIEW, NAV_ENTRIES, MainWindow
+from media_library.ui.main_window import ALL_VIEW, MIXED_VIEW, NAV_ENTRIES, MainWindow
+from media_library.ui.paint_kit import TYPE_SCALE
 from media_library.ui.settings_dialog import SettingsDialog
 from media_library.ui.theme import active_theme
 
@@ -88,6 +89,39 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
         assert label in roots_text
     assert window._detail_stack.currentIndex() == 0
     assert window._detail_empty_title.text() == "选择一个条目查看详情"
+
+
+def test_secondary_workspaces_are_built_only_when_opened(window: MainWindow, qapp) -> None:
+    assert window._image_page_instance is None
+    assert window._mixed_page_instance is None
+    window._nav_buttons["images"].click()
+    qapp.processEvents()
+    image_page = window._image_page
+    assert window._image_page_instance is image_page
+    assert window._mixed_page_instance is None
+    assert image_page.empty_title.font().pixelSize() == 30
+    assert image_page.empty_title.font().weight() == 800
+    assert image_page.breadcrumb_label.font().pixelSize() == 13
+    assert image_page.breadcrumb_label.font().weight() == 400
+    window._nav_buttons[MIXED_VIEW].click()
+    qapp.processEvents()
+    assert window._mixed_page_instance is not None
+    mixed_page = window._mixed_page
+    assert window._image_page is image_page
+    assert mixed_page.summary_label.font().pixelSize() == 13
+    assert mixed_page.summary_label.font().weight() == 400
+    assert mixed_page.empty_title.font().pixelSize() == 30
+    assert mixed_page.empty_title.font().weight() == 800
+    # Every label on a lazily built page must carry a polished pixel size from
+    # the shared type scale; an unpolished label keeps Qt's default -1 and
+    # silently falls back to the system font.
+    allowed_sizes = set(TYPE_SCALE.values())
+    unpolished = [
+        (label.objectName(), label.font().pixelSize())
+        for label in window.findChildren(QLabel)
+        if label.font().pixelSize() not in allowed_sizes
+    ]
+    assert unpolished == []
 
 
 def test_language_switch_retranslates_and_persists(

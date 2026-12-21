@@ -188,6 +188,34 @@ def test_every_static_label_has_a_typography_role() -> None:
         assert name in _LABEL_FONTS
 
 
+def test_lazily_built_workspaces_are_polished_after_opening(qapp, tmp_path: Path) -> None:
+    # RV-1 guard: pages built after MainWindow.__init__ are not covered by the
+    # startup polish_endfield(self) call, so every lazily opened workspace must
+    # still end up with pixel-sized role fonts from the shared type scale.
+    from media_library.app import bootstrap
+    from media_library.ui.main_window import ALL_VIEW, MIXED_VIEW, MainWindow
+
+    win = MainWindow(bootstrap(tmp_path / "home", console_log=False))
+    try:
+        assert win.current_category == ALL_VIEW
+        for category in ("images", MIXED_VIEW):
+            win._nav_buttons[category].click()
+            qapp.processEvents()
+        labels = win.findChildren(QLabel)
+        assert labels
+        allowed_sizes = set(TYPE_SCALE.values())
+        for label in labels:
+            size = label.font().pixelSize()
+            assert size in allowed_sizes, f"{label.objectName()}: unpolished pixel size {size}"
+            role = _LABEL_FONTS.get(label.objectName())
+            if role is not None:
+                assert (size, label.font().weight()) == role, label.objectName()
+    finally:
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
+
 def test_secondary_dialog_copy_registers_as_muted() -> None:
     muted = {
         "collectionsCoverLabel",

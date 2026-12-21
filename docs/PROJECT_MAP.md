@@ -6,8 +6,8 @@
 
 | 路径 | 内容 |
 |---|---|
-| `src/media_library/` | 应用源码：153 个 Python 文件（其中 `ui/` 74 个）+ 三语 locale + 字体 / Logo 资源 |
-| `tests/` | pytest 测试：102 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；基线 1015 passed / 4 skipped |
+| `src/media_library/` | 应用源码：154 个 Python 文件（其中 `ui/` 75 个）+ 三语 locale + 字体 / Logo 资源 |
+| `tests/` | pytest 测试：103 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1023 passed / 4 skipped |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
@@ -53,7 +53,7 @@
 
 - 外壳：`main_window.py` 门面 + `main_window_{chrome,actions,catalog,detail,filters,fulltext,games,metadata,scan,base}.py`；`controllers/catalog_controller.py`、`settings_controller.py`、`metadata_controller.py`。
 - 设计系统：`theme.py`、`endfield.py`、`endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py`、`motion.py`、`list_rows.py`、`status_feedback.py`、`dialog_scaffold.py`、`dialog_base.py`、`dialog_utils.py`、`formatting.py`、`branding.py`。
-- 页面：`library_view.py`、`features/common/card_page.py`、`features/images/image_page.py`、`features/mixed/{mixed_page,mixed_manager_dialog}.py`、`features/storage/{disk_usage_panel,duplicates_dialog,similar_images_dialog}.py`。
+- 页面与渲染：`library_view.py`（网格模型与卡片 delegate）、`cover_loader.py`（异步封面 / 图标加载与内存缓存）、`features/common/card_page.py`、`features/images/image_page.py`、`features/mixed/{mixed_page,mixed_manager_dialog}.py`、`features/storage/{disk_usage_panel,duplicates_dialog,similar_images_dialog}.py`。
 - 对话框：`settings_dialog.py`、`metadata_dialog.py`、`metadata_batch_dialog.py`、`metadata_health_dialog.py`、`local_metadata_dialog.py`、`metadata_derivation_dialog.py`、`fulltext_search_dialog.py`、`fulltext_hit_dialog.py`、`update_check_dialog.py`、`reader_dialog.py`、`continue_reading_dialog.py`、`book_picker_dialog.py`、`player_dialog.py`、`player_widgets.py`、`image_viewer.py`、`maintenance_dialog.py`、`import_preview_dialog.py`、`collections_dialog.py`、`continue_watching_dialog.py`、`move_dialog.py`、`move_history_dialog.py`、`tag_manager_dialog.py`、`tag_picker_dialog.py`、`game_actions_dialog.py`、`game_history_dialog.py`、`bookmark_dialog.py`、`guide_dialog.py`、`roots_dialog.py`、`scan_rules_dialog.py`。
 
 **静态资源**
@@ -68,7 +68,7 @@
 - 馆藏 / 维护：`test_library.py`、`test_identity.py`、`test_maintenance.py`、`test_fingerprint_index.py`、`test_import_preview.py`、`test_scan_rules_dialog.py`、`test_moving.py`、`test_collections.py`、`test_mixed_collections.py`、`test_image_catalog.py`、`test_storage_inventory.py`、`test_similar_images.py`。
 - 元数据：`test_metadata.py`、`test_metadata_providers.py`、`test_online_metadata.py`、`test_online_sources_dlsite.py`、`test_dlsite_online.py`、`test_dlsite_sync.py`、`test_local_metadata.py`、`test_local_metadata_ui.py`。
 - 播放 / 阅读 / 搜索：`test_playback*.py`、`test_reader.py`、`test_fulltext_stage6.py`、`test_continue_reading_dialog.py`、`test_book_picker_dialog.py`、`test_playback_volumes.py`。
-- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
+- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_library_view_polish.py`、`test_cover_loader.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
 - 打包：`test_packaging_installer.py`。
 
 ## 打包、脚本与文档

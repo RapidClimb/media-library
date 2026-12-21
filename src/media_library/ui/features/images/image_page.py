@@ -48,13 +48,18 @@ class ImageBrowserWidget(LibraryCardsPage):
     changed = Signal()
     message = Signal(str)
 
-    def __init__(self, context, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        context,
+        parent: QWidget | None = None,
+        *,
+        defer_load: bool = False,
+    ) -> None:
         super().__init__(
             context,
             parent,
             grid_object_name="imageCardGrid",
             categories=("images",),
-            thumbnail_prefix="img-thumb",
             emit_empty_detail=True,
         )
         self._service = context.images
@@ -66,7 +71,8 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._image_roots: list[str] = []
         self._library_lookup_fresh = False
         self._build_ui()
-        self.show_root()
+        if not defer_load:
+            self.show_root()
 
     def _build_ui(self) -> None:
         t = self._t

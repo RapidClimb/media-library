@@ -59,13 +59,18 @@ class MixedCollectionsPage(LibraryCardsPage):
     openLibraryItem = Signal(object)
     scanRequested = Signal()
 
-    def __init__(self, context, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        context,
+        parent: QWidget | None = None,
+        *,
+        defer_load: bool = False,
+    ) -> None:
         super().__init__(
             context,
             parent,
             grid_object_name="mixedCardGrid",
             categories=("images", "videos", "voice", "games", "mixed"),
-            thumbnail_prefix="mixed-thumb",
             emit_empty_detail=False,
         )
         self._service = context.mixed
@@ -76,7 +81,8 @@ class MixedCollectionsPage(LibraryCardsPage):
         self._filter = "all"
         self._query = ""
         self._build_ui()
-        self.refresh()
+        if not defer_load:
+            self.refresh()
 
     def _build_ui(self) -> None:
         t = self._t

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from dataclasses import replace
@@ -19,11 +18,11 @@ from PySide6.QtCore import (
     Qt,
     QVariantAnimation,
 )
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QPainter, QWheelEvent
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
 from media_library.library import LibraryItem
-from media_library.ui import library_view
+from media_library.ui import cover_loader, library_view
 from media_library.ui.library_view import (
     CELL_HEIGHT,
     CELL_WIDTH,
@@ -154,6 +153,17 @@ def _flush_deferred_deletes(qapp) -> None:
     qapp.processEvents()
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
+
+
+def _wait_until(qapp, predicate, *, timeout: float = 4.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if predicate():
+            return
+        time.sleep(0.01)
+    qapp.processEvents()
+    assert predicate()
 
 
 class _FixedProgressView(LibraryGridView):
@@ -404,6 +414,9 @@ def test_badges_use_ink_labels_and_signal_when_selected(
     model.set_items([item])
     delegate.thumbnails = None
     index = model.index(0, 0)
+    # Covers load off the GUI thread; paint the placeholder once to request it.
+    _render_card(delegate, view, index)
+    _wait_until(qapp, lambda: delegate._cover_pixmap(str(cover_path), QSize(228, 114)) is not None)
     normal = _render_card(delegate, view, index)
     selected = _render_card(delegate, view, index, selected=True)
     # Badges are ink labels with light text by default. Selection turns only
@@ -415,7 +428,7 @@ def test_badges_use_ink_labels_and_signal_when_selected(
     assert selected.pixelColor(16, 94) == QColor("#336699")
 
 
-def test_cover_pixmap_cache_avoids_repeated_decode_until_source_changes(
+def test_cover_pixmap_cache_avoids_repeated_decode_until_invalidated(
     qapp, grid, tmp_path: Path, monkeypatch
 ) -> None:
     _view, _model, delegate = grid
@@ -424,29 +437,60 @@ def test_cover_pixmap_cache_avoids_repeated_decode_until_source_changes(
     image = QImage(80, 60, QImage.Format.Format_RGB32)
     image.fill(QColor("#336699"))
     assert image.save(str(source))
-    calls: list[str] = []
-    real_pixmap = QPixmap
+    calls: list[Path] = []
+    real_decode = cover_loader.decode_cover_art
 
-    def counting_pixmap(path=None, *args, **kwargs):
-        calls.append(str(path))
-        return real_pixmap(path, *args, **kwargs)
+    def counting_decode(path, width, height, **kwargs):
+        calls.append(Path(path))
+        return real_decode(path, width, height, **kwargs)
 
-    monkeypatch.setattr(library_view, "QPixmap", counting_pixmap)
-    first = delegate._cover_pixmap(str(source), QSize(40, 30))
-    second = delegate._cover_pixmap(str(source), QSize(40, 30))
-    assert not first.isNull()
+    monkeypatch.setattr(cover_loader, "decode_cover_art", counting_decode)
+    target = QSize(40, 30)
+    assert delegate._cover_pixmap(str(source), target) is None
+    _wait_until(qapp, lambda: delegate._cover_pixmap(str(source), target) is not None)
+    first = delegate._cover_pixmap(str(source), target)
+    second = delegate._cover_pixmap(str(source), target)
+    assert first is not None and second is not None and not second.isNull()
     assert second.cacheKey() == first.cacheKey()
-    assert len(calls) == 1
+    assert calls == [source]
 
-    # Replacing the artwork invalidates the entry (mtime/size signature).
+    # Replacing the artwork and invalidating the memory cache reloads it.
     replacement = QImage(80, 60, QImage.Format.Format_RGB32)
     replacement.fill(QColor("#996633"))
     assert replacement.save(str(source))
-    info = source.stat()
-    os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns + 2_000_000_000))
-    third = delegate._cover_pixmap(str(source), QSize(40, 30))
+    delegate.invalidate_cover_cache()
+    assert delegate._cover_pixmap(str(source), target) is None
+    _wait_until(qapp, lambda: delegate._cover_pixmap(str(source), target) is not None)
+    third = delegate._cover_pixmap(str(source), target)
     assert len(calls) == 2
-    assert not third.isNull()
+    assert third is not None and not third.isNull()
+    assert third.cacheKey() != second.cacheKey()
+
+
+def test_paint_never_waits_for_slow_cover_decode(qapp, grid, tmp_path: Path) -> None:
+    view, model, delegate = grid
+    source = tmp_path / "slow-cover.png"
+    image = QImage(80, 60, QImage.Format.Format_RGB32)
+    image.fill(QColor("#336699"))
+    assert image.save(str(source))
+
+    class SlowThumbnails:
+        def get_or_create(self, _path):
+            time.sleep(1.0)
+            return source
+
+    delegate.thumbnails = SlowThumbnails()  # type: ignore[assignment]
+    model.set_items([replace(_item(1, "Slow Cover"), cover_path=str(source))])
+    index = model.index(0, 0)
+    started = time.monotonic()
+    first = _render_card(delegate, view, index)
+    elapsed = time.monotonic() - started
+    # The worker is still sleeping; paint returned with the placeholder.
+    assert elapsed < 0.4
+    assert first.pixelColor(16, 94) != QColor("#336699")
+    _wait_until(qapp, lambda: delegate._cover_pixmap(str(source), QSize(228, 114)) is not None)
+    loaded = _render_card(delegate, view, index)
+    assert loaded.pixelColor(16, 94) == QColor("#336699")
 
 
 def test_mouse_wheel_uses_slow_pixel_step(qapp) -> None:

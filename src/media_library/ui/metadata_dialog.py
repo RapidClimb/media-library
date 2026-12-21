@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -142,53 +143,71 @@ class MetadataDialog(CenteredDialog):
 
         columns = QHBoxLayout()
         columns.setSpacing(16)
-        columns.addLayout(self._build_manual_column(root), 1)
+        columns.addWidget(self._build_manual_column(root), 1)
         columns.addWidget(self._build_candidate_panel(root))
         layout.addLayout(columns, 1)
 
-    def _build_manual_column(self, parent: QWidget) -> QVBoxLayout:
+    def _build_manual_column(self, parent: QWidget) -> QWidget:
         t = self._t
-        column = QVBoxLayout()
-        column.setSpacing(0)
-        heading = QLabel(t("metadata.manual.heading"), parent)
+        column = QWidget(parent)
+        outer = QVBoxLayout(column)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea(column)
+        scroll.setObjectName("metadataManualScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget(scroll)
+        content.setObjectName("root")
+        content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        fields = QVBoxLayout(content)
+        fields.setContentsMargins(0, 0, 12, 0)
+        fields.setSpacing(0)
+
+        heading = QLabel(t("metadata.manual.heading"), content)
         heading.setObjectName("sectionHeading")
-        column.addWidget(heading)
-        column.addSpacing(4)
-        hint = QLabel(t("metadata.manual.hint"), parent)
+        fields.addWidget(heading)
+        fields.addSpacing(4)
+        hint = QLabel(t("metadata.manual.hint"), content)
         hint.setObjectName("metadataHint")
         hint.setWordWrap(True)
-        column.addWidget(hint)
-        column.addSpacing(12)
+        fields.addWidget(hint)
+        fields.addSpacing(12)
 
         for field_name in METADATA_FIELDS:
-            label = QLabel(t(f"metadata.field.{field_name}"), parent)
+            label = QLabel(t(f"metadata.field.{field_name}"), content)
             label.setObjectName("detailKey")
-            column.addWidget(label)
-            column.addSpacing(4)
+            fields.addWidget(label)
+            fields.addSpacing(4)
             if field_name == "description":
-                widget = QPlainTextEdit(parent)
+                widget = QPlainTextEdit(content)
                 widget.setObjectName("metadataDescription")
                 widget.setFixedHeight(104)
                 widget.setTabChangesFocus(True)
             else:
-                widget = QLineEdit(parent)
+                widget = QLineEdit(content)
                 widget.setObjectName("metadataInput")
                 widget.setMaxLength(METADATA_FIELD_MAX_LENGTHS[field_name])
             self._inputs[field_name] = widget
-            column.addWidget(widget)
-            column.addSpacing(8)
-        column.addSpacing(4)
-        self._status_label = QLabel("", parent)
+            fields.addWidget(widget)
+            fields.addSpacing(8)
+        fields.addStretch(1)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+        outer.addSpacing(8)
+
+        self._status_label = QLabel("", column)
         self._status_label.setObjectName("metadataStatus")
         self._status_label.setWordWrap(True)
-        column.addWidget(self._status_label)
-        column.addSpacing(8)
-        self._save_button = QPushButton(t("metadata.save.button"), parent)
+        outer.addWidget(self._status_label)
+        outer.addSpacing(8)
+        self._save_button = QPushButton(t("metadata.save.button"), column)
         self._save_button.setObjectName("primaryButton")
         self._save_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._save_button.clicked.connect(self._save_manual)
-        column.addWidget(self._save_button, 0, Qt.AlignmentFlag.AlignLeft)
-        column.addStretch(1)
+        outer.addWidget(self._save_button, 0, Qt.AlignmentFlag.AlignLeft)
         return column
 
     def _build_candidate_panel(self, parent: QWidget) -> QFrame:

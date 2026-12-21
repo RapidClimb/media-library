@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections import OrderedDict
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
@@ -15,11 +13,13 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QVariantAnimation,
+    Signal,
 )
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..library import LibraryItem
+from .cover_loader import CoverArtLoader
 from .motion import ROW_MS, animations_enabled, make_animation, mech_curve
 from .paint_kit import cut_path, draw_corner_brackets, elide, widget_theme
 from .paint_kit import text_width as measure_text
@@ -42,7 +42,6 @@ GRID_MIN_WIDTH = 214
 # appears or disappears.
 GRID_SCROLL_RESERVE = 18
 WHEEL_SCROLL_STEP = 56
-COVER_CACHE_LIMIT = 64
 _NO_PARENT = QModelIndex()
 
 
@@ -246,17 +245,29 @@ class LibraryCardDelegate(QStyledItemDelegate):
     focus draws registration brackets on any focused card.
     """
 
+    cover_ready = Signal()
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.category_labels: dict[str, str] = {}
         self.cover_labels: dict[str, str] = {}
         self.status_labels: dict[str, str] = {}
         self.folder_label = "Folder"
-        self.thumbnails: ThumbnailCache | None = None
         self._cell_width = CELL_WIDTH
-        # Decoded + scaled cover art is cached per delegate (small LRU). Without
-        # it every selection-animation frame re-decoded every visible cover.
-        self._cover_cache: OrderedDict[tuple[str, int, int, int, int], QPixmap] = OrderedDict()
+        self._cover_loader = CoverArtLoader(parent=self)
+        self._cover_loader.changed.connect(self.cover_ready.emit)
+
+    @property
+    def thumbnails(self) -> ThumbnailCache | None:
+        return self._cover_loader.thumbnails
+
+    @thumbnails.setter
+    def thumbnails(self, value: ThumbnailCache | None) -> None:
+        self._cover_loader.thumbnails = value
+
+    def invalidate_cover_cache(self) -> None:
+        """Drop decoded artwork after a coherent catalog change."""
+        self._cover_loader.invalidate()
 
     def set_cell_width(self, width: int) -> None:
         """Fluid card width, driven by :class:`LibraryGridView` on resize."""
@@ -427,23 +438,27 @@ class LibraryCardDelegate(QStyledItemDelegate):
         drew_art = False
 
         if item.cover_path:
-            cover_pixmap = self._cover_pixmap(item.cover_path, cover.toRect().size())
-            if not cover_pixmap.isNull():
+            cover_pixmap = self._cover_pixmap(
+                item.cover_path,
+                cover.toRect().size(),
+                fit="cover",
+                use_thumbnail=True,
+            )
+            if cover_pixmap is not None and not cover_pixmap.isNull():
                 painter.drawPixmap(cover.toRect(), cover_pixmap)
                 drew_art = True
         if not drew_art and item.icon_path:
-            icon_pixmap = QPixmap(item.icon_path)
-            if not icon_pixmap.isNull():
-                scaled = icon_pixmap.scaled(
-                    int(cover.width() - 40),
-                    int(cover.height() - 26),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
+            icon_pixmap = self._cover_pixmap(
+                item.icon_path,
+                QSize(max(1, int(cover.width() - 40)), max(1, int(cover.height() - 26))),
+                fit="contain",
+                use_thumbnail=False,
+            )
+            if icon_pixmap is not None and not icon_pixmap.isNull():
                 painter.drawPixmap(
-                    int(cover.center().x() - scaled.width() / 2),
-                    int(cover.center().y() - scaled.height() / 2),
-                    scaled,
+                    int(cover.center().x() - icon_pixmap.width() / 2),
+                    int(cover.center().y() - icon_pixmap.height() / 2),
+                    icon_pixmap,
                 )
                 drew_art = True
         if drew_art:
@@ -481,44 +496,22 @@ class LibraryCardDelegate(QStyledItemDelegate):
         )
         painter.restore()
 
-    def _cover_pixmap(self, cover_path: str, target: QSize) -> QPixmap:
-        source = cover_path
-        thumbnails = self.thumbnails
-        if thumbnails is not None:
-            try:
-                thumbnail = thumbnails.get_or_create(cover_path)
-            except Exception:
-                logger.exception("Could not read thumbnail cache for %s", cover_path)
-                thumbnail = None
-            if thumbnail is not None:
-                source = str(thumbnail)
-        try:
-            info = Path(source).stat()
-            signature = (int(info.st_mtime_ns), int(info.st_size))
-        except OSError:
-            signature = (0, 0)
-        key = (source, target.width(), target.height(), signature[0], signature[1])
-        cached = self._cover_cache.pop(key, None)
-        if cached is not None:
-            self._cover_cache[key] = cached
-            return cached
-        pixmap = QPixmap(source)
-        if pixmap.isNull() and source != cover_path:
-            pixmap = QPixmap(cover_path)
-        if pixmap.isNull():
-            return pixmap
-        scaled = pixmap.scaled(
-            target,
-            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-            Qt.TransformationMode.SmoothTransformation,
+    def _cover_pixmap(
+        self,
+        source: str,
+        target: QSize,
+        *,
+        fit: str = "cover",
+        use_thumbnail: bool = True,
+    ) -> QPixmap | None:
+        """Read only the in-memory cover cache; schedule a worker on a miss."""
+        return self._cover_loader.lookup(
+            source,
+            target.width(),
+            target.height(),
+            fit=fit,
+            use_thumbnail=use_thumbnail,
         )
-        x = max(0, (scaled.width() - target.width()) // 2)
-        y = max(0, (scaled.height() - target.height()) // 2)
-        result = scaled.copy(x, y, target.width(), target.height())
-        self._cover_cache[key] = result
-        while len(self._cover_cache) > COVER_CACHE_LIMIT:
-            self._cover_cache.popitem(last=False)
-        return result
 
     def _paint_badges(
         self,

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..inbox import INBOX_CATEGORY
-from ..library import FOLDER_CATEGORIES, LibraryItem
+from ..library import FOLDER_CATEGORIES
 from .formatting import format_size
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
@@ -149,7 +149,6 @@ class CatalogMixin(MainWindowMixinBase):
         self._current_item = None
         self._model.set_items(items)
         self._apply_catalog_stats()
-        self._schedule_thumbnail_prefetch(items)
 
         query = query_text.strip()
         has_tag_filter = filter_view and bool(tag_ids)
@@ -204,17 +203,6 @@ class CatalogMixin(MainWindowMixinBase):
             self._t("library.hidden_mixed_title"),
             "\n".join(lines) or self._t("library.hidden_mixed_empty"),
         )
-
-    def _schedule_thumbnail_prefetch(self, items: list[LibraryItem]) -> None:
-        cache = getattr(self._context, "thumbnails", None)
-        if cache is None:
-            return
-        covers = [item.cover_path for item in items[:200] if item.cover_path]
-        signature = tuple(covers)
-        if not signature or signature == getattr(self, "_prefetch_signature", None):
-            return
-        self._prefetch_signature = signature
-        self._task_center.prefetch_thumbnails(cache, covers)
 
     def _update_empty_state(self) -> None:
         t = self._t

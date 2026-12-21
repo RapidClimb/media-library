@@ -178,15 +178,10 @@ class MainWindow(
             app.setPalette(endfield_palette(self._settings.theme))
         self.setMinimumSize(1120, 680)
         self.resize(1380, 860)
+        self._image_page_instance: ImageBrowserWidget | None = None
+        self._mixed_page_instance: MixedCollectionsPage | None = None
         self._build_ui()
-        self._image_page = ImageBrowserWidget(context, self)
-        self._image_page.changed.connect(self._refresh_catalog_stats)
-        self._image_page.detailItemChanged.connect(self._on_image_detail_item)
-        self._mixed_page = MixedCollectionsPage(context, self)
-        self._mixed_page.openLibraryItem.connect(self._open_item_action)
-        self._mixed_page.scanRequested.connect(self._start_mixed_scan)
-        self._stack.addWidget(self._image_page)
-        self._stack.addWidget(self._mixed_page)
+        self._delegate.cover_ready.connect(self._list_view.viewport().update)
         self._restore_view_state()
         self._rating_widget.valueChanged.connect(self._on_rating_changed)
         polish_endfield(self)
@@ -217,6 +212,32 @@ class MainWindow(
     @property
     def current_category(self) -> str:
         return self._current_category
+
+    @property
+    def _image_page(self) -> ImageBrowserWidget:
+        """Build the image workspace only when it is first opened or restored."""
+        page = self._image_page_instance
+        if page is None:
+            page = ImageBrowserWidget(self._context, self, defer_load=True)
+            page.changed.connect(self._refresh_catalog_stats)
+            page.detailItemChanged.connect(self._on_image_detail_item)
+            self._stack.addWidget(page)
+            polish_endfield(page)
+            self._image_page_instance = page
+        return page
+
+    @property
+    def _mixed_page(self) -> MixedCollectionsPage:
+        """Build the mixed-collection workspace only when it is first opened."""
+        page = self._mixed_page_instance
+        if page is None:
+            page = MixedCollectionsPage(self._context, self, defer_load=True)
+            page.openLibraryItem.connect(self._open_item_action)
+            page.scanRequested.connect(self._start_mixed_scan)
+            self._stack.addWidget(page)
+            polish_endfield(page)
+            self._mixed_page_instance = page
+        return page
 
     @property
     def _settings(self):

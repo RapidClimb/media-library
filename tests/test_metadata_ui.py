@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox, QScrollArea
 
 from media_library.app import bootstrap
 from media_library.metadata import (
@@ -299,6 +299,35 @@ def test_metadata_dialog_applies_provider_fields_and_validates_manual(
         assert dialog._inputs["original_title"].placeholderText() == "来源原文"
         assert "Fake Source / F-001" in dialog._binding_label.text()
         assert "置信度：73%" in dialog._binding_label.text()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_metadata_dialog_manual_fields_scroll_and_keep_save_button_visible(
+    qapp, metadata_window
+) -> None:
+    # RV-2 regression: at the default 1120x800 the nine manual fields must
+    # scroll inside the left column instead of overlapping each other, and the
+    # status/save row stays pinned below the scroll area.
+    win, context, _home = metadata_window
+    item = _select(win, qapp, "voice", "clip.mp3")
+    dialog = MetadataDialog(context, item, win)
+    try:
+        dialog.show()
+        dialog.resize(1120, 800)
+        qapp.processEvents()
+        scroll = dialog.findChild(QScrollArea, "metadataManualScroll")
+        assert scroll is not None
+        assert scroll.widgetResizable() is True
+        assert scroll.widget().isAncestorOf(dialog._inputs["description"]) is True
+        assert scroll.isAncestorOf(dialog._save_button) is False
+        scroll_bottom = scroll.mapTo(dialog, scroll.rect().bottomLeft()).y()
+        button_top = dialog._save_button.mapTo(dialog, dialog._save_button.rect().topLeft()).y()
+        assert scroll_bottom < button_top
+        assert button_top + dialog._save_button.height() <= dialog.height()
+        assert dialog._save_button.isVisible() is True
     finally:
         dialog.close()
         dialog.deleteLater()

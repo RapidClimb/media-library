@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractScrollArea,
@@ -182,12 +183,79 @@ def audit_child_overflow(root: QWidget) -> list[LayoutFinding]:
     return findings
 
 
+def _layout_contains_widget(layout, widget: QWidget) -> bool:
+    """Return True when *widget* is placed by *layout* or one of its sub-layouts."""
+    if layout is None:
+        return False
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        if item.widget() is widget:
+            return True
+        sub_layout = item.layout()
+        if sub_layout is not None and _layout_contains_widget(sub_layout, widget):
+            return True
+    return False
+
+
+def audit_sibling_overlap(root: QWidget) -> list[LayoutFinding]:
+    """Flag visible layout-managed siblings whose rectangles intersect.
+
+    Dialogs can be shorter than their content (for example 1040x720 at 150 %
+    DPI).  When a box layout runs out of height it overlaps items instead of
+    clipping them, which a size check alone cannot see.  Only widgets placed
+    by their parent's layout are compared, so deliberately free-floating
+    overlays (manually positioned children) are ignored.
+    """
+    findings: list[LayoutFinding] = []
+    seen_pairs: set[tuple[int, int]] = set()
+    parents: list[QWidget] = [root]
+    parents.extend(root.findChildren(QWidget))
+    for parent in parents:
+        layout = parent.layout()
+        if layout is None or (parent is not root and not parent.isVisibleTo(root)):
+            continue
+        children = [
+            child
+            for child in parent.findChildren(
+                QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly
+            )
+            if child.isVisibleTo(root)
+            and child.width() > 0
+            and child.height() > 0
+            and _layout_contains_widget(layout, child)
+        ]
+        for index, first in enumerate(children):
+            for second in children[index + 1 :]:
+                pair = (id(first), id(second))
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+                intersection = first.geometry().intersected(second.geometry())
+                if intersection.width() > _TOLERANCE and intersection.height() > _TOLERANCE:
+                    findings.append(
+                        LayoutFinding(
+                            "sibling-overlap",
+                            f"{_describe(first)} / {_describe(second)}",
+                            (
+                                f"overlap {intersection.width()}x{intersection.height()}px "
+                                f"inside {_describe(parent)} "
+                                f"({first.geometry().x()},{first.geometry().y()} "
+                                f"{first.width()}x{first.height()} vs "
+                                f"{second.geometry().x()},{second.geometry().y()} "
+                                f"{second.width()}x{second.height()})"
+                            ),
+                        )
+                    )
+    return findings
+
+
 def audit_layout(root: QWidget) -> list[LayoutFinding]:
     """Run all layout checks and return every finding."""
     findings: list[LayoutFinding] = []
     findings.extend(audit_wrapped_labels(root))
     findings.extend(audit_button_clipping(root))
     findings.extend(audit_child_overflow(root))
+    findings.extend(audit_sibling_overlap(root))
     return findings
 
 

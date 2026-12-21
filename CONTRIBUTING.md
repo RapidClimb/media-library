@@ -22,7 +22,7 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 .\.venv\Scripts\python.exe scripts\check_release.py
 ```
 
-Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。大型测试基线为 **1015 passed, 4 skipped**（v1.17.0，`-W error`）。
+Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前工作树全量测试基线为 **1023 passed, 4 skipped**（`-W error`；v1.17.0 发布时为 1015）。
 
 ## 工程约定
 

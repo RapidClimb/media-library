@@ -505,7 +505,7 @@ class CollectionsDialog(CenteredDialog):
         self._members_hint_label.setWordWrap(True)
         set_text_tone(self._members_hint_label, "muted")
         right.addWidget(self._members_hint_label)
-        self._members_list = self._new_list("collectionsMembersList", 180, multi_select=True)
+        self._members_list = self._new_list("collectionsMembersList", 120, multi_select=True)
         self._members_list.setAccessibleName(t("collections.members.list_accessible"))
         self._members_list.itemSelectionChanged.connect(self._update_action_state)
         right.addWidget(self._members_list, 1)

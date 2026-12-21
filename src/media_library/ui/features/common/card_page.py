@@ -1,4 +1,4 @@
-"""Shared card grid, empty state, selection keys, and thumbnail jobs for feature pages."""
+"""Shared card grid, empty state, and selection keys for feature pages."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
 )
 
 from ....library import LibraryItem
-from ....tasks.jobs import JobManager, JobSpec
 from ...library_view import (
     CELL_HEIGHT,
     CELL_WIDTH,
@@ -37,17 +36,13 @@ class LibraryCardsPage(QWidget):
         *,
         grid_object_name: str,
         categories: Sequence[str],
-        thumbnail_prefix: str,
         emit_empty_detail: bool,
     ) -> None:
         super().__init__(parent)
         self._context = context
         self._t = context.translator.tr
-        self._jobs = JobManager(self)
-        self._jobs.event.connect(self._on_thumbnail_event)
         self._grid_object_name = grid_object_name
         self._card_categories = tuple(categories)
-        self._thumbnail_prefix = thumbnail_prefix
         self._emit_empty_detail = emit_empty_detail
         self._grid_row_keys: list[str] = []
         self._grid_row_index: dict[str, int] = {}
@@ -74,6 +69,7 @@ class LibraryCardsPage(QWidget):
         self.grid.setObjectName(self._grid_object_name)
         self.grid.setModel(self._grid_model)
         self.grid.setItemDelegate(self._delegate)
+        self._delegate.cover_ready.connect(self.grid.viewport().update)
         self.grid.setViewMode(LibraryGridView.ViewMode.IconMode)
         self.grid.setFlow(LibraryGridView.Flow.LeftToRight)
         self.grid.setWrapping(True)
@@ -151,28 +147,6 @@ class LibraryCardsPage(QWidget):
         self._grid_model.set_items(items)
         if self._emit_empty_detail:
             self.detailItemChanged.emit(None)
-        cache = getattr(self._context, "thumbnails", None)
-        if cache is None:
-            return
-        for item in items:
-            cover = item.cover_path
-            if not cover:
-                continue
-            key = f"{self._thumbnail_prefix}:{abs(hash(cover))}:{cover}"
-
-            def runner(ctx, path=cover) -> str:
-                del ctx
-                return str(cache.get_or_create(path))
-
-            self._jobs.start(JobSpec(key, "thumbnail", runner, group="thumbnail"))
-
-    def _on_thumbnail_event(self, event) -> None:
-        if event.key.startswith(f"{self._thumbnail_prefix}:") and event.event in (
-            "finished",
-            "failed",
-            "cancelled",
-        ):
-            self.grid.viewport().update()
 
     def _on_grid_double_clicked(self, index: QModelIndex) -> None:
         if 0 <= index.row() < len(self._grid_row_keys):

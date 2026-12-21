@@ -79,6 +79,35 @@ def test_audit_helpers_detect_clipped_wrapped_label(qapp) -> None:
     host.close()
 
 
+def test_audit_helpers_detect_overlapping_siblings(qapp) -> None:
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    first = QWidget(host)
+    second = QWidget(host)
+    first.setMinimumHeight(40)
+    second.setMinimumHeight(40)
+    layout.addWidget(first)
+    layout.addWidget(second)
+    # An explicit minimum smaller than the layout's own minimum is what lets a
+    # dialog shrink below its content and overlap siblings in production.
+    host.setMinimumSize(200, 60)
+    host.show()
+    host.resize(200, 60)
+    qapp.processEvents()
+    assert first.geometry().intersects(second.geometry())
+    kinds = {finding.kind for finding in audit_layout(host)}
+    assert "sibling-overlap" in kinds
+
+    host.resize(200, 100)
+    qapp.processEvents()
+    assert not first.geometry().intersects(second.geometry())
+    kinds = {finding.kind for finding in audit_layout(host)}
+    assert "sibling-overlap" not in kinds
+    host.close()
+
+
 @pytest.mark.parametrize("dialog_name", AUDIT_DIALOG_NAMES)
 def test_dialog_layout_audit_across_languages_and_sizes(
     qapp, audit_env, audit_window, dialog_name: str
