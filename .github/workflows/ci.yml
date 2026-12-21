@@ -35,3 +35,5 @@ jobs:
         run: python -m ruff format --check .
       - name: Run tests (warnings are errors)
         run: python -m pytest -q -W error
+      - name: UI benchmark quick regression
+        run: python scripts/benchmark_ui.py --quick --check-budgets --output .local/ui_bench/benchmark_ui_quick.json

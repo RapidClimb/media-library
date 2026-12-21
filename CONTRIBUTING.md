@@ -19,10 +19,11 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 .\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m ruff format --check .
 .\.venv\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
+.\.venv\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
 .\.venv\Scripts\python.exe scripts\check_release.py
 ```
 
-Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前工作树全量测试基线为 **1023 passed, 4 skipped**（`-W error`；v1.17.0 发布时为 1015）。
+Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前工作树全量测试基线为 **1025 passed, 4 skipped**（`-W error`；v1.17.0 发布时为 1015）。
 
 ## 工程约定
 

@@ -1,0 +1,779 @@
+"""Reproducible UI / interaction benchmark (PF-6).
+
+Usage (from the project root):
+    # Quick regression used by CI (small synthetic library, budget checked)
+    .\\.venv\\Scripts\\python.exe scripts\\benchmark_ui.py --quick --check-budgets
+
+    # Full 50k baseline run (writes .local/ui_bench/benchmark_ui_50000.json)
+    .\\.venv\\Scripts\\python.exe scripts\\benchmark_ui.py --items 50000 --repeat 2
+
+The script builds a temporary synthetic library, scans it through the real
+service layer, then measures Qt-side paths on an offscreen QApplication:
+cold / warm process start to first frame, main-window construction, model
+reset and filter submission on a large list, incremental search input
+latency, card painting (cold / warm cover cache), thumbnail creation
+(cold / warm), image viewer page flips and memory / cover-cache footprint.
+
+It never touches real media, the real installation or the user's data folder.
+Each result records the environment, item counts and repeat counts; JSON goes
+to ``--output`` (default: ``.local/ui_bench/benchmark_ui_<items>.json``).
+``--check-budgets`` fails with exit code 1 when a configured quick budget is
+exceeded.  No telemetry is collected or uploaded.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+_PROCESS_T0 = time.perf_counter()
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
+os.environ.setdefault("MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE", "1")
+os.environ.setdefault("PYTHONUTF8", "1")
+
+CATEGORY_DIRS: tuple[tuple[str, str], ...] = (
+    ("games", "游戏"),
+    ("anime", "番剧"),
+    ("videos", "视频"),
+    ("images", "图片"),
+    ("voice", "音声"),
+)
+
+# Budgets are checked by ``--check-budgets`` (CI runs ``--quick --check-budgets``).
+# They are deliberately loose regression thresholds, not targets: a healthy
+# machine clears them by a wide margin; only a structural regression fails.
+QUICK_BUDGETS: dict[str, float] = {
+    "startup_cold_to_first_frame_ms": 15000.0,
+    "startup_warm_to_first_frame_ms": 10000.0,
+    "bootstrap_ms": 3000.0,
+    "window_construct_ms": 6000.0,
+    "window_show_to_first_paint_ms": 3000.0,
+    "model_reset_ms": 500.0,
+    "filter_submit_all_ms": 5000.0,
+    "search_input_p95_ms": 1500.0,
+    "card_paint_cold_ms": 25.0,
+    "card_paint_warm_ms": 25.0,
+    "thumbnail_cold_ms": 800.0,
+    "thumbnail_warm_ms": 50.0,
+    "image_viewer_flip_ms": 500.0,
+}
+
+# Metrics measured in milliseconds (for budget evaluation / summary only).
+MS_METRICS: tuple[str, ...] = tuple(QUICK_BUDGETS)
+
+
+def _memory_mb() -> dict[str, float]:
+    """Current and peak working set / RSS in MiB (best effort per platform)."""
+    if os.name == "nt":
+        try:
+
+            class _ProcessMemoryCounters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_ulong),
+                    ("PageFaultCount", ctypes.c_ulong),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            counters = _ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(_ProcessMemoryCounters)
+            kernel32 = ctypes.windll.kernel32
+            psapi = ctypes.windll.psapi
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            psapi.GetProcessMemoryInfo.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(_ProcessMemoryCounters),
+                ctypes.c_ulong,
+            ]
+            psapi.GetProcessMemoryInfo.restype = ctypes.c_int
+            handle = kernel32.GetCurrentProcess()
+            ok = psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
+            if ok:
+                return {
+                    "rss_mb": round(counters.WorkingSetSize / 1_048_576, 1),
+                    "peak_rss_mb": round(counters.PeakWorkingSetSize / 1_048_576, 1),
+                }
+        except Exception:
+            pass
+        return {}
+    try:
+        info: dict[str, float] = {}
+        with open("/proc/self/status", encoding="ascii", errors="ignore") as status_file:
+            for line in status_file:
+                if line.startswith("VmRSS:"):
+                    info["rss_mb"] = round(int(line.split()[1]) / 1024, 1)
+                elif line.startswith("VmHWM:"):
+                    info["peak_rss_mb"] = round(int(line.split()[1]) / 1024, 1)
+        return info
+    except OSError:
+        return {}
+
+
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000.0, 3)
+
+
+def _timed(function: Callable[[], object]) -> tuple[object, float]:
+    started = time.perf_counter()
+    result = function()
+    return result, time.perf_counter() - started
+
+
+def _best_ms(repeat: int, function: Callable[[], object]) -> float:
+    timings = []
+    for _ in range(max(1, repeat)):
+        _result, elapsed = _timed(function)
+        timings.append(elapsed)
+    return _ms(min(timings))
+
+
+def _percentile(samples: list[float], fraction: float) -> float:
+    if not samples:
+        return 0.0
+    ordered = sorted(samples)
+    index = min(len(ordered) - 1, max(0, int(round(fraction * (len(ordered) - 1)))))
+    return ordered[index]
+
+
+def evaluate_budgets(
+    metrics: dict[str, object], budgets: dict[str, float]
+) -> dict[str, dict[str, float | bool]]:
+    """Compare measured millisecond metrics with budgets and return details."""
+    results: dict[str, dict[str, float | bool]] = {}
+    for key, limit in budgets.items():
+        value = metrics.get(key)
+        if not isinstance(value, (int, float)):
+            continue
+        results[key] = {
+            "value": float(value),
+            "budget": float(limit),
+            "ok": float(value) <= float(limit),
+        }
+    return results
+
+
+def _write_fixtures(home: Path, items: int) -> dict[str, int]:
+    """Create ``items`` real top-level folders across the five library roots."""
+    roots = {category: home / directory for category, directory in CATEGORY_DIRS}
+    for root in roots.values():
+        root.mkdir(parents=True, exist_ok=True)
+    counts: dict[str, int] = {}
+    started = time.perf_counter()
+    for index in range(1, items + 1):
+        category, _directory = CATEGORY_DIRS[(index - 1) % len(CATEGORY_DIRS)]
+        ordinal = counts.get(category, 0) + 1
+        counts[category] = ordinal
+        folder = roots[category] / f"作品 {ordinal:05d}"
+        folder.mkdir()
+        if category == "games":
+            (folder / "Game.exe").write_bytes(b"MZ")
+        elif category == "anime":
+            (folder / "episode 01.mp4").write_bytes(b"x" * 32)
+        elif category == "videos":
+            (folder / "clip.mp4").write_bytes(b"x" * 32)
+        elif category == "images":
+            (folder / "01.png").write_bytes(b"x" * 32)
+        else:
+            (folder / "track01.mp3").write_bytes(b"x" * 32)
+    return {
+        "items_written": sum(counts.values()),
+        "fixture_write_ms": _ms(time.perf_counter() - started),
+    }
+
+
+def _make_jpeg(path: Path, index: int, size: tuple[int, int] = (560, 420)) -> None:
+    from PIL import Image, ImageDraw
+
+    base = (24 + index * 17 % 90, 34 + index * 11 % 70, 42 + index * 7 % 80)
+    accent = (255 - index * 13 % 120, 190 - index * 9 % 80, 60 + index * 21 % 150)
+    image = Image.new("RGB", size, base)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 140, size[1]), fill=(255, 250, 0))
+    draw.rectangle((140, 0, size[0], size[1]), fill=base)
+    draw.ellipse((220, 50, size[0] - 30, size[1] - 60), fill=accent)
+    draw.text((170, 24), f"BENCH {index:02d}", fill=(237, 237, 237))
+    image.save(path, "JPEG", quality=88)
+
+
+def _make_png(path: Path, index: int, size: tuple[int, int] = (640, 420)) -> None:
+    from PIL import Image, ImageDraw
+
+    base = (32 + index * 23 % 100, 48 + index * 13 % 80, 70 + index * 17 % 90)
+    image = Image.new("RGB", size, base)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, size[1] - 60, size[0], size[1]), fill=(255, 250, 0))
+    draw.ellipse((80 + index * 30, 60, 360 + index * 30, 340), fill=(240, 240, 240))
+    image.save(path, "PNG")
+
+
+def _wait_for_scan(app, window, timeout: float = 30.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if getattr(window, "_scan_started_once", False) and not window._scanning:
+            app.processEvents()
+            return True
+        time.sleep(0.01)
+    app.processEvents()
+    return False
+
+
+def _settle(app, budget_ms: int = 40) -> None:
+    deadline = time.monotonic() + budget_ms / 1000.0
+    while time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.002)
+    app.processEvents()
+
+
+def _run_startup_probe(home: Path, theme: str, language: str) -> int:
+    """Child process: measure process/module/window start to first paint."""
+    import PySide6
+    from PySide6.QtCore import QEvent, QObject, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from media_library.app import bootstrap
+    from media_library.ui.main_window import MainWindow
+    from media_library.ui.theme import apply_app_style
+
+    t_imported = time.perf_counter()
+    app = QApplication.instance() or QApplication(["benchmark-ui-probe"])
+    apply_app_style(app)
+    t_app = time.perf_counter()
+    context = bootstrap(home, console_log=False)
+    t_bootstrap = time.perf_counter()
+    apply_app_style(app, theme, language)
+    # The probe measures startup/render only; skip the startup scan kickoff so
+    # no background scan mutates the seeded home while measuring.
+    original_start_scan = MainWindow._start_scan
+    original_start_mixed = MainWindow._start_mixed_scan
+    MainWindow._start_scan = lambda self: None  # type: ignore[method-assign]
+    MainWindow._start_mixed_scan = lambda self: None  # type: ignore[method-assign]
+    try:
+        window = MainWindow(context)
+        t_window = time.perf_counter()
+
+        class _PaintSpy(QObject):
+            def __init__(self) -> None:
+                super().__init__()
+                self.painted_at: float | None = None
+
+            def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+                if event.type() == QEvent.Type.Paint and self.painted_at is None:
+                    self.painted_at = time.perf_counter()
+                return False
+
+        spy = _PaintSpy()
+        app.installEventFilter(spy)
+        window.show()
+        t_shown = time.perf_counter()
+        QTimer.singleShot(5000, app.quit)
+        deadline = time.monotonic() + 5.0
+        while spy.painted_at is None and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.001)
+        painted_at = spy.painted_at or time.perf_counter()
+        app.removeEventFilter(spy)
+        window.hide()
+        result = {
+            "probe_total_ms": _ms(painted_at - _PROCESS_T0),
+            "import_ms": _ms(t_imported - _PROCESS_T0),
+            "qt_app_ms": _ms(t_app - t_imported),
+            "bootstrap_ms": _ms(t_bootstrap - t_app),
+            "window_construct_ms": _ms(t_window - t_bootstrap),
+            "show_to_first_paint_ms": _ms(painted_at - t_shown),
+            "pyside_version": PySide6.__version__,
+        }
+    finally:
+        MainWindow._start_scan = original_start_scan  # type: ignore[method-assign]
+        MainWindow._start_mixed_scan = original_start_mixed  # type: ignore[method-assign]
+    print(json.dumps(result, ensure_ascii=False), flush=True)
+    os._exit(0)
+
+
+def _run_startup_samples(home: Path, theme: str, language: str, samples: int) -> dict[str, object]:
+    runs: list[dict[str, object]] = []
+    env = os.environ.copy()
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
+    env["MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE"] = "1"
+    env["PYTHONUTF8"] = "1"
+    for _index in range(max(1, samples)):
+        started = time.perf_counter()
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--startup-probe",
+                "--home",
+                str(home),
+                "--theme",
+                theme,
+                "--lang",
+                language,
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,
+            check=False,
+        )
+        wall_ms = _ms(time.perf_counter() - started)
+        record: dict[str, object] = {"wall_ms": wall_ms, "returncode": completed.returncode}
+        lines = [line for line in completed.stdout.splitlines() if line.strip()]
+        if completed.returncode == 0 and lines:
+            try:
+                record.update(json.loads(lines[-1]))
+            except json.JSONDecodeError:
+                record["raw_stdout"] = completed.stdout[-400:]
+        else:
+            record["stderr"] = completed.stderr[-400:]
+        runs.append(record)
+    ok_runs = [run for run in runs if run.get("returncode") == 0]
+    walls = [float(run["wall_ms"]) for run in ok_runs if "wall_ms" in run]
+    first_wall = float(runs[0]["wall_ms"]) if runs else 0.0
+    warm = walls[1:] if len(walls) > 1 else walls
+    return {
+        "startup_cold_to_first_frame_ms": first_wall,
+        "startup_warm_to_first_frame_ms": round(min(warm), 3) if warm else 0.0,
+        "startup_warm_median_ms": round(statistics.median(warm), 3) if warm else 0.0,
+        "startup_probe_samples": runs,
+    }
+
+
+def _measure_thumbnails(context, work_dir: Path, count: int, repeat: int) -> dict[str, object]:
+    count = max(1, count)
+    sources = []
+    for index in range(count):
+        source = work_dir / f"thumb_source_{index:02d}.jpg"
+        _make_jpeg(source, index)
+        sources.append(source)
+    context.thumbnails.clear()
+    cold = []
+    for source in sources:
+        started = time.perf_counter()
+        context.thumbnails.get_or_create(source)
+        cold.append(time.perf_counter() - started)
+    warm = []
+    for _ in range(max(1, repeat)):
+        for source in sources:
+            started = time.perf_counter()
+            context.thumbnails.get_or_create(source)
+            warm.append(time.perf_counter() - started)
+    files = (
+        list(context.thumbnails.directory.glob("*.jpg"))
+        if context.thumbnails.directory.is_dir()
+        else []
+    )
+    return {
+        "thumbnail_cold_ms": _ms(statistics.median(cold)),
+        "thumbnail_cold_total_ms": _ms(sum(cold)),
+        "thumbnail_warm_ms": _ms(statistics.median(warm)),
+        "thumbnail_cache_files": len(files),
+        "thumbnail_cache_mb": round(sum(path.stat().st_size for path in files) / 1_048_576, 3),
+    }
+
+
+def _measure_card_paint(
+    app, window, context, items, work_dir: Path, count: int, repeat: int
+) -> dict[str, object]:
+    from dataclasses import replace
+
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+
+    from media_library.ui.library_view import CELL_HEIGHT, CELL_WIDTH
+
+    count = max(1, min(count, len(items)))
+    paint_items = []
+    cover_paths: list[str] = []
+    for index in range(count):
+        source = work_dir / f"cover_source_{index:02d}.jpg"
+        _make_jpeg(source, index)
+        cover_paths.append(str(source))
+        item = replace(
+            items[index],
+            cover_path=str(source),
+            badges=("合集 A",) if index % 5 == 0 else (),
+            availability="offline" if index % 7 == 0 else items[index].availability,
+        )
+        paint_items.append(item)
+
+    model = window._model
+    delegate = window._delegate
+    view = window._list_view
+    model.set_items(paint_items)
+    delegate.invalidate_cover_cache()
+    _settle(app, 10)
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, CELL_WIDTH, CELL_HEIGHT)
+    option.state = QStyle.StateFlag.State_Enabled
+    option.widget = view
+    canvas = QImage(CELL_WIDTH, CELL_HEIGHT, QImage.Format.Format_ARGB32)
+
+    def paint_all() -> None:
+        painter = QPainter(canvas)
+        try:
+            for row in range(len(paint_items)):
+                delegate.paint(painter, option, model.index(row, 0))
+        finally:
+            painter.end()
+
+    # Cold: cache empty; paint must not wait for decoding.
+    cold = []
+    for _ in range(max(1, repeat)):
+        delegate.invalidate_cover_cache()
+        started = time.perf_counter()
+        paint_all()
+        cold.append((time.perf_counter() - started) / max(1, len(paint_items)))
+
+    # Wait for the asynchronous cover jobs to fill the in-memory cache.
+    cover_width = CELL_WIDTH - 12
+    cover_height = 114
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if all(
+            delegate._cover_loader.lookup(path, cover_width, cover_height) is not None
+            for path in cover_paths
+        ):
+            break
+        time.sleep(0.005)
+    app.processEvents()
+    warm = []
+    for _ in range(max(1, repeat)):
+        started = time.perf_counter()
+        paint_all()
+        warm.append((time.perf_counter() - started) / max(1, len(paint_items)))
+    app.processEvents()
+
+    cache = getattr(delegate._cover_loader, "_cache", {})
+    cache_bytes = 0
+    for entry in cache.values():
+        pixmap = getattr(entry, "pixmap", None)
+        if pixmap is not None and not pixmap.isNull():
+            cache_bytes += pixmap.width() * pixmap.height() * 4
+    cache_mb = round(cache_bytes / 1_048_576, 3)
+    return {
+        "card_paint_cold_ms": _ms(statistics.median(cold)),
+        "card_paint_warm_ms": _ms(statistics.median(warm)),
+        "card_paint_samples": len(paint_items),
+        "cover_cache_entries": len(cache),
+        "cover_cache_estimated_mb": cache_mb,
+    }
+
+
+def _measure_image_viewer(app, context, work_dir: Path, count: int = 4) -> dict[str, object]:
+    from media_library.media_files import MediaFile
+    from media_library.ui.image_viewer import ImageViewerDialog
+
+    files = []
+    for index in range(count):
+        path = work_dir / f"viewer_source_{index:02d}.png"
+        _make_png(path, index)
+        files.append(MediaFile(path=path, relative_path=path.name))
+    started = time.perf_counter()
+    dialog = ImageViewerDialog(context, None, files)
+    open_ms = _ms(time.perf_counter() - started)
+    try:
+        dialog.show()
+        _settle(app, 20)
+        flips = []
+        for _ in range(max(2, count * 2)):
+            started = time.perf_counter()
+            dialog._go(1)
+            app.processEvents()
+            flips.append(time.perf_counter() - started)
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        app.processEvents()
+    return {
+        "image_viewer_open_ms": open_ms,
+        "image_viewer_flip_ms": _ms(statistics.median(flips)),
+        "image_viewer_flip_samples": len(flips),
+    }
+
+
+def run_benchmark(
+    items: int,
+    repeat: int,
+    startup_samples: int,
+    cover_count: int,
+    theme: str = "default",
+    language: str = "zh_CN",
+    keep_home: bool = False,
+) -> dict[str, object]:
+    from PySide6 import __version__ as pyside_version
+    from PySide6.QtWidgets import QApplication
+
+    from media_library.app import bootstrap
+    from media_library.ui.main_window import ALL_VIEW, MainWindow
+    from media_library.ui.theme import apply_app_style
+
+    tmp = Path(tempfile.mkdtemp(prefix=f"ml-bench-ui-{items}-"))
+    home = tmp / "home"
+    work_dir = tmp / "work"
+    result: dict[str, object] = {
+        "items": items,
+        "repeat": max(1, repeat),
+        "startup_samples": max(1, startup_samples),
+        "cover_count": cover_count,
+        "theme": theme,
+        "language": language,
+        "environment": {
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+            "processor": platform.processor(),
+            "cpu_count": os.cpu_count(),
+            "python": platform.python_version(),
+            "pyside6": pyside_version,
+            "qt_platform": os.environ.get("QT_QPA_PLATFORM", "offscreen"),
+            "qt_scale_factor": os.environ.get("QT_SCALE_FACTOR", "1"),
+            "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
+            "note": (
+                "Synthetic library and offscreen Qt; numbers are trend evidence, "
+                "not a claim about real collections."
+            ),
+        },
+    }
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        result.update(_write_fixtures(home, items))
+
+        app = QApplication.instance() or QApplication(["benchmark-ui"])
+        apply_app_style(app)
+        context, bootstrap_seconds = _timed(lambda: bootstrap(home, console_log=False))
+        result["bootstrap_ms"] = _ms(bootstrap_seconds)
+        scan_started = time.perf_counter()
+        report = context.library.scan()
+        result["scan_ms"] = _ms(time.perf_counter() - scan_started)
+        result["scan_indexed"] = report.indexed_count
+        with context.database.connection() as connection:
+            connection.execute("UPDATE library_items SET favorite = 1 WHERE id % 100 = 0")
+            connection.commit()
+
+        # Startup probes run against the seeded home before the in-process UI.
+        result.update(_run_startup_samples(home, theme, language, startup_samples))
+
+        context_inproc, bootstrap_seconds = _timed(lambda: bootstrap(home, console_log=False))
+        result["inprocess_bootstrap_ms"] = _ms(bootstrap_seconds)
+        apply_app_style(app, theme, language)
+        window, construct_seconds = _timed(lambda: MainWindow(context_inproc))
+        result["window_construct_ms"] = _ms(construct_seconds)
+        window.resize(1380, 860)
+        show_started = time.perf_counter()
+        window.show()
+        app.processEvents()
+        _settle(app, 40)
+        result["window_show_to_first_paint_ms"] = _ms(time.perf_counter() - show_started)
+        if not _wait_for_scan(app, window, timeout=60.0):
+            result["scan_wait_ok"] = False
+        else:
+            result["scan_wait_ok"] = True
+        window._on_category_clicked(ALL_VIEW)
+        window._search_input.setText("")
+        window._favorites_only = False
+        _settle(app, 20)
+        window._reload_items()
+        app.processEvents()
+
+        items_list = context_inproc.library.list_items("all", sort="title")
+        result["list_items_loaded"] = len(items_list)
+        model_reset = []
+        for _ in range(max(1, repeat)):
+            started = time.perf_counter()
+            window._model.set_items(items_list)
+            app.processEvents()
+            model_reset.append(time.perf_counter() - started)
+        result["model_reset_ms"] = _ms(min(model_reset))
+        result["model_reset_median_ms"] = _ms(statistics.median(model_reset))
+
+        filter_runs = []
+        for _ in range(max(1, repeat)):
+            started = time.perf_counter()
+            window._reload_items()
+            app.processEvents()
+            filter_runs.append(time.perf_counter() - started)
+        result["filter_submit_all_ms"] = _ms(min(filter_runs))
+        result["filter_submit_rows"] = window._model.rowCount()
+
+        # Incremental input-to-result latency (each keystroke reloads synchronously).
+        query = "作品 00"
+        keystrokes: list[float] = []
+        for round_index in range(max(1, repeat)):
+            window._search_input.setText("")
+            app.processEvents()
+            for length in range(1, len(query) + 1):
+                started = time.perf_counter()
+                window._search_input.setText(query[:length])
+                app.processEvents()
+                keystrokes.append(time.perf_counter() - started)
+            del round_index
+        result["search_input_query"] = query
+        result["search_input_samples"] = len(keystrokes)
+        result["search_input_p50_ms"] = _ms(_percentile(keystrokes, 0.50))
+        result["search_input_p95_ms"] = _ms(_percentile(keystrokes, 0.95))
+        result["search_input_max_ms"] = _ms(max(keystrokes) if keystrokes else 0.0)
+        result["search_result_rows"] = window._model.rowCount()
+        window._search_input.setText("")
+        app.processEvents()
+
+        result.update(
+            _measure_thumbnails(context_inproc, work_dir, max(4, cover_count // 2), repeat)
+        )
+        paint_started_memory = _memory_mb()
+        result["memory_after_window"] = paint_started_memory
+        result.update(
+            _measure_card_paint(
+                app, window, context_inproc, items_list, work_dir, cover_count, repeat
+            )
+        )
+        result.update(_measure_image_viewer(app, context_inproc, work_dir))
+        result["memory_after"] = _memory_mb()
+
+        # Future surfaces are explicitly reported as not available at baseline.
+        result["not_available"] = {
+            "compact_list_switch_ms": "not implemented yet (work item C, stage 4)",
+            "comic_page_turn_ms": "not implemented yet (work item G4, stage 5)",
+        }
+
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+    finally:
+        if not keep_home:
+            shutil.rmtree(tmp, ignore_errors=True)
+        else:
+            result["kept_home"] = str(tmp)
+    return result
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--items", type=int, default=0, help="synthetic library item count")
+    parser.add_argument("--repeat", type=int, default=0, help="repeat count for timed paths")
+    parser.add_argument(
+        "--startup-samples",
+        type=int,
+        default=0,
+        help="subprocess startup samples (first = cold, rest = warm)",
+    )
+    parser.add_argument(
+        "--cover-count",
+        type=int,
+        default=0,
+        help="cards painted in the card-paint benchmark",
+    )
+    parser.add_argument("--quick", action="store_true", help="small CI regression profile")
+    parser.add_argument("--theme", default="default", choices=("default", "dark"))
+    parser.add_argument("--lang", default="zh_CN", choices=("zh_CN", "en", "ja"))
+    parser.add_argument("--output", default="", help="path for the JSON report")
+    parser.add_argument("--check-budgets", action="store_true")
+    parser.add_argument("--keep-home", action="store_true")
+    parser.add_argument("--startup-probe", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--home", default="", help=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    if args.startup_probe:
+        return _run_startup_probe(Path(args.home), args.theme, args.lang)
+
+    if args.quick:
+        items = args.items or 300
+        repeat = args.repeat or 3
+        startup_samples = args.startup_samples or 2
+        cover_count = args.cover_count or 12
+    else:
+        items = args.items or 50000
+        repeat = args.repeat or 2
+        startup_samples = args.startup_samples or 3
+        cover_count = args.cover_count or 48
+    items = max(1, items)
+    repeat = max(1, repeat)
+    startup_samples = max(1, startup_samples)
+    cover_count = max(1, cover_count)
+
+    result = run_benchmark(
+        items=items,
+        repeat=repeat,
+        startup_samples=startup_samples,
+        cover_count=cover_count,
+        theme=args.theme,
+        language=args.lang,
+        keep_home=args.keep_home,
+    )
+    result["profile"] = "quick" if args.quick else "full"
+    if args.check_budgets:
+        evaluation = evaluate_budgets(result, QUICK_BUDGETS)
+        result["budgets"] = evaluation
+        failed = {key: detail for key, detail in evaluation.items() if not detail["ok"]}
+        result["budgets_ok"] = not failed
+    output = args.output
+    if not output:
+        output = str(ROOT / ".local" / "ui_bench" / f"benchmark_ui_{items}.json")
+    output_path = Path(output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+    summary = {key: result.get(key) for key in MS_METRICS if key in result}
+    print(
+        json.dumps(
+            {
+                "profile": result["profile"],
+                "items": items,
+                "repeat": repeat,
+                "metrics_ms": summary,
+                "budgets_ok": result.get("budgets_ok"),
+                "output": str(output_path),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        flush=True,
+    )
+    if args.check_budgets and not result.get("budgets_ok"):
+        print(
+            "UI benchmark budget exceeded: "
+            + json.dumps(
+                {key: detail for key, detail in result["budgets"].items() if not detail["ok"]},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

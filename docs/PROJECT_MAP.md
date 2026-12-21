@@ -7,7 +7,7 @@
 | 路径 | 内容 |
 |---|---|
 | `src/media_library/` | 应用源码：154 个 Python 文件（其中 `ui/` 75 个）+ 三语 locale + 字体 / Logo 资源 |
-| `tests/` | pytest 测试：103 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1023 passed / 4 skipped |
+| `tests/` | pytest 测试：104 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1025 passed / 4 skipped |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
@@ -68,13 +68,13 @@
 - 馆藏 / 维护：`test_library.py`、`test_identity.py`、`test_maintenance.py`、`test_fingerprint_index.py`、`test_import_preview.py`、`test_scan_rules_dialog.py`、`test_moving.py`、`test_collections.py`、`test_mixed_collections.py`、`test_image_catalog.py`、`test_storage_inventory.py`、`test_similar_images.py`。
 - 元数据：`test_metadata.py`、`test_metadata_providers.py`、`test_online_metadata.py`、`test_online_sources_dlsite.py`、`test_dlsite_online.py`、`test_dlsite_sync.py`、`test_local_metadata.py`、`test_local_metadata_ui.py`。
 - 播放 / 阅读 / 搜索：`test_playback*.py`、`test_reader.py`、`test_fulltext_stage6.py`、`test_continue_reading_dialog.py`、`test_book_picker_dialog.py`、`test_playback_volumes.py`。
-- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_library_view_polish.py`、`test_cover_loader.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
+- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_library_view_polish.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
 - 打包：`test_packaging_installer.py`。
 
 ## 打包、脚本与文档
 
 - `packaging/`：`build.ps1`（PyInstaller onedir + libmpv / 许可 / 便携 zip + Inno）、`media_library.spec`、`entry.py`、`MediaLibrary.iss`（UTF-8 BOM）、`verify_install.ps1`、`README-PORTABLE.txt`、`winget/` 与 `scoop/` 清单。
-- `scripts/`：`release.ps1`（校验 / 测试 / 构建 / 可选发布）、`check_release.py`、`benchmark_large_library.py`、`benchmark_v1168.py`、`benchmark_v1170.py`、`benchmark_v1170_large.py`、`ui_audit_shots.py`、`ui_layout_smoke.py`、`generate_package_manifests.py`。
+- `scripts/`：`release.ps1`（校验 / 测试 / 构建 / 可选发布）、`check_release.py`、`benchmark_ui.py`（PF-6 UI / 交互基准与 quick 预算门禁）、`benchmark_large_library.py`、`benchmark_v1168.py`、`benchmark_v1170.py`、`benchmark_v1170_large.py`、`ui_audit_shots.py`、`ui_layout_smoke.py`、`generate_package_manifests.py`。
 - 文档索引：
   - 项目思路：[ARCHITECTURE.md](ARCHITECTURE.md)；决策：[DECISIONS.md](DECISIONS.md)；路线：[ROADMAP.md](ROADMAP.md)
   - 设计：[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)；开发流程：[../CONTRIBUTING.md](../CONTRIBUTING.md)
