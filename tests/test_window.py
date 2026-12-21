@@ -449,7 +449,7 @@ def test_settings_about_version_summary_and_guide_dialog(
         qapp.processEvents()
         assert f"版本 v{__version__}" in dialog._about_version_label.text()
         assert "GPL-3.0-only" in dialog._about_version_label.text()
-        assert "数据库 schema v23" in dialog._about_summary_label.text()
+        assert "数据库 schema v24" in dialog._about_summary_label.text()
         assert "设置 schema v12" in dialog._about_summary_label.text()
         assert dialog._guide_button.text() == "打开软件功能与使用指南"
         assert dialog.findChild(QScrollArea, "settingsScroll") is not None

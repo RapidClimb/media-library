@@ -98,7 +98,14 @@ def run_self_check() -> int:
             checks["database_integrity"] = str(integrity[0]) if integrity else "unknown"
             checks["database_integrity_ok"] = checks["database_integrity"] == "ok"
             checks["library_items"] = int(
-                connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0]
+                connection.execute(
+                    """
+                    SELECT COUNT(*) FROM library_items
+                    JOIN library_roots AS active_root
+                        ON active_root.id = library_items.root_id
+                        AND active_root.removed_at IS NULL
+                    """
+                ).fetchone()[0]
             )
             checks["metadata_cache_entries"] = int(
                 connection.execute("SELECT COUNT(*) FROM metadata_cache").fetchone()[0]

@@ -36,7 +36,7 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert checks["schema_at_least_17"] is True
     assert checks["schema_at_least_18"] is True
     assert checks["schema_at_least_19"] is True
-    assert checks["schema"] == 23
+    assert checks["schema"] == 24
     assert checks["database_integrity"] == "ok"
     assert checks["database_integrity_ok"] is True
     assert checks["translations_complete"] is True

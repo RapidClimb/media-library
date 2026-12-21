@@ -144,7 +144,9 @@ _COLLECTION_SELECT = """
     SELECT c.id, c.name, c.description, c.cover_item_id, c.rating,
            c.created_at, c.updated_at,
            (SELECT COUNT(*) FROM collection_items AS counted
-            WHERE counted.collection_id = c.id) AS item_count
+            JOIN library_items AS counted_item ON counted_item.id = counted.item_id
+            JOIN library_roots AS counted_root ON counted_root.id = counted_item.root_id
+            WHERE counted.collection_id = c.id AND counted_root.removed_at IS NULL) AS item_count
     FROM collections AS c
 """
 
@@ -162,6 +164,8 @@ _MEMBER_SELECT = """
            ) AS display_title
     FROM collection_items AS ci
     JOIN library_items AS li ON li.id = ci.item_id
+    JOIN library_roots AS active_root
+        ON active_root.id = li.root_id AND active_root.removed_at IS NULL
     WHERE ci.collection_id = ?
     ORDER BY ci.sort_order, ci.added_at, li.id
 """
@@ -171,6 +175,8 @@ _COLLECTION_STATS_SELECT = """
         SELECT li.id AS item_id, li.size_bytes AS size_bytes
         FROM collection_items AS ci
         JOIN library_items AS li ON li.id = ci.item_id
+        JOIN library_roots AS active_root
+            ON active_root.id = li.root_id AND active_root.removed_at IS NULL
         WHERE ci.collection_id = ?
     ),
     playback AS (
@@ -312,6 +318,8 @@ class CollectionService:
                 SELECT DISTINCT membership.item_id
                 FROM collection_items AS membership
                 JOIN library_items AS item ON item.id = membership.item_id
+                JOIN library_roots AS active_root
+                    ON active_root.id = item.root_id AND active_root.removed_at IS NULL
                 WHERE item.category = 'images'
                 """
             ).fetchall()

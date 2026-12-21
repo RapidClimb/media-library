@@ -104,7 +104,7 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == (
             PREVIOUS
         )
-    # The old snapshot has the v22 text cache but not the v23 chunk offsets column.
+    # The old snapshot has the v23 text cache but not the v24 removed_at column.
     with closing(sqlite3.connect(str(backup))) as connection:
         tables = {
             str(row[0])
@@ -120,6 +120,9 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
             ).fetchall()
         }
         old_text_columns = [row[1] for row in connection.execute("PRAGMA table_info(text_sources)")]
+        old_root_columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(library_roots)")
+        ]
     assert "item_manual_covers" in tables
     assert "item_local_covers" in tables
     assert "metadata_derivation_rules" in tables
@@ -135,7 +138,8 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
     assert "idx_reading_positions_item_path" in old_indexes
     assert "text_sources" in tables
     assert "library_text_search" in tables
-    assert "chunk_offsets_json" not in old_text_columns
+    assert "chunk_offsets_json" in old_text_columns
+    assert "removed_at" not in old_root_columns
 
     # Now the real migration runs and keeps every row.
     assert Database(path).initialize() == LATEST
@@ -163,6 +167,14 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         } <= tables
         new_text_columns = [row[1] for row in connection.execute("PRAGMA table_info(text_sources)")]
         assert "chunk_offsets_json" in new_text_columns
+        new_root_columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(library_roots)")
+        ]
+        assert "removed_at" in new_root_columns
+        assert (
+            connection.execute("SELECT removed_at FROM library_roots WHERE id = 1").fetchone()[0]
+            is None
+        )
     # Nothing is pending anymore: no second backup.
     assert service.backup_before_migration() is None
 

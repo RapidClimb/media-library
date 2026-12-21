@@ -126,6 +126,9 @@ class DlsiteMetadataSync:
                                library_items.title,
                                item_metadata_links.item_id AS metadata_item_id
                         FROM library_items
+                        JOIN library_roots AS active_root
+                            ON active_root.id = library_items.root_id
+                            AND active_root.removed_at IS NULL
                         LEFT JOIN item_metadata_links
                             ON item_metadata_links.item_id = library_items.id
                         WHERE library_items.id IN ({placeholders})
@@ -184,6 +187,9 @@ class DlsiteMetadataSync:
                        ) AS has_provider_fields,
                        item_metadata_links.item_id AS metadata_item_id
                 FROM library_items
+                JOIN library_roots AS active_root
+                    ON active_root.id = library_items.root_id
+                    AND active_root.removed_at IS NULL
                 LEFT JOIN item_metadata_links
                     ON item_metadata_links.item_id = library_items.id
                 WHERE library_items.category IN ({placeholders})

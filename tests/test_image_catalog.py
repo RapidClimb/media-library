@@ -19,7 +19,7 @@ def _env(tmp_path: Path):
     paths = AppPaths.for_home(home)
     paths.ensure_writable()
     database = Database(paths.database_path)
-    assert database.initialize() == 23
+    assert database.initialize() == 24
     library = LibraryService(database, paths, resolver=FakeVolumeResolver({"v": tmp_path}))
     library.ensure_default_library()
     collections = CollectionService(database)

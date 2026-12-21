@@ -45,7 +45,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
                 │ 领域对象、事务、作业取消 / 进度
 ┌───────────────▼──────────────────────────────────────────────┐
 │ 基础设施与适配器                                               │
-│ database(SQLite v23) · settings · paths · json_store · backup  │
+│ database(SQLite v24) · settings · paths · json_store · backup  │
 │ credentials · logging · i18n · image_plugins · update_check    │
 │ libmpv / Windows Job Object / Pillow / 在线 Provider           │
 └──────────────────────────────────────────────────────────────┘
@@ -58,7 +58,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 
 ## 4. 关键数据流
 
-1. **扫描 → 馆藏**：`LibraryService.scan()` 只读遍历已登记根目录 → 识别顶层条目与卷状态 → 更新 `library_items`（新增 / 变更 / 缺失保留）→ 主窗口刷新模型；指纹索引在后台增量刷新。
+1. **扫描 → 馆藏**：`LibraryService.scan()` 只读遍历活动根目录（`library_roots.removed_at IS NULL`）→ 识别顶层条目与卷状态 → 更新 `library_items`（新增 / 变更 / 缺失保留）→ 主窗口刷新模型；指纹索引在后台增量刷新。移出目录只标记 `removed_at`，保留条目与关联数据；重新添加同一目录时恢复原根与全部关联数据。
 2. **元数据**：查询（手动 / 本地文件 / 在线来源）→ 生成候选 → 用户确认绑定 → 写入 `origin='provider'` 或 `local` 字段 → `MetadataService.effective()` 按优先级合并；封面按 `手动 > 来源 > 本地 > 占位` 缓存，不覆盖手动字段。
 3. **全文搜索**：`text_sources.py` 解析并归一文本 → `text_index.py` 分片写入 FTS5 并保存绝对偏移 → 用户搜索（后台线程、可取消）→ 命中后：TXT / EPUB 打开阅读器定位高亮；字幕 / LRC / NFO 打开只读片段对话框；文件缺失给出提示。
 4. **整理与维护**：导入预览只读分析 → 用户确认后写入；馆藏体检基于指纹查找同分类候选 → 用户确认归位，可撤销；整理移动同盘重命名、跨盘复制校验后删除来源，全程写 `move_history`。
@@ -86,9 +86,9 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 项目 | 值 |
 |---|---|
 | 版本 / 状态 | `1.17.0`，2026-12-21 正式发布（未签名） |
-| 数据库 / 设置 schema | v23 / v12 |
+| 数据库 / 设置 schema | v24 / v12 |
 | 翻译 | `zh_CN` / `en` / `ja` 各 1,699 keys |
-| 源码 / 测试 | 154 个 Python 源文件（`ui/` 75 个）；104 个 `test_*.py`，当前工作树全量基线 1025 passed / 4 skipped |
+| 源码 / 测试 | 154 个 Python 源文件（`ui/` 75 个）；105 个 `test_*.py`，当前工作树全量基线 1028 passed / 4 skipped |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

@@ -54,6 +54,9 @@ _ITEM_SELECT = """
            manual_cover.stored_filename AS manual_cover_filename,
            local_cover.relative_path AS local_cover_relative
     FROM library_items
+    JOIN library_roots AS active_root
+        ON active_root.id = library_items.root_id
+        AND active_root.removed_at IS NULL
     LEFT JOIN item_metadata_fields AS manual_title
         ON manual_title.item_id = library_items.id
         AND manual_title.field = 'title' AND manual_title.origin = 'manual'
@@ -184,11 +187,36 @@ class LibraryService:
         if not resolved.is_dir():
             raise LibraryError("The selected path is not a folder.")
         identity = self.resolver.identify(resolved)
+        restored = False
         try:
             with self.database.connection() as connection:
-                root_id = self._insert_root(
-                    connection, category, resolved, identity, False, _utc_now()
-                )
+                existing = connection.execute(
+                    """
+                    SELECT id, removed_at FROM library_roots
+                    WHERE category = ?
+                      AND volume_serial = ?
+                      AND relative_path = ? COLLATE NOCASE
+                    """,
+                    (category, identity.serial, identity.relative_path),
+                ).fetchone()
+                if existing is not None:
+                    if existing["removed_at"] is None:
+                        raise LibraryError("This folder is already configured for this category.")
+                    root_id = int(existing["id"])
+                    connection.execute(
+                        """
+                        UPDATE library_roots
+                        SET removed_at = NULL, volume_label = ?, last_known_path = ?,
+                            last_scan_error = NULL
+                        WHERE id = ?
+                        """,
+                        (identity.label, str(resolved), root_id),
+                    )
+                    restored = True
+                else:
+                    root_id = self._insert_root(
+                        connection, category, resolved, identity, False, _utc_now()
+                    )
                 connection.commit()
                 row = connection.execute(
                     "SELECT * FROM library_roots WHERE id = ?", (root_id,)
@@ -198,26 +226,49 @@ class LibraryService:
         if row is None:  # pragma: no cover - defensive
             raise LibraryError("The folder could not be registered.")
         root = self._root_from_row(row)
-        logger.info("Added library folder for %s: %s", category, resolved)
+        if restored:
+            logger.info("Restored library folder for %s: %s", category, resolved)
+        else:
+            logger.info("Added library folder for %s: %s", category, resolved)
         return root
 
     def remove_root(self, root_id: int) -> bool:
-        """Remove only the index/configuration; local media files are untouched."""
+        """Take a folder out of the library without deleting its catalog data.
+
+        The root row, its items and their ratings, tags, collection memberships,
+        metadata and playback / reading / game history stay in the database but
+        become inactive: the root is no longer listed, scanned or shown in any
+        catalog query. Adding the same folder again reactivates this root and
+        restores all of that data. Local media files are never touched.
+        """
         with self.database.connection() as connection:
-            cursor = connection.execute("DELETE FROM library_roots WHERE id = ?", (root_id,))
+            cursor = connection.execute(
+                "UPDATE library_roots SET removed_at = ? WHERE id = ? AND removed_at IS NULL",
+                (_utc_now(), int(root_id)),
+            )
             connection.commit()
         if cursor.rowcount:
-            logger.info("Removed library folder id=%s (media files untouched)", root_id)
+            logger.info(
+                "Removed library folder id=%s from the library (catalog data preserved)", root_id
+            )
         return cursor.rowcount > 0
 
-    def list_roots(self, category: str | None = None) -> list[RootRecord]:
+    def list_roots(
+        self, category: str | None = None, *, include_removed: bool = False
+    ) -> list[RootRecord]:
+        clauses: list[str] = []
+        parameters: list[object] = []
+        if category is not None:
+            clauses.append("category = ?")
+            parameters.append(category)
+        if not include_removed:
+            clauses.append("removed_at IS NULL")
+        sql = "SELECT * FROM library_roots"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY id"
         with self.database.connection() as connection:
-            if category is None:
-                rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
-            else:
-                rows = connection.execute(
-                    "SELECT * FROM library_roots WHERE category = ? ORDER BY id", (category,)
-                ).fetchall()
+            rows = connection.execute(sql, parameters).fetchall()
         roots = [self._root_from_row(row) for row in rows]
         roots.sort(key=lambda root: (CATEGORY_ORDER.get(root.category, 99), root.id))
         return roots
@@ -306,7 +357,9 @@ class LibraryService:
                 raise LibraryError(f"Unknown folder categories: {sorted(unknown)}")
         selected_ids = set(root_ids) if root_ids is not None else None
         with self.database.connection() as connection:
-            rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
+            rows = connection.execute(
+                "SELECT * FROM library_roots WHERE removed_at IS NULL ORDER BY id"
+            ).fetchall()
             targets = [
                 row
                 for row in rows
@@ -879,15 +932,26 @@ class LibraryService:
         with self.database.connection() as connection:
             rows = connection.execute(
                 """
-                SELECT category, COUNT(*) AS count FROM library_items
+                SELECT library_items.category AS category, COUNT(*) AS count
+                FROM library_items
+                JOIN library_roots AS active_root
+                    ON active_root.id = library_items.root_id
+                    AND active_root.removed_at IS NULL
                 WHERE NOT EXISTS (
                     SELECT 1 FROM mixed_nodes AS mixed_hidden
                     WHERE mixed_hidden.library_item_id = library_items.id
                 )
-                GROUP BY category
+                GROUP BY library_items.category
                 """
             ).fetchall()
-            total_row = connection.execute("SELECT COUNT(*) AS count FROM library_items").fetchone()
+            total_row = connection.execute(
+                """
+                SELECT COUNT(*) AS count FROM library_items
+                JOIN library_roots AS active_root
+                    ON active_root.id = library_items.root_id
+                    AND active_root.removed_at IS NULL
+                """
+            ).fetchone()
         for row in rows:
             category = str(row["category"])
             if category in counts:
@@ -903,6 +967,9 @@ class LibraryService:
                 SELECT li.category AS category, COUNT(*) AS count
                 FROM mixed_nodes AS mn
                 JOIN library_items AS li ON li.id = mn.library_item_id
+                JOIN library_roots AS active_root
+                    ON active_root.id = li.root_id
+                    AND active_root.removed_at IS NULL
                 GROUP BY li.category
                 """
             ).fetchall()

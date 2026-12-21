@@ -34,7 +34,7 @@ def _make_env(tmp_path: Path, resolver_class) -> SimpleNamespace:
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 23
+    assert database.initialize() == 24
     resolver = resolver_class({"VOL1": volume})
     library = LibraryService(database, paths, resolver)
     maintenance = MaintenanceService(database, resolver, library=library)
@@ -334,12 +334,22 @@ def test_fingerprint_survives_missing_scan_and_cascades_on_item_delete(
     assert env.maintenance.get_fingerprint(items["Game A"].id) == game_a
     assert env.maintenance.get_fingerprint(items["Game B"].id) is not None
 
-    # Removing the root cascades items; their fingerprints disappear with them.
+    # Taking the root out of the library keeps items and fingerprints for restore.
     root = env.library.list_roots()[0]
     env.library.remove_root(root.id)
+    assert env.maintenance.get_fingerprint(items["Game A"].id) == game_a
+    assert env.maintenance.get_fingerprint(items["Game B"].id) is not None
+    assert len(_fingerprint_rows(env.database)) == 2
+
+    # A restored root still sees them; fingerprints cascade only with the hard item delete.
+    env.library.add_root("games", env.volume / "games")
+    assert env.maintenance.get_fingerprint(items["Game A"].id) == game_a
+    with env.database.connection() as connection:
+        connection.execute("DELETE FROM library_items WHERE id = ?", (items["Game A"].id,))
+        connection.commit()
     assert env.maintenance.get_fingerprint(items["Game A"].id) is None
-    assert env.maintenance.get_fingerprint(items["Game B"].id) is None
-    assert _fingerprint_rows(env.database) == []
+    assert env.maintenance.get_fingerprint(items["Game B"].id) is not None
+    assert len(_fingerprint_rows(env.database)) == 1
 
 
 # ------------------------------------------------------------------ batch refresh

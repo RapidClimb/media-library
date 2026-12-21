@@ -1201,6 +1201,9 @@ class ReadingPositions:
                        ) AS display_title
                 FROM reading_positions AS p
                 LEFT JOIN library_items AS i ON i.id = p.item_id
+                LEFT JOIN library_roots AS item_root
+                    ON item_root.id = i.root_id AND item_root.removed_at IS NULL
+                WHERE p.item_id IS NULL OR item_root.id IS NOT NULL
                 ORDER BY p.updated_at DESC, p.path_key ASC
             """
             params: tuple[object, ...] = ()

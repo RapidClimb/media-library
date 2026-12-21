@@ -395,7 +395,8 @@ class FingerprintIndex:
                        li.size_bytes AS item_size_bytes,
                        li.modified_ns AS item_modified_ns
                 FROM library_items AS li
-                JOIN library_roots AS lr ON lr.id = li.root_id
+                JOIN library_roots AS lr
+                    ON lr.id = li.root_id AND lr.removed_at IS NULL
                 LEFT JOIN library_item_fingerprints AS f ON f.item_id = li.id
             """
             with self.database.connection() as connection:

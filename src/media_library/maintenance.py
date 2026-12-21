@@ -249,7 +249,9 @@ class MaintenanceService:
     def list_root_health(self) -> list[RootHealth]:
         """Return the accessibility state of every configured library root."""
         with self.database.connection() as connection:
-            rows = connection.execute("SELECT * FROM library_roots ORDER BY id").fetchall()
+            rows = connection.execute(
+                "SELECT * FROM library_roots WHERE removed_at IS NULL ORDER BY id"
+            ).fetchall()
         health = [self._health_from_row(row) for row in rows]
         health.sort(key=lambda entry: (CATEGORY_ORDER.get(entry.category, 99), entry.root_id))
         return health
@@ -484,6 +486,8 @@ class MaintenanceService:
                        f.file_count AS fp_file_count, f.total_bytes AS fp_total_bytes,
                        f.computed_at AS fp_computed_at
                 FROM library_items AS li
+                JOIN library_roots AS active_root
+                    ON active_root.id = li.root_id AND active_root.removed_at IS NULL
                 JOIN library_item_fingerprints AS f ON f.item_id = li.id
                 WHERE li.category = ?
                   AND NOT {missing_item_predicate("li")}
@@ -500,7 +504,9 @@ class MaintenanceService:
             ).fetchall()
             roots = {
                 int(row["id"]): row
-                for row in connection.execute("SELECT * FROM library_roots").fetchall()
+                for row in connection.execute(
+                    "SELECT * FROM library_roots WHERE removed_at IS NULL"
+                ).fetchall()
             }
         source_root_id = int(source["root_id"])
         health_cache: dict[int, RootHealth] = {}

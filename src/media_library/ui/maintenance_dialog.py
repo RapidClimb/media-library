@@ -494,6 +494,8 @@ class MaintenanceDialog(ToolDialog):
                             OR f.source_modified_ns IS NOT li.modified_ns)
                        THEN 1 ELSE 0 END), 0) AS pending
             FROM library_items AS li
+            JOIN library_roots AS active_root
+                ON active_root.id = li.root_id AND active_root.removed_at IS NULL
             LEFT JOIN library_item_fingerprints AS f ON f.item_id = li.id
         """
         connection = self._context.database.connect()

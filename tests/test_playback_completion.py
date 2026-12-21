@@ -50,7 +50,7 @@ def _set_position_time(context, item_id: int, stamp: str) -> None:
 
 def test_schema_15_exposes_completion_store_and_table(tmp_path: Path) -> None:
     context, _items = _home_with_videos(tmp_path)
-    assert context.schema_version == 23
+    assert context.schema_version == 24
     assert isinstance(context.playback_completion, PlaybackCompletion)
     with closing(context.database.connect()) as connection:
         columns = [

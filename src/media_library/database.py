@@ -852,6 +852,22 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=24,
+        name="recoverable_library_roots",
+        statements=(
+            # Removed roots stay in the catalog with removed_at set so ratings,
+            # tags, collection memberships, metadata and playback / reading /
+            # game history survive until the same folder is added again.
+            "ALTER TABLE library_roots ADD COLUMN removed_at TEXT",
+            "DROP INDEX IF EXISTS idx_library_roots_identity",
+            """
+            CREATE UNIQUE INDEX idx_library_roots_identity
+            ON library_roots(category, volume_serial, relative_path COLLATE NOCASE)
+            WHERE removed_at IS NULL
+            """,
+        ),
+    ),
 )
 
 

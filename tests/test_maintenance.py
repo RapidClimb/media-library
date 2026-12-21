@@ -39,7 +39,7 @@ def _make_library(tmp_path: Path, resolver_class) -> SimpleNamespace:
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 23
+    assert database.initialize() == 24
     resolver = resolver_class({"VOL1": drive_a, "VOL2": drive_b})
     library = LibraryService(database, paths, resolver)
     maintenance = MaintenanceService(database, resolver, library=library)

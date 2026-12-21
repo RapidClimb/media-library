@@ -430,6 +430,14 @@ def test_roots_dialog_add_duplicate_and_remove(qapp, monkeypatch, tmp_path, reso
         assert len(context.library.list_roots("games")) == 1
         assert extra.is_dir()
 
+        # Adding the same folder again restores the same root entry.
+        dialog._on_add_folder()
+        qapp.processEvents()
+        assert dialog._roots_list.count() == 2
+        assert dialog.selected_root_id() == added.id
+        restored_roots = context.library.list_roots("games")
+        assert [root.id for root in restored_roots] == [roots[0].id, added.id]
+
         index = dialog._category_combo.findData("voice")
         dialog._category_combo.setCurrentIndex(index)
         qapp.processEvents()
