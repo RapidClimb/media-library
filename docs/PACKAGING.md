@@ -132,7 +132,8 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 
 ### v1.17.1 候选（2026-12-22，未发布，未签名）
 
-- 源码版本已升至 **1.17.1**，候选工作树（未提交）完成本地验证：冻结构建 `.local/v1.17.1/final-dist/`（`MediaLibrary-Setup-1.17.1.exe` 94,701,537 B、`MediaLibrary-1.17.1-portable.zip` 137,038,182 B，仅本地候选）；`--self-check` `ok=true` / `frozen=true` / `app_version=1.17.1` / schema 24 / settings 13 / 2,009 keys；隔离安装验证 `INSTALL VERIFY: PASS`。
+- 源码版本已升至 **1.17.1**，候选（已本地提交 `5732ee6`，未签名、未发布）完成本地验证：冻结构建 `.local/v1.17.1/final-dist/`（`MediaLibrary-Setup-1.17.1.exe` 94,701,537 B、`MediaLibrary-1.17.1-portable.zip` 137,038,182 B，仅本地候选）；`--self-check` `ok=true` / `frozen=true` / `app_version=1.17.1` / schema 24 / settings 13 / 2,009 keys；隔离安装验证 `INSTALL VERIFY: PASS`。
+- 自 `5732ee6` 复建的本地测试包在 `.local/v1.17.1/test-dist/`（未签名，`SHA256SUMS.txt` 仅本地校验用）：安装器 `MediaLibrary-Setup-1.17.1.exe` 94,699,837 B / `d3d5ba76dc7cd14c9eb6ad3f3bd06dc0c55bfe01dbd9ce4ef2ee37c70e7382cc`；便携包 `MediaLibrary-1.17.1-portable.zip` 133,269,901 B / `5456cf8e2958f3bac42a72c6482f6aa5b01c51b06ccb2a2cf4d4ea183514940a`；冻结 `--self-check` `ok=true`（`app_version=1.17.1`、schema 24、settings 13、2,009 keys）。重建会改变哈希，发布前需以最终发布构建重新生成 `SHA256SUMS.txt`。
 - 候选安装器与 `app\MediaLibrary.exe` 均为未签名（v1.17.1 决定不签名，构建 / 发布脚本保持未签名行为）；正式发布前生成 `SHA256SUMS.txt` 并刷新 winget / Scoop 清单，并在 Release / README 明示未签名与 SmartScreen 提示。第二台干净机器验证按维护者决定暂缓。
 
 ## 7. 发布流程

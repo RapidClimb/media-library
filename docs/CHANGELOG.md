@@ -6,7 +6,7 @@
 
 ### v1.17.1：可读性、日语用字、短词搜索与完整备份（2026-12-22，候选，未发布）
 
-- 汇总阶段 7 的 7A（RV-7–RV-17，其中 **RV-11 已按维护者决定取消并回退**，**RV-13 已确认执行并保留**）与 7B（P2-1–P2-4）；版本号由 1.17.0 升至 **1.17.1**。
+- 汇总阶段 7 的 7A（RV-7–RV-17，其中 **RV-11 已按维护者决定取消并回退**，**RV-13 已确认执行并保留**）与 7B（P2-1–P2-4）；版本号由 1.17.0 升至 **1.17.1**；已本地提交 `5732ee6`（未 push、未发布）。
 - **不做代码签名**：维护者 2026-12-22 决定 v1.17.1 不签名，`packaging/build.ps1` / `scripts/release.ps1` 保持未签名行为，`-Publish` 不要求签名，也不使用自签名；发布继续提供 `SHA256SUMS.txt` 并明示未签名与 SmartScreen 提示（评估见 [CODE_SIGNING.md](CODE_SIGNING.md)）。
 - 分发决定：第二台干净机器验证暂缓。
 - 候选验证（2026-12-22）：全量 pytest **1155 passed / 4 skipped**（`-W error`，453.65s，`.local/v1.17.1/pytest_final.log`）；分支覆盖率 **85.16%**（173 files、41,572 statements / 36,592 covered、10,580 branches / 7,821 covered，13 个关键服务相对 `docs/coverage_baseline.json` 全部 +0.00）；Ruff、mypy、`check_release.py`（1.17.1）通过；真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟 1,566 项 0 finding（`.local/v1.17.1/ui_smoke.log`）；RV-11 回退后 5 张发布图以系统原生 150% 重拍并目视确认；冻结构建成功且 `--self-check` `ok=true`、`frozen=true`、`app_version=1.17.1`、schema 24、settings 13、2,009 keys；隔离安装 → 自检 → 升级 → 卸载 `INSTALL VERIFY: PASS`；quick UI 预算 `budgets_ok=true`；5 万条合成馆藏 UI 基准完成（`.local/v1.17.1/benchmark_ui_50000.json`，offscreen 合成数据趋势）。候选安装器与 `app\MediaLibrary.exe` 为未签名（v1.17.1 决定，`Get-AuthenticodeSignature` = `NotSigned`）；发布前仍待 push 与 GitHub Actions 实跑。

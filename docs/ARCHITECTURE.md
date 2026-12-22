@@ -88,10 +88,10 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 
 | 项目 | 值 |
 |---|---|
-| 版本 / 状态 | 源码 `1.17.1`（候选准备中，未发布，未提交）；最近正式发布 `1.17.0`（2026-12-21，未签名） |
+| 版本 / 状态 | 源码 `1.17.1`（候选，已本地提交 `5732ee6`，未发布 / 未 push）；最近正式发布 `1.17.0`（2026-12-21，未签名） |
 | 数据库 / 设置 schema | v24 / v13 |
 | 翻译 | `zh_CN` / `en` / `ja` 各 2,009 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
-| 源码 / 测试 | 173 个 Python 源文件（`ui/` 91 个）；119 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 候选工作树（未提交）1155 passed / 4 skipped（覆盖率 85.16%，13 个关键服务相对基线均 +0.00）；关键服务基线见 `docs/coverage_baseline.json` |
+| 源码 / 测试 | 173 个 Python 源文件（`ui/` 91 个）；119 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 候选（已本地提交 `5732ee6`）1155 passed / 4 skipped（覆盖率 85.16%，13 个关键服务相对基线均 +0.00）；关键服务基线见 `docs/coverage_baseline.json` |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。
