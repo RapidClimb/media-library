@@ -46,7 +46,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
 
 `build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。
 
-参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`。
+参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用 `.venv\Scripts\python.exe`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`），以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
 
 产物：
 
@@ -91,8 +91,21 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 .\.venv\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider
 .\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m ruff format --check .
+.\.venv\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
 .\.venv\Scripts\python.exe scripts\check_release.py
+.\.venv\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
+.\.venv\Scripts\python.exe scripts\benchmark_search.py --items 50000 --check-budget
 ```
+
+分支覆盖率趋势（与 CI Python 3.14 一致）：
+
+```powershell
+.\.venv\Scripts\python.exe -m coverage run --branch --source=src/media_library -m pytest -q -W error
+.\.venv\Scripts\python.exe -m coverage json -o coverage.json
+.\.venv\Scripts\python.exe scripts\coverage_trend.py coverage.json --baseline docs\coverage_baseline.json
+```
+
+`scripts/coverage_trend.py` 只统计关键服务（database、library.service、search_index、text_index、backup、maintenance、tagging、collections、bookmarks、metadata.service、playback.positions、playback.volumes、settings），默认允许回退 1.0 个百分点，`--update-baseline` 刷新 `docs/coverage_baseline.json`；CI 会把表格写入 `$GITHUB_STEP_SUMMARY`。`--self-check` 仍要求 `.local/libmpv` 或构建脚本提供的 libmpv 运行库。
 
 ### 隔离安装验证
 

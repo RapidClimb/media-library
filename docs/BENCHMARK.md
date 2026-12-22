@@ -101,6 +101,24 @@ quick 300 条 `--quick --check-budgets` 通过（`.local/ui_bench/benchmark_ui_q
 
 仅重跑 quick 档：`scripts/benchmark_ui.py --quick --check-budgets --output .local\ui_bench\benchmark_ui_quick_stage5.json`（300 条、重复 3、启动采样 2、12 张卡片；同机、Qt `offscreen`、缩放 1.0、`zh_CN`）。`budgets_ok=true`，全部预算通过：`compact_view_switch_ms = 36.2 ms`、`compact_view_switch_back_ms = 13.4 ms`、`compact_sort_main_thread_max_ms = 87.7 ms`、`compact_filter_main_thread_max_ms = 24.3 ms`、`card_paint_cold / warm = 0.97 / 0.76 ms`、`image_viewer_open / flip = 5.2 / 3.3 ms`（异步解码后该指标只反映发起延迟，不代表实际解码完成时间）、`window_show_to_first_paint_ms = 248.7 ms`、`bootstrap_ms = 216.9 ms`、RSS 145.3 MB（峰值 153.5 MB）。阶段 5 未重跑 5 万条完整档；上表阶段 4 的 5 万条数据仍是最近一次完整复测。漫画异步翻页与沉浸布局的专项证据见 `.local/stage5/comic_shots_1` / `comic_shots_1_5` 与 HANDOFF。
 
+### 阶段 7 短词搜索（P2-2，2026-12-22）
+
+`scripts/benchmark_search.py` 在临时库直接写入合成条目（每 100 条 1 条匹配「同人」、每 100 条另 1 条匹配「星灯」，查询「同人」、`include_text=False`），`rebuild()` 后对比 `search_entity_ids()`（短词索引）与 `LIKE` 回退，默认预算 150 ms（`--check-budget` 要求 indexed ≤ budget 且 matched > 0）：
+
+| 合成条目数 | 短词索引 | `LIKE` | 加速 |
+|---:|---:|---:|---:|
+| 5,000 | 0.155 ms | 0.853 ms | 5.49× |
+| 20,000 | 0.272 ms | 7.656 ms | 28.20× |
+| 50,000 | 5.299 ms | 19.352 ms | 3.65× |
+
+（2026-12-22 阶段 7 最终验证后单独复跑，`--runs 7`、`--check-budget` 三档均 `budget_ok=true`；原始 JSON 见 `.local/stage7/search_bench_{5000,20000,50000}.json`。此前与全量 pytest 并发时的数字为 0.159 / 1.165、0.305 / 10.000、8.721 / 27.444 ms，趋势一致。）
+
+测量为服务层 SQLite 单次查询耗时（同机、临时库、合成数据趋势），不含 UI 线程与异步分页；元数据与全文两路短词表、版本失效回退与混合查询由 `tests/test_short_search_index.py` 覆盖。
+
+### 阶段 7 quick UI 门禁（2026-12-22）
+
+`scripts/benchmark_ui.py --quick --check-budgets --output .local/ui_bench/benchmark_ui_quick_stage7.json`（300 条、重复 3、Qt `offscreen`、`zh_CN`）：`budgets_ok=true`。关键指标：`startup_cold_to_first_frame_ms = 1850.8 ms`、`startup_warm_to_first_frame_ms = 1975.7 ms`、`bootstrap_ms = 163.0 ms`、`window_construct_ms = 615.2 ms`、`window_show_to_first_paint_ms = 166.6 ms`、`compact_view_switch_ms = 22.2 ms`（返回 10.3 ms）、`compact_sort_main_thread_max_ms = 77.2 ms`、`compact_filter_main_thread_max_ms = 31.0 ms`、`card_paint_cold / warm = 0.695 / 0.487 ms`、`thumbnail_cold / warm = 8.383 / 0.578 ms`、`search_result_p50 / p95 / max = 80.6 / 89.8 / 126.1 ms`、`catalog_main_thread_block_max_ms = 13.6 ms`。该 JSON 不含 RSS 字段（RSS 记录见阶段 4 / 5 完整档 JSON）。
+
 ## v1.17.0 合成大库（10k / 30k / 50k，2026-12-21）
 
 脚本：`benchmark_v1170_large.py --sizes 10000,30000,50000 --repeat 2 --output-dir .local\v1.17.0`；原始 JSON 保留为 `.local/v1.17.0/bench_large_{10000,30000,50000,all}.json`。

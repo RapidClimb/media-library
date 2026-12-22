@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -29,7 +30,8 @@ from PySide6.QtWidgets import (
 
 from ..inbox import INBOX_CATEGORY
 from ..library import FOLDER_CATEGORIES
-from .branding import BrandMark
+from .branding import BRAND_MARK_SIZE, BrandMark
+from .dialog_scaffold import WrappedLabel
 from .endfield_menu import EndfieldMenu
 from .endfield_widgets import (
     AccentTitle,
@@ -52,6 +54,7 @@ from .endfield_widgets import (
 from .filter_chips import FilterChipsBar
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView, LibraryTableView
 from .paint_kit import SPACE_SCALE as S
+from .paint_kit import text_width, ui_font
 from .receipt_bar import ReceiptBar
 from .selection_bar import SelectionActionBar
 from .widgets import LanguageComboBox
@@ -84,9 +87,29 @@ COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEG
 # page-title font). Keeping it fixed stops the telemetry band from moving when
 # the category changes.
 HEADER_TITLE_WIDTH = 288
-# Fixed heading height matches the telemetry band's preferred height, so the
-# header row height cannot vary with the title's font fallback either.
+# Fixed heading height covers eyebrow (15) + gap (4) + page title (51) = 70.
+# With the compact inline telemetry row (28 px) this is the header row height,
+# so it cannot vary with the title's font fallback or the readout.
+# Eyebrow (17px) + 4px gap + page title (60px line box at 38px Saira /
+# CJK fallback) = 81px.  70px looked fine only when a probe missed the
+# app font bootstrap and measured a 51px title line box; RV-17's label-fit
+# guard caught the 49px title column squeezing the title in all languages.
 HEADER_TITLE_HEIGHT = 82
+# The detail key column grows with the active language's longest key label
+# (RV-9): 68 px fits zh_CN, English keys need ~84 px and the Japanese
+# "ライブラリフォルダー" needs ~110 px.  The column is capped so the value
+# still gets a usable measure inside the 332 px dossier.
+DETAIL_KEY_MIN_WIDTH = 68
+DETAIL_KEY_MAX_WIDTH = 132
+
+SIDEBAR_WIDTH = 248
+# Text column left of the brand tile: width - horizontal margins - tile - gap.
+SIDEBAR_BRAND_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - BRAND_MARK_SIZE - S["md"]
+# Copy area inside RailNote: width - horizontal margins - note padding.
+SIDEBAR_NOTE_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - S["lg"] - S["md"]
+# Brand title sizes tried, largest first, when the localized name is too wide
+# for the 140 px column (ja "メディアライブラリ" is 162 px at 18 px).
+BRAND_TITLE_SIZES = (18, 15, 13, 11)
 
 
 class MainWindowChromeMixin:
@@ -249,7 +272,7 @@ class MainWindowChromeMixin:
     def _build_sidebar(self, parent: QWidget) -> QFrame:
         sidebar = CommandRail(parent)
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(248)
+        sidebar.setFixedWidth(SIDEBAR_WIDTH)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
         layout.setSpacing(0)
@@ -261,9 +284,10 @@ class MainWindowChromeMixin:
         brand_text.setSpacing(S["xs"])
         self._brand_title = QLabel(sidebar)
         self._brand_title.setObjectName("brandTitle")
-        self._brand_tagline = QLabel(sidebar)
+        # WrappedLabel clamps heightForWidth to the column width so the second
+        # line of the tagline is never clipped in font-fallback languages.
+        self._brand_tagline = WrappedLabel("", sidebar, max_width=SIDEBAR_BRAND_TEXT_WIDTH)
         self._brand_tagline.setObjectName("brandTagline")
-        self._brand_tagline.setWordWrap(True)
         brand_text.addWidget(self._brand_title)
         brand_text.addWidget(self._brand_tagline)
         brand_row.addLayout(brand_text, 1)
@@ -313,9 +337,8 @@ class MainWindowChromeMixin:
         note_layout.setSpacing(S["xs"])
         self._note_title = QLabel(note)
         self._note_title.setObjectName("sidebarNoteTitle")
-        self._note_body = QLabel(note)
+        self._note_body = WrappedLabel("", note, max_width=SIDEBAR_NOTE_TEXT_WIDTH)
         self._note_body.setObjectName("sidebarNoteBody")
-        self._note_body.setWordWrap(True)
         note_layout.addWidget(self._note_title)
         note_layout.addWidget(self._note_body)
         layout.addWidget(note)
@@ -370,7 +393,8 @@ class MainWindowChromeMixin:
         self._telemetry_bar = TelemetryBar(content)
         # The remaining header width is always allocated to the telemetry bar;
         # its geometry therefore depends on the window, never on the title.
-        header.addWidget(self._telemetry_bar, 1)
+        # The one-line readout sits bottom-aligned with the page-title baseline.
+        header.addWidget(self._telemetry_bar, 1, Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(header)
         layout.addSpacing(S["sm"])
 
@@ -408,7 +432,11 @@ class MainWindowChromeMixin:
         self._tools_button = self._new_button(content, handler=self._show_tools_menu)
         toolbar.addWidget(self._tools_button)
         self._build_tools_menu(content)
-        self._scan_button = self._new_button(content, "primaryButton", handler=self._start_scan)
+        # RV-11: the permanent toolbar scan is a secondary action.  When the
+        # library has nothing to show, the empty-state button carries the one
+        # primary emphasis (scan or add folders), so "扫描媒体库" is never
+        # printed twice as a primary button on the same screen.
+        self._scan_button = self._new_button(content, "secondaryButton", handler=self._start_scan)
         toolbar.addWidget(self._scan_button)
         layout.addLayout(toolbar)
         layout.addSpacing(S["sm"])
@@ -698,6 +726,22 @@ class MainWindowChromeMixin:
         self._stack.setCurrentWidget(self._empty_state)
         return column
 
+    def _fit_sidebar_brand(self) -> None:
+        """Step the brand title down TYPE_SCALE sizes until it fits the rail.
+
+        polish_endfield() resets every label to its role font (18 / 800 for
+        brandTitle), so this runs after polish passes.  In zh_CN and en the
+        name fits at 18 px; the Japanese "メディアライブラリ" needs 15 px.
+        """
+        text = self._brand_title.text()
+        chosen = ui_font(BRAND_TITLE_SIZES[-1], 800)
+        for size in BRAND_TITLE_SIZES:
+            font = ui_font(size, 800)
+            if text_width(text, font) <= SIDEBAR_BRAND_TEXT_WIDTH:
+                chosen = font
+                break
+        self._brand_title.setFont(chosen)
+
     # ------------------------------------------------------------------ detail dossier
     def _build_detail_panel(self, parent: QWidget) -> QFrame:
         panel = CornerPanel(parent, cut=18.0)
@@ -839,17 +883,25 @@ class MainWindowChromeMixin:
             ("executable", "game.executable.key"),
             ("game_activity", "game.activity.key"),
         )
-        field_layouts: dict[str, QHBoxLayout] = {}
+        # Each spec row is a two-column grid: the key column is sized per
+        # language in DetailMixin._update_detail_key_column_width(); row
+        # actions of the fields below sit on their own line under the value
+        # so long labels ("Open folder" / "フォルダーを開く") never squeeze
+        # the value or get clipped (RV-9).
+        action_fields = {"executable", "game_activity", "root"}
+        action_layouts: dict[str, QHBoxLayout] = {}
+        action_widgets: dict[str, QWidget] = {}
         for index, (field, key) in enumerate(specs):
             field_widget = QWidget(detail_page)
-            field_layout = QHBoxLayout(field_widget)
+            field_layout = QGridLayout(field_widget)
             field_layout.setContentsMargins(0, 0, 0, 0)
-            field_layout.setSpacing(12)
+            field_layout.setHorizontalSpacing(S["md"])
+            field_layout.setVerticalSpacing(S["sm"])
             key_label = QLabel(field_widget)
             key_label.setObjectName("detailKey")
             key_label.setProperty("translation_key", key)
             key_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-            key_label.setFixedWidth(68)
+            key_label.setFixedWidth(DETAIL_KEY_MIN_WIDTH)
             is_path = field in {"root", "location"}
             value_label = ElidedLabel(field_widget) if is_path else QLabel(field_widget)
             value_label.setObjectName("detailValue")
@@ -858,11 +910,20 @@ class MainWindowChromeMixin:
             else:
                 value_label.setWordWrap(True)
                 value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            field_layout.addWidget(key_label, 0, Qt.AlignmentFlag.AlignTop)
-            field_layout.addWidget(value_label, 1)
+            field_layout.addWidget(key_label, 0, 0, Qt.AlignmentFlag.AlignTop)
+            field_layout.addWidget(value_label, 0, 1)
+            field_layout.setColumnStretch(1, 1)
+            if field in action_fields:
+                action_widget = QWidget(field_widget)
+                action_row = QHBoxLayout(action_widget)
+                action_row.setContentsMargins(0, 0, 0, 0)
+                action_row.setSpacing(8)
+                action_widget.hide()
+                field_layout.addWidget(action_widget, 1, 1)
+                action_widgets[field] = action_widget
+                action_layouts[field] = action_row
             detail_layout.addWidget(field_widget)
             self._detail_field_widgets[field] = field_widget
-            field_layouts[field] = field_layout
             self._detail_key_labels[field] = key_label
             self._detail_values[field] = value_label
             if index < len(specs) - 1:
@@ -880,34 +941,37 @@ class MainWindowChromeMixin:
         ):
             self._detail_field_widgets[field].hide()
         self._choose_exe_button = self._new_button(
-            self._detail_field_widgets["executable"],
+            action_widgets["executable"],
             "miniButton",
             handler=self._choose_game_executable_clicked,
         )
         self._game_actions_button = self._new_button(
-            self._detail_field_widgets["executable"],
+            action_widgets["executable"],
             "miniButton",
             handler=self._open_game_actions,
         )
         self._game_actions_button.hide()
         self._game_history_button = self._new_button(
-            self._detail_field_widgets["game_activity"],
+            action_widgets["game_activity"],
             "miniButton",
             handler=self._open_game_history,
         )
-        for field, button in (
-            ("executable", self._choose_exe_button),
-            ("executable", self._game_actions_button),
-            ("game_activity", self._game_history_button),
-        ):
-            field_layouts[field].addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
         self._open_folder_button = self._new_button(
-            self._detail_field_widgets["root"],
+            action_widgets["root"],
             "miniButton",
             handler=self._open_current_item_folder,
         )
         self._open_folder_button.hide()
-        field_layouts["root"].addWidget(self._open_folder_button, 0, Qt.AlignmentFlag.AlignTop)
+        self._detail_action_widgets = action_widgets
+        self._detail_action_buttons: dict[str, list[QWidget]] = {
+            "executable": [self._choose_exe_button, self._game_actions_button],
+            "game_activity": [self._game_history_button],
+            "root": [self._open_folder_button],
+        }
+        for field, action_row in action_layouts.items():
+            for button in self._detail_action_buttons[field]:
+                action_row.addWidget(button)
+            action_row.addStretch(1)
         membership_label = self._detail_values["membership"]
         membership_label.setTextFormat(Qt.TextFormat.RichText)
         membership_label.setOpenExternalLinks(False)

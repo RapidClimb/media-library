@@ -453,7 +453,9 @@ class CollectionsDialog(CenteredDialog):
         self._new_name_edit.setClearButtonEnabled(True)
         self._new_name_edit.returnPressed.connect(self._on_create)
         create_row.addWidget(self._new_name_edit, 1)
-        self._create_button = self._make_button("primaryButton", self._on_create)
+        # RV-11: 保存修改 is the collection screen's one primary action;
+        # creating a collection and adding members are secondary.
+        self._create_button = self._make_button("secondaryButton", self._on_create)
         create_row.addWidget(self._create_button)
         left.addLayout(create_row)
         left.addSpacing(8)
@@ -580,7 +582,7 @@ class CollectionsDialog(CenteredDialog):
         right.addWidget(self._cover_label)
         member_actions = QHBoxLayout()
         member_actions.setSpacing(8)
-        self._add_button = self._make_button("primaryButton", self._on_add_items)
+        self._add_button = self._make_button("secondaryButton", self._on_add_items)
         member_actions.addWidget(self._add_button)
         self._remove_button = self._make_button("dangerButton", self._on_remove_selected)
         member_actions.addWidget(self._remove_button)

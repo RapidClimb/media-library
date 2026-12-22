@@ -25,9 +25,9 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 标签 | `tags` / `item_tags` / `bookmark_tags` | 单父标签树、别名、合并；手动标签与元数据标签分离，重刮不覆盖手动标签。 |
 | 元数据 | `item_metadata_fields` / `item_metadata_links` | 按字段合并，优先级 `手动 > 本地 > 来源 > 占位`；来源绑定保留置信度与原因。 |
 | 播放 / 阅读 | `playback_sessions`、`game_sessions`、`reading_positions` 等 | 播放位置、历史、完播状态、游戏计时与阅读进度；阅读版式偏好是全局设置。 |
-| 全文索引 | `text_sources` | 从 TXT / EPUB / 字幕 / LRC / NFO 提取文本并分片，FTS5 检索；v23 增加绝对偏移映射用于阅读器定位。 |
+| 全文索引 | `text_sources` / `library_text_search` / 短词表 | 从 TXT / EPUB / 字幕 / LRC / NFO 提取文本并分片，FTS5 检索；v23 增加绝对偏移映射用于阅读器定位；阶段 7 为 2 字 CJK 词增加惰性可重建的 `library_text_search_short` / `library_search_short` 二元组短词表，索引版本写入 `app_meta`（不改 schema v24），失效时回退 `LIKE`。 |
 | 维护 | 指纹索引、体检、移动历史、重复 / 相似查找 | 指纹归位、根重定位、导入预览、扫描规则、可撤销移动；重复 / 相似查找只读。 |
-| 基础设施 | 设置、会话与活动状态、备份、诊断、自检、任务、缓存 | `settings.py`（schema 13）、`ui_state.py`、`activity.py`、`backup.py`、`diagnostics.py`、`selfcheck.py`、`tasks/`、`online_cache.py`。 |
+| 基础设施 | 设置、会话与活动状态、备份、诊断、自检、任务、缓存 | `settings.py`（schema 13）、`ui_state.py`、`activity.py`、`backup.py`、`diagnostics.py`、`selfcheck.py`、`tasks/`、`online_cache.py`。`backup.py` 同时负责完整备份包 `.mlfull.zip`（manifest + 数据库 + 设置 / 音量 + 封面）与带冲突预览的元数据 JSON 导入。 |
 
 ## 3. 分层架构
 
@@ -61,17 +61,17 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 
 1. **扫描 → 馆藏**：`LibraryService.scan()` 只读遍历活动根目录（`library_roots.removed_at IS NULL`）→ 识别顶层条目与卷状态 → 更新 `library_items`（新增 / 变更 / 缺失保留）；搜索元数据只对新增 / 搜索字段变化 / 删除项分批写入 `library_search`（`insert_items` / `sync_items` / `remove_items`，400 条一批），无变化扫描不重建索引；根内封面发现复用目录列表缓存并跳过未变化文件夹 → 主窗口刷新模型（异步分页）；指纹与全文索引在后台增量刷新。移出目录只标记 `removed_at`，保留条目与关联数据；重新添加同一目录时恢复原根与全部关联数据。启动扫描延后到首帧后的 50 ms 定时器，避免与首屏绘制争资源。
 2. **元数据**：查询（手动 / 本地文件 / 在线来源）→ 生成候选 → 用户确认绑定 → 写入 `origin='provider'` 或 `local` 字段 → `MetadataService.effective()` 按优先级合并；封面按 `手动 > 来源 > 本地 > 占位` 缓存，不覆盖手动字段。
-3. **全文搜索**：`text_sources.py` 解析并归一文本 → `text_index.py` 按轻量投影发现变化、25 条一批写入 FTS5 并保存绝对偏移；解析在写事务外完成，单源失败用 SAVEPOINT 隔离，取消保留已提交批次并可在下次续接 → 用户搜索（后台线程、可取消）→ 命中后：TXT / EPUB 打开阅读器定位高亮；字幕 / LRC / NFO 打开只读片段对话框；文件缺失给出提示。
+3. **全文搜索**：`text_sources.py` 解析并归一文本 → `text_index.py` 按轻量投影发现变化、25 条一批写入 FTS5 并保存绝对偏移；解析在写事务外完成，单源失败用 SAVEPOINT 隔离，取消保留已提交批次并可在下次续接；写入时同步维护 2 字 CJK 二元组短词表 `library_text_search_short`，索引版本记录在 `app_meta`，缺表或版本失效时重建重试，查询异常安全回退 `LIKE` → 用户搜索（后台线程、可取消）→ 命中后：TXT / EPUB 打开阅读器定位高亮；字幕 / LRC / NFO 打开只读片段对话框；文件缺失给出提示。元数据搜索同理：`search_index.py` 的 trigram 表服务 ≥3 字查询，惰性 `library_search_short` 短词表服务 2 字 CJK 词（ASCII 2 字仍走慢扫描 / 提示），混合查询对两者结果取交集；`ensure()` 以 `app_meta` 版本号做 O(1) 校验而不在每次查询做全库计数。
 4. **整理与维护**：导入预览只读分析 → 用户确认后写入；馆藏体检基于指纹查找同分类候选 → 用户确认归位，可撤销；整理移动同盘重命名、跨盘复制校验后删除来源，全程写 `move_history`。
 5. **播放 / 阅读**：播放器成功载入后开始会话，结束 / 切换 / 退出时结算；游戏通过 Job Object 统计活动进程数归零时结束会话；阅读进度按“条目 + 相对路径”保存，版式偏好写入全局设置。
-6. **备份与自检**：迁移前自动生成并校验 `library-pre-migration-*.db`；`--self-check` 在隔离 home 中检查版本、schema、翻译完整性、libmpv、AVIF / HEIF 与数据库完整性，输出 `data/self-check.json`。
+6. **备份与自检**：迁移前自动生成并校验 `library-pre-migration-*.db`；完整备份 `backup_full()` 通过 `VACUUM INTO` 生成临时库并打包 `manifest.json`（每文件 size / sha256）+ `library.db` + 已有设置 / 播放音量 + `covers/` 为 `.mlfull.zip`，原子落盘；`restore_full_backup()` 先完整校验版本、路径、文件与哈希，再生成 `full-pre-restore-*.mlfull.zip` 安全备份，最后用 SQLite backup API 恢复数据库并原子替换设置 / 音量 / 封面；元数据 JSON `preview_metadata_import()` / `import_metadata()` 先匹配条目与字段，手填 `manual` 字段冲突只预览不覆盖，事务内 upsert 后刷新搜索索引；`--self-check` 在隔离 home 中检查版本、schema、翻译完整性、libmpv、AVIF / HEIF 与数据库完整性，输出 `data/self-check.json`。
 7. **目录查询与绘制**：馆藏 ≤1000 条同步刷新以保持低延迟；超过阈值时输入防抖 160 ms，在后台按 SQL 排序 / 分页查询（`CatalogPageQuery`，每页 300），过期或取消的结果直接丢弃，结果在主线程应用并保留选中与滚动；根解析结果与合集 / 混合合集徽标集合按 revision 缓存，计数查询跳过投影专用 JOIN。`LibraryCardDelegate.paint()` 只读内存封面缓存，未命中按稳定 key 与设备像素比排入 `CoverArtLoader` 的 `JobManager`（最新请求优先、全局 `cover_art=2`）；缩略图生成按目标路径单飞，失败 / 取消不写 `(0,0)` 负缓存。
 8. **会话与活动**：开启“记住窗口状态”时，`UiStateStore` 读写 `data/ui_state.json`（schema 1，窗口几何 / 最大化 / 屏幕 / 详情栏开合）；位置与缩放 400 ms 防抖保存，关闭详情栏与退出时立即保存，屏幕越界或损坏文件安全回退，关闭开关清除该文件。`ActivityService` 观察 `TaskCenter.job_event`（含 `JobManager` 的 queued / started / progress / finished / failed / cancelled 事件），把活动与最近 50 条结束摘要写入脱敏的 `data/activity.json`，仅在主线程更新活动面板；取消 / 重试委托既有任务入口，启动时把遗留未完成任务标记为上次运行中断。
 
 ## 5. 工程护栏
 
 - **线程与取消**：长任务（扫描、混合扫描、全文索引、指纹、元数据、在线查询、相似图片、封面解码）走后台 `JobManager`，支持进度、取消、去重与单飞；进程级门控保证 `heavy_disk=1`、`cover_art=2` 跨所有 `JobManager` 生效，单队列待执行上限 128，取消保留安全任务的已完成结果；过期结果丢弃。
-- **事务与恢复**：跨表写入用事务；备份 / 恢复与 JSON 导出独立于 UI；迁移失败不继续启动。
+- **事务与恢复**：跨表写入用事务；备份 / 恢复与 JSON 导出 / 导入独立于 UI；完整恢复先校验完整包再生成安全备份，失败不修改现有数据库 / 设置 / 封面；迁移失败不继续启动。
 - **失败隔离**：单个在线 provider 或图片插件失败只记录日志和状态，不影响其他功能；所有外部文本按上限截断。
 - **测试分层**：服务层单元 / 迁移 / 集成测试 + 离屏 Qt 布局审计 + 真机多 DPI 冒烟 + 隔离安装 / 自检 / 升级 / 卸载验证；合成基准区分服务层 / SQLite 与离屏 Qt 交互测量（`scripts/benchmark_ui.py`），只衡量趋势。
 - **发布纪律**：版本唯一来源为 `__version__`；`CHANGELOG.md`、`releases/vX.Y.Z.md`、清单哈希与文档一致；未获授权不改写 Git 历史、不发布。
@@ -82,7 +82,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 - 不绕过 DRM、登录、年龄确认或验证码；不抓取 DLsite 商品页面。
 - 不做媒体服务器、云同步、账号体系或遥测。
 - 不自动检查更新、不自动下载安装更新；当前不做代码签名与插件系统。
-- 不支持 macOS / Linux、CBR / RAR、PDF、MOBI / AZW3。
+- 不支持 macOS / Linux、CBR / RAR、MOBI / AZW3；PDF 仅只读查看（无编辑 / 批注 / 表单 / JavaScript / 全文搜索，见 ROADMAP G3）。
 
 ## 7. 当前基线
 
@@ -90,8 +90,8 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 |---|---|
 | 版本 / 状态 | `1.17.0`，2026-12-21 正式发布（未签名） |
 | 数据库 / 设置 schema | v24 / v13 |
-| 翻译 | `zh_CN` / `en` / `ja` 各 1,777 keys |
-| 源码 / 测试 | 160 个 Python 源文件（`ui/` 79 个）；112 个 `test_*.py`，当前工作树全量基线 1079 passed / 4 skipped（阶段 3 待提交） |
+| 翻译 | `zh_CN` / `en` / `ja` 各 2,009 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
+| 源码 / 测试 | 173 个 Python 源文件（`ui/` 91 个）；119 个 `test_*.py`，全量基线 1155 passed / 4 skipped（418.52s，阶段 7 工作树，未提交）；分支覆盖率 85.19%，关键服务基线见 `docs/coverage_baseline.json` |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

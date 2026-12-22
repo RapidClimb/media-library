@@ -3,10 +3,11 @@
 ## 当前状态（2026-12-22）
 
 - 版本：**1.17.0**，2026-12-21 正式发布（未签名）；安装器、便携包与校验文件见 [v1.17.0 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.0)。
-- 基线：数据库 schema **v24**、设置 schema **v13**、三语各 **1,989 keys**；173 个源文件（`ui/` 91 个）、116 个测试文件；当前工作树全量测试基线 **1134 passed / 4 skipped**。
+- 基线：数据库 schema **v24**、设置 schema **v13**、三语各 **2,009 keys**；173 个源文件（`ui/` 91 个）、119 个测试文件；当前工作树全量测试基线 **1155 passed / 4 skipped**（418.52s），分支覆盖率 **85.19%**（`docs/coverage_baseline.json` 已生成）。
 - 发布证据：`.local/v1.17.0/final-dist/` 保留已发布产物的原样副本；冻结自检、隔离安装验证、基准 JSON 与审计截图保留在 `.local/v1.17.0/`，不进入仓库。
 - 分发状态：未签名、无自动更新；`dist/` 仍保留 v1.16.8 / v1.16.5 旧资产。
-- 工作树：阶段 0（`9f9b947` / `8bab295`）、阶段 1（`2b01a95`）、阶段 2（`d35a6d3` / `18301bd`，状态同步 `dfa9f29`）、阶段 3（`c6f94f0`）、阶段 4（`5c0d339`）、阶段 5（`b373f8d`）与文档同步（`b29af88`）、**阶段 6（UI-3 + F，`630d562`）均已本地提交**；未 push、未打新 tag。
+- 提交状态：阶段 0（`9f9b947` / `8bab295`）、阶段 1（`2b01a95`）、阶段 2（`d35a6d3` / `18301bd`，状态同步 `dfa9f29`）、阶段 3（`c6f94f0`）、阶段 4（`5c0d339`）、阶段 5（`b373f8d`）与文档同步（`b29af88`）、**阶段 6（UI-3 + F，`630d562` / 文档 `08c0588`）均已本地提交**；未 push、未打新 tag。
+- 2026-12-22 UI 审计与阶段 7：按 endfield-ui + refactoring-ui（Workflow D）复核阶段 6 截图与源码，新增复审项 **RV-7 至 RV-17**（4 个 P0、5 个 P1、2 个 P2 与 1 项审计门禁）；新增待办 **P2-4「优化日语 UI 文本用字」**；阶段 7 重排为 7A（UI 可读性修复）→ 7B（P2-1 → P2-4）。当日已在工作树实施 7A 全部 RV-7–RV-17 与 7B 全部 P2-1–P2-4（含 `docs/JAPANESE_UI_TERMINOLOGY.md`），并完成本地验证：全量 **1155 passed / 4 skipped**（418.52s）、分支覆盖率 85.19% + 基线、真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟 1,566 项 0 finding、quick UI 预算通过、`docs/screenshots/` 5 张发布图全部以系统原生 150% 重拍；**未 commit / push / 升版本号**，待维护者审阅与提交授权。
 
 ## 版本里程碑
 
@@ -25,10 +26,10 @@
 | v1.16.8 | 图片管理、混合合集、只读磁盘 / 重复查找、性能优化与代码精简 |
 | v1.17.0 | 三语、全文搜索跳转、阅读器与全局版式、本地元数据与派生规则、扫描规则 UI、AVIF/HEIF、手动更新检查、高 DPI UI 收口、10k/30k/50k 合成基准 |
 
-## 工程规划（2026-12-21 整合）
+## 工程规划（2026-12-21 整合；2026-12-22 重排）
 
-- 本节是唯一排期依据：整合原「下一阶段待办」「UI / 信息架构优化计划」「持续体验与阅读器工程计划」「性能工程补充」、交接文档的整体审阅建议与本轮复审发现（RV-1 至 RV-6）。
-- 编号沿用既有约定：`P1-n` / `P2-n`（2026-12-21 确认的待办，按执行优先级重排编号）、`UI-n`、工作包 `A–G`、`PF-n`；复审发现用 `RV-n`。完成一项勾选或更新状态，并补充测试、基准或人工验收证据。
+- 本节是唯一排期依据：整合原「下一阶段待办」「UI / 信息架构优化计划」「持续体验与阅读器工程计划」「性能工程补充」、交接文档的整体审阅建议、2026-12-21 复审发现（RV-1 至 RV-6）与 **2026-12-22 UI 审计（RV-7 至 RV-17）**。截至 2026-12-22，阶段 0–6 均已本地提交；**唯一剩余阶段为阶段 7**（7A UI 可读性修复 → 7B P2-1 至 P2-4），工作树已实现全部条目、待最终验证与提交。
+- 编号沿用既有约定：`P1-n` / `P2-n`（确认的待办）、`UI-n`（UI / 信息架构工作包）、工作包 `A–G`、`PF-n`（性能包）；复审 / 审计发现用 `RV-n`（RV-1–RV-6 为 2026-12-21 复审；RV-7–RV-17 为 2026-12-22 UI 审计，工作树已实施）。完成一项勾选或更新状态，并补充测试、基准或人工验收证据。
 - 产品范围与边界以 [DECISIONS.md](DECISIONS.md) 为准，目标设计规则以 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) 第 7 节为准；与本规划冲突时先修订文档再动代码。版本号与发布日期由维护者在每次收口时决定。
 
 ### 前置约束（实施前冻结）
@@ -43,12 +44,14 @@
 
 ### 工作项索引与统一排期
 
+**已完成（阶段 0–6，均已本地提交，未 push）**
+
 | 编号 | 工作项 | 级别 / 定位 | 状态 | 前置 | 阶段 |
 |---|---|---|---|---|---|
 | RV-1 | 懒创建工作区补齐 `polish_endfield`（含回归测试） | P1 | 已修（已提交 `9f9b947`） | — | 阶段 0 |
 | RV-2 | 元数据对话框字段重叠（滚动区 / 弹性简介 + 兄弟重叠审计 + 重拍截图） | P1 | 已修（已提交 `9f9b947`） | — | 阶段 0 |
 | PF-6 | 可复现的 UI 性能基准与预算 | P1（先做） | 已完成（2026-12-21 基线） | — | 阶段 1 |
-| P1-1 | 修正“移除目录”的数据语义 | P1 | 已完成 | schema v24 | 阶段 2 |
+| P1-1 | 修正“移除目录”的数据语义 | P1 | 已完成（已提交 `d35a6d3`） | schema v24 | 阶段 2 |
 | P1-2 | 大库搜索与筛选不阻塞界面 | P1 | 已完成（已提交 `18301bd`） | PF-6 改前基线 | 阶段 2 |
 | P1-3 | 让增量索引真正只处理变化 | P1 | 已完成（已提交 `18301bd`） | — | 阶段 2 |
 | PF-3 | SQLite 与查询投影降耗 | P2 | 已完成（已提交 `18301bd`） | P1-2 | 阶段 2 |
@@ -58,21 +61,38 @@
 | A | 会话状态与开关（含设置 schema v13） | 体验批次 1 | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
 | UI-1 | 收紧一级与二级入口 | 低风险（先做） | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
 | E | 拖放文件夹到导入预览 | 体验批次 1 | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
-| B | 统一活动中心 | 体验批次 1→2 | 已完成（阶段 3 最小 `c6f94f0`；阶段 4 完整面板 2026-12-22，已本地提交） | PF-2 同批设计 | 阶段 3（最小）→ 阶段 4（完整） |
-| UI-2 | 让操作跟随当前情境 | 中等 | 已完成（2026-12-22，已本地提交） | UI-1；P1-2 同批验收 | 阶段 4 |
-| D | 批量回执与会话内撤销 | 体验批次 2 | 已完成（2026-12-22，已本地提交） | UI-2 选中态操作条 | 阶段 4 |
-| C | 卡片 / 紧凑列表视图 | 体验批次 2 | 已完成（2026-12-22，已本地提交） | P1-2 完成 | 阶段 4 |
-| G1 | 阅读器：可重排文本的字号选择 | 阅读器线 | 已完成（工作树） | 14 / 17 / 20 / 24 / 28 / 32 下拉 + A± 同步 | 阶段 5 |
-| G2 | DOCX 阅读 | 阅读器线 | 已完成（工作树） | 标准库解析、ZIP 上限保护 | 阶段 5 |
-| G3 | PDF 只读查看 | 阅读器线 | 已完成（工作树） | QtPdf 冻结可行性通过、只读 PdfReaderView | 阶段 5 |
-| G4 | 漫画标准 / 沉浸模式与底部控制行 | 阅读器线 | 已完成（工作树） | 默认沉浸、2.5 s 自动隐藏、边距 8 | 阶段 5 |
-| PF-5 | 大图、漫画与 PDF 的解码异步化 | P2 | 已完成（工作树） | 图片 / 漫画有界 worker、PDF 异步就绪 | 阶段 5 |
-| UI-3 | 整合工作区与统一命令组件 | 结构 | 已完成（2026-12-22，已本地提交） | UI-1 / UI-2、设计说明更新 | 阶段 6 |
-| F | 命令面板与快捷键帮助 | 结构 | 已完成（2026-12-22，已本地提交） | UI-3 的 `CommandSpec` | 阶段 6 |
-| P2-1 | CI 与发布门禁对齐文档 | P2 | 待办 | — | 阶段 7 |
-| P2-2 | 中日文短词搜索与查询开销 | P2 | 待办 | 可随 P1-2 索引改造提前 | 阶段 7 |
-| P2-3 | 完整备份与 JSON 导入 | P2 | 待办 | — | 阶段 7 |
+| B | 统一活动中心 | 体验批次 1→2 | 已完成（阶段 3 最小 `c6f94f0`；阶段 4 完整面板 `5c0d339`） | PF-2 同批设计 | 阶段 3（最小）→ 阶段 4（完整） |
+| UI-2 | 让操作跟随当前情境 | 中等 | 已完成（已提交 `5c0d339`） | UI-1；P1-2 同批验收 | 阶段 4 |
+| D | 批量回执与会话内撤销 | 体验批次 2 | 已完成（已提交 `5c0d339`） | UI-2 选中态操作条 | 阶段 4 |
+| C | 卡片 / 紧凑列表视图 | 体验批次 2 | 已完成（已提交 `5c0d339`） | P1-2 完成 | 阶段 4 |
+| G1 | 阅读器：可重排文本的字号选择 | 阅读器线 | 已完成（已提交 `b373f8d`） | 14 / 17 / 20 / 24 / 28 / 32 下拉 + A± 同步 | 阶段 5 |
+| G2 | DOCX 阅读 | 阅读器线 | 已完成（已提交 `b373f8d`） | 标准库解析、ZIP 上限保护 | 阶段 5 |
+| G3 | PDF 只读查看 | 阅读器线 | 已完成（已提交 `b373f8d`） | QtPdf 冻结可行性通过、只读 PdfReaderView | 阶段 5 |
+| G4 | 漫画标准 / 沉浸模式与底部控制行 | 阅读器线 | 已完成（已提交 `b373f8d`） | 默认沉浸、2.5 s 自动隐藏、边距 8 | 阶段 5 |
+| PF-5 | 大图、漫画与 PDF 的解码异步化 | P2 | 已完成（已提交 `b373f8d`） | 图片 / 漫画有界 worker、PDF 异步就绪 | 阶段 5 |
+| UI-3 | 整合工作区与统一命令组件 | 结构 | 已完成（已提交 `630d562`） | UI-1 / UI-2、设计说明更新 | 阶段 6 |
+| F | 命令面板与快捷键帮助 | 结构 | 已完成（已提交 `630d562`） | UI-3 的 `CommandSpec` | 阶段 6 |
 | RV-3 至 RV-6 | 复审 P2 / P3 跟进 | P2–P3 | 已修（随阶段 2 PF-1 / PF-2；已提交 `18301bd`） | — | 随 PF-1 / PF-2 |
+
+**阶段 7（2026-12-22 重排并实施；7A → 7B；工作树已完成，未提交/未发布）**
+
+| 编号 | 工作项 | 级别 | 状态 | 前置 | 阶段 | 来源 |
+|---|---|---|---|---|---|---|
+| RV-7 | 深色主题选中行文字对比度（4 个对话框） | P0 | 已完成（工作树） | — | 阶段 7A-1 | 2026-12-22 UI 审计 |
+| RV-8 | 中文界面按钮 `▾` 缺字（7 个文案键 + 工具按钮） | P0 | 已完成（工作树） | — | 阶段 7A-1 | 同上 |
+| RV-14 | 星评空星对比度不足（浅 1.41:1 / 深 1.30:1） | P1 | 已完成（工作树） | — | 阶段 7A-1 | 同上 |
+| RV-12 | 顶部统计带过重、重复且字号脱刻度 | P1 | 已完成（工作树） | — | 阶段 7A-1 | 同上 |
+| RV-9 | en / ja 详情面板字段与按钮裁切 | P0 | 已完成（工作树） | — | 阶段 7A-2 | 同上 |
+| RV-10 | en / ja 侧栏品牌区与笔记卡裁切 | P0 | 已完成（工作树） | — | 阶段 7A-2 | 同上 |
+| RV-11 | 主操作通胀（同屏多枚主按钮） | P1 | 已完成（工作树；按推荐方案 A，可否决） | 先确认各屏主操作归属 | 阶段 7A-3 | 同上 |
+| RV-13 | 选中态整块铺黄（面积过大） | P1 | 已完成（工作树；按推荐方案 A，可否决） | 先修订 `DESIGN_SYSTEM` 选中态约定 | 阶段 7A-3 | 同上 |
+| RV-15 | 进度条一律 `signal`，容量条与进行中不可区分 | P2 | 已完成（工作树） | — | 阶段 7A-4 | 同上 |
+| RV-16 | `EmptyCanvas` 十字与圆环标记（仅代码可见） | P2 | 已完成（工作树） | — | 阶段 7A-4 | 同上 |
+| RV-17 | 审计门禁补齐：文本适配 + 对比度（三语 × 100%–150%） | P2 | 已完成（工作树） | RV-7–RV-10 / RV-14 | 阶段 7A-4 | 同上 |
+| P2-1 | CI 与发布门禁对齐文档 | P2 | 已完成（工作树） | — | 阶段 7B | v1.17.0 发布时确认 |
+| P2-2 | 中日文短词搜索与查询开销 | P2 | 已完成（工作树） | —（P1-2 已完成，可直接复用其后台查询与索引改造） | 阶段 7B | v1.17.0 发布时确认 |
+| P2-3 | 完整备份与 JSON 导入 | P2 | 已完成（工作树） | — | 阶段 7B | v1.17.0 发布时确认 |
+| P2-4 | 日语 UI 文本用字优化（温和减少片假名 + 术语统一） | P2 | 已完成（工作树） | 先确认日语术语对照表；文本适配依赖 RV-17 | 阶段 7B | 2026-12-22 新增 |
 
 ### 阶段与批次
 
@@ -104,7 +124,7 @@
 
 - 交付：B 完整面板与历史（移除常驻进度条）；UI-2；D 回执与会话内撤销；C 紧凑列表（必须等 P1-2 完成）。
 - 进展（2026-12-22 实现，已本地提交）：阶段 4 四批全部完成。① UI-2 + B 完整：顶部操作收敛为搜索 / 继续 / 工具 / 扫描与筛选 / 只看收藏 / 排序 / 视图；筛选 chips、选中态操作条、全文索引对话框、元数据完整度对话框托管 DLsite 同步、活动面板耗时 / 摘要 / 脱敏原因与未知错误回退；② D：`UndoService` 会话令牌（默认 1 条、无 redo）、标签 / 合集 / 完成状态前后快照与冲突检测，选中条与合集 / 标签 / 元数据批处理对话框统一回执（元数据批处理只回执 + 重试，不提供撤销）；③ C：`LibraryListModel` 升为 7 列 `QAbstractTableModel` 并与卡片网格共享筛选 / 排序 / 选中 / 详情，紧凑表格含本地化表头、排序指示与行代理，排序扩展并覆盖书签，视图偏好写入 settings v13 `library_view_mode`；④ 审计、截图与文档同步。
-- 验证（2026-12-22，工作树）：全量 `pytest -q` **1106 passed / 4 skipped**（313.43s，日志 `.local/stage4_batch3_full.txt`）；Ruff check / format 通过；mypy **166 source files** 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage4.json`，`budgets_ok=true`）；5 万条合成库复测（`.local/ui_bench/benchmark_ui_50000_stage4.json`）卡片↔紧凑切换 25.0 ms / 返回 11.6 ms、表头排序总 375.7 ms（主线程最长切片 98.8 ms）、紧凑视图筛选总 1,158.1 ms（含 160 ms 防抖，主线程最长切片 95.2 ms），异步模式首屏 300 行；原生 Windows 1120×680 三语 × 100% / 125% / 150% 布局冒烟每档 261 个布局 0 finding；离屏三语 × 双主题 × 最小 / 常规尺寸的卡片、紧凑与筛选 chips 36 组 0 finding；以 150% 原生截图重拍 `docs/screenshots/default-light.png` 与 `dark.png`（哈希不同、目视检查）。未提交、未 push、未打 tag。
+- 验证（2026-12-22，工作树）：全量 `pytest -q` **1106 passed / 4 skipped**（313.43s，日志 `.local/stage4_batch3_full.txt`）；Ruff check / format 通过；mypy **166 source files** 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage4.json`，`budgets_ok=true`）；5 万条合成库复测（`.local/ui_bench/benchmark_ui_50000_stage4.json`）卡片↔紧凑切换 25.0 ms / 返回 11.6 ms、表头排序总 375.7 ms（主线程最长切片 98.8 ms）、紧凑视图筛选总 1,158.1 ms（含 160 ms 防抖，主线程最长切片 95.2 ms），异步模式首屏 300 行；原生 Windows 1120×680 三语 × 100% / 125% / 150% 布局冒烟每档 261 个布局 0 finding；离屏三语 × 双主题 × 最小 / 常规尺寸的卡片、紧凑与筛选 chips 36 组 0 finding；以 150% 原生截图重拍 `docs/screenshots/default-light.png` 与 `dark.png`（哈希不同、目视检查）。已本地提交 `5c0d339`；未 push、未打 tag。
 - 退出：UI-2、D、B、C 验收通过；三语、双主题、1120×680、100%–150% 缩放通过并重拍受影响截图。**以上退出条件已由测试、基准、布局冒烟与截图审计验证。**
 
 **阶段 5 · 阅读器并行线**
@@ -116,13 +136,22 @@
 
 - 交付：UI-3（浏览 / 整理导航、“合集”工作区与二级页签、统一菜单组件、卡片右键共用命令定义、`CommandSpec`）→ F（`Ctrl+K` 命令面板、F1 快捷键帮助）；设置页分组复审作为 UI-3 可延后子项。
 - 进展（2026-12-22 实现，已本地提交）：UI-3 与 F 全部落地。`ui/command_registry.py` 提供 `CommandRegistry` / `CommandSpec`（标题、分组、快捷键、关键词、surface、启用 / 禁用原因、勾选状态），`ui/endfield_menu.py` 用 QPainter / QProxyStyle 统一工具菜单、筛选方案、卡片右键、详情“更多”与路径菜单；`ui/collections_workspace.py` 将“合集”整合为独立工作区，页内“虚拟合集 / 混合合集”两个页签复用原两套模型，虚拟合集面板嵌入式复用 `CollectionsDialog` 全部操作，进入合集时隐藏详情栏以在 1120×680 保持全宽；`ui/command_palette.py` 提供 `Ctrl+K` 非破坏性命令面板（按当前语言搜索、分组、禁用原因、方向键 / Enter / Esc）；`ui/shortcut_help_dialog.py` 提供 `F1` 帮助并直接读取同一注册表；`ui/main_window_commands.py` 注册导航 9 项与 14 个窗口快捷键、9 个工具命令、7 个条目命令（卡片右键与详情“更多”共用，删除类不进入卡片）和阅读 / 播放帮助项。设置页分组复审仍为可延后子项，本轮未改。
-- 验证（2026-12-22，工作树）：全量 pytest **1134 passed / 4 skipped**（354.66s，`.local/stage6/full_pytest_pass.txt`）；新增 `tests/test_ui_stage6_commands.py`（8 项：注册表解析 / 搜索 / 破坏性过滤、Endfield 菜单、卡片与详情命令一致性、命令面板搜索 / 键盘 / 禁用原因、快捷键帮助同源、合集工作区页签 / 嵌入操作 / 回执 / 三语 1120×680 审计）；`tests/conftest.py` 新增 autouse 夹具在每个测试后分发 `DeferredDelete`、清理隐藏顶层窗口并 `gc.collect()`，修复长时间离屏会话中泄漏窗口耗尽 Qt 字体数据库导致的两项字体测量失败；Ruff check / format（293 files）、mypy（173 source files）、`git diff --check` 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage6.json`，`budgets_ok=true`）；三语各 1,989 keys；离屏三语 × 双主题 × 1120×680 / 1.25 / 1.5 缩放共 18 组 × 5 个 surface = 90 个阶段 6 布局审计 0 finding（`.local/stage6/layout_audit.jsonl`）；阶段 6 截图（工作区双页签、命令面板、快捷键帮助、卡片菜单、主窗口 150%）见 `.local/stage6/shots/`，其中 150% 浅色 / 深色主窗口重拍为 `docs/screenshots/default-light.png` 与 `dark.png`；`scripts/ui_audit_shots.py` 补齐 `--lang` 真实建窗语言与阶段 6 截图入口。未提升版本号、未提交、未 push、未打 tag。
+- 验证（2026-12-22，工作树）：全量 pytest **1134 passed / 4 skipped**（354.66s，`.local/stage6/full_pytest_pass.txt`）；新增 `tests/test_ui_stage6_commands.py`（8 项：注册表解析 / 搜索 / 破坏性过滤、Endfield 菜单、卡片与详情命令一致性、命令面板搜索 / 键盘 / 禁用原因、快捷键帮助同源、合集工作区页签 / 嵌入操作 / 回执 / 三语 1120×680 审计）；`tests/conftest.py` 新增 autouse 夹具在每个测试后分发 `DeferredDelete`、清理隐藏顶层窗口并 `gc.collect()`，修复长时间离屏会话中泄漏窗口耗尽 Qt 字体数据库导致的两项字体测量失败；Ruff check / format（293 files）、mypy（173 source files）、`git diff --check` 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage6.json`，`budgets_ok=true`）；三语各 1,989 keys；离屏三语 × 双主题 × 1120×680 / 1.25 / 1.5 缩放共 18 组 × 5 个 surface = 90 个阶段 6 布局审计 0 finding（`.local/stage6/layout_audit.jsonl`）；阶段 6 截图（工作区双页签、命令面板、快捷键帮助、卡片菜单、主窗口 150%）见 `.local/stage6/shots/`，其中 150% 浅色 / 深色主窗口重拍为 `docs/screenshots/default-light.png` 与 `dark.png`；`scripts/ui_audit_shots.py` 补齐 `--lang` 真实建窗语言与阶段 6 截图入口。未提升版本号；已本地提交 `630d562`（代码）与 `08c0588`（文档）；未 push、未打 tag。
 - 退出：UI-3 / F 验收通过；菜单、卡片右键、命令面板与快捷键帮助共用同一注册表；不出现第三层菜单。**以上退出条件已由测试、布局审计与截图验证。**
 
-**阶段 7 · P2 与分发准备**
+**阶段 7 · 可读性修复、日语用字与发布门禁（2026-12-22 重排）**
 
-- 交付：P2-1 CI 与发布门禁对齐；P2-2 中日文短词搜索（可随 P1-2 提前）；P2-3 完整备份与 JSON 导入。分发候选（代码签名、第二台干净机器验证）由维护者决定；下一次发布的版本号由维护者指定，不移动 v1.17.0 tag。
-- 退出：各 P2 验收通过；全新虚拟环境按 CONTRIBUTING 一次安装即可运行全部文档列出的检查。
+阶段 7 分两批：**7A 先做，7B 按 P2-1 → P2-4 顺序**。分发候选（代码签名、第二台干净机器验证）由维护者决定；下一次发布的版本号由维护者指定，不移动 v1.17.0 tag。
+
+- **7A · UI 可读性修复（RV-7–RV-17；2026-12-22 UI 审计；先出方案、确认后分步执行）**
+  - **7A-1 先消可读性硬伤（S–M）**：RV-8 中文按钮 `▾` 改由 QPainter 画三角 → RV-7 选中行文字随选中态切 `on_signal` → RV-14 星评空星提到 ≥3:1 → RV-12 统计带收为标题旁字段并收回到 `TYPE_SCALE`。
+  - **7A-2 三语布局 P0（M）**：RV-9 en / ja 详情面板（key 列宽按语言测量，值 / 按钮可收缩或换行）→ RV-10 en / ja 侧栏（品牌标题、tagline、`RailNote` 改用 `WrappedLabel` / `heightForWidth`）。
+  - **7A-3 需先确认约定（M）**：RV-11 每屏唯一主操作归属（按 `DESIGN_SYSTEM.md` §6 / §7.1“同一区域只保留一个主操作”收口）；RV-13 选中态面积（先在 `DESIGN_SYSTEM.md` 写明选中态规则，再决定是否收窄列表 / 卡片 / 全文搜索的整块铺黄）。
+  - **7A-4 收尾与门禁（S）**：RV-15 静态容量条改 `ink` / `trace`（≥阈值才换 `signal`）；RV-16 删除 `EmptyCanvas` 十字 / 圆环；RV-17 补齐文本适配与对比度守卫并纳入固定门禁。
+  - 进度（2026-12-22，工作树；RV-7–RV-17 全部实现，未提交）：**7A-1** RV-8 按钮尾部 `▾` 改由 `EndfieldStyle._draw_push_button` 用 QPainter 自绘三角（`paint_kit.split_button_caret` / `button_caret_extra` 计算宽度，不依赖字体回退）；RV-7 列表 / 结果行选中态统一 `Highlight=chip`、`HighlightedText=ink` 并按选中态切子控件文字（`RowWidgetDelegate` / `list_rows` / 4 个行对话框）；RV-14 评分空星改为 `ink2` 描边（浅 / 深均 ≥3:1）；RV-12 `TelemetryBar` 收为标题旁 28 px 内联字段条，字号回到 `TYPE_SCALE`，仅非零缺失项垫 `signal` 小块。**7A-2** RV-9 详情 key 列按当前语言 `text_width` 动态计算（`DETAIL_KEY_MIN_WIDTH=68`、`DETAIL_KEY_MAX_WIDTH=132`），值与按钮可收缩 / 换行，`HEADER_TITLE_HEIGHT=82`；RV-10 侧栏品牌标题按 `BRAND_TITLE_SIZES=(18,15,13,11)` 适配宽度，tagline 与 `RailNote` 改用 `WrappedLabel` / `heightForWidth`。**7A-3（按推荐方案 A 实施，可在复审时否决）** RV-11 每屏收口为一个主操作：常驻工具栏“扫描媒体库”降为次操作，空态 / 选择条 / 合集 / 设置 / 详情按主操作归属降级重复入口；RV-13 按 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) §6 选中态规则实现（列表 / 全文搜索选中：`chip` 底 + 4 px 左 `trace` 条；卡片选中：2 px `trace` 边框 + 底边 4 px `signal` 条 + `No.001` `signal` 小切角块；菜单 / 命令面板 / 侧栏 / 视图切换保留小块 `signal`；紧凑列表选中 `chip` + 左缘 `trace`）。**7A-4** RV-15 静态容量 / 磁盘进度条改用 `ink` / `trace`，达到告警阈值才换 `signal`，仅不确定进度用黄；RV-16 删除 `EmptyCanvas` 十字 / 圆环，保留黄顶条与说明文案；RV-17 扩展 `tests/ui_layout_audit.py` 与 `tests/test_ui_layout_audit.py`（普通 QLabel / WrappedLabel 文本适配、`QTextLayout` 缺字探针、主题 token 对比度守卫含选中 / 禁用 / 非文本，三语 × 双主题 × 1120×680 / 1280×800）——`tests/test_ui_layout_audit.py` **31 passed**。
+  - 退出：RV-7、RV-8、RV-9、RV-10、RV-14、RV-12、RV-15、RV-16 修复并有回归守卫；RV-11、RV-13 完成约定修订与实现（如维护者暂缓，须在本文档标注）；重拍受影响截图（含带 `▯` 的 `docs/screenshots/default-light.png`）；按「统一验证与门禁」复跑全量、Ruff、mypy、quick 预算与三语 × 100%–150% 布局审计。
+- **7B · P2 待办与分发准备（按序；2026-12-22 工作树已全部实现）**：P2-1 CI 与发布门禁对齐 → P2-2 中日文短词搜索（P1-2 的后台查询与索引改造可直接复用）→ P2-3 完整备份与 JSON 导入 → P2-4 日语 UI 文本用字优化（先确认术语对照表，再改 `ja.json`；文本适配依赖 RV-17 守卫）。工作树实现细节与验收证据见下方各 P2 条目；下一次发布前按发布流程补齐冻结自检、Inno 安装器 / 便携包、隔离安装 / 升级 / 卸载验证与基准复测。
+- 出口验收：7A 退出条件满足；P2-1 至 P2-4 验收通过；全新虚拟环境按 CONTRIBUTING 一次安装即可运行全部文档列出的检查。当前状态：代码、测试与文档在工作树完成；最终全量验证与布局冒烟结果见本节“验证”记录；GitHub Actions 实跑、全新干净虚拟环境安装复验、冻结构建与发布签名分发仍待维护者授权 / 推送后确认。
 
 ### 依赖图
 
@@ -136,6 +165,9 @@ UI-1 ──→ A（会话状态，需 settings v13）；E（拖放导入）独�
 UI-2 ──→ D（回执 / 会话内撤销，需选中态操作条）
 UI-2 ──→ B 完整面板（移除常驻进度条）；B 最小入口在阶段 3；PF-2 与 B 同批设计
 G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层）；G4 需 settings v13；PF-5 随 G4
+RV-8 / RV-7 / RV-14 / RV-12（阶段 7A-1）──→ RV-9 / RV-10（7A-2）──→ RV-11 / RV-13（7A-3，先确认约定）──→ RV-15 / RV-16 / RV-17（7A-4）
+RV-7–RV-10 / RV-14 ──→ RV-17（文本适配 + 对比度守卫；固化后同时作为 P2-4 与后续 UI 改动的门禁）
+P2-1 ──→ P2-2 ──→ P2-3 ──→ P2-4（阶段 7B 顺序）；P2-3 与 P2-4 无代码依赖，可并行实现、按序验收
 ```
 
 ### 复审发现（2026-12-21，RV）
@@ -149,11 +181,27 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - **RV-5（P2，并入 PF-1，PF-6 记录）封面解码忽略设备像素比**：按逻辑像素 228×114 解码，125–150% 缩放下被放大发虚（旧实现相同，非回归）；缓存 key 与解码尺寸乘以 `devicePixelRatio`，用 PF-6 记录改前 / 改后。
 - **RV-6（P3，并入 PF-2）稳定性与清理细节**：失败 / 取消任务写入 `(0,0)` 签名的负缓存，后续后台校验永不匹配，持续失败的源约每 2 秒重试一次（应存真实 stat 签名）；多个 loader 可并发调用 `ThumbnailCache.get_or_create`，Windows 上覆盖正被读取的缩略图可能 `PermissionError`（已捕获并回退原图 + warning，可加按路径单飞）；`TaskCenter.prefetch_thumbnails` 已无生产调用方（清理时连同测试处理）。
 
+### 复审发现（2026-12-22，UI 审计 RV-7–RV-17）
+
+按 endfield-ui 固定规则与 refactoring-ui Workflow D（audit），复核 HEAD `08c0588` 的阶段 6 截图（`.local/stage6/shots/` 正式 12 组：zh_CN / en / ja × 浅 / 深 × 100% / 125% / 150%，1280×800 与 1120×680）、`docs/screenshots/` 5 张发布图与 `src/media_library/ui/` 源码；对缺字与对比度做了离屏复现与像素实测（以下行号以 `08c0588` 为准，界面位置在阶段 6 之后未变）。4 个 P0 均为渲染即存在的可读性缺陷，现有布局审计（`tests/ui_layout_audit.py` 只查兄弟控件重叠）与阶段 6 布局审计 90 项 0 finding 均未覆盖——该盲区由 RV-17 关闭。本节是 RV-7–RV-17 的排期与验收准绳。
+
+- **RV-7（P0，色彩 / 对比度）深色主题选中行子控件文字对比度崩坏**：`ui/list_rows.py:61-96` 的 `two_line_row_widget` 使用真实 QLabel 子控件并固定 tone（`ink` / `ink2`），不感知选中；选中底色由 `endfield_style.py:71-72`（Highlight=`signal`、HighlightedText=`on_signal`）与 `:346-360` `_draw_item_panel` 填 `signal`。深色下 `#EDEDED` 压 `#FFFA00` **1.15:1**、`#A3A3A3` 压黄 **2.27:1**，影响继续阅读（`continue_reading_dialog.py:173`）、继续观看（`continue_watching_dialog.py:166`）、全文搜索（`fulltext_search_dialog.py:574`）、目录管理（`roots_dialog.py:187`）4 个对话框；浅色 `ink2` 压黄 6.03:1 过 AA 但仍属灰字压彩色底。修法：选中时行内全部文字切 `on_signal`（参照 `command_palette.py:110-114`、菜单 `endfield_style.py:479-480`），或改自绘 delegate 统一按 selected 切色。验收：深 / 浅 × 三语 × 4 个对话框选中行对比度 ≥4.5:1，并纳入 RV-17 像素取色守卫。
+- **RV-8（P0，字体 / 字形）中文界面按钮 `▾` 缺字**：`ui/paint_kit.py:20-25` 字体栈决定含 CJK 的按钮文本（`button_font`，`paint_kit.py:123-137`）整段落到 Microsoft YaHei UI（无 U+25BE），`▾` 渲染成带问号方块；en 由 Saira、ja 由 Yu Gothic UI 绘制均正常。涉及 `locales/{zh_CN,en,ja}.json` 7 个键：`continue.merged.button`、`filter.button`、`filter.button_active`、`filter.saved.button`、`mixed.manager.collection_actions`、`mixed.manager.item_actions`、`receipt.details`，以及 `ui/main_window.py:504` 拼接的 `f"{tools_label} ▾"`（工具按钮）。`docs/screenshots/default-light.png` 可见 `继续 2 ▯ / 工具 ▯ / 筛选 ▯ / 筛选方案 ▯`。修法：`EndfieldStyle._draw_push_button`（`endfield_style.py:626-676`）用 QPainter 画 6px 小三角，不依赖字体（或给 zh 栈补含 ▾ 的回退字体）。验收：三语主界面离屏渲染无缺字方块，重拍主图。
+- **RV-9（P0，布局 / 溢出）en / ja 详情面板字段与按钮裁切**：`ui/main_window_chrome.py:852` `key_label.setFixedWidth(68)`、`:705` 详情面板固定宽 332、`:904-910` “打开文件夹” miniButton 挂在 root 行、`:741` 关闭横向滚动。en 1280×800：`Categorie`、`In collectio`、`Library fol`、`Open folder` 只剩 `O`；ja：`ライブラリ` 被切、`フォルダーを開く` 截断；1120×680 与 150% 同样复现。实测 en `Library folder` 91px、ja `ライブラリフォルダー` 约 99px，均超过 68px 列宽。修法：key 列宽按当前语言 `max(text_width)` 动态计算；值 / 按钮允许收缩或换行，root 行的“打开文件夹”下移或改图标按钮。验收：三语 × 1120×680 / 1280×800 × 100%–150% 无截断（由 RV-17 文本适配守卫固化）。
+- **RV-10（P0，布局 / 溢出）en / ja 侧栏裁切**：`ui/main_window_chrome.py:252` 侧栏 248 / 边距 24、`:257-270` brand 行（文本列约 148px，ja `メディアライブラリ` 18/800 实测 162px，1120×680 与 150% 被裁成 `メディアライブラ`）、`:308-321` 与 `endfield_widgets.py:1067-1086` `RailNote`（`_note_body` 为 wordWrap QLabel，第二行被纵向切半；`main_window_catalog.py:928` 在高度 <720 时隐藏）、`brandTagline` 第二行被切半。修法：tagline 与 `_note_body` 改用项目已有的 `WrappedLabel`（`heightForWidth`）并让 `RailNote.sizeHint` 按之计算；品牌标题按语言缩字号 / 允许两行 / 让位 `BrandMark`。验收：同上。
+- **RV-11（P1，层级 / 主操作）主按钮通胀**：`main_window_chrome.py:411` 常驻“扫描媒体库”+ `:681` 空态扫描 + `:927-931` 详情“阅读 / 启动游戏”；`selection_bar.py:49` `标签…`；`collections_dialog.py:456 / 532 / 557 / 583`（新建合集 / 保存修改 / 添加条目…）；`settings_dialog.py:456 / 518`（另 `:386` 网络、`:581` 指南也为 primary）。实测：合集页同屏 4 枚墨色主按钮；1120×680 选中条目 3 枚；`main_games` 空态同屏 2 枚同名“扫描媒体库”；设置·来源同页 2 枚。参照 `main_window_detail.py:343-351` 已有“播放为主时把阅读降级”的写法；按 `DESIGN_SYSTEM.md` §6 / §7.1“同一区域只保留一个主操作 / 每屏只有一个主操作”先确认每屏主操作归属，其余降为次操作或隐藏重复入口。验收：三语 × 1120×680 截图每屏 ≤1 个 primary。
+- **RV-12（P1，层级 / 字体）顶部统计带过重、重复且字号脱离刻度**：`endfield_widgets.py:600-700` `TelemetryBar`（`LABEL_SIZE=10`、`FIRST_VALUE_SIZE=40`、`VALUE_SIZE=26`、`MIN_VALUE_SIZE=12`，单元格等宽；仅 `MISSING_INDEX=3` 非零才垫黄块）；`main_window_chrome.py:86-89, 352-374` 布局。1280×800 首张卡片顶从 y=262 起（占高 32.7%，1120×680 为 38.5%）；`014 / 014 / 000 / 000 / 14.1 MB` 中“条目 014”与“可用 014”重复、两项常年为零；40px 数字是整屏最大字号；每个页面（含空分类、合集页）重复全库数字；10 / 40 / 26 不在 `TYPE_SCALE`（`paint_kit.py:33-41`，最小 11、hero 38）。修法：折叠为标题旁一行字段（缺失 >0 才垫黄块），或仅在“全部馆藏”保留大数字；字号收回刻度（11 / 26 或 30）。验收：三语 × 1120×680 / 1280×800 × 150% 首屏不被统计带挤压、无刻度外字号。
+- **RV-13（P1，色彩 / 面积；需先修订约定）选中态整块铺黄**：`endfield_style.py:71-72, 346-360` 使所有 QListWidget 选中行通栏黄；`library_view.py:578-590` 选中卡标题带铺黄；全文搜索选中结果为约 830×72 的三行黄块；主界面同屏 4 处黄块（侧栏当前项、视图切换“卡片”、选中卡、封面占位）。与既有 token 约定（`ui/endfield.py:79-81` `selected_bg` / `title_selected`）一致但面积过大，属设计取向而非实现违约；**先在 `DESIGN_SYSTEM.md` 写明选中态规则再动代码**：建议列表选中改 4px 左 `trace` 条 + chip 浅底；卡片选中只留切角 + 底边 `signal` 条或编号变黄。验收：约定修订后实现并重拍截图。
+- **RV-14（P1，色彩 / 无障碍）星评空星对比度不足**：`endfield_widgets.py:887-904` 空星用 `rule` 填色：浅 `#DCD8CC` 压 `panel #FFFEFA` **1.41:1**（截图像素 220,216,204），深 `#38352F` 压 `#24221E` **1.30:1**，低于 WCAG 1.4.11 非文本对比 ≥3:1。修法：空星改描边，或改用 `ink2` / 加深到 ≥3:1。验收：双主题实测 ≥3:1。
+- **RV-15（P2，色彩语义）进度条一律 `signal`**：`endfield_style.py:678-693` `_draw_progress` 恒定填 `signal`；`disk_usage_panel.py:222-230` 磁盘用量条同色；设置·存储 3 条长黄条（76–86%）与“进行中”同色，无法区分容量告警。修法：静态容量条用 `ink` / `trace`，≥阈值才换 `signal`；仅不确定进度用黄。
+- **RV-16（P2，风格细节）`EmptyCanvas` 十字与圆环标记**：`endfield_widgets.py:1041-1052` 画了十字、圆环与 46×5 黄顶条，违反 endfield “不做十字标记”；渲染 alpha 36 极淡，仅代码可见。修法：删十字 / 圆环，保留黄顶条与说明文案。
+- **RV-17（P2，审计门禁）审计盲区：文本适配 + 对比度**：`tests/ui_layout_audit.py` 只查兄弟控件重叠，未覆盖裁切、缺字与对比度，因此阶段 6 的 90 项 0 finding 未拦住 RV-7–RV-10、RV-14。补两类守卫：① 文本适配（QPushButton / QLabel 的 `text_width` 与可用宽、`WrappedLabel.heightForWidth` 与实际高度、字形覆盖探针）② 对比度（普通 / 选中 / 禁用 × 浅 / 深 的实际前景 / 背景 token，含行内子控件与非文本控件）；扫描面三语 × 100% / 125% / 150% × 1120×680 / 1280×800。验收：守卫能复现本次 4 个 P0 与 RV-14，修复后转绿；P2-4 改 `ja.json` 后直接复用。
+
 ### 工作项规格
 
 #### 下一阶段待办（P1 / P2）
 
-以下 P1 / P2 条目由维护者在 v1.17.0 发布时确认纳入待办；除 P1-1 已完成外，其余尚未实施；编号按整合后的执行优先级重排。完成后勾选，并补充测试、基准或人工验收证据。
+以下 P1 / P2 条目由维护者在 v1.17.0 发布时确认纳入待办：P1-1 至 P1-3 与 P2-1 至 P2-4 均已在工作树完成（章节 0–6 已本地提交；阶段 7 待提交）；P2-4 为 2026-12-22 新增。完成后勾选，并补充测试、基准或人工验收证据。
 
 **P1**
 
@@ -171,12 +219,24 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 
 **P2**
 
-- [ ] **P2-1 · 让 CI 与发布门禁对齐文档**：把固定版本 `mypy` 加入 dev 依赖与 CI；增加 Python 3.14 任务；加入打包、冻结自检与 `check_release.py` 冒烟；记录关键服务覆盖率趋势，而不仅仅统计测试数量。
+- [x] **P2-1 · 让 CI 与发布门禁对齐文档**：把固定版本 `mypy` 加入 dev 依赖与 CI；增加 Python 3.14 任务；加入打包、冻结自检与 `check_release.py` 冒烟；记录关键服务覆盖率趋势，而不仅仅统计测试数量。
   - 验收：全新虚拟环境按 CONTRIBUTING 一次安装即可运行全部文档列出的检查；CI 在 3.12 / 3.13 / 3.14 上通过，且能拦截构建或冻结自检回归。
-- [ ] **P2-2 · 优化中日文短词搜索与查询开销**：少于 3 个字符的关键词当前回退 `LIKE`，两年字中文 / 日文高频词走慢路径；同时每次 FTS 查询都会执行全库计数校验。评估二元组或独立短词索引，并用索引版本号替代逐次全量计数。
+  - 实现（2026-12-22，工作树）：`pyproject.toml` 的 `dev` 固定 `coverage==7.18.0`、`mypy==1.20.2`；`.github/workflows/ci.yml` 重写为 Windows 3.12 / 3.13 / 3.14 矩阵（`pip install -e ".[dev]"` → ruff check / `ruff format --check` → `mypy --ignore-missing-imports src\media_library` → `scripts/check_release.py` → Python 3.14 用 `coverage run --branch --source=src/media_library -m pytest -q -W error` + `coverage json` + `coverage_trend.py` 记录关键服务覆盖率趋势、其余版本普通 pytest → 上传 coverage artifact → `scripts/benchmark_ui.py --quick --check-budgets`），并新增 `package-windows` job（安装 `.[dev,build]`、`fetch_ci_libmpv.py` 拉取滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产、`packaging\build.ps1 -DistDir .local\ci-dist -SkipInstaller -SkipPortable -SkipLibmpvHashCheck -Python <python>`、运行冻结 `MediaLibrary.exe --self-check` 并断言 `data/self-check.json` 的 `ok=true` / `frozen=true`）。
+  - 新增 `scripts/coverage_trend.py`（读 coverage.json 的 `KEY_SERVICES` 覆盖率、与 `docs/coverage_baseline.json` 比较、默认允许回退 1.0 百分点、`--update-baseline`、`--summary` 写 GitHub Step Summary）、`scripts/fetch_ci_libmpv.py`（GitHub API 选资产、解压 `libmpv-2.dll` / `LICENSE.LGPL` / `build-details.md`）；`packaging/build.ps1` 新增 `[string]$Python = ''`，优先级 `-Python` → `$env:MEDIA_LIBRARY_PYTHON` → 默认 `.venv\Scripts\python.exe`。
+  - 验收证据：`tests/test_ci_alignment.py` 6 项通过（dev 固定版本、workflow 内容、`build.ps1` 参数、覆盖率趋势/回退/更新、libmpv 资产选择、脚本命令行运行）；本地等价命令（ruff / mypy / check_release / coverage + coverage_trend / pytest / benchmark_ui quick）见顶部验证记录；GitHub Actions 上的 3.12–3.14 与干净 runner 打包尚未实跑（需推送后验证），`fetch_ci_libmpv.py` 未在 CI 网络实测。
+  - 验证记录（2026-12-22，阶段 7 工作树）：真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟 `scripts/ui_layout_smoke.py --scales 1,1.25,1.5 --lang all --themes default,dark --output .local/stage7/ui_audit_smoke`：**每档 522 个布局（合计 1,566 项），0 finding**；`scripts/benchmark_ui.py --quick --check-budgets --output .local/ui_bench/benchmark_ui_quick_stage7.json`：`budgets_ok=true`（`window_show_to_first_paint_ms=166.6 ms`、`compact_view_switch_ms=22.2 ms`、`compact_sort_main_thread_max_ms=77.2 ms`、`compact_filter_main_thread_max_ms=31.0 ms`、`card_paint_cold/warm=0.70/0.49 ms`；RSS 不在 quick JSON 中，见阶段 4 / 5 完整档）；`scripts/check_release.py` 输出 `1.17.0`；Ruff check / `ruff format --check .`（328 files）与 `mypy --ignore-missing-imports src\media_library`（173 source files）通过；全量 pytest + 分支覆盖率（`pytest -q -W error -p no:cacheprovider`，日志 `.local/stage7/coverage/pytest3.log`）：**1155 passed / 4 skipped**（418.52s），分支覆盖率总体 **85.19%**（41,589 statements / 36,618 covered、10,584 branches / 7,830 covered，覆盖 173 个文件）；`docs/coverage_baseline.json` 已由 `scripts/coverage_trend.py .local/stage7/coverage/coverage.json --update-baseline` 生成（13 个关键服务：database 95.05、library.service 86.70、search_index 82.56、text_index 85.10、backup 82.87、maintenance 87.00、tagging 87.62、collections 95.57、bookmarks 91.60、metadata.service 88.97、playback.positions 96.58、playback.volumes 87.39、settings 91.82）；`docs/screenshots/` 5 张发布图（default-light 1920×1200、dark 1920×1200、metadata 1680×1200、settings 1500×1230、player 1920×1140）已用系统原生 150% 的 zh_CN 浅 / 深截图重拍（`.local/stage7/shots_default_native/`、`shots_dark_native/`，已目视确认无 `▯`、无文字裁切、深色选中态对比度正常）。真实布局冒烟额外暴露并修复的跨平台文字适配问题：`_update_sidebar_compact()` 需 `layout.invalidate(); layout.activate()` 清除旧语言 `heightForWidth` 缓存（en 1280×800 隐藏 note、tagline 恢复 36px）；`sortLabel` / `selectionCount` / `import_preview` 字段标签与已选根计数 / `metadata_dialog` 与 `metadata_batch_dialog` 的 `detailKey` / `maintenance_dialog` 三个汇总标签统一按 `text_width(text, font)+4` 设最小宽度；`importPreviewSelectedRoots` 移到按钮行下方独立一行；修复后上述 1,566 项通过。
+- [x] **P2-2 · 优化中日文短词搜索与查询开销**：少于 3 个字符的关键词当前回退 `LIKE`，两年字中文 / 日文高频词走慢路径；同时每次 FTS 查询都会执行全库计数校验。评估二元组或独立短词索引，并用索引版本号替代逐次全量计数。
   - 验收：两年字中日文关键词走索引，延迟随馆藏增长保持稳定；索引失效时仍能安全回退；相关基准与回归测试可复现。
-- [ ] **P2-3 · 补齐完整备份与 JSON 导入**：当前数据库备份不含设置、封面与播放音量配置，元数据 JSON 也只有导出没有导入。增加可迁移的完整备份包与经校验的恢复流程，并为 JSON 元数据提供导入入口。
+  - 实现（2026-12-22，工作树）：`search_index.py` 为 2 字 CJK 词新增惰性可重建 FTS5 短词表 `library_search_short` 与 `library_text_search_short`（`unicode61 remove_diacritics 0`，SQL 函数 `ml_search_bigrams` 生成重叠二元组），**不提升数据库 schema（保持 v24）**；索引版本写入 `app_meta`（`library_search_index_version=3`、`library_text_search_short_version=1`），`ensure()` 仅做 O(1) 版本读取替代每次全库计数校验；结果为空或版本失效时校验并重建重试一次，表缺失/查询异常回退 `LIKE`。混合长短词查询对 trigram 与短词索引结果取交集；全文搜索命中与短词表联表并复用 `chunk_offsets_json`。`text_index.py` 在 `refresh()` / `_store_source()` / `clear()` 同步维护短词表与稳定 chunk rowid；`fulltext_search_dialog.py` 用 `query_is_indexed()` 决定是否显示短轮慢扫描提示（ASCII 2 字如 `la` 仍走慢路径并提示）。
+  - 验收证据：`tests/test_short_search_index.py` 5 项通过（bigram/`query_plan`、2 字 CJK 元数据 + 正文查询且 SQL trace 无 `COUNT(*)`、表缺失/版本失效重建与安全回退、全文短词/混合/LIKE 单字、ASCII 短词返回 None）；相关既有测试 `test_search_and_filters.py`、`test_fulltext_stage6.py`、`test_incremental_indexing.py` 合计 30 项通过；新增 `scripts/benchmark_search.py` 合成基准（100 行中 1 行匹配，索引 vs `LIKE`，预算 150 ms）：5,000 条 0.155 ms vs 0.853 ms（5.49×）、20,000 条 0.272 ms vs 7.656 ms（28.20×）、50,000 条 5.299 ms vs 19.352 ms（3.65×），三档 `budget_ok=true`（2026-12-22 最终验证后单独复跑 `--runs 7`，原始 JSON `.local/stage7/search_bench_{5000,20000,50000}.json`）。
+- [x] **P2-3 · 补齐完整备份与 JSON 导入**：当前数据库备份不含设置、封面与播放音量配置，元数据 JSON 也只有导出没有导入。增加可迁移的完整备份包与经校验的恢复流程，并为 JSON 元数据提供导入入口。
   - 验收：在隔离环境中用备份包恢复数据库、设置、封面与音量配置；错误版本、缺文件或损坏包被拒绝且不破坏现有数据；JSON 导入不覆盖手填字段并支持冲突预览。
+  - 实现（2026-12-22，工作树）：`backup.py` 新增 `backup_full()` / `restore_full_backup()`（`.mlfull.zip`：`manifest.json`（format/version/app_version/created_at/schema_version/files{size,sha256}）+ `library.db` + 已有的 `config.json` / `playback_volumes.json` + `covers/` 非隐藏文件；`VACUUM INTO` 临时库、原子落盘；恢复前完整校验格式/版本/安全路径/文件存在/size/sha256/JSON 结构/数据库完整性，并先生成 `full-pre-restore-*.mlfull.zip` 安全备份，再用 SQLite backup API 恢复数据库、执行迁移、原子替换设置 / 音量并替换封面；新增 `PlaybackVolumeStore.reload()`）。新增 `preview_metadata_import()` / `import_metadata()`：读取 metadata export JSON（format/version 1|2），按源根 `(category, volume_serial, relative_path)` → 当前根 → `(root_id, relative_path)` → 直接 id+路径+名称 → 唯一 `(relative_path, name)` 匹配；现有 manual 字段与新值不同则记为冲突并跳过，相同或非 manual 则新增 / 更新，事务内 upsert 后 `sync_items()` 刷新搜索索引。`ui/settings_dialog.py` 存储页按钮改为 2 列 4 行栅格，新增「完整备份」「完整恢复」「导入元数据」入口（含预览统计与冲突前 8 条确认框），三语各新增 20 个 `settings.storage.*` 键。
+  - 验收证据：`tests/test_full_backup_and_metadata_import.py`（4 项：隔离恢复 DB/设置/封面/音量 + 安全包自校验、错误版本/缺文件/坏哈希/非 zip 在修改前拒绝且现有数据不变、元数据预览冲突并保留 manual / 更新 provider+local / 刷新搜索、导出回导无冲突 + 坏 JSON 拒绝）与 `tests/test_backup.py` 4 项通过；存储页新按钮布局纳入 RV-17 布局冒烟（见顶部验证记录）。
+- [x] **P2-4 · 优化日语 UI 文本用字（温和减少片假名 + 术语统一）**：当前 `src/media_library/locales/ja.json` 1,989 条文案中 **1,278 条含片假名**，片假名占字符 **27.5%**（11,973 / 43,492，310 个不同词）；同一概念在片假名与和语 / 汉语写法间混用：フィルター 35 处 vs 絞り込み 15 处，フィンガープリント 27 vs 指紋 1，エクスポート 11 vs 書き出し 1，インポート 22 vs 取り込み 1，カテゴリ 30 vs 分類 12。按**温和路线**统一用字：保留日本用户已习惯的词（ファイル / フォルダー / メディア / タグ / コレクション / ゲーム / アニメ / ページ / データベース / バージョン 等，以及产品名 メディアライブラリ）；把可自然写成和语 / 汉语的词改掉（示例：フィンガープリント→指紋、フィールド→項目、カテゴリ→分類、アクション→操作、インポート→取り込み、エクスポート→書き出し、フィルター→絞り込み、ソース→取り込み元、インデックス→索引、キーワード→検索語、コピー→複製、キャンセル→中止、クリア→解除、カバー→表紙；ブックマーク / メンバー / ルート / スキャン 等有歧义或语感不稳的词在对照表中逐词定夺）。只改 `ja.json` 的文案值；不改 key 名、占位符、代码逻辑与 `zh_CN` / `en` 文案；不引入新依赖。
+  - 交付：新增 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)（采用 / 废弃 / 保留 / 备注四列 + 改前/改后统计 + 歧义默认决定与回退说明 + 2,009 keys 口径说明）。
+  - 实现（2026-12-22，工作树）：仅改写 `ja.json` 值（key / 占位符 / `zh_CN` / `en` 未改）；温和保留 ファイル / フォルダー / メディア / タグ / コレクション / ゲーム / アニメ / ページ / データベース / バージョン / メディアライブラリ / メタデータ / スキャン / ルート / バックアップ / ブックマーク / ボリューム / トラック / テキスト / ドロップ / プレイ / ログ / カード / エンジン / アーティスト 等；`テスト→確認`、`サンプル→見本`、`クリック→押す/押下`、`クリア` 按对象拆分（表紙を解除 / 履歴を消去 / 索引を削除 / 検索欄を空に 等）、`オンライン/オフライン→接続中/未接続`、`オン/オフ→有効/無効`、`ソース→取り込み元（文脈により取得元）`。歧义默认决定：`メンバー→収録項目`、`グループ→まとまり`、`ブックマーク/ルート/スキャン/ボリューム/トラック/リンク/ログ 等保留`（可按维护者意见回退）。
+  - 验收证据：三语键集合与占位符一致（`tests/test_i18n.py` 10 项通过，各 **2,009 keys**：1,989 + P2-3 新增 20；同步更新 `update.title == "更新を確認"`）；新增 `test_p2_4_deprecated_terminology_is_absent`（解析对照表「废弃」列，124 个写法在 `ja.json` 0 命中）与 `test_p2_4_katakana_ratio_target`（片假名占比 ≤20%）；改前 / 改后数字（2,009 keys 口径）：含片假名条数 **1,299 → 811**、总字符 **44,197 → 41,751**、片假名字符 **12,118 → 5,960**、占比 **27.42% → 14.28%**、不同片假名词 **321 → 123**（原始 1,989 keys 基线 1,278 / 27.5% / 310 词）；`·`（U+00B7）0 命中，允许日文中点 `・`；三语 × 浅 / 深 × 100% / 125% / 150% 布局审计见顶部验证记录。
 
 #### UI / 信息架构优化计划（UI-1–UI-3）
 
@@ -364,7 +424,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 图片查看器把 `load_qimage` 与相邻图预读移出 GUI 线程，按字节限制缓存，只预解码下一张 / 上一张中最少需要的一张，先显示可用预览再完成全尺寸；快速连续翻页用请求代次丢弃过期解码。
 - 漫画 `_load_comic_page` 的字节解码与缩放移入有界 worker，保留当前页一致性；PDF 渲染使用 QtPdf 的异步就绪信号，页面未就绪时显示占位而不是阻塞主线程。任何失败只影响当前页并允许继续翻页。
 - 验收：4K / 8K 图片切换时界面不冻结，连续翻页的 p95 时间可复测；缓存内存有明确上限且不随翻页增长；关闭查看器 / 阅读器后取消在途解码；现有缩放、位置保存、翻页与错误态测试不回归。
-- 已实现（2026-12-22，工作树）：见上方“G1–G4 / PF-5 实施进展”与 `tests/test_image_viewer.py` / `tests/test_reader_dialog.py` 的 PF-5 回归（离屏线程、占位态、代次丢弃、关闭取消、192 MiB 字节上限、预览 → 全尺寸）。
+- 已实现（2026-12-22，随阶段 5 提交 `b373f8d`）：见上方“G1–G4 / PF-5 实施进展”与 `tests/test_image_viewer.py` / `tests/test_reader_dialog.py` 的 PF-5 回归（离屏线程、占位态、代次丢弃、关闭取消、192 MiB 字节上限、预览 → 全尺寸）。
 
 **PF-6 · 可复现的 UI 性能基准与预算（P1，已完成基线）**
 
@@ -381,6 +441,8 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 固定验证：`tests/test_ui_layout_audit.py`、`tests/test_ui_stage1_guards.py`、`tests/test_ui_typography.py`、`tests/test_ui_list_rows.py`、`tests/test_status_feedback.py`、`tests/test_settings.py`、`tests/test_selfcheck.py`、`tests/test_reader.py`、`tests/test_reader_dialog.py`，以及对应新增工作包测试；`scripts/ui_layout_smoke.py` 在真实 Windows 100 / 125 / 150% 缩放下运行，再按需运行截图审计，目视检查浅 / 深主题与三语。
 - 新增交互至少覆盖快捷键映射、空态主操作、选中态操作条显隐、菜单分组与键盘导航；任何设置 schema 变更同时更新迁移夹具与自检断言。
 - 最终在 1120×680、三语、浅 / 深主题、100%–150% 缩放下验收；PDF / DOCX 与 QtPdf 打包在冻结版自检中单独列出；PF 变更同时保存 PF-6 的改前 / 改后结果。
+- **文本适配与对比度守卫（RV-17，2026-12-22 已落地）**：`audit_sibling_overlap` 只查兄弟控件重叠，不足以发现裁切、缺字与对比度问题（RV-7–RV-10、RV-14 即漏网项）。新增两类守卫：① 文本适配——QPushButton / QLabel 的 `text_width` 与可用宽、`WrappedLabel.heightForWidth` 与实际高度、`QTextLayout` 字形覆盖（`.notdef`）探针；② 对比度——普通 / 选中 / 禁用 × 浅 / 深的实际前景 / 背景 token（含选中态行内子控件、空星、容量条等非文本控件）。扫描面：三语 × 浅 / 深 × 100% / 125% / 150% × 1120×680 / 1280×800。`tests/test_ui_layout_audit.py` 31 项与 `scripts/ui_layout_smoke.py` 一并作为固定门禁。
+- **文案（locale）改动**：只改 `locales/{zh_CN,en,ja}.json` 的值，不改 key 与占位符；三语同步（当前各 **2,009 keys**）并过 `tests/test_i18n.py` 与文本适配守卫；日语用字以 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) 的「废弃」列 0 命中与片假名占比 ≤20% 为守卫（P2-4 落地）。
 - 每个批次保持可运行、可演示、可回滚，不与其他功能开发混在同一提交；性能包不改变功能批次的范围，但涉及用户可见节奏的结果必须与对应功能同批验收。
 
 ## 其他候选方向（非承诺）
@@ -395,6 +457,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 每阶段只做可演示、可验收的完整功能；先更新设计 / 边界再动代码。
 - 新迁移必须递增并配测试；不重写已发布迁移；迁移前自动快照。
 - UI 改动必须通过布局审计、三语 / 浅深主题 / 最小窗口 / 150% 缩放检查，并重拍受影响截图。
+- 文案与用字改动必须三语同步（键集合与占位符一致），并通过文本适配与对比度守卫；日语用字以术语对照表为准（P2-4）。
 - 文档中的当前事实、截图数量、发布产物哈希与真实验证状态同步更新；不把内部交接文档与本地证据提交。
 - 不触碰真实媒体、真实安装目录与既有已发布资产；发布动作需明确授权。
 

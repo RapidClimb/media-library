@@ -1,0 +1,135 @@
+"""Stage 7 P2-1: CI, packaging smoke and coverage trend guards."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_script(name: str):
+    path = PROJECT_ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"script_{name}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_dev_dependencies_pin_the_documented_checks() -> None:
+    payload = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dev = payload["project"]["optional-dependencies"]["dev"]
+    assert any(entry.startswith("mypy==") for entry in dev)
+    assert any(entry.startswith("coverage==") for entry in dev)
+
+
+def test_ci_matrix_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert '["3.12", "3.13", "3.14"]' in workflow
+    assert "mypy --ignore-missing-imports src\\media_library" in workflow
+    assert "scripts/check_release.py" in workflow
+    assert "coverage run --branch" in workflow
+    assert "scripts/coverage_trend.py coverage.json" in workflow
+    assert "package-windows" in workflow
+    assert "scripts/fetch_ci_libmpv.py" in workflow
+    assert "packaging\\build.ps1" in workflow
+    assert "frozen self-check" in workflow.lower()
+    assert "self-check.json" in workflow
+
+
+def test_build_script_accepts_explicit_python_for_clean_runners() -> None:
+    script = (PROJECT_ROOT / "packaging" / "build.ps1").read_text(encoding="utf-8")
+    assert "[string]$Python = ''" in script
+    assert "MEDIA_LIBRARY_PYTHON" in script
+
+
+def _coverage_payload(percent: float) -> dict:
+    return {
+        "files": {
+            "src\\media_library\\library\\service.py": {"summary": {"percent_covered": percent}},
+            "src\\media_library\\backup.py": {"summary": {"percent_covered": 80.0}},
+        }
+    }
+
+
+def test_coverage_trend_reports_current_baseline_and_regressions(tmp_path: Path) -> None:
+    module = _load_script("coverage_trend")
+    current_path = tmp_path / "coverage.json"
+    current_path.write_text(json.dumps(_coverage_payload(85.0)), encoding="utf-8")
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(
+        json.dumps({"services": {"library.service": 84.0, "backup": 80.0}}),
+        encoding="utf-8",
+    )
+    current = module.load_coverage(current_path)
+    assert current == {"library.service": 85.0, "backup": 80.0}
+    baseline = module.load_baseline(baseline_path)
+    assert module.regressions(current, baseline, 1.0) == []
+    table = module.format_table(current, baseline)
+    assert "library.service" in table and "+1.00" in table
+    dropped = module.regressions({"library.service": 80.0, "backup": 80.0}, baseline, 1.0)
+    assert dropped == [("library.service", 80.0, 84.0, -4.0)]
+
+    summary = tmp_path / "summary.md"
+    exit_code = module.main(
+        [
+            str(current_path),
+            "--baseline",
+            str(baseline_path),
+            "--summary",
+            str(summary),
+        ]
+    )
+    assert exit_code == 0
+    assert "关键服务覆盖率" in summary.read_text(encoding="utf-8")
+
+    regressed_path = tmp_path / "regressed.json"
+    regressed_path.write_text(json.dumps(_coverage_payload(70.0)), encoding="utf-8")
+    assert module.main([str(regressed_path), "--baseline", str(baseline_path)]) == 1
+
+    new_baseline = tmp_path / "new_baseline.json"
+    assert (
+        module.main([str(current_path), "--baseline", str(new_baseline), "--update-baseline"]) == 0
+    )
+    assert module.load_baseline(new_baseline) == {"library.service": 85.0, "backup": 80.0}
+
+
+def test_fetch_ci_libmpv_picks_the_x64_lgpl_asset() -> None:
+    module = _load_script("fetch_ci_libmpv")
+    release = {
+        "assets": [
+            {"name": "libmpv-v0.42.0-dev-aaaa-x86_64-w64-mingw32-gpl.zip"},
+            {"name": "libmpv-v0.42.0-dev-aaaa-aarch64-w64-mingw32-lgpl.zip"},
+            {"name": "libmpv-v0.42.0-dev-aaaa-x86_64-w64-mingw32-lgpl.zip"},
+        ]
+    }
+    assert (
+        module.pick_asset(release)["name"] == "libmpv-v0.42.0-dev-aaaa-x86_64-w64-mingw32-lgpl.zip"
+    )
+
+
+def test_coverage_script_runs_as_a_command(tmp_path: Path) -> None:
+    coverage_path = tmp_path / "coverage.json"
+    coverage_path.write_text(json.dumps(_coverage_payload(90.0)), encoding="utf-8")
+    # Use an isolated baseline path: the committed docs/coverage_baseline.json
+    # must not decide whether this regression test passes.
+    baseline_path = tmp_path / "missing-baseline.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts" / "coverage_trend.py"),
+            str(coverage_path),
+            "--baseline",
+            str(baseline_path),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert result.returncode == 0
+    assert "library.service" in result.stdout

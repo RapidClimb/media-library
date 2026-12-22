@@ -12,11 +12,11 @@ jobs:
   test-windows:
     name: Test (Windows, Python ${{ matrix.python-version }})
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
     env:
       PYTHONUTF8: "1"
       QT_QPA_PLATFORM: offscreen
@@ -33,7 +33,63 @@ jobs:
         run: python -m ruff check .
       - name: Check formatting
         run: python -m ruff format --check .
+      - name: Type check
+        run: python -m mypy --ignore-missing-imports src\media_library
+      - name: Release metadata check
+        run: python scripts/check_release.py
+      - name: Run tests with coverage and trend (Python 3.14)
+        if: matrix.python-version == '3.14'
+        shell: pwsh
+        run: |
+          python -m coverage run --branch --source=src/media_library -m pytest -q -W error
+          python -m coverage json -o coverage.json
+          python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json --summary "$env:GITHUB_STEP_SUMMARY"
       - name: Run tests (warnings are errors)
+        if: matrix.python-version != '3.14'
         run: python -m pytest -q -W error
+      - name: Upload coverage data (Python 3.14)
+        if: always() && matrix.python-version == '3.14'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-py314
+          path: coverage.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: UI benchmark quick regression
         run: python scripts/benchmark_ui.py --quick --check-budgets --output .local/ui_bench/benchmark_ui_quick.json
+
+  package-windows:
+    name: Package and frozen self-check (Windows, Python 3.14)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e ".[dev,build]"
+      - name: Release metadata check
+        run: python scripts/check_release.py
+      - name: Fetch libmpv runtime for smoke build
+        run: python scripts/fetch_ci_libmpv.py
+      - name: Build frozen app folder (smoke, no installer)
+        shell: pwsh
+        run: |
+          $python = (python -c "import sys; print(sys.executable)").Trim()
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
+            -DistDir .local\ci-dist -SkipInstaller -SkipPortable -SkipLibmpvHashCheck -Python $python
+      - name: Frozen --self-check smoke
+        shell: pwsh
+        run: |
+          $env:MEDIA_LIBRARY_HOME = Join-Path $PWD ".local\ci-frozen-home"
+          $exe = Join-Path $PWD ".local\ci-dist\MediaLibrary\MediaLibrary.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Frozen executable missing: $exe" }
+          Start-Process -FilePath $exe -ArgumentList '--self-check' -Wait
+          $report = Join-Path $env:MEDIA_LIBRARY_HOME "data\self-check.json"
+          if (-not (Test-Path -LiteralPath $report)) { throw "Frozen self-check report missing: $report" }
+          $json = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if (-not $json.ok) { throw "Frozen self-check failed: $(Get-Content -LiteralPath $report -Raw)" }
+          if (-not $json.frozen) { throw "Frozen self-check did not report frozen=true" }
+          Write-Host "Frozen self-check OK: version=$($json.app_version) schema=$($json.checks.schema)"

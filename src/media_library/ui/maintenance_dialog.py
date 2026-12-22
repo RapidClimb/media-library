@@ -48,7 +48,9 @@ from ..tasks import FingerprintWorker
 from .dialog_base import ToolDialog
 from .dialog_scaffold import DialogHeader, EmptyState
 from .endfield_polish import polish_endfield, set_text_tone
+from .endfield_widgets import set_button_role
 from .formatting import format_local_time, format_size
+from .paint_kit import text_width
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -223,7 +225,7 @@ class MaintenanceDialog(ToolDialog):
         right.addWidget(self._candidates_stack, 2)
         relink_actions = QHBoxLayout()
         relink_actions.addStretch(1)
-        self._relink_button = self._new_button("primaryButton", self._on_relink)
+        self._relink_button = self._new_button("secondaryButton", self._on_relink)
         relink_actions.addWidget(self._relink_button)
         right.addLayout(relink_actions)
         right.addSpacing(8)
@@ -507,6 +509,12 @@ class MaintenanceDialog(ToolDialog):
             return (0, 0, 0)
         return (int(row["stored"]), int(row["total"]), int(row["pending"]))
 
+    @staticmethod
+    def _fit_summary_label(label: QLabel) -> None:
+        text = label.text()
+        if text:
+            label.setMinimumWidth(text_width(text, label.font()) + 4)
+
     def _update_overview(self) -> None:
         t = self._t
         online = sum(1 for entry in self._health if entry.state == STATE_ONLINE)
@@ -526,6 +534,12 @@ class MaintenanceDialog(ToolDialog):
             self._fingerprint_section_summary_label.setText(
                 t("maintenance.fingerprint.stats_failed")
             )
+            for label in (
+                self._roots_summary_label,
+                self._missing_summary_label,
+                self._fingerprint_summary_label,
+            ):
+                self._fit_summary_label(label)
             return
         self._fingerprint_summary_label.setText(
             t(
@@ -535,6 +549,12 @@ class MaintenanceDialog(ToolDialog):
                 pending=pending,
             )
         )
+        for label in (
+            self._roots_summary_label,
+            self._missing_summary_label,
+            self._fingerprint_summary_label,
+        ):
+            self._fit_summary_label(label)
         self._fingerprint_section_summary_label.setText(
             t(
                 "maintenance.fingerprint.summary",
@@ -553,7 +573,14 @@ class MaintenanceDialog(ToolDialog):
         self._find_candidates_button.setEnabled(
             not busy and self._selected_missing_item() is not None
         )
-        self._relink_button.setEnabled(not busy and self._selected_candidate() is not None)
+        relink_ready = self._selected_candidate() is not None
+        self._relink_button.setEnabled(not busy and relink_ready)
+        # RV-11: one primary per screen.  Until a candidate is chosen the
+        # search owns it; once a candidate is selected, 确认归位 takes over.
+        set_button_role(
+            self._find_candidates_button, "secondaryButton" if relink_ready else "primaryButton"
+        )
+        set_button_role(self._relink_button, "primaryButton" if relink_ready else "secondaryButton")
         record = self._selected_history_record()
         self._undo_button.setEnabled(not busy and record is not None and record.undone_at is None)
         # Refreshing and cancelling stay available while the index is rebuilt;

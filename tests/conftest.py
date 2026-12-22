@@ -53,8 +53,12 @@ def _flush_deferred_deletes():
         # Tests that forget deleteLater() leave hidden top-level windows
         # behind.  Reap them so they cannot hold fonts and pixmaps for the
         # rest of the session; visible module-scoped windows are preserved.
+        # Popups owned by a parent (QMenu like toolsMenu / continueMenu and
+        # combo-box popup frames) are also "top-level" to Qt, but deleting
+        # them invalidates the live window's actions (RV-17 run): only reap
+        # windows without a parent widget.
         for widget in app.topLevelWidgets():
-            if not widget.isVisible():
+            if not widget.isVisible() and widget.parentWidget() is None:
                 widget.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()

@@ -68,6 +68,7 @@ from .main_window_metadata import MetadataSyncMixin
 from .main_window_scan import ScanMixin
 from .main_window_session import SessionStateMixin
 from .metadata_controller import MetadataController
+from .paint_kit import text_width
 from .settings_controller import SettingsController
 from .settings_dialog import SettingsDialog
 from .theme import set_active_theme
@@ -390,6 +391,7 @@ class MainWindow(
         if app is not None:
             app.setPalette(endfield_palette(theme))
         polish_endfield(self)
+        self._fit_sidebar_brand()
         # Painted chrome resolves its tokens at paint time; repaint everything.
         for widget in self.findChildren(QWidget):
             widget.update()
@@ -527,6 +529,9 @@ class MainWindow(
             t("filter.saved.tooltip", count=len(self._saved_filters))
         )
         self._sort_label.setText(t("sort.label"))
+        self._sort_label.setMinimumWidth(
+            text_width(self._sort_label.text(), self._sort_label.font()) + 4
+        )
         self._sort_combo.setAccessibleName(t("sort.label"))
         self._view_cards_button.setText(t("library.view.cards"))
         self._view_cards_button.setAccessibleName(t("library.view.cards_accessible"))
@@ -544,6 +549,7 @@ class MainWindow(
         self._metadata_button.setText(t("metadata.button"))
         for _field, key_label in self._detail_key_labels.items():
             key_label.setText(t(str(key_label.property("translation_key"))))
+        self._update_detail_key_column_width()
         self._delegate.set_texts(
             category_labels={
                 category: t(f"nav.{category}")
@@ -596,6 +602,9 @@ class MainWindow(
             from .endfield_polish import polish_endfield
 
             polish_endfield(self)
+        # polish_endfield() resets brandTitle to 18/800; refit it to the rail.
+        self._fit_sidebar_brand()
+        self._update_sidebar_compact()
         self._reload_items(preserve_selection=True)
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt override

@@ -47,6 +47,8 @@ from ..library import FOLDER_CATEGORIES
 from .dialog_base import ToolDialog
 from .dialog_scaffold import EmptyState, WrappedLabel
 from .endfield_polish import polish_endfield, set_text_tone
+from .endfield_widgets import set_button_role
+from .paint_kit import text_width
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -228,6 +230,7 @@ class ImportPreviewDialog(ToolDialog):
         self.resize(1260, 860)
         self._build_ui()
         polish_endfield(self)
+        self._fit_field_labels()
         self._update_depth_enabled()
         self._update_action_buttons()
         self._update_summary()
@@ -288,9 +291,9 @@ class ImportPreviewDialog(ToolDialog):
         # Source, category, depth and the analyze action.
         source_row = QHBoxLayout()
         source_row.setSpacing(8)
-        source_label = QLabel(t("import_preview.source.label"), self)
-        source_label.setObjectName("fieldLabel")
-        source_row.addWidget(source_label)
+        self._source_label = QLabel(t("import_preview.source.label"), self)
+        self._source_label.setObjectName("fieldLabel")
+        source_row.addWidget(self._source_label)
         self._source_edit = QLineEdit(self)
         self._source_edit.setObjectName("importPreviewSourceEdit")
         self._source_edit.setPlaceholderText(t("import_preview.source.placeholder"))
@@ -305,9 +308,9 @@ class ImportPreviewDialog(ToolDialog):
 
         options_row = QHBoxLayout()
         options_row.setSpacing(8)
-        category_label = QLabel(t("import_preview.category.label"), self)
-        category_label.setObjectName("fieldLabel")
-        options_row.addWidget(category_label)
+        self._category_label = QLabel(t("import_preview.category.label"), self)
+        self._category_label.setObjectName("fieldLabel")
+        options_row.addWidget(self._category_label)
         self._category_combo = LanguageComboBox(self)
         self._category_combo.setObjectName("importPreviewCategoryCombo")
         self._category_combo.setMinimumWidth(150)
@@ -375,8 +378,8 @@ class ImportPreviewDialog(ToolDialog):
         root_actions.addStretch(1)
         self._selected_roots_label = QLabel(self)
         self._selected_roots_label.setObjectName("importPreviewSelectedRoots")
-        root_actions.addWidget(self._selected_roots_label)
         left.addLayout(root_actions)
+        left.addWidget(self._selected_roots_label, 0, Qt.AlignmentFlag.AlignRight)
         body.addLayout(left, 1)
 
         # Right column: candidates of the selected root.
@@ -439,7 +442,7 @@ class ImportPreviewDialog(ToolDialog):
         footer = QHBoxLayout()
         footer.setSpacing(8)
         footer.addStretch(1)
-        self._confirm_button = self._new_button("primaryButton", self._on_confirm_import)
+        self._confirm_button = self._new_button("secondaryButton", self._on_confirm_import)
         footer.addWidget(self._confirm_button)
         layout.addLayout(footer)
 
@@ -453,6 +456,16 @@ class ImportPreviewDialog(ToolDialog):
         self._candidates_hint_label.setText(t("import_preview.candidates.hint_none"))
         self._roots_list.setAccessibleName(t("import_preview.roots.heading"))
         self._candidates_list.setAccessibleName(t("import_preview.candidates.heading"))
+
+    @staticmethod
+    def _fit_label_width(label: QLabel) -> None:
+        text = label.text()
+        if text:
+            label.setMinimumWidth(text_width(text, label.font()) + 4)
+
+    def _fit_field_labels(self) -> None:
+        for label in (self._source_label, self._category_label, self._depth_label):
+            self._fit_label_width(label)
 
     # ------------------------------------------------------------------ preview state
     @property
@@ -626,6 +639,7 @@ class ImportPreviewDialog(ToolDialog):
         self._selected_roots_label.setText(
             self._t("import_preview.roots.selected", selected=0, total=0)
         )
+        self._fit_label_width(self._selected_roots_label)
         self._sync_empty_states()
         self._update_action_buttons()
 
@@ -823,6 +837,7 @@ class ImportPreviewDialog(ToolDialog):
             self._exe_row.hide()
             return
         self._exe_label.setText(self._t("import_preview.candidate.choose_exe"))
+        self._fit_label_width(self._exe_label)
         self._exe_combo.blockSignals(True)
         self._exe_combo.clear()
         selected_index = 0
@@ -908,6 +923,7 @@ class ImportPreviewDialog(ToolDialog):
                 total=total,
             )
         )
+        self._fit_label_width(self._selected_roots_label)
 
     def _update_summary(self) -> None:
         t = self._t
@@ -944,6 +960,10 @@ class ImportPreviewDialog(ToolDialog):
         self._select_all_button.setEnabled(not busy and has_preview)
         self._select_none_button.setEnabled(not busy and has_preview)
         self._confirm_button.setEnabled(not busy and has_preview)
+        # RV-11: one primary per dialog.  分析预览 owns it until a preview
+        # exists; 确认导入 then becomes the single primary action.
+        set_button_role(self._analyze_button, "secondaryButton" if has_preview else "primaryButton")
+        set_button_role(self._confirm_button, "primaryButton" if has_preview else "secondaryButton")
         # Closing stays possible during analysis (it cancels the worker).  While
         # a confirmed import is being written it is refused until ``applied``;
         # afterwards it only cancels the read-only refresh.

@@ -272,6 +272,62 @@ def button_text(text: str) -> str:
     return text.replace("&&", "\0").replace("&", "").replace("\0", "&")
 
 
+# Dropdown caret for push buttons ("筛选 ▾").  The trailing glyph is painted as
+# a small triangle instead of relying on the font: the zh_CN stack falls back
+# to Microsoft YaHei UI for CJK labels, which has no U+25BE glyph and rendered
+# a tofu box on every "▾" button (RV-8).  Latin/Japanese labels get the same
+# painted caret so the affordance is identical across all three languages.
+CARET_TRAILING = "▾"
+CARET_WIDTH = 6.0
+CARET_HEIGHT = 4.0
+CARET_GAP = 6.0
+
+
+def split_button_caret(text: str) -> tuple[str, bool]:
+    """Split a trailing ``▾`` off a push-button label."""
+    stripped = text.rstrip(" " + CARET_TRAILING)
+    if stripped != text and CARET_TRAILING in text[len(stripped) :]:
+        return stripped, True
+    return text, False
+
+
+def button_caret_extra(text: str) -> float:
+    """Extra width a button label needs for the painted caret (gap + triangle)."""
+    _, has_caret = split_button_caret(text)
+    return CARET_GAP + CARET_WIDTH if has_caret else 0.0
+
+
+def draw_button_label(
+    painter: QPainter,
+    rect: QRectF,
+    text: str,
+    font: QFont,
+    color: QColor,
+) -> None:
+    """Draw a centred push-button label, painting a trailing ``▾`` as a caret."""
+    label, has_caret = split_button_caret(text)
+    available = max(0.0, rect.width() - 12.0)
+    label_width = float(text_width(label, font)) if label else 0.0
+    if has_caret and label and label_width + CARET_GAP + CARET_WIDTH <= available:
+        total = label_width + CARET_GAP + CARET_WIDTH
+        start_x = rect.center().x() - total / 2.0
+        painter.drawText(
+            QRectF(start_x, rect.top(), label_width + 1.0, rect.height()),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            label,
+        )
+        cx = start_x + label_width + CARET_GAP
+        cy = rect.center().y() - 1.0
+        caret = QPainterPath()
+        caret.moveTo(cx, cy - CARET_HEIGHT / 2.0)
+        caret.lineTo(cx + CARET_WIDTH, cy - CARET_HEIGHT / 2.0)
+        caret.lineTo(cx + CARET_WIDTH / 2.0, cy + CARET_HEIGHT / 2.0)
+        caret.closeSubpath()
+        painter.fillPath(caret, color)
+        return
+    painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), elide(label, font, available))
+
+
 def draw_focus_keyline(
     painter: QPainter,
     rect: QRectF,

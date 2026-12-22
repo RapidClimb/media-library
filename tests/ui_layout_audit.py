@@ -7,7 +7,10 @@ plain ``QWidget.grab()`` at 100 % offscreen scaling misses:
   (the Windows 150 % "About" clipping regression);
 * buttons whose width is below their ``sizeHint`` (clipped labels);
 * visible children that overflow their parent widget's rectangle outside of
-  scroll areas.
+  scroll areas;
+* single-line labels whose text is wider/taller than their box, or whose text
+  shapes with .notdef tofu glyphs (RV-8 / RV-9 / RV-17);
+* semantic colour-token contrast ratios in both themes (RV-7 / RV-14 / RV-17).
 
 They are shared by ``tests/test_ui_layout_audit.py`` (offscreen pytest) and
 ``scripts/ui_layout_smoke.py`` (real Windows platform at 100/125/150 %).
@@ -18,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractScrollArea,
@@ -249,13 +253,224 @@ def audit_sibling_overlap(root: QWidget) -> list[LayoutFinding]:
     return findings
 
 
+# ---------------------------------------------------------------- RV-17 guards
+def audit_label_fit(root: QWidget) -> list[LayoutFinding]:
+    """Flag visible single-line labels whose text is wider than their box.
+
+    RV-9 / RV-10 showed that Qt happily clips a non-wrapping QLabel (detail
+    keys, sidebar brand) without any geometry warning.  ElidedLabel and
+    word-wrapped / WrappedLabel copy are excluded: the former elides on
+    purpose and the latter is covered by :func:`audit_wrapped_labels`.
+    """
+    from media_library.ui.endfield_widgets import ElidedLabel
+    from media_library.ui.paint_kit import text_width
+
+    findings: list[LayoutFinding] = []
+    for label in root.findChildren(QLabel):
+        if not label.isVisibleTo(root) or label.wordWrap():
+            continue
+        if isinstance(label, ElidedLabel):
+            continue
+        text = label.text()
+        if not text.strip():
+            continue
+        if label.textFormat() == Qt.TextFormat.RichText or (
+            text.lstrip().startswith("<") and ">" in text
+        ):
+            continue
+        width = label.contentsRect().width()
+        height = label.height()
+        if width <= 0 or height <= 0:
+            continue
+        needed = text_width(text, label.font())
+        if needed > width + _TOLERANCE:
+            findings.append(
+                LayoutFinding(
+                    "label-clipped",
+                    _describe(label),
+                    f"text needs {needed}px > width {width} (text {text!r})",
+                )
+            )
+        needed_height = min(label.sizeHint().height(), QFontMetrics(label.font()).height())
+        if height + _TOLERANCE < needed_height:
+            findings.append(
+                LayoutFinding(
+                    "label-clipped",
+                    _describe(label),
+                    f"height {height} < line height {needed_height} (text {text!r})",
+                )
+            )
+    return findings
+
+
+def missing_glyphs(text: str, font: QFont) -> tuple[int, tuple[str, ...]]:
+    """Return ``(glyph 0 count, families)`` when shaping *text* with *font*.
+
+    RV-8: ``QFontMetrics.inFontUcs4`` consults one family and misses Qt's
+    per-run fallback, so it cannot see a tofu box.  ``QTextLayout`` does the
+    real shaping: a glyph index of 0 (.notdef) is exactly the box users saw
+    for "继续 2 ▾" (the caret fell into Saira, which lacks U+25BE).
+
+    Shape with the widget's own QFont rather than rebuilding one from
+    pixel size / weight / families: a rebuilt font loses the Saira variable
+    width axis value (wdth 125 on wide labels), and offscreen Qt then routes
+    every CJK glyph to Saira's .notdef instead of the fallback family.
+    """
+    from PySide6.QtGui import QTextLayout
+
+    missing = 0
+    families: set[str] = set()
+    for line_text in text.splitlines() or [text]:
+        if not line_text:
+            continue
+        layout = QTextLayout(line_text, font)
+        layout.beginLayout()
+        line = layout.createLine()
+        if line.isValid():
+            line.setLineWidth(1_000_000)
+        layout.endLayout()
+        for run in line.glyphRuns():
+            zeros = sum(1 for glyph in run.glyphIndexes() if glyph == 0)
+            if zeros:
+                missing += zeros
+                families.add(run.rawFont().familyName())
+    return missing, tuple(sorted(families))
+
+
+def _missing_for(text: str, font: QFont) -> tuple[int, tuple[str, ...]]:
+    return missing_glyphs(text, font)
+
+
+def audit_glyph_coverage(root: QWidget) -> list[LayoutFinding]:
+    """Flag visible text that shapes with .notdef glyphs (tofu boxes).
+
+    RV-8: push-button labels drop a trailing ``▾`` first because it is
+    painted as a small triangle; tooltips are plain-text widgets and are
+    checked with the UI tooltip font.
+    """
+    from media_library.ui.paint_kit import button_text, split_button_caret, ui_font
+
+    findings: list[LayoutFinding] = []
+
+    def check(widget: QWidget, text: str, font: QFont, source: str) -> None:
+        if not text.strip():
+            return
+        missing, families = _missing_for(text, font)
+        if missing:
+            findings.append(
+                LayoutFinding(
+                    "glyph-missing",
+                    _describe(widget),
+                    f"{source}: {missing} tofu glyph(s) via {', '.join(families)} in {text!r}",
+                )
+            )
+
+    for widget in [root, *root.findChildren(QWidget)]:
+        if not widget.isVisibleTo(root):
+            continue
+        if isinstance(widget, QAbstractButton):
+            label = split_button_caret(button_text(widget.text()))[0]
+            check(widget, label, widget.font(), "label")
+        elif isinstance(widget, QLabel):
+            text = widget.text()
+            if not (text.lstrip().startswith("<") and ">" in text):
+                check(widget, text, widget.font(), "label")
+        tooltip = widget.toolTip()
+        if tooltip:
+            check(widget, tooltip, ui_font(13, 500), "tooltip")
+    return findings
+
+
+CONTRAST_TEXT_MIN = 4.5
+CONTRAST_NON_TEXT_MIN = 3.0
+# (state, foreground token, background token, minimum ratio)
+CONTRAST_PAIRS: tuple[tuple[str, str, str, float], ...] = (
+    # ordinary text on the three surfaces
+    ("normal", "ink", "paper", CONTRAST_TEXT_MIN),
+    ("normal", "ink", "panel", CONTRAST_TEXT_MIN),
+    ("normal", "ink", "chip", CONTRAST_TEXT_MIN),
+    ("normal", "ink2", "paper", CONTRAST_TEXT_MIN),
+    ("normal", "ink2", "panel", CONTRAST_TEXT_MIN),
+    ("normal", "ink2", "chip", CONTRAST_TEXT_MIN),
+    # command rail and menu overlays
+    ("normal", "command_text", "command", CONTRAST_TEXT_MIN),
+    ("normal", "command_muted", "command", CONTRAST_TEXT_MIN),
+    ("normal", "command_text", "command_hover", CONTRAST_TEXT_MIN),
+    ("normal", "command_muted", "command_hover", CONTRAST_TEXT_MIN),
+    # danger copy
+    ("normal", "danger", "paper", CONTRAST_TEXT_MIN),
+    ("normal", "danger", "panel", CONTRAST_TEXT_MIN),
+    ("normal", "danger", "chip", CONTRAST_TEXT_MIN),
+    # selected rows / cards / signal fills (RV-7, RV-13)
+    ("selected", "ink", "chip", CONTRAST_TEXT_MIN),
+    ("selected", "ink2", "chip", CONTRAST_TEXT_MIN),
+    ("selected", "ink", "panel", CONTRAST_TEXT_MIN),
+    ("selected", "ink2", "panel", CONTRAST_TEXT_MIN),
+    ("selected", "on_signal", "signal", 7.0),
+    # disabled copy stays ink2 on paper / panel / chip (same ratios as muted)
+    ("disabled", "ink2", "paper", CONTRAST_TEXT_MIN),
+    ("disabled", "ink2", "panel", CONTRAST_TEXT_MIN),
+    ("disabled", "ink2", "chip", CONTRAST_TEXT_MIN),
+    # non-text indicators: focus brackets, selection trace bar / card border,
+    # empty rating stars (RV-14), capacity progress fill below warning (RV-15)
+    ("non-text", "trace", "paper", CONTRAST_NON_TEXT_MIN),
+    ("non-text", "trace", "panel", CONTRAST_NON_TEXT_MIN),
+    ("non-text", "trace", "chip", CONTRAST_NON_TEXT_MIN),
+    ("non-text", "ink2", "panel", CONTRAST_NON_TEXT_MIN),
+    ("non-text", "ink", "panel", CONTRAST_NON_TEXT_MIN),
+)
+
+
+def _relative_luminance(hex_color: str) -> float:
+    value = hex_color.lstrip("#")
+    channels = []
+    for index in (0, 2, 4):
+        channel = int(value[index : index + 2], 16) / 255.0
+        channels.append(
+            channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+        )
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def contrast_ratio(foreground: str, background: str) -> float:
+    """WCAG 2.x contrast ratio between two ``#RRGGBB`` colours."""
+    high, low = sorted(
+        (_relative_luminance(foreground), _relative_luminance(background)), reverse=True
+    )
+    return (high + 0.05) / (low + 0.05)
+
+
+def audit_contrast(theme: str | None = None) -> list[LayoutFinding]:
+    """Check the semantic foreground / background tokens for both themes."""
+    from media_library.ui.endfield import endfield_tokens
+
+    themes = (theme,) if theme else ("default", "dark")
+    findings: list[LayoutFinding] = []
+    for name in themes:
+        tokens = endfield_tokens(name)
+        for state, foreground, background, minimum in CONTRAST_PAIRS:
+            ratio = contrast_ratio(tokens[foreground], tokens[background])
+            if ratio + 1e-6 < minimum:
+                findings.append(
+                    LayoutFinding(
+                        "contrast-low",
+                        f"{name}/{state} {foreground} on {background}",
+                        f"{ratio:.2f}:1 < {minimum}:1",
+                    )
+                )
+    return findings
+
+
 def audit_layout(root: QWidget) -> list[LayoutFinding]:
-    """Run all layout checks and return every finding."""
+    """Run all layout, text-fit, glyph and contrast checks."""
     findings: list[LayoutFinding] = []
     findings.extend(audit_wrapped_labels(root))
+    findings.extend(audit_label_fit(root))
     findings.extend(audit_button_clipping(root))
     findings.extend(audit_child_overflow(root))
     findings.extend(audit_sibling_overlap(root))
+    findings.extend(audit_glyph_coverage(root))
+    findings.extend(audit_contrast())
     return findings
 
 

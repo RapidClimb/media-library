@@ -23,7 +23,7 @@ from media_library.ui.endfield_widgets import (
     ToneFrame,
 )
 from media_library.ui.main_window import MainWindow
-from media_library.ui.paint_kit import text_width, ui_font
+from media_library.ui.paint_kit import TYPE_SCALE, ui_font
 from media_library.ui.settings_dialog import _SECTION_ORDER, SettingsDialog
 
 _REMOVED_BUTTONS = (
@@ -104,7 +104,8 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
     assert window._continue_watching_action.isVisible() is False
     assert window._tools_button.isVisible()
     assert window._scan_button.isVisible()
-    assert window._scan_button.objectName() == "primaryButton"
+    # RV-11: the permanent scan is secondary; empty states own the primary.
+    assert window._scan_button.objectName() == "secondaryButton"
     assert window._tools_button.objectName() == "secondaryButton"
     for removed in _REMOVED_BUTTONS:
         assert not hasattr(window, removed), removed
@@ -215,7 +216,8 @@ def test_tools_menu_actions_trigger_the_existing_handlers(
 
 
 # ------------------------------------------------------------------ read-outs
-def test_telemetry_bar_prints_mixed_size_readouts_on_paper(qapp) -> None:
+def test_telemetry_bar_prints_inline_readouts_on_paper(qapp) -> None:
+    # RV-12: one inline row of TYPE_SCALE label/value fields, no hero number.
     bar = TelemetryBar()
     _paper_widget(bar)
     cells = (
@@ -227,6 +229,9 @@ def test_telemetry_bar_prints_mixed_size_readouts_on_paper(qapp) -> None:
     )
     bar.set_cells(cells)
     assert bar.cells() == cells
+    assert bar.LABEL_SIZE == TYPE_SCALE["micro"]
+    assert bar.VALUE_SIZE == TYPE_SCALE["body"]
+    assert bar.PREFERRED_HEIGHT <= 32
 
     image = _render(bar, 696, bar.PREFERRED_HEIGHT)
     # No dark instrument fill: the strip sits on the paper colour.
@@ -234,32 +239,51 @@ def test_telemetry_bar_prints_mixed_size_readouts_on_paper(qapp) -> None:
     assert image.pixelColor(2, 2) != QColor(token_color("command", "default"))
     # No missing items -> no signal yellow anywhere on the strip.
     assert _count(image, "#FFFA00") == 0
-    # The first cell is the big read-out; every cell paints ink digits.
-    assert bar.FIRST_VALUE_SIZE >= 40
-    assert bar.VALUE_SIZE >= 24
-    cell_width = bar.width() / len(cells)
-    for index in range(len(cells)):
-        left = int(index * cell_width)
-        right = int((index + 1) * cell_width)
-        ink_pixels = _count_rect(image, token_color("ink", "default"), left, right, 15, 82)
-        assert ink_pixels > 20, (index, ink_pixels)
+    spans = bar.column_spans(696)
+    assert len(spans) == len(cells)
+    for index, (left, column_width, value_x, value_width, value_size) in enumerate(spans):
+        assert value_size == bar.VALUE_SIZE
+        assert value_x + value_width <= left + column_width + 1
+        value_ink = _count_rect(
+            image,
+            token_color("ink", "default"),
+            int(value_x),
+            int(value_x + value_width) + 1,
+            0,
+            image.height(),
+        )
+        assert value_ink > 3, (index, value_ink)
+        label_pixels = sum(
+            1
+            for y in range(image.height())
+            for x in range(int(left), int(value_x))
+            if image.pixel(x, y) != QColor(token_color("paper", "default")).rgb()
+        )
+        assert label_pixels > 5, (index, label_pixels)
 
-    # Zero offline / size cells are quieted to ink2: their value band has no
-    # full ink digits (only the labels above use ink2 too, so compare values).
+    # Zero offline / size cells are quieted to ink2: their value band has no ink.
     zero_bar = TelemetryBar()
     _paper_widget(zero_bar)
     zero_bar.set_cells(
         (("媒体条目", "000"), ("可用", "000"), ("离线", "000"), ("缺失", "000"), ("总容量", "0 B"))
     )
     zero_image = _render(zero_bar, 696, zero_bar.PREFERRED_HEIGHT)
-    offline_start = int(2 * cell_width) + 14
-    offline_ink = _count_rect(
-        zero_image, token_color("ink", "default"), offline_start, int(3 * cell_width), 15, 82
-    )
-    assert offline_ink == 0
+    zero_spans = zero_bar.column_spans(696)
+    for index in (2, 4):
+        _left, _width, value_x, value_width, _size = zero_spans[index]
+        assert (
+            _count_rect(
+                zero_image,
+                token_color("ink", "default"),
+                int(value_x) - 1,
+                int(value_x + value_width) + 2,
+                0,
+                zero_image.height(),
+            )
+            == 0
+        )
 
-    # missing > 0 gets the signal block with on_signal ink digits and keeps
-    # the same cells/order contract.
+    # missing > 0 gets the signal block with on_signal digits; other cells stay clear.
     attention_cells = (
         ("媒体条目", "011"),
         ("可用", "010"),
@@ -270,19 +294,34 @@ def test_telemetry_bar_prints_mixed_size_readouts_on_paper(qapp) -> None:
     bar.set_cells(attention_cells)
     assert bar.cells() == attention_cells
     image = _render(bar, 696, bar.PREFERRED_HEIGHT)
-    missing_left = int(3 * cell_width)
-    missing_right = int(4 * cell_width)
-    yellow = _count_rect(image, "#FFFA00", missing_left, missing_right, 0, image.height())
-    assert yellow > 100
-    assert _count_rect(image, "#FFFA00", 0, missing_left, 0, image.height()) == 0
-    assert (
-        _count_rect(image, token_color("on_signal", "default"), missing_left, missing_right, 15, 82)
-        > 20
+    spans = bar.column_spans(696)
+    missing_left, missing_width, missing_value_x, missing_value_width, _ = spans[3]
+    yellow = _count_rect(
+        image, "#FFFA00", int(missing_left), int(missing_left + missing_width), 0, image.height()
     )
+    assert yellow > 50
+    assert (
+        _count_rect(
+            image,
+            token_color("on_signal", "default"),
+            int(missing_value_x),
+            int(missing_value_x + missing_value_width) + 1,
+            0,
+            image.height(),
+        )
+        > 3
+    )
+    for index in (0, 1, 2, 4):
+        left, column_width, *_rest = spans[index]
+        assert (
+            _count_rect(image, "#FFFA00", int(left), int(left + column_width), 0, image.height())
+            == 0
+        )
 
-    # A narrow/short strip shrinks the digits instead of overflowing or raising.
-    _render(bar, 300, 70)
-    assert bar.width() == 300 and bar.height() == 70
+    # A narrow strip steps the value font down and elides instead of overflowing.
+    _render(bar, 300, bar.MIN_HEIGHT)
+    assert bar.width() == 300 and bar.height() == bar.MIN_HEIGHT
+    assert all(size <= bar.VALUE_SIZE for *_, size in bar.column_spans(300))
 
 
 def test_telemetry_stays_clear_of_the_title_and_fits_at_1120(qapp, window: MainWindow) -> None:
@@ -297,26 +336,19 @@ def test_telemetry_stays_clear_of_the_title_and_fits_at_1120(qapp, window: MainW
     assert bar.height() >= bar.MIN_HEIGHT
     assert bar.cells()[0][0] == "媒体条目"
 
-    # The unshrunk fonts still fit: every cell's widest label/value plus its
-    # separator padding fits in the equal-width cell.
+    # The inline layout fits every cell inside the bar at 1120 px.
     cells = bar.cells()
-    needed = 0
-    for index, (label, value) in enumerate(cells):
-        size = bar.FIRST_VALUE_SIZE if index == 0 else bar.VALUE_SIZE
-        needed += (
-            max(
-                text_width(value, ui_font(size, 800)),
-                text_width(label, ui_font(bar.LABEL_SIZE, 600)),
-            )
-            + (14 if index else 0)
-            + 10
-        )
-    assert needed <= bar.width()
+    spans = bar.column_spans(bar.width())
+    assert len(spans) == len(cells)
+    for left, column_width, value_x, value_width, _size in spans:
+        assert left >= 0
+        assert left + column_width <= bar.width() + 1
+        assert value_x + value_width <= left + column_width + 1
     rendered = _render(bar, bar.width(), bar.height())
     assert rendered.width() == bar.width()
     # The telemetry text sits in the paper band, not over the title.
     assert (
-        _count_rect(rendered, token_color("ink", "default"), 0, bar.width(), 0, bar.height()) > 50
+        _count_rect(rendered, token_color("ink", "default"), 0, bar.width(), 0, bar.height()) > 20
     )
 
 
@@ -367,8 +399,9 @@ def test_main_window_tool_strips_are_neutral_except_metadata_progress(
     assert window._selection_bar.is_alert() is False
     assert window._signal_bar.height() == 3
     assert window._page_title.indent() <= 0
-    # Only one accent-filled primary action lives in the toolbar row.
-    assert window._scan_button.objectName() == "primaryButton"
+    # RV-11: the toolbar row carries no primary button any more; the single
+    # primary lives with the content (detail play / read or empty state).
+    assert window._scan_button.objectName() != "primaryButton"
     for button in (
         window._tools_button,
         window._continue_button,

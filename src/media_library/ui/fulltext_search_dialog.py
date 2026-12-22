@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..filters import SavedFilter, SavedFilterService
-from ..search_index import match_query, search_entity_ids
+from ..search_index import query_is_indexed, search_entity_ids
 from ..text_index import TextHit, TextSearchCancelled
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState
@@ -296,7 +296,7 @@ class FullTextSearchDialog(CenteredDialog):
                 self._t("fulltext.empty.prompt_title"), self._t("fulltext.empty.prompt_desc")
             )
             return
-        short_scan = match_query(query) is None
+        short_scan = not query_is_indexed(query)
         status_key = "fulltext.search.short_scanning" if short_scan else "fulltext.search.searching"
         self._summary_label.setText(self._t(status_key))
         self._cancel_button.show()

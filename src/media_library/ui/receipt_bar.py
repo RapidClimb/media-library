@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QLabel, QWidget
 from ..undo import OperationReceipt
 from .endfield_widgets import ChamferButton, ToneFrame
 from .paint_kit import SPACE_SCALE as S
+from .paint_kit import split_button_caret
 
 _MARGIN_X = S["md"]
 _MARGIN_Y = S["sm"]
@@ -91,8 +92,11 @@ class ReceiptBar(ToneFrame):
     def _retranslate(self) -> None:
         t = self._t
         self.setAccessibleName(t("receipt.bar_accessible"))
-        self._details_button.setAccessibleName(t("receipt.details"))
-        self._details_button.setToolTip(t("receipt.details"))
+        # The caret "▾" in this copy is painted as a triangle on the button
+        # (RV-8); tooltips and accessible names are plain text, so strip it.
+        details_label = split_button_caret(t("receipt.details"))[0]
+        self._details_button.setAccessibleName(details_label)
+        self._details_button.setToolTip(details_label)
         self._undo_button.setText(t("receipt.undo"))
         self._undo_button.setAccessibleName(t("receipt.undo"))
         self._undo_button.setToolTip(t("receipt.undo_tooltip"))
@@ -109,7 +113,7 @@ class ReceiptBar(ToneFrame):
             self._details_button.setText(t("receipt.details_hide"))
         else:
             self._details_button.setText(t("receipt.details"))
-        self._details_button.setAccessibleName(self._details_button.text())
+        self._details_button.setAccessibleName(split_button_caret(self._details_button.text())[0])
 
     def set_receipt(self, receipt: OperationReceipt, t: Callable[..., str] | None = None) -> None:
         if t is not None:

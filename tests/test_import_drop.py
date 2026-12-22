@@ -205,7 +205,7 @@ def test_drop_rejections_are_non_blocking_and_translated(
                 "Drop exactly one folder at a time",
             ),
             "ja": (
-                "ドロップしてインポートをプレビュー（ファイルは移動しません）",
+                "ドロップすると取り込みを事前表示（ファイルは移動しません）",
                 "フォルダーは一度に 1 つだけドロップしてください",
             ),
             "zh_CN": ("松开以预览导入，不会移动文件", "一次只能拖入一个文件夹"),

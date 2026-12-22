@@ -64,6 +64,11 @@ class PlaybackVolumeStore:
         self._volumes = volumes
         return volumes
 
+    def reload(self) -> None:
+        """Forget the in-memory cache after the backing JSON file is replaced."""
+        self._volumes = None
+        self.last_error = None
+
     def get(self, media_path: Path | str) -> int | None:
         """Return the remembered volume for *media_path*, or None if unknown."""
         volumes = self._load()

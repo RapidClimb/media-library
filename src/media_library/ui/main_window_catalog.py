@@ -925,5 +925,45 @@ class CatalogMixin(MainWindowMixinBase):
         bar.raise_()
 
     def _update_sidebar_compact(self) -> None:
-        if hasattr(self, "_sidebar_note"):
-            self._sidebar_note.setVisible(self.height() >= 720)
+        """Show the rail note and tagline only when the window is tall enough.
+
+        The note card keeps its full wrapped height now (RV-10), so it can no
+        longer be squeezed below ``heightForWidth`` at 720-790 px tall
+        windows.  The full rail needs ~713-723 px without the note and
+        773-798 px with it depending on the language; the card is hidden
+        below its measured requirement (and never shown under 720 px), and
+        the two-line brand tagline steps aside when even the short rail does
+        not fit.
+        """
+        note = getattr(self, "_sidebar_note", None)
+        if note is None or not hasattr(self, "_brand_tagline"):
+            return
+        sidebar = note.parentWidget()
+        layout = sidebar.layout()
+        if layout is None:
+            return
+        height = self.height()
+        width = sidebar.width()
+        margins = layout.contentsMargins()
+        note_width = width - margins.left() - margins.right()
+        # A language switch changes the UI font stack; QBoxLayout keeps the
+        # heightForWidth it cached from the previous language's metrics, so
+        # the note could be shown one frame too early and then get squeezed
+        # 2 px below its wrapped height (en, 1120x796, RV-17 audit).  Drop the
+        # cached measurements before deciding visibility.
+        layout.invalidate()
+        layout.activate()
+        sidebar.updateGeometry()
+        # Measure with the tagline provisionally visible: hiding it (compact
+        # rail) clears the layout's heightForWidth flag, so the measurement
+        # must happen before the final visibility is decided.
+        self._brand_tagline.setVisible(True)
+        note_h = note.heightForWidth(note_width)
+        if layout.hasHeightForWidth():
+            base = layout.heightForWidth(width)
+            if not note.isHidden():
+                base -= note_h
+        else:  # pragma: no cover - defensive fallback for stale layouts
+            base = layout.sizeHint().height()
+        self._brand_tagline.setVisible(height >= base)
+        note.setVisible(height >= 720 and height >= base + note_h)

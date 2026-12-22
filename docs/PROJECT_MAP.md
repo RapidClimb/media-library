@@ -7,7 +7,7 @@
 | 路径 | 内容 |
 |---|---|
 | `src/media_library/` | 应用源码：173 个 Python 文件（其中 `ui/` 91 个）+ 三语 locale + 字体 / Logo 资源 |
-| `tests/` | pytest 测试：116 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1134 passed / 4 skipped（阶段 6 已本地提交 `630d562`） |
+| `tests/` | pytest 测试：119 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 **1155 passed / 4 skipped**（418.52s，阶段 7 工作树，未提交）；分支覆盖基线见 `docs/coverage_baseline.json` |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
@@ -24,7 +24,7 @@
 - `app.py` — 组装 `AppContext`、bootstrap、后台服务装配；`__main__.py` / `__init__.py` — 入口与版本。
 - `database.py` — SQLite 迁移 v1–v24（v24 `recoverable_library_roots`：`library_roots.removed_at` 与仅约束活动根的身份唯一索引）；`settings.py` — 设置 schema 13（含全局阅读偏好、`remember_window_state`、`library_view_mode`、`reader_comic_immersive`）；`ui_state.py` — 窗口状态 schema 1 存储与屏幕夹取；`paths.py` / `json_store.py` / `credentials.py` — 路径、原子 JSON、Windows 凭据管理器。
 - `activity.py` — 活动中心模型（`ActivityRecord` / `ActivityStore` / `ActivityService`、错误脱敏分类、`data/activity.json` 历史与取消 / 重试委托）；`undo.py` — 会话内批量回执与撤销令牌（`OperationReceipt` / `UndoOutcome` / `UndoToken` / `UndoService`，默认仅保留 1 条、无重做）。
-- `backup.py` / `diagnostics.py` / `selfcheck.py` — 备份恢复、迁移快照、脱敏诊断包、`--self-check`。
+- `backup.py` / `diagnostics.py` / `selfcheck.py` — 备份恢复、迁移快照、完整备份包（`.mlfull.zip` + manifest 哈希校验 + 恢复前安全包）与元数据 JSON 导入预览 / 合并（保留手填字段）、脱敏诊断包、`--self-check`。
 - `logging_setup.py` / `i18n.py` / `filters.py` / `image_plugins.py` / `update_check.py` — 日志、三语、过滤、AVIF/HEIF 注册、手动检查更新。
 
 **馆藏与维护**
@@ -48,8 +48,8 @@
 **播放、阅读与全文搜索**
 
 - `playback/engine.py` / `runtime.py` — libmpv 集成、字幕 / 章节 / ReplayGain / 截图 / 音量；`positions.py`、`history.py`、`completion.py`、`volumes.py`、`lrc.py`、`lab.py`、`sample_media.py`。
-- `reader.py` — TXT / EPUB / DOCX / PDF（仅 locator 与扩展名，不解析 PDF）/ CBZ / ZIP 解析与阅读进度；DOCX 使用标准库 ZIP + XML 解析并限制归档大小 / 条目 / 文本总长；PDF 由 `ui/pdf_reader_view.py` 的 QtPdf 只读视图渲染；`search_index.py` — FTS5 实体搜索。
-- `text_sources.py` / `text_index.py` — 文本解析归一、分片、增量全文索引、绝对偏移与命中。
+- `reader.py` — TXT / EPUB / DOCX / PDF（仅 locator 与扩展名，不解析 PDF）/ CBZ / ZIP 解析与阅读进度；DOCX 使用标准库 ZIP + XML 解析并限制归档大小 / 条目 / 文本总长；PDF 由 `ui/pdf_reader_view.py` 的 QtPdf 只读视图渲染；`search_index.py` — FTS5 实体搜索（trigram + 2 字 CJK 二元组短词表 `library_search_short`，索引版本写入 `app_meta`，失效回退 `LIKE`）。
+- `text_sources.py` / `text_index.py` — 文本解析归一、分片、增量全文索引、绝对偏移与命中；同步维护 `library_text_search_short` 二元组短词表与稳定 chunk rowid。
 
 **界面 `ui/`**
 
@@ -57,30 +57,31 @@
 - 命令与菜单（阶段 6）：`command_registry.py`（`CommandContext` / `CommandSpec` / `CommandResolution` / `CommandRegistry`）、`endfield_menu.py`（QPainter / QProxyStyle 菜单）、`command_palette.py`（`Ctrl+K` 命令面板）、`shortcut_help_dialog.py`（`F1` 快捷键帮助）、`collections_workspace.py`（“合集”工作区与虚拟 / 混合二级页签）。
 - 设计系统：`theme.py`、`endfield.py`、`endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py`、`motion.py`、`list_rows.py`、`status_feedback.py`、`dialog_scaffold.py`、`dialog_base.py`、`dialog_utils.py`、`formatting.py`、`branding.py`。
 - 页面与渲染：`library_view.py`（七列 `LibraryListModel` + 卡片 delegate + 紧凑表头 / 行代理 / `LibraryTableView`）、`cover_loader.py`（异步封面 / 图标加载与内存缓存）、`features/common/card_page.py`、`features/images/image_page.py`、`features/mixed/{mixed_page,mixed_manager_dialog}.py`、`features/storage/{disk_usage_panel,duplicates_dialog,similar_images_dialog}.py`。
-- 对话框：`settings_dialog.py`、`metadata_dialog.py`、`metadata_batch_dialog.py`、`metadata_health_dialog.py`、`local_metadata_dialog.py`、`metadata_derivation_dialog.py`、`fulltext_search_dialog.py`、`fulltext_index_dialog.py`、`fulltext_hit_dialog.py`、`update_check_dialog.py`、`reader_dialog.py`、`pdf_reader_view.py`（QtPdf 只读 PDF 视图）、`continue_reading_dialog.py`、`book_picker_dialog.py`、`player_dialog.py`、`player_widgets.py`、`image_viewer.py`（有界异步解码与字节缓存）、`maintenance_dialog.py`、`import_preview_dialog.py`、`collections_dialog.py`、`collection_picker_dialog.py`、`continue_watching_dialog.py`、`move_dialog.py`、`move_history_dialog.py`、`tag_manager_dialog.py`、`tag_picker_dialog.py`、`game_actions_dialog.py`、`game_history_dialog.py`、`bookmark_dialog.py`、`guide_dialog.py`、`roots_dialog.py`、`scan_rules_dialog.py`。
+- 对话框：`settings_dialog.py`（存储页 2 列 4 行：数据库备份 / 完整备份 / 恢复 / 完整恢复 / 导出元数据 / 导入元数据 / 诊断）、`metadata_dialog.py`、`metadata_batch_dialog.py`、`metadata_health_dialog.py`、`local_metadata_dialog.py`、`metadata_derivation_dialog.py`、`fulltext_search_dialog.py`、`fulltext_index_dialog.py`、`fulltext_hit_dialog.py`、`update_check_dialog.py`、`reader_dialog.py`、`pdf_reader_view.py`（QtPdf 只读 PDF 视图）、`continue_reading_dialog.py`、`book_picker_dialog.py`、`player_dialog.py`、`player_widgets.py`、`image_viewer.py`（有界异步解码与字节缓存）、`maintenance_dialog.py`、`import_preview_dialog.py`、`collections_dialog.py`、`collection_picker_dialog.py`、`continue_watching_dialog.py`、`move_dialog.py`、`move_history_dialog.py`、`tag_manager_dialog.py`、`tag_picker_dialog.py`、`game_actions_dialog.py`、`game_history_dialog.py`、`bookmark_dialog.py`、`guide_dialog.py`、`roots_dialog.py`、`scan_rules_dialog.py`。
 
 **静态资源**
 
 - `assets/branding/` — `catgirl_icon_rounded_dark.ico`、`catgirl_icon_transparent.png`、来源说明 `README.md`。
 - `assets/fonts/` — `Saira.ttf` + `Saira-OFL.txt`。
-- `locales/{zh_CN,en,ja}.json` — 各 1,989 keys，键集合与占位符一致。
+- `locales/{zh_CN,en,ja}.json` — 各 **2,009 keys**，键集合与占位符一致；日语用字见 `docs/JAPANESE_UI_TERMINOLOGY.md`（废弃写法 0 命中、片假名字符占比 14.28%）。
 
 ## 测试地图 `tests/`
 
-- 基础设施：`test_database.py`、`test_settings.py`、`test_settings_v13.py`、`test_ui_state.py`、`test_stage3_activity.py`、`test_backup.py`、`test_diagnostics.py`、`test_selfcheck.py`、`test_version.py`、`test_i18n.py`、`test_credentials.py`。
+- 基础设施：`test_database.py`、`test_settings.py`、`test_settings_v13.py`、`test_ui_state.py`、`test_stage3_activity.py`、`test_backup.py`、`test_full_backup_and_metadata_import.py`、`test_ci_alignment.py`、`test_diagnostics.py`、`test_selfcheck.py`、`test_version.py`、`test_i18n.py`、`test_credentials.py`。
 - 馆藏 / 维护：`test_library.py`、`test_root_removal.py`、`test_incremental_indexing.py`、`test_identity.py`、`test_maintenance.py`、`test_fingerprint_index.py`、`test_import_preview.py`、`test_scan_rules_dialog.py`、`test_moving.py`、`test_collections.py`、`test_mixed_collections.py`、`test_image_catalog.py`、`test_storage_inventory.py`、`test_similar_images.py`。
 - 元数据：`test_metadata.py`、`test_metadata_providers.py`、`test_online_metadata.py`、`test_online_sources_dlsite.py`、`test_dlsite_online.py`、`test_dlsite_sync.py`、`test_local_metadata.py`、`test_local_metadata_ui.py`。
-- 播放 / 阅读 / 搜索：`test_playback*.py`、`test_reader.py`、`test_reader_dialog.py`（含 G1 字号、G2 DOCX、G3 PDF、G4 漫画双模式与异步解码）、`test_image_viewer.py`（含 PF-5 异步 / 预览 / 字节缓存 / 关闭取消）、`test_media_dialogs.py`、`test_fulltext_stage6.py`、`test_continue_reading_dialog.py`、`test_book_picker_dialog.py`、`test_playback_volumes.py`。
+- 播放 / 阅读 / 搜索：`test_playback*.py`、`test_reader.py`、`test_reader_dialog.py`（含 G1 字号、G2 DOCX、G3 PDF、G4 漫画双模式与异步解码）、`test_image_viewer.py`（含 PF-5 异步 / 预览 / 字节缓存 / 关闭取消）、`test_media_dialogs.py`、`test_fulltext_stage6.py`、`test_short_search_index.py`（P2-2 二元组短词表与安全回退）、`test_continue_reading_dialog.py`、`test_book_picker_dialog.py`、`test_playback_volumes.py`。
 - UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_stage4_ui2.py`、`test_ui_stage6_commands.py`、`test_undo_receipts.py`、`test_compact_view.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_window_chrome.py`、`test_ui_entry_tightening.py`、`test_import_drop.py`、`test_stage3_activity.py`、`test_library_view_polish.py`、`test_catalog_async.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
 - 打包：`test_packaging_installer.py`。
 
 ## 打包、脚本与文档
 
 - `packaging/`：`build.ps1`（PyInstaller onedir + libmpv / 许可 / 便携 zip + Inno）、`media_library.spec`、`entry.py`、`MediaLibrary.iss`（UTF-8 BOM）、`verify_install.ps1`、`README-PORTABLE.txt`、`winget/` 与 `scoop/` 清单。
-- `scripts/`：`release.ps1`（校验 / 测试 / 构建 / 可选发布）、`check_release.py`、`benchmark_ui.py`（PF-6 UI / 交互基准与 quick 预算门禁）、`benchmark_large_library.py`、`benchmark_v1168.py`、`benchmark_v1170.py`、`benchmark_v1170_large.py`、`ui_audit_shots.py`、`ui_layout_smoke.py`、`generate_package_manifests.py`。
+- `scripts/`：`release.ps1`（校验 / 测试 / 构建 / 可选发布）、`check_release.py`、`benchmark_ui.py`（PF-6 UI / 交互基准与 quick 预算门禁）、`benchmark_search.py`（P2-2 短词索引 vs LIKE）、`coverage_trend.py`（关键服务覆盖率趋势与回退门禁）、`fetch_ci_libmpv.py`（CI 打包冒烟取 libmpv 运行库）、`benchmark_large_library.py`、`benchmark_v1168.py`、`benchmark_v1170.py`、`benchmark_v1170_large.py`、`ui_audit_shots.py`、`ui_layout_smoke.py`、`generate_package_manifests.py`。
 - 文档索引：
   - 项目思路：[ARCHITECTURE.md](ARCHITECTURE.md)；决策：[DECISIONS.md](DECISIONS.md)；路线：[ROADMAP.md](ROADMAP.md)
-  - 设计：[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)；开发流程：[../CONTRIBUTING.md](../CONTRIBUTING.md)
+  - 设计：[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)；日语术语：[JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)；开发流程：[../CONTRIBUTING.md](../CONTRIBUTING.md)
+  - 覆盖率基线：[coverage_baseline.json](coverage_baseline.json)（CI `scripts/coverage_trend.py` 对照）
   - 元数据：[METADATA.md](METADATA.md)；打包：[PACKAGING.md](PACKAGING.md)；基准：[BENCHMARK.md](BENCHMARK.md)
   - 变更：[CHANGELOG.md](CHANGELOG.md)、[releases/v1.17.0.md](releases/v1.17.0.md)
   - 合规：[../SECURITY.md](../SECURITY.md)、[../LICENSE](../LICENSE)、[THIRD_PARTY.md](THIRD_PARTY.md)、[CODE_SIGNING.md](CODE_SIGNING.md)

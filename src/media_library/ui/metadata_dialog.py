@@ -40,6 +40,7 @@ from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time
 from .local_metadata_dialog import LocalMetadataDialog
+from .paint_kit import text_width
 from .status_feedback import announce_status
 
 if TYPE_CHECKING:
@@ -89,6 +90,9 @@ class MetadataDialog(CenteredDialog):
         self.resize(1120, 800)
         self._build_ui()
         polish_endfield(self)
+        self._source_label.setMinimumWidth(
+            text_width(self._source_label.text(), self._source_label.font()) + 4
+        )
         self.search_finished.connect(self._on_search_finished)
         self._load_manual_inputs()
         self._refresh_data_labels()
@@ -229,8 +233,8 @@ class MetadataDialog(CenteredDialog):
         layout.addSpacing(8)
         source_row = QHBoxLayout()
         source_row.setSpacing(8)
-        source_label = QLabel(t("metadata.source.label"), panel)
-        source_label.setObjectName("detailKey")
+        self._source_label = QLabel(t("metadata.source.label"), panel)
+        self._source_label.setObjectName("detailKey")
         self._source_combo = QComboBox(panel)
         self._source_combo.setObjectName("categoryCombo")
         providers = self._matcher.registry.providers()
@@ -245,7 +249,7 @@ class MetadataDialog(CenteredDialog):
             self._source_combo.addItem(t("metadata.source.all_online"), _ALL_ONLINE_SOURCE)
         if self._source_combo.count() == 0:
             self._source_combo.addItem(t("metadata.source.identify"), _IDENTIFY_SOURCE)
-        source_row.addWidget(source_label)
+        source_row.addWidget(self._source_label)
         source_row.addWidget(self._source_combo, 1)
         layout.addLayout(source_row)
         layout.addSpacing(8)
@@ -285,8 +289,10 @@ class MetadataDialog(CenteredDialog):
 
         bind_row = QHBoxLayout()
         bind_row.setSpacing(8)
+        # RV-11: 保存手动元数据 is the dialog's primary; binding a candidate
+        # is secondary.
         self._bind_button = QPushButton(t("metadata.bind.button"), panel)
-        self._bind_button.setObjectName("primaryButton")
+        self._bind_button.setObjectName("secondaryButton")
         self._bind_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._bind_button.setEnabled(False)
         self._bind_button.clicked.connect(self._bind_selected_candidate)

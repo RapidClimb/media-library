@@ -27,11 +27,14 @@ from PySide6.QtWidgets import (
 
 from .endfield import endfield_tokens, token_color
 from .paint_kit import (
+    button_caret_extra,
     button_font,
     button_text,
+    draw_button_label,
     draw_corner_brackets,
     draw_focus_keyline,
     elide,
+    split_button_caret,
     text_width,
     widget_theme,
 )
@@ -41,6 +44,10 @@ from .paint_kit import ui_font as _font
 
 def _theme_for_widget(widget: QWidget | None) -> str:
     return widget_theme(widget)
+
+
+# A static capacity bar (disk usage) turns from neutral ink to signal at 90 %.
+CAPACITY_WARN_RATIO = 0.9
 
 
 def _tok(widget: QWidget | None, key: str) -> str:
@@ -68,8 +75,10 @@ def endfield_palette(theme: str | None = None) -> QPalette:
         pal.setColor(g, role.Button, QColor(t["chip"]))
         pal.setColor(g, role.ButtonText, QColor(t["ink"] if g != group.Disabled else t["ink2"]))
         pal.setColor(g, role.BrightText, QColor(t["on_signal"]))
-        pal.setColor(g, role.Highlight, QColor(t["signal"]))
-        pal.setColor(g, role.HighlightedText, QColor(t["on_signal"]))
+        # RV-13: selected rows are a chip surface with a trace bar, not a
+        # full-width signal fill, so default text stays ink (dark-mode safe).
+        pal.setColor(g, role.Highlight, QColor(t["chip"]))
+        pal.setColor(g, role.HighlightedText, QColor(t["ink"]))
         pal.setColor(g, role.Light, QColor(t["panel"]))
         pal.setColor(g, role.Midlight, QColor(t["rule"]))
         pal.setColor(g, role.Mid, QColor(t["rule"]))
@@ -125,11 +134,17 @@ class EndfieldStyle(QProxyStyle):
             # QMessageBox's standard Yes/No/OK buttons) too narrow, so their
             # labels were elided to an unreadable ellipsis.
             opt = QStyleOptionButton(option)
-            label = button_text(opt.text)
+            raw_label = button_text(opt.text)
+            label, has_caret = split_button_caret(raw_label)
+            caret_extra = int(round(button_caret_extra(raw_label)))
             if label:
                 primary = widget is not None and widget.objectName() == "primaryButton"
                 painted_font = button_font(label, size=13, weight=800 if primary else 600)
-                size.setWidth(max(size.width() + 8, text_width(label, painted_font) + 24))
+                size.setWidth(
+                    max(size.width() + 8, text_width(label, painted_font) + caret_extra + 24)
+                )
+            elif has_caret:
+                size.setWidth(max(size.width() + 8, caret_extra + 24))
             else:
                 size.setWidth(size.width() + 8)
             size.setHeight(max(size.height(), 34))
@@ -241,14 +256,12 @@ class EndfieldStyle(QProxyStyle):
             return
         if element == pe.PE_FrameFocusRect:
             # Endfield focus is a set of four registration brackets rather
-            # than the legacy dotted rectangle. On a selected row the fill is
-            # signal yellow, so the brackets use the ink-on-signal colour
-            # instead of trace (which equals signal in the dark theme).
-            selected = self._state(option, QStyle.StateFlag.State_Selected)
+            # than the legacy dotted rectangle.  Selected rows are now a chip
+            # surface with a trace bar (RV-13), so trace reads on both.
             draw_corner_brackets(
                 painter,
                 QRectF(option.rect).adjusted(1.5, 1.5, -1.5, -1.5),
-                color=QColor(_tok(widget, "on_signal" if selected else "trace")),
+                color=QColor(_tok(widget, "trace")),
             )
             return
         if element == pe.PE_PanelButtonTool:
@@ -346,6 +359,13 @@ class EndfieldStyle(QProxyStyle):
     def _draw_item_panel(
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None
     ) -> None:
+        """List / table / result selection: chip fill plus a 4 px trace bar.
+
+        RV-13: filling whole rows with signal turned multi-line results into
+        large yellow slabs and forced white-on-yellow text in dark mode.  The
+        selected row keeps ordinary ink text on chip and marks the edge with
+        the theme's trace colour (ink in light, signal in dark).
+        """
         state = QStyle.StateFlag
         selected = self._state(option, state.State_Selected)
         hovered = self._state(option, state.State_MouseOver)
@@ -353,10 +373,14 @@ class EndfieldStyle(QProxyStyle):
             # list panels are already the base palette; only draw active rows
             return
         painter.save()
+        rect = QRectF(option.rect)
+        painter.fillRect(option.rect, QColor(_tok(widget, "chip")))
         if selected:
-            painter.fillRect(option.rect, QColor(_tok(widget, "signal")))
-        else:
-            painter.fillRect(option.rect, QColor(_tok(widget, "chip")))
+            bar_width = min(4.0, rect.width())
+            painter.fillRect(
+                QRectF(rect.left(), rect.top(), bar_width, rect.height()),
+                QColor(_tok(widget, "trace")),
+            )
         painter.restore()
 
     def _draw_tool_panel(
@@ -664,11 +688,7 @@ class EndfieldStyle(QProxyStyle):
         font = button_font(label, size=13, weight=800 if primary else 600)
         painter.setFont(font)
         painter.setPen(QColor(fg))
-        painter.drawText(
-            rect,
-            int(Qt.AlignmentFlag.AlignCenter),
-            elide(label, font, max(0.0, rect.width() - 12)),
-        )
+        draw_button_label(painter, rect, label, font, QColor(fg))
         if self._state(option, state.State_HasFocus):
             # Reuse the painted foreground so the keyline stays legible on
             # every fill: chip, ink (primary/pressed) and signal (hover/checked).
@@ -683,12 +703,20 @@ class EndfieldStyle(QProxyStyle):
             return
         span = max(0.0, min(1.0, (opt.progress - opt.minimum) / (opt.maximum - opt.minimum)))
         rect = QRectF(opt.rect)
+        # RV-15: task progress (metadata sync, indexing, disk scan) keeps the
+        # signal fill because it means "running now".  Static capacity bars set
+        # endfieldProgressTone="capacity": neutral ink while there is room, and
+        # signal only once the volume crosses the warning threshold.
+        tone = str(widget.property("endfieldProgressTone") or "") if widget is not None else ""
+        fill = _tok(widget, "signal")
+        if tone == "capacity" and span < CAPACITY_WARN_RATIO:
+            fill = _tok(widget, "ink")
         painter.save()
         painter.fillRect(rect, QColor(_tok(widget, "chip")))
         if span > 0:
             painter.fillRect(
                 QRectF(rect.left(), rect.top(), rect.width() * span, rect.height()),
-                QColor(_tok(widget, "signal")),
+                QColor(fill),
             )
         painter.restore()
 

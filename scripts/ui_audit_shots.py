@@ -301,9 +301,7 @@ def _capture(app: QApplication, argv: list[str]) -> int:
     # startup with those settings.  Runtime language switches keep already
     # cached Qt labels on the previous font stack in the offscreen backend.
     if context.settings.language != args.lang or context.settings.theme != args.theme:
-        context.settings = replace(
-            context.settings, language=args.lang, theme=args.theme
-        )
+        context.settings = replace(context.settings, language=args.lang, theme=args.theme)
     if context.translator.language != args.lang:
         context.translator.set_language(args.lang)
     _seed(home, work)

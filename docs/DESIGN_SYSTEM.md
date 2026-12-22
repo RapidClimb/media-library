@@ -28,7 +28,7 @@
 
 - 拉丁字母 / 数字 / 宽体标签使用随包 `Saira.ttf`（OFL 1.1），通过 `ui_font` / `button_font` 统一生成；含 CJK 的按钮文字使用 regular 500，避免 13px 雅黑粗体笔画粘连。
 - 中文回退 Microsoft YaHei UI / Segoe UI；日语回退 Yu Gothic UI / Meiryo UI。
-- 列表两级行：主行 13px / 600 `ink`，次行 11px / 400 `muted`；同级信息保持同一字号与 tone。
+- 列表两级行：主行 13px / 600 `ink`，次行 11px / 400 `muted`；同级信息保持同一字号与 tone。行内文字随选中态切换（RV-7 / RV-13：列表与结果选中用 `chip` 底 + `ink` / `ink2`，不用白字压黄）。
 - 动态 `objectName` 的标签字体角色必须登记到 `endfield_polish._LABEL_FONTS`，muted 角色同时登记 `_MUTED`；不得在局部硬编码字体。
 - 文本换行使用 `WrappedLabel.heightForWidth` 等带宽度约束的测量；说明小字在 150% 缩放下按可用宽度夹紧后再计算高度。
 
@@ -41,7 +41,7 @@
 
 ## 5. 主题、语言与高 DPI
 
-- 三语：`zh_CN` / `en` / `ja`，键集合与占位符完全一致（各 1,777 keys）；测试会检查英文无 CJK、徽标同值、键完整性。
+- 三语：`zh_CN` / `en` / `ja`，键集合与占位符完全一致（当前各 **2,009 keys**）；测试会检查英文无 CJK、徽标同值、键完整性。日语 UI 用字按 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) 的「采用 / 废弃 / 保留 / 备注」对照表执行：废弃写法 0 命中、片假名字符占比 ≤20%（P2-4 守卫），允许日文中点 `・`，继续禁止 `·`（U+00B7）。
 - 两主题：`default`（浅色 archive）/ `dark`。`docs/screenshots/` 的主图必须来自真实重拍；深色与浅色截图必须哈希不同并目视确认。
 - 高 DPI：真机检查 100% / 125% / 150% × 三语；离屏布局审计覆盖 3 窗口尺寸 × 3 语言。视觉改动必须覆盖最小窗口、最大文本长度和 150% 缩放。
 - 动效只用于直接响应用户操作或状态变化（选中行位移、短擦除等），不循环；`reduce_motion_requested()` 为真时直接跳到终态（测试可用 `MEDIA_LIBRARY_REDUCE_MOTION=1`）。
@@ -49,6 +49,11 @@
 ## 6. 组件语义
 
 - **按钮角色**：主操作、次操作、危险操作（红色仅用于危险 / 删除），同一区域只保留一个主操作。
+- **选中态与 `signal` 面积（2026-12-22，RV-13）**：
+  - `signal` 填充只用于**小块状态标记**：菜单当前 / 悬浮行、命令面板选中行、表格当前排序列、编号 / 徽标等小切角块、侧栏当前项与 `卡片 / 列表` 切换等控件级状态；不再用整行、整条标题带或整块结果铺黄表示内容选中。
+  - 列表 / 全文搜索结果选中：`chip` 底 + 左缘 4 px `trace` 指示条（调色板 `Highlight = chip`、`HighlightedText = ink`），文字保持 `ink` / `ink2` 常规层级；悬浮只用 `chip` 底。
+  - 卡片选中：不铺标题带；保留切角 + 2 px `trace` 边框、底边 4 px `signal` 条（随选中动画展开）与 `No.001` 编号的 `signal` 小切角块（`on_signal` 字）；`on_signal` 只用于 `signal` 填充块之上。
+  - 紧凑列表选中行：`chip` 底 + 左缘 4 px `trace` 条，文字 `ink` / `ink2`；焦点括号一律用 `trace`。
 - **选择与详情**：评分 / 收藏等就地更新详情，不重载列表、不丢失选中；列表刷新必须保留当前选中键与滚动位置。
 - **状态反馈**：普通成功使用 `status_feedback` 短时淡入清空；错误留在可读位置并说明下一步。
 - **只读能力**：重复 / 相似 / 磁盘统计等只读工具不提供删除或移动按钮，界面文案明确“只读参考”。
@@ -80,7 +85,9 @@
 - **阶段 6 已实现（2026-12-22，已本地提交）**：`ui/command_registry.py` 是菜单、卡片右键、详情“更多”、命令面板与快捷键帮助的唯一命令来源；`ui/endfield_menu.py` 以 QPainter / QProxyStyle 实现上述菜单外观（34 px 行高、30 px 分组标题、预留给快捷键的固定区域、checkable 方框与右侧对勾、禁用项 tooltip 原因、当前 / 悬浮 `signal` 填充 + 四角括号，无 QSS）。`Ctrl+K` 命令面板只列非破坏性命令并按当前语言显示禁用原因；`F1` 帮助按注册表分组展示快捷键，不维护第二份列表。
 - 一级导航显示的统一编号必须与快捷键一致（`01–09` 对应 `Ctrl+1–9`，或 `00–08` 对应 `Ctrl+0–8`），不得混用两套起点。
 - 会打开后续对话框或需要进一步输入的动作带省略号（如“管理媒体目录…”“继续阅读…”）；直接执行的动作与状态标签不带省略号。
-- 同类能力使用一致术语：`元数据完整度…` 指字段与封面覆盖情况，`文件与目录体检…` 指根目录、缺失条目、指纹与维护历史；`筛选方案 ▾` 不简写为含义不明的 `方案 ▾`。
+- 同类能力使用一致术语：`元数据完整度…` 指字段与封面覆盖情况，`文件与目录体检…` 指根目录、缺失条目、指纹与维护历史；`筛选方案 ▾` 不简写为含义不明的 `方案 ▾`。日语术语统一见 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)（P2-4：温和保留常用外来语，废弃写法零命中，改 `ja.json` 后复用 RV-17 文本适配与布局守卫）。
+- 顶部统计（RV-12）：主界面标题旁只保留一行内联字段（`TelemetryBar`，28 px 高），数字回到 `TYPE_SCALE`（11 / 13 / 15 / 18 / 24 / 30 / 38），仅非零缺失项使用小块 `signal` 填充；不在各分类 / 合集页重复整库大数字。
+- 空态（RV-16）：`EmptyCanvas` 只保留黄顶条与明确说明 + 下一步操作，不画十字、圆环等装饰标记；空态正文与按钮同处一个空态区域。
 - 空库、空结果与无记录状态不显示无效筛选、继续入口、批量动作或零值统计；空态必须包含明确下一步主操作（首次启动优先“添加已有文件夹…”，有目录但为空时为“扫描媒体库”）。空态的正文与操作都放在同一个空态区域（`EmptyCanvas`）中。
 
 ### 7.4 交互与验收
@@ -100,7 +107,7 @@
 ## 8. 修改与审计流程
 
 1. 改 UI 前先读 `endfield_polish.py`、`paint_kit.py`、信息架构约定与对应对话框 / 页面；不要引入 QSS 或新硬编码字体 / 间距。
-2. 必要守卫：`tests/test_ui_stage1_guards.py`、`tests/test_ui_typography.py`、`tests/test_ui_layout_audit.py`、`tests/test_ui_list_rows.py`、`tests/test_status_feedback.py`。
-3. 真机多 DPI 冒烟：`scripts/ui_layout_smoke.py`（含卡片与紧凑列表的主窗口审计）；截图审计：`scripts/ui_audit_shots.py --output <dir> --lang <zh_CN|en|ja> --theme <default|dark> --quick --tag after`（真实截图需 `QT_QPA_PLATFORM=windows`、`QT_QPA_FONTDIR=C:\Windows\Fonts`）。
+2. 必要守卫：`tests/test_ui_stage1_guards.py`、`tests/test_ui_typography.py`、`tests/test_ui_layout_audit.py`、`tests/test_ui_list_rows.py`、`tests/test_status_feedback.py`、`tests/test_i18n.py`；RV-17 起 `tests/ui_layout_audit.py` 还检查普通 QLabel / `WrappedLabel` 文本适配、`QTextLayout` 缺字与主题对比度（含选中 / 禁用 / 非文本）。
+3. 真机多 DPI 冒烟：`scripts/ui_layout_smoke.py`（含卡片与紧凑列表的主窗口审计，`--scales 1,1.25,1.5 --lang all --themes default,dark`）；截图审计：`scripts/ui_audit_shots.py --output <dir> --lang <zh_CN|en|ja> --theme <default|dark> --quick --tag after`（真实截图需 `QT_QPA_PLATFORM=windows`、`QT_QPA_FONTDIR=C:\Windows\Fonts`；本机系统显示缩放已是 150% 时**不要**再叠加 `QT_SCALE_FACTOR`，否则会出现 200% 以上的失真尺寸。阶段 7 的 `docs/screenshots/` 5 张发布图来自 `.local/stage7/shots_default_native/` 与 `shots_dark_native/`：default-light / dark 为主窗口 1280×800→1920×1200，metadata 1120×800→1680×1200，settings 1000×820→1500×1230，player 1280×760→1920×1140）。
 4. 更新截图后检查图片清晰、文字完整、无重叠 / 裁切，并同步 README 与相关发布说明。
 5. 涉及一级 / 二级导航、工具栏、选中态、空态、会话状态、活动中心或阅读器的改动，先对照本节与 ROADMAP 的 UI 计划及工作包 A–G 验收，再提交可审阅的 diff。

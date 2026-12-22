@@ -2,19 +2,33 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
+import shutil
 import sqlite3
+import tempfile
 import threading
+import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+from . import __version__
 from .database import MIGRATIONS, Database, apply_migrations
 from .json_store import write_json_atomic
 from .paths import AppPaths
+from .search_index import sync_items
 
 logger = logging.getLogger(__name__)
+
+FULL_BACKUP_FORMAT = "media-library-full-backup"
+FULL_BACKUP_VERSION = 1
+FULL_BACKUP_SUFFIX = ".mlfull.zip"
+METADATA_EXPORT_FORMAT = "media-library-metadata"
+METADATA_IMPORT_ORIGINS = frozenset({"manual", "local", "provider"})
 
 _REQUIRED_TABLES = {
     "schema_migrations",
@@ -67,6 +81,75 @@ class BackupError(RuntimeError):
 class RestoreResult:
     restored_from: Path
     safety_backup: Path
+
+
+@dataclass(frozen=True, slots=True)
+class FullRestoreResult:
+    restored_from: Path
+    safety_backup: Path
+    schema_version: int
+    restored_files: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataImportConflict:
+    item_id: int
+    item_name: str
+    field: str
+    current_origin: str
+    current_value: str
+    incoming_origin: str
+    incoming_value: str
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataImportPreview:
+    source: Path
+    matched_items: int
+    unmatched_items: int
+    new_fields: int
+    updated_fields: int
+    unchanged_fields: int
+    conflicts: tuple[MetadataImportConflict, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataImportResult:
+    source: Path
+    matched_items: int
+    applied_fields: int
+    skipped_conflicts: int
+    changed_item_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _MetadataOperation:
+    item_id: int
+    field: str
+    origin: str
+    value: str
+    provider_id: str | None
+    source_detail: str | None
+    updated_at: str
+    is_new: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _MetadataImportPlan:
+    matched_items: int
+    unmatched_items: int
+    operations: tuple[_MetadataOperation, ...]
+    unchanged_fields: int
+    conflicts: tuple[MetadataImportConflict, ...]
+    changed_item_ids: tuple[int, ...]
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _timestamp() -> str:
@@ -261,6 +344,493 @@ class BackupService:
             raise BackupError(f"Could not export metadata: {exc}") from exc
         logger.info("Metadata exported: %s", destination)
         return destination
+
+    def backup_full(self, destination: Path | None = None) -> Path:
+        """Write a portable zip package with database, settings, covers and volumes."""
+        directory = self.backups_dir if destination is None else Path(destination).parent
+        directory.mkdir(parents=True, exist_ok=True)
+        if destination is None:
+            destination = _unique_path(
+                directory, f"media-library-full-{_timestamp()}", FULL_BACKUP_SUFFIX
+            )
+        else:
+            destination = Path(destination)
+            if destination.exists():
+                raise BackupError(f"Backup destination already exists: {destination}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="ml-full-backup-") as tmp:
+                snapshot = Path(tmp) / "library.db"
+                connection = self.database.connect()
+                try:
+                    self._write_verified_snapshot(connection, snapshot)
+                finally:
+                    connection.close()
+                entries: dict[str, Path] = {"library.db": snapshot}
+                if self.paths.settings_path.is_file():
+                    entries["config.json"] = self.paths.settings_path
+                if self.paths.playback_volumes_path.is_file():
+                    entries["playback_volumes.json"] = self.paths.playback_volumes_path
+                covers_dir = self.paths.covers_dir
+                if covers_dir.is_dir():
+                    for cover in sorted(covers_dir.iterdir()):
+                        if cover.is_file() and not cover.name.startswith("."):
+                            entries[f"covers/{cover.name}"] = cover
+                manifest = {
+                    "format": FULL_BACKUP_FORMAT,
+                    "version": FULL_BACKUP_VERSION,
+                    "app_version": __version__,
+                    "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "schema_version": self._schema_version(snapshot),
+                    "files": {
+                        name: {"size": path.stat().st_size, "sha256": _sha256_file(path)}
+                        for name, path in entries.items()
+                    },
+                }
+                temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+                try:
+                    with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr(
+                            "manifest.json",
+                            json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                        )
+                        for name, path in entries.items():
+                            archive.write(path, name)
+                    os.replace(temporary, destination)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        except BackupError:
+            raise
+        except Exception as exc:
+            raise BackupError(f"Could not create full backup: {exc}") from exc
+        logger.info("Full backup created: %s", destination)
+        return destination
+
+    @staticmethod
+    def _validate_full_manifest(manifest: Any) -> dict[str, Any]:
+        if not isinstance(manifest, dict):
+            raise BackupError("Full backup manifest is not a JSON object")
+        if manifest.get("format") != FULL_BACKUP_FORMAT:
+            raise BackupError("This file is not a Media Library full backup package")
+        version = manifest.get("version")
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise BackupError("Full backup package has no valid version")
+        if version != FULL_BACKUP_VERSION:
+            raise BackupError(
+                f"Unsupported full backup package version v{version} "
+                f"(supported v{FULL_BACKUP_VERSION})"
+            )
+        files = manifest.get("files")
+        if not isinstance(files, dict) or "library.db" not in files:
+            raise BackupError("Full backup manifest is missing library.db")
+        for name, info in files.items():
+            if not isinstance(name, str) or not name or name.startswith("/"):
+                raise BackupError("Full backup manifest has an unsafe file name")
+            normalized = name.replace("\\", "/")
+            if "\\" in name or ".." in normalized.split("/"):
+                raise BackupError(f"Full backup manifest has an unsafe path: {name}")
+            if not isinstance(info, dict):
+                raise BackupError(f"Full backup manifest entry is invalid: {name}")
+            if not isinstance(info.get("size"), int) or not isinstance(info.get("sha256"), str):
+                raise BackupError(f"Full backup manifest entry is incomplete: {name}")
+        return manifest
+
+    def _extract_full_package(self, source: Path, staging: Path) -> dict[str, Any]:
+        try:
+            with zipfile.ZipFile(source) as archive:
+                names = set(archive.namelist())
+                if "manifest.json" not in names:
+                    raise BackupError("Full backup package is missing manifest.json")
+                try:
+                    manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise BackupError(f"Full backup manifest is not valid JSON: {exc}") from exc
+                manifest = self._validate_full_manifest(manifest)
+                files: dict[str, Any] = manifest["files"]
+                for name, info in files.items():
+                    if name not in names:
+                        raise BackupError(f"Full backup package is missing {name}")
+                    try:
+                        data = archive.read(name)
+                    except (zipfile.BadZipFile, OSError) as exc:
+                        raise BackupError(f"Full backup file is damaged: {name} ({exc})") from exc
+                    if len(data) != int(info["size"]):
+                        raise BackupError(f"Full backup file size mismatch: {name}")
+                    if hashlib.sha256(data).hexdigest() != str(info["sha256"]).lower():
+                        raise BackupError(f"Full backup file checksum mismatch: {name}")
+                    target = staging / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+            self._validate_database(staging / "library.db")
+            if (staging / "config.json").is_file():
+                try:
+                    config = json.loads((staging / "config.json").read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise BackupError(f"Full backup config.json is invalid: {exc}") from exc
+                if not isinstance(config, dict):
+                    raise BackupError("Full backup config.json must contain a JSON object")
+            volumes_path = staging / "playback_volumes.json"
+            if volumes_path.is_file():
+                try:
+                    volumes = json.loads(volumes_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise BackupError(
+                        f"Full backup playback_volumes.json is invalid: {exc}"
+                    ) from exc
+                if not isinstance(volumes, dict) or not isinstance(volumes.get("volumes"), dict):
+                    raise BackupError("Full backup playback_volumes.json has an unexpected layout")
+            return manifest
+        except BackupError:
+            raise
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise BackupError(f"Not a readable full backup package: {exc}") from exc
+
+    @staticmethod
+    def _copy_atomic(source: Path, destination: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(
+            f".{destination.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        try:
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _apply_full_restore(self, staging: Path, manifest: dict[str, Any]) -> None:
+        source_db = sqlite3.connect(str(staging / "library.db"))
+        try:
+            destination = self.database.connect()
+            try:
+                source_db.backup(destination)
+                apply_migrations(destination, MIGRATIONS)
+            finally:
+                destination.close()
+        finally:
+            source_db.close()
+        files = manifest["files"]
+        if "config.json" in files:
+            self._copy_atomic(staging / "config.json", self.paths.settings_path)
+        if "playback_volumes.json" in files:
+            self._copy_atomic(staging / "playback_volumes.json", self.paths.playback_volumes_path)
+        covers_dir = self.paths.covers_dir
+        covers_dir.mkdir(parents=True, exist_ok=True)
+        for existing in sorted(covers_dir.iterdir()):
+            if existing.is_file() and not existing.name.startswith("."):
+                existing.unlink()
+        for name in sorted(files):
+            if not name.startswith("covers/"):
+                continue
+            relative = name[len("covers/") :]
+            target = covers_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self._copy_atomic(staging / name, target)
+
+    def restore_full_backup(self, source: Path) -> FullRestoreResult:
+        """Validate a full package completely, snapshot current data, then restore."""
+        source_path = Path(source).expanduser().resolve()
+        if not source_path.is_file():
+            raise BackupError(f"Backup file does not exist: {source_path}")
+        with tempfile.TemporaryDirectory(prefix="ml-full-restore-") as tmp:
+            staging = Path(tmp) / "package"
+            manifest = self._extract_full_package(source_path, staging)
+            self.backups_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                safety = self.backup_full(
+                    _unique_path(
+                        self.backups_dir, f"full-pre-restore-{_timestamp()}", FULL_BACKUP_SUFFIX
+                    )
+                )
+            except BackupError as exc:
+                raise BackupError(
+                    f"Could not create a safety backup; nothing was restored. {exc}"
+                ) from exc
+            try:
+                self._apply_full_restore(staging, manifest)
+            except Exception as exc:
+                logger.exception("Full backup restore failed; safety backup: %s", safety)
+                raise BackupError(
+                    f"Could not restore full backup. Safety backup: {safety}. Error: {exc}"
+                ) from exc
+        logger.info("Full backup restored from %s (safety backup %s)", source_path, safety)
+        return FullRestoreResult(
+            restored_from=source_path,
+            safety_backup=safety,
+            schema_version=int(manifest.get("schema_version", 0)),
+            restored_files=tuple(sorted(manifest["files"])),
+        )
+
+    def _read_metadata_export(self, source: Path) -> dict[str, Any]:
+        source_path = Path(source).expanduser()
+        try:
+            payload = json.loads(source_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise BackupError(f"Could not read metadata JSON: {exc}") from exc
+        if not isinstance(payload, dict) or payload.get("format") != METADATA_EXPORT_FORMAT:
+            raise BackupError("This file is not a Media Library metadata export")
+        version = payload.get("version")
+        if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):
+            raise BackupError(f"Unsupported metadata export version: {version!r}")
+        tables = payload.get("tables")
+        if not isinstance(tables, dict):
+            raise BackupError("Metadata export has no tables mapping")
+        if not isinstance(tables.get("library_items"), list):
+            raise BackupError("Metadata export has no library_items table")
+        if not isinstance(tables.get("item_metadata_fields", []), list):
+            raise BackupError("Metadata export has an invalid item_metadata_fields table")
+        return payload
+
+    @staticmethod
+    def _norm_relative(value: Any) -> str:
+        return str(value or "").replace("\\", "/").strip("/").casefold()
+
+    @staticmethod
+    def _parse_int(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _plan_metadata_import(
+        self, connection: sqlite3.Connection, payload: dict[str, Any]
+    ) -> _MetadataImportPlan:
+        tables = payload["tables"]
+        source_roots: dict[int, tuple[str, str, str]] = {}
+        for row in tables.get("library_roots", []) or []:
+            if not isinstance(row, dict):
+                continue
+            parsed_root_id = self._parse_int(row.get("id"))
+            if parsed_root_id is None:
+                continue
+            source_roots[parsed_root_id] = (
+                str(row.get("category") or ""),
+                str(row.get("volume_serial") or "").upper(),
+                self._norm_relative(row.get("relative_path")),
+            )
+        current_roots: dict[tuple[str, str, str], int] = {}
+        current_roots_by_path: dict[tuple[str, str], list[int]] = {}
+        for row in connection.execute(
+            "SELECT id, category, volume_serial, relative_path FROM library_roots"
+        ).fetchall():
+            key = (
+                str(row["category"] or ""),
+                str(row["volume_serial"] or "").upper(),
+                self._norm_relative(row["relative_path"]),
+            )
+            current_roots[key] = int(row["id"])
+            current_roots_by_path.setdefault((key[0], key[2]), []).append(int(row["id"]))
+        current_items: dict[int, sqlite3.Row] = {}
+        items_by_root_rel: dict[tuple[int, str], int] = {}
+        items_by_rel_name: dict[tuple[str, str], list[int]] = {}
+        for row in connection.execute(
+            "SELECT id, root_id, relative_path, name, category FROM library_items"
+        ).fetchall():
+            item_id = int(row["id"])
+            current_items[item_id] = row
+            relative = self._norm_relative(row["relative_path"])
+            items_by_root_rel[(int(row["root_id"]), relative)] = item_id
+            items_by_rel_name.setdefault((relative, str(row["name"] or "")), []).append(item_id)
+        item_map: dict[int, int] = {}
+        unmatched_items = 0
+        for row in tables["library_items"]:
+            if not isinstance(row, dict):
+                continue
+            source_id = self._parse_int(row.get("id"))
+            if source_id is None:
+                continue
+            relative = self._norm_relative(row.get("relative_path"))
+            name = str(row.get("name") or "")
+            mapped: int | None = None
+            source_root_id = self._parse_int(row.get("root_id"))
+            if source_root_id is not None and source_root_id in source_roots:
+                root_key = source_roots[source_root_id]
+                root_id = current_roots.get(root_key)
+                if root_id is None:
+                    candidates = current_roots_by_path.get((root_key[0], root_key[2]), [])
+                    if len(candidates) == 1:
+                        root_id = candidates[0]
+                if root_id is not None:
+                    mapped = items_by_root_rel.get((root_id, relative))
+            if mapped is None:
+                direct = current_items.get(source_id)
+                if (
+                    direct is not None
+                    and self._norm_relative(direct["relative_path"]) == relative
+                    and str(direct["name"] or "") == name
+                ):
+                    mapped = source_id
+            if mapped is None:
+                candidates = items_by_rel_name.get((relative, name), [])
+                if len(candidates) == 1:
+                    mapped = candidates[0]
+            if mapped is None:
+                unmatched_items += 1
+            else:
+                item_map[source_id] = mapped
+        matched_ids = sorted(set(item_map.values()))
+        current_fields: dict[tuple[int, str, str], str] = {}
+        manual_fields: dict[tuple[int, str], str] = {}
+        if matched_ids:
+            placeholders = ", ".join("?" for _ in matched_ids)
+            for row in connection.execute(
+                f"SELECT item_id, field, origin, value FROM item_metadata_fields "
+                f"WHERE item_id IN ({placeholders})",
+                matched_ids,
+            ).fetchall():
+                field_key = (int(row["item_id"]), str(row["field"]), str(row["origin"]))
+                stored_value = str(row["value"] or "")
+                current_fields[field_key] = stored_value
+                if field_key[2] == "manual":
+                    manual_fields[(field_key[0], field_key[1])] = stored_value
+        groups: dict[tuple[int, str], dict[str, dict[str, Any]]] = {}
+        for incoming in tables.get("item_metadata_fields", []) or []:
+            if not isinstance(incoming, dict):
+                continue
+            source_item_id = self._parse_int(incoming.get("item_id"))
+            if source_item_id is None:
+                continue
+            mapped_id = item_map.get(source_item_id)
+            incoming_field = incoming.get("field")
+            incoming_origin = incoming.get("origin")
+            incoming_value = incoming.get("value")
+            if (
+                mapped_id is None
+                or not isinstance(incoming_field, str)
+                or not incoming_field
+                or incoming_origin not in METADATA_IMPORT_ORIGINS
+                or not isinstance(incoming_value, str)
+            ):
+                continue
+            groups.setdefault((mapped_id, incoming_field), {})[str(incoming_origin)] = incoming
+        operations: list[_MetadataOperation] = []
+        conflicts: list[MetadataImportConflict] = []
+        unchanged = 0
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        for (item_id, field), incoming_by_origin in sorted(groups.items()):
+            item_name = str(current_items[item_id]["name"] or "")
+            current_manual = manual_fields.get((item_id, field))
+            for origin in ("manual", "local", "provider"):
+                incoming = incoming_by_origin.get(origin)
+                if incoming is None:
+                    continue
+                incoming_value = str(incoming["value"])
+                if current_manual is not None:
+                    if incoming_value != current_manual:
+                        conflicts.append(
+                            MetadataImportConflict(
+                                item_id=item_id,
+                                item_name=item_name,
+                                field=field,
+                                current_origin="manual",
+                                current_value=current_manual,
+                                incoming_origin=origin,
+                                incoming_value=incoming_value,
+                            )
+                        )
+                        continue
+                    if origin == "manual":
+                        unchanged += 1
+                        continue
+                existing = current_fields.get((item_id, field, origin))
+                if existing == incoming_value:
+                    unchanged += 1
+                    continue
+                operations.append(
+                    _MetadataOperation(
+                        item_id=item_id,
+                        field=field,
+                        origin=origin,
+                        value=incoming_value,
+                        provider_id=(
+                            str(incoming["provider_id"])
+                            if incoming.get("provider_id") is not None
+                            else None
+                        ),
+                        source_detail=(
+                            str(incoming["source_detail"])
+                            if incoming.get("source_detail") is not None
+                            else None
+                        ),
+                        updated_at=str(incoming.get("updated_at") or now),
+                        is_new=existing is None,
+                    )
+                )
+        changed_ids = tuple(sorted({operation.item_id for operation in operations}))
+        return _MetadataImportPlan(
+            matched_items=len(matched_ids),
+            unmatched_items=unmatched_items,
+            operations=tuple(operations),
+            unchanged_fields=unchanged,
+            conflicts=tuple(conflicts),
+            changed_item_ids=changed_ids,
+        )
+
+    def preview_metadata_import(self, source: Path) -> MetadataImportPreview:
+        """Inspect what an exported metadata JSON would add, update, or conflict."""
+        payload = self._read_metadata_export(source)
+        connection = self.database.connect()
+        try:
+            plan = self._plan_metadata_import(connection, payload)
+        finally:
+            connection.close()
+        new_fields = sum(1 for operation in plan.operations if operation.is_new)
+        return MetadataImportPreview(
+            source=Path(source).expanduser().resolve(),
+            matched_items=plan.matched_items,
+            unmatched_items=plan.unmatched_items,
+            new_fields=new_fields,
+            updated_fields=len(plan.operations) - new_fields,
+            unchanged_fields=plan.unchanged_fields,
+            conflicts=plan.conflicts,
+        )
+
+    def import_metadata(self, source: Path) -> MetadataImportResult:
+        """Merge exported metadata fields; existing manual fields always win."""
+        payload = self._read_metadata_export(source)
+        connection = self.database.connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            plan = self._plan_metadata_import(connection, payload)
+            for operation in plan.operations:
+                connection.execute(
+                    """
+                    INSERT INTO item_metadata_fields (
+                        item_id, field, origin, value, provider_id, source_detail, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(item_id, field, origin) DO UPDATE SET
+                        value = excluded.value,
+                        provider_id = excluded.provider_id,
+                        source_detail = excluded.source_detail,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        operation.item_id,
+                        operation.field,
+                        operation.origin,
+                        operation.value,
+                        operation.provider_id,
+                        operation.source_detail,
+                        operation.updated_at,
+                    ),
+                )
+            if plan.changed_item_ids:
+                sync_items(connection, list(plan.changed_item_ids))
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        logger.info("Metadata JSON imported: %s (%d fields)", source, len(plan.operations))
+        return MetadataImportResult(
+            source=Path(source).expanduser().resolve(),
+            matched_items=plan.matched_items,
+            applied_fields=len(plan.operations),
+            skipped_conflicts=len(plan.conflicts),
+            changed_item_ids=plan.changed_item_ids,
+        )
 
     def restore_database(self, source: Path) -> RestoreResult:
         """Validate ``source``, make a safety snapshot, then restore it into the live DB."""

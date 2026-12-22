@@ -13,16 +13,23 @@ param(
     [switch]$SkipPortable,
     [switch]$SkipLibmpvHashCheck,
     [string]$InnoCompiler = '',
-    [string]$DistDir = ''
+    [string]$DistDir = '',
+    [string]$Python = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location -LiteralPath $projectRoot
 
-$python = Join-Path $projectRoot '.venv\Scripts\python.exe'
+$python = $Python
+if ([string]::IsNullOrWhiteSpace($python)) {
+    $python = $env:MEDIA_LIBRARY_PYTHON
+}
+if ([string]::IsNullOrWhiteSpace($python)) {
+    $python = Join-Path $projectRoot '.venv\Scripts\python.exe'
+}
 if (-not (Test-Path -LiteralPath $python)) {
-    throw "Python venv not found: $python. Create it and install .[dev] first."
+    throw "Python interpreter not found: $python. Create .venv and install .[dev] first, or pass -Python <path>."
 }
 $version = (& $python -c "import media_library; print(media_library.__version__)").Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QLabel, QWidget
 
 from .endfield_widgets import ChamferButton, ToneFrame
 from .paint_kit import SPACE_SCALE as S
+from .paint_kit import text_width
 
 _MARGIN_X = S["md"]
 _MARGIN_Y = S["sm"]
@@ -46,7 +47,10 @@ class SelectionActionBar(ToneFrame):
         self.count_label = QLabel(self)
         self.count_label.setObjectName("selectionCount")
         self.count_label.setMinimumWidth(0)
-        self.tags_button = self._button("primaryButton", self.tags_requested)
+        # RV-11: the selection bar is contextual; 标签… is its most frequent
+        # batch action but stays secondary so the screen keeps a single
+        # primary emphasis (the detail play / read action).
+        self.tags_button = self._button("secondaryButton", self.tags_requested)
         self.collections_button = self._button("secondaryButton", self.collections_requested)
         self.metadata_button = self._button("secondaryButton", self.metadata_requested)
         self.complete_button = self._button("secondaryButton", self.complete_requested)
@@ -180,7 +184,10 @@ class SelectionActionBar(ToneFrame):
 
     def _items(self) -> list[tuple[QWidget, int]]:
         """Visible row items with their natural widths, in reading order."""
-        count_width = max(self.count_label.sizeHint().width(), _COUNT_MIN_WIDTH)
+        count_width = max(
+            text_width(self.count_label.text(), self.count_label.font()) + 4,
+            _COUNT_MIN_WIDTH,
+        )
         items: list[tuple[QWidget, int]] = [(self.count_label, count_width)]
         for button in (
             self.tags_button,

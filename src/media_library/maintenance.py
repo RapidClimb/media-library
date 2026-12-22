@@ -782,7 +782,9 @@ class MaintenanceService:
                 "library_items",
                 "library_item_fingerprints",
                 "library_search",
+                "library_search_short",
                 "library_text_search",
+                "library_text_search_short",
                 "text_sources",
             }:
                 continue

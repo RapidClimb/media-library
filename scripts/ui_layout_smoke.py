@@ -58,6 +58,7 @@ def _run_child(args: argparse.Namespace) -> int:
 
     app = QApplication.instance() or QApplication([sys.argv[0]])
     languages = ("zh_CN", "en", "ja") if args.lang == "all" else (args.lang,)
+    themes = [theme.strip() for theme in args.themes.split(",") if theme.strip()]
     shots_dir = Path(args.shots_dir) if args.shots_dir else None
     if shots_dir is not None:
         shots_dir.mkdir(parents=True, exist_ok=True)
@@ -79,92 +80,112 @@ def _run_child(args: argparse.Namespace) -> int:
                 _settle(app, 20)
                 widget.grab().save(str(shots_dir / filename), "PNG")
 
-            for language in languages:
-                window.set_language(language)
-                _settle(app, 40)
-                for dialog_name in args.dialogs:
-                    dialog = factories[dialog_name]()
-                    try:
-                        dialog.show()
-                        _settle(app, 40)
-                        sections = SETTINGS_SECTIONS if dialog_name == "settings" else (None,)
-                        for section in sections:
-                            if section is not None:
-                                dialog._show_section(section)
-                                _settle(app)
-                            for requested_width, requested_height in AUDIT_DIALOG_SIZES:
-                                width = max(requested_width, dialog.minimumWidth())
-                                height = max(requested_height, dialog.minimumHeight())
-                                dialog.resize(width, height)
-                                _settle(app)
-                                findings = audit_layout(dialog)
-                                audited += 1
-                                if findings:
-                                    failures.append(
-                                        format_findings(
-                                            f"[scale {args.scale}] {dialog_name}"
-                                            f"/{section or '-'} [{language}] at {width}x{height}",
-                                            findings,
-                                        )
-                                    )
-                        if language == "zh_CN":
-                            dialog.resize(
-                                max(1000, dialog.minimumWidth()),
-                                max(820, dialog.minimumHeight()),
-                            )
-                            _settle(app)
-                            capture(dialog, f"{dialog_name}__zh_CN__scale{args.scale}.png")
-                    finally:
-                        dialog.close()
-                        _settle(app, 10)
-
-                window.set_language(language)
-                _settle(app, 40)
-                for width, height in AUDIT_WINDOW_SIZES:
-                    window.resize(width, height)
+            for theme in themes:
+                window.set_theme(theme)
+                _settle(app, 60)
+                theme_suffix = "" if theme == "default" else f"__{theme}"
+                for language in languages:
+                    window.set_language(language)
                     _settle(app, 40)
-                    if window._model.rowCount() > 0:
-                        window._list_view.setCurrentIndex(window._model.index(0, 0))
-                        _settle(app)
-                    findings = audit_layout(window)
-                    audited += 1
-                    if findings:
-                        failures.append(
-                            format_findings(
-                                f"[scale {args.scale}] MainWindow [{language}] at {width}x{height}",
-                                findings,
-                            )
-                        )
-                compact_button = getattr(window, "_view_compact_button", None)
-                if compact_button is not None and not compact_button.isHidden():
-                    compact_button.click()
+                    for dialog_name in args.dialogs:
+                        dialog = factories[dialog_name]()
+                        try:
+                            dialog.show()
+                            _settle(app, 40)
+                            sections = SETTINGS_SECTIONS if dialog_name == "settings" else (None,)
+                            for section in sections:
+                                if section is not None:
+                                    dialog._show_section(section)
+                                    _settle(app)
+                                for requested_width, requested_height in AUDIT_DIALOG_SIZES:
+                                    width = max(requested_width, dialog.minimumWidth())
+                                    height = max(requested_height, dialog.minimumHeight())
+                                    dialog.resize(width, height)
+                                    _settle(app)
+                                    findings = audit_layout(dialog)
+                                    audited += 1
+                                    if findings:
+                                        label = (
+                                            f"[scale {args.scale}] [theme {theme}] {dialog_name}"
+                                            f"/{section or '-'} [{language}]"
+                                        )
+                                        failures.append(
+                                            format_findings(
+                                                f"{label} at {width}x{height}",
+                                                findings,
+                                            )
+                                        )
+                            if language == "zh_CN":
+                                dialog.resize(
+                                    max(1000, dialog.minimumWidth()),
+                                    max(820, dialog.minimumHeight()),
+                                )
+                                _settle(app)
+                                capture(
+                                    dialog,
+                                    f"{dialog_name}__zh_CN__scale{args.scale}{theme_suffix}.png",
+                                )
+                        finally:
+                            dialog.close()
+                            _settle(app, 10)
+
+                    window.set_language(language)
                     _settle(app, 40)
                     for width, height in AUDIT_WINDOW_SIZES:
                         window.resize(width, height)
                         _settle(app, 40)
                         if window._model.rowCount() > 0:
-                            window._table_view.selectRow(0)
+                            window._list_view.setCurrentIndex(window._model.index(0, 0))
                             _settle(app)
                         findings = audit_layout(window)
                         audited += 1
                         if findings:
                             failures.append(
                                 format_findings(
-                                    f"[scale {args.scale}] MainWindow compact [{language}] "
+                                    f"[scale {args.scale}] [theme {theme}] MainWindow [{language}] "
                                     f"at {width}x{height}",
                                     findings,
                                 )
                             )
+                    compact_button = getattr(window, "_view_compact_button", None)
+                    if compact_button is not None and not compact_button.isHidden():
+                        compact_button.click()
+                        _settle(app, 40)
+                        for width, height in AUDIT_WINDOW_SIZES:
+                            window.resize(width, height)
+                            _settle(app, 40)
+                            if window._model.rowCount() > 0:
+                                window._table_view.selectRow(0)
+                                _settle(app)
+                            findings = audit_layout(window)
+                            audited += 1
+                            if findings:
+                                failures.append(
+                                    format_findings(
+                                        f"[scale {args.scale}] [theme {theme}] MainWindow compact "
+                                        f"[{language}] at {width}x{height}",
+                                        findings,
+                                    )
+                                )
+                        if language == "zh_CN":
+                            window.resize(1280, 800)
+                            _settle(app, 40)
+                            capture(
+                                window,
+                                f"main_compact__zh_CN__scale{args.scale}{theme_suffix}.png",
+                            )
+                        window._view_cards_button.click()
+                        _settle(app, 40)
                     if language == "zh_CN":
                         window.resize(1280, 800)
                         _settle(app, 40)
-                        capture(window, f"main_compact__zh_CN__scale{args.scale}.png")
-                    window._view_cards_button.click()
+                        capture(
+                            window,
+                            f"main__zh_CN__scale{args.scale}{theme_suffix}.png",
+                        )
+                if theme != themes[-1]:
+                    window.set_theme("default")
                     _settle(app, 40)
-                if language == "zh_CN":
-                    window.resize(1280, 800)
-                    _settle(app, 40)
-                    capture(window, f"main__zh_CN__scale{args.scale}.png")
         finally:
             window.close()
             _settle(app, 20)
@@ -202,6 +223,8 @@ def _run_parent(args: argparse.Namespace) -> int:
             "--lang",
             args.lang,
         ]
+        if args.themes:
+            command.extend(["--themes", args.themes])
         if args.dialogs:
             command.append("--dialogs")
             command.extend(args.dialogs)
@@ -233,6 +256,11 @@ def main(argv: list[str] | None = None) -> int:
         help="comma separated QT_SCALE_FACTOR values (default: 1,1.25,1.5)",
     )
     parser.add_argument("--lang", default="all", choices=("all", "zh_CN", "en", "ja"))
+    parser.add_argument(
+        "--themes",
+        default="default,dark",
+        help="comma separated themes (default: default,dark)",
+    )
     parser.add_argument(
         "--output",
         default="",

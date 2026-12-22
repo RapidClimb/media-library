@@ -27,6 +27,7 @@ from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
+from .paint_kit import LABEL_WIDTH, text_width, ui_font
 from .status_feedback import announce_status
 
 if TYPE_CHECKING:
@@ -158,11 +159,27 @@ class MetadataDerivationDialog(CenteredDialog):
         editor_heading.setObjectName("sectionHeading")
         layout.addWidget(editor_heading)
 
+        # RV-17: the key column used to be a hard 96 px; "Regular expression"
+        # in English needs 99 px and was clipped.  Widen it for the longest
+        # localized key label in this language instead.
+        key_font = ui_font(11, 700, width=LABEL_WIDTH)
+        key_width = max(
+            [96]
+            + [
+                text_width(t(key), key_font) + 2
+                for key in (
+                    "derivation.name.label",
+                    "derivation.target.label",
+                    "derivation.pattern.label",
+                )
+            ]
+        )
+
         name_row = QHBoxLayout()
         name_row.setSpacing(8)
         name_label = QLabel(t("derivation.name.label"), panel)
         name_label.setObjectName("detailKey")
-        name_label.setFixedWidth(96)
+        name_label.setFixedWidth(key_width)
         self._name_edit = QLineEdit(panel)
         self._name_edit.setObjectName("metadataInput")
         self._name_edit.setMaxLength(100)
@@ -175,7 +192,7 @@ class MetadataDerivationDialog(CenteredDialog):
         target_row.setSpacing(8)
         target_label = QLabel(t("derivation.target.label"), panel)
         target_label.setObjectName("detailKey")
-        target_label.setFixedWidth(96)
+        target_label.setFixedWidth(key_width)
         self._target_combo = QComboBox(panel)
         self._target_combo.setObjectName("categoryCombo")
         self._target_combo.addItem(t("derivation.target.stem"), "stem")
@@ -201,7 +218,7 @@ class MetadataDerivationDialog(CenteredDialog):
         pattern_row.setSpacing(8)
         pattern_label = QLabel(t("derivation.pattern.label"), panel)
         pattern_label.setObjectName("detailKey")
-        pattern_label.setFixedWidth(96)
+        pattern_label.setFixedWidth(key_width)
         self._pattern_edit = QLineEdit(panel)
         self._pattern_edit.setObjectName("metadataInput")
         self._pattern_edit.setMaxLength(500)

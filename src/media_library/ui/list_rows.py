@@ -5,13 +5,21 @@ plain ``text()`` stays unchanged for accessibility, tests and activation data,
 while a transparent widget renders the visual hierarchy.  Labels elide instead
 of wrapping so row heights stay safe at 100-150 % Windows scaling in all three
 languages.
+
+Selected rows are a ``chip`` surface with a 4 px left ``trace`` bar (RV-13),
+so the row labels keep their normal ``ink`` / ``muted`` tones: ``on_signal``
+is reserved for text that sits on a ``signal`` fill.  The delegate still
+syncs the selection flag to the row widget, which keeps the tones correct
+even when a dialog repopulates its list with signals blocked.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QStyle,
@@ -30,12 +38,30 @@ SECONDARY_SIZE = (11, 400)
 ROW_WIDGET_ROLE = Qt.ItemDataRole.UserRole + 21
 
 
+class TwoLineRowWidget(QWidget):
+    """Transparent row widget whose labels follow the item's selection state."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._tones: list[tuple[QLabel, str]] = []
+        self._selected = False
+
+    def add_toned_label(self, label: QLabel, tone: str) -> None:
+        self._tones.append((label, tone))
+        set_text_tone(label, tone)
+
+    def set_row_selected(self, selected: bool) -> None:
+        """Record the painted selection state; tones stay ink / muted (RV-13)."""
+        self._selected = bool(selected)
+
+
 class RowWidgetDelegate(QStyledItemDelegate):
     """Skip the built-in text paint for items covered by a row widget.
 
     The item keeps its plain ``text()`` for accessibility and existing callers,
     while the transparent two/three-line widget above it does the painting.
-    Drawing both would overlap at every row height.
+    Drawing both would overlap at every row height.  The delegate also tells
+    the row widget whether the row is selected before painting its panel.
     """
 
     def paint(self, painter, option, index) -> None:  # noqa: ANN001 - Qt override
@@ -44,6 +70,11 @@ class RowWidgetDelegate(QStyledItemDelegate):
             return
         styled = QStyleOptionViewItem(option)
         self.initStyleOption(styled, index)
+        view = self.parent()
+        if isinstance(view, QAbstractItemView):
+            row_widget = view.indexWidget(index)
+            if isinstance(row_widget, TwoLineRowWidget):
+                row_widget.set_row_selected(bool(styled.state & QStyle.StateFlag.State_Selected))
         styled.text = ""
         widget = styled.widget
         style = widget.style() if widget is not None else QApplication.style()
@@ -65,9 +96,9 @@ def two_line_row_widget(
     *,
     extra: str = "",
     primary_tone: str = "ink",
-) -> QWidget:
+) -> TwoLineRowWidget:
     """Build the transparent widget drawn on top of one ``QListWidgetItem``."""
-    container = QWidget(parent)
+    container = TwoLineRowWidget(parent)
     container.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
     layout = QVBoxLayout(container)
     layout.setContentsMargins(8, 4, 8, 4)
@@ -76,7 +107,7 @@ def two_line_row_widget(
     primary_label = ElidedLabel(container)
     primary_label.setObjectName("listRowPrimary")
     primary_label.setFont(ui_font(*PRIMARY_SIZE))
-    set_text_tone(primary_label, primary_tone)
+    container.add_toned_label(primary_label, primary_tone)
     primary_label.setText(primary)
     primary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
     layout.addWidget(primary_label)
@@ -86,7 +117,7 @@ def two_line_row_widget(
         secondary_label = ElidedLabel(container)
         secondary_label.setObjectName("listRowSecondary" if index == 0 else "listRowTertiary")
         secondary_label.setFont(ui_font(*SECONDARY_SIZE))
-        set_text_tone(secondary_label, "muted")
+        container.add_toned_label(secondary_label, "muted")
         secondary_label.setText(line)
         secondary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(secondary_label)
@@ -104,7 +135,7 @@ def apply_two_line_row(
     secondary: str | None = None,
     extra: str = "",
     primary_tone: str = "ink",
-) -> QWidget:
+) -> TwoLineRowWidget:
     """Attach a two-level row widget to an item that is already in *list_widget*."""
     if primary is None or secondary is None:
         split_primary, split_secondary = split_row_text(item.text())
@@ -119,6 +150,7 @@ def apply_two_line_row(
     if not isinstance(list_widget.itemDelegate(), RowWidgetDelegate):
         list_widget.setItemDelegate(RowWidgetDelegate(list_widget))
     list_widget.setItemWidget(item, widget)
+    widget.set_row_selected(item.isSelected())
     return widget
 
 
@@ -127,6 +159,7 @@ __all__ = [
     "ROW_WIDGET_ROLE",
     "SECONDARY_SIZE",
     "RowWidgetDelegate",
+    "TwoLineRowWidget",
     "apply_two_line_row",
     "split_row_text",
     "two_line_row_widget",

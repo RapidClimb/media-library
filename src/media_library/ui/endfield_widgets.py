@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import ClassVar
+from typing import ClassVar, NamedTuple
 
 from PySide6.QtCore import (
     QAbstractAnimation,
@@ -36,12 +36,16 @@ from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QSizePolic
 
 from .motion import WIPE_MS, animations_enabled, exit_duration, make_animation, mech_curve
 from .paint_kit import (
+    TYPE_SCALE,
+    button_caret_extra,
     button_font,
     button_text,
+    draw_button_label,
     draw_corner_brackets,
     draw_focus_keyline,
     elide,
     elide_middle,
+    split_button_caret,
     text_width,
 )
 from .paint_kit import (
@@ -69,7 +73,27 @@ __all__ = [
     "ThemedFrame",
     "ToneFrame",
     "VideoSurface",
+    "set_button_role",
 ]
+
+
+def set_button_role(button: QWidget, role: str) -> None:
+    """Switch a button between ``primaryButton`` and ``secondaryButton`` live.
+
+    RV-11: multi-step dialogs keep one primary emphasis by moving it to the
+    next step as soon as that step becomes available (analyse → confirm,
+    find candidates → relink).  The role is the objectName, so the button is
+    re-polished to pick up the primary font metrics and size hint again.
+    """
+    if button.objectName() == role:
+        return
+    button.setObjectName(role)
+    style = button.style()
+    if style is not None:
+        style.unpolish(button)
+        style.polish(button)
+    button.updateGeometry()
+    button.update()
 
 
 class ChamferButton(QPushButton):
@@ -120,7 +144,9 @@ class ChamferButton(QPushButton):
         if kind == "choice":
             return QSize(200, 52)
         text = button_text(self.text())
-        width = text_width(text, self._measure_font(text)) + 34
+        label, _has_caret = split_button_caret(text)
+        width = text_width(label, self._measure_font(label)) + 34
+        width += int(round(button_caret_extra(text)))
         width = max(width, 58)
         if kind == "primary":
             return QSize(width + 4, 38)
@@ -329,7 +355,7 @@ class ChamferButton(QPushButton):
             font = _font(13, 800 if kind == "primary" else 700)
             painter.setFont(font)
             painter.setPen(foreground)
-            painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
+            draw_button_label(painter, rect, text, font, foreground)
         if focused:
             draw_focus_keyline(painter, rect, cut=cut, color=foreground)
         painter.end()
@@ -351,7 +377,7 @@ class ChamferButton(QPushButton):
         painter.drawPath(path)
         painter.setFont(font)
         painter.setPen(foreground)
-        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
+        draw_button_label(painter, rect, text, font, foreground)
         if focused:
             draw_focus_keyline(painter, rect, cut=cut, color=foreground)
 
@@ -597,23 +623,43 @@ class SignalBar(QWidget):
         painter.end()
 
 
-class TelemetryBar(QWidget):
-    """Mixed-size whole-library readouts printed straight on the page paper.
+class _TelemetryColumn(NamedTuple):
+    """Geometry of one readout in the inline telemetry strip."""
 
-    The first cell (items) is the hero number; the remaining totals share a
-    smaller scale. There is no instrument-panel fill: the strip is transparent
-    over the paper backdrop, separates its cells with hairlines and gives the
-    one number that needs attention (missing > 0) a yellow cut-corner block.
+    left: float
+    width: float
+    label: str
+    label_width: float
+    value: str
+    value_width: float
+    value_x: float
+    value_size: int
+    separator_x: float | None
+
+
+class TelemetryBar(QWidget):
+    """Single-line whole-library readouts printed straight on the page paper.
+
+    RV-12: the old 40 / 26 px hero strip made the five whole-library totals the
+    largest text on every screen, repeated them on every category page and
+    read as a dashboard header.  The strip is now one inline row of
+    label / value fields using TYPE_SCALE: micro label (11 / 600, muted) and
+    body value (15 / 800, ink), stepping the value down to 13 / 11 only when a
+    narrow window needs it.  Cells are transparent on the paper, separated by
+    hairlines, and only a non-zero "missing" value gets the signal block; zero
+    offline / size values stay muted.
     """
 
-    LABEL_SIZE = 10
-    FIRST_VALUE_SIZE = 40
-    VALUE_SIZE = 26
-    MIN_VALUE_SIZE = 12
+    LABEL_SIZE = TYPE_SCALE["micro"]  # 11
+    VALUE_SIZE = TYPE_SCALE["body"]  # 15
+    MIN_VALUE_SIZE = TYPE_SCALE["micro"]  # 11
     MISSING_INDEX = 3  # data order: items, available, offline, missing, size
-    MIN_HEIGHT = 70
-    PREFERRED_HEIGHT = 82
-    _LABEL_BAND = 15.0
+    MIN_HEIGHT = 28
+    PREFERRED_HEIGHT = 28
+    _LABEL_GAP = 5.0
+    # 6 px either side of a hairline: 48 px of separators keeps the full ja
+    # labels at 15 px inside the 504 px strip at the 1120 px minimum width.
+    _SEP_PAD = 6.0
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -637,72 +683,143 @@ class TelemetryBar(QWidget):
         """Whether a read-out (``000`` / ``0 B``) is an empty quantity."""
         return not value.strip("0. BKMGT")
 
+    def _compute_columns(self, width: float) -> list[_TelemetryColumn]:
+        cells = self._cells
+        count = len(cells)
+        if count == 0 or width <= 1.0:
+            return []
+        label_font = _font(self.LABEL_SIZE, 600)
+        label_widths = [float(text_width(label, label_font)) for label, _ in cells]
+        sep_total = 2.0 * self._SEP_PAD * (count - 1)
+        value_size = self.MIN_VALUE_SIZE
+        value_widths: list[float] = []
+        for candidate in (self.VALUE_SIZE, TYPE_SCALE["small"], self.MIN_VALUE_SIZE):
+            widths = [float(text_width(value, _font(candidate, 800))) for _, value in cells]
+            if sum(
+                lw + self._LABEL_GAP + vw for lw, vw in zip(label_widths, widths, strict=True)
+            ) + sep_total <= (width):
+                value_size = candidate
+                value_widths = widths
+                break
+        else:
+            value_size = self.MIN_VALUE_SIZE
+            value_widths = [float(text_width(value, _font(value_size, 800))) for _, value in cells]
+        natural = [
+            lw + self._LABEL_GAP + vw for lw, vw in zip(label_widths, value_widths, strict=True)
+        ]
+        available = max(1.0, width - sep_total)
+        total_natural = sum(natural)
+        scale = min(1.0, available / total_natural) if total_natural > 0 else 1.0
+        widths = [
+            max(self._LABEL_GAP + vw + 2.0, nat * scale)
+            for nat, vw in zip(natural, value_widths, strict=True)
+        ]
+        slack = available - sum(widths)
+        if slack > 0 and count > 1:
+            widths = [column_width + slack / count for column_width in widths]
+        value_font = _font(value_size, 800)
+        columns: list[_TelemetryColumn] = []
+        x = 0.0
+        for index, ((label, value), lw, vw, column_width) in enumerate(
+            zip(cells, label_widths, value_widths, widths, strict=True)
+        ):
+            label_draw = label
+            drawn_label_width = lw
+            if lw + self._LABEL_GAP + vw > column_width:
+                allowed = max(0.0, column_width - self._LABEL_GAP - vw)
+                if allowed < lw:
+                    label_draw = elide(label, label_font, allowed)
+                    drawn_label_width = float(text_width(label_draw, label_font))
+            value_x = x + drawn_label_width + self._LABEL_GAP
+            value_draw = value
+            drawn_value_width = vw
+            if value_x + vw > x + column_width:
+                allowed_value = max(0.0, x + column_width - value_x)
+                value_draw = elide(value, value_font, allowed_value)
+                drawn_value_width = float(text_width(value_draw, value_font))
+            separator_x = x + column_width + self._SEP_PAD if index < count - 1 else None
+            columns.append(
+                _TelemetryColumn(
+                    left=x,
+                    width=column_width,
+                    label=label_draw,
+                    label_width=drawn_label_width,
+                    value=value_draw,
+                    value_width=drawn_value_width,
+                    value_x=value_x,
+                    value_size=value_size,
+                    separator_x=separator_x,
+                )
+            )
+            x += column_width + 2.0 * self._SEP_PAD
+        return columns
+
+    def column_spans(
+        self, width: float | None = None
+    ) -> list[tuple[float, float, float, float, int]]:
+        """Return ``(left, width, value_x, value_width, value_size)`` per cell."""
+        target = self.width() if width is None else float(width)
+        return [
+            (col.left, col.width, col.value_x, col.value_width, col.value_size)
+            for col in self._compute_columns(target)
+        ]
+
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         del event
+        columns = self._compute_columns(float(self.width()))
+        if not columns:
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        cells = self._cells
-        if not cells:
-            painter.end()
-            return
+        height = float(self.height())
         ink = QColor(_widget_token(self, "ink"))
         muted = QColor(_widget_token(self, "ink2"))
         rule = QColor(_widget_token(self, "rule"))
         signal = QColor(_widget_token(self, "signal"))
         on_signal = QColor(_widget_token(self, "on_signal"))
-        left, right = 0.0, w
-        cell_width = max(1.0, (right - left) / len(cells))
         label_font = _font(self.LABEL_SIZE, 600)
-        value_height = max(1.0, h - self._LABEL_BAND - 2.0)
-        for index, (label, value) in enumerate(cells):
-            x = left + index * cell_width
-            if index > 0:
+        for index, column in enumerate(columns):
+            if column.separator_x is not None:
                 painter.setPen(QPen(rule, 1.0))
-                painter.drawLine(QPointF(x, 6), QPointF(x, h - 6))
-            text_left = x + (14 if index > 0 else 0)
-            available = max(1.0, cell_width - (14 if index > 0 else 0) - 10)
+                painter.drawLine(
+                    QPointF(column.separator_x, 6.0), QPointF(column.separator_x, height - 6.0)
+                )
             painter.setFont(label_font)
             painter.setPen(muted)
             painter.drawText(
-                QRectF(text_left, 0, available, self._LABEL_BAND),
+                QRectF(column.left, 0.0, column.width, height),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                elide(label, label_font, available),
+                column.label,
             )
-            # Long localized page titles can squeeze the strip at the minimum
-            # window width. Step the numeric read-out down until the value and
-            # its line height fit, so totals such as "17.3 MB" are never elided.
-            value_size = self.FIRST_VALUE_SIZE if index == 0 else self.VALUE_SIZE
-            value_font = _font(value_size, 800)
-            while value_size > self.MIN_VALUE_SIZE and (
-                text_width(value, value_font) > available
-                or QFontMetrics(value_font).height() > value_height
-            ):
-                value_size -= 1
-                value_font = _font(value_size, 800)
-            drawn_value = elide(value, value_font, available)
-            value_w = text_width(drawn_value, value_font)
-            attention = index == self.MISSING_INDEX and not self._is_zero(value)
+            original = self._cells[index][1]
+            value_font = _font(column.value_size, 800)
+            metrics = QFontMetrics(value_font)
+            attention = index == self.MISSING_INDEX and not self._is_zero(original)
             if attention:
                 block = QRectF(
-                    max(x, text_left - 6.0),
-                    h - 2.0 - QFontMetrics(value_font).height(),
-                    min(cell_width, value_w + 12.0),
-                    QFontMetrics(value_font).height() + 1.0,
+                    column.value_x - 4.0,
+                    (height - (metrics.height() + 2.0)) / 2.0,
+                    column.value_width + 8.0,
+                    metrics.height() + 2.0,
                 )
-                painter.fillPath(_cut_path(block, 5.0), signal)
+                painter.fillPath(_cut_path(block, 4.0), signal)
                 value_color = on_signal
-            elif index in (2, 4) and self._is_zero(value):  # offline / size at zero
+            elif index in (2, 4) and self._is_zero(original):
                 value_color = muted
             else:
                 value_color = ink
             painter.setFont(value_font)
             painter.setPen(value_color)
             painter.drawText(
-                QRectF(text_left, self._LABEL_BAND, available, value_height),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom),
-                drawn_value,
+                QRectF(
+                    column.value_x,
+                    0.0,
+                    max(column.value_width, column.left + column.width - column.value_x),
+                    height,
+                ),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                column.value,
             )
         painter.end()
 
@@ -890,13 +1007,24 @@ class StarRating(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         active = self._hover if self._hover > 0 else self._value
         ink = QColor(_widget_token(self, "ink"))
-        empty = QColor(_widget_token(self, "rule"))
+        # RV-14: empty stars used the hairline `rule` token (1.41:1 light /
+        # 1.30:1 dark on panel).  They are now outlined in ink2, which clears
+        # 3:1 on both surfaces, so an unrated control still shows five stars.
+        empty = QColor(_widget_token(self, "ink2"))
         step = self._STAR_SIZE + self._STAR_GAP
+        outline = QPen(empty, 1.2)
+        outline.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
         for index in range(5):
             rect = QRectF(index * step, 0, self._STAR_SIZE, self._STAR_SIZE)
             path = self._star_path(rect.adjusted(1.5, 1.5, -1.5, -1.5))
-            color = ink if index < active else empty
-            painter.fillPath(path, color)
+            if index < active:
+                painter.fillPath(path, ink)
+            else:
+                painter.save()
+                painter.setPen(outline)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+                painter.restore()
         if self.hasFocus():
             draw_corner_brackets(
                 painter, QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), color=ink
@@ -1021,7 +1149,13 @@ class CornerPanel(QFrame):
 
 
 class EmptyCanvas(QFrame):
-    """Cut-corner panel behind an empty-state message, with drafting marks."""
+    """Cut-corner panel behind an empty-state message.
+
+    Carries the signal corner tab and a faint bottom-left hatch block.  The
+    former top-right crosshair/circle drafting mark was removed (RV-16): the
+    Endfield language does not use crosshair marks, and the mark was so faint
+    it only existed in code.
+    """
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         del event
@@ -1045,11 +1179,6 @@ class EmptyCanvas(QFrame):
         ink = QColor(_widget_token(self, "ink"))
         ink.setAlpha(36)
         painter.setPen(QPen(ink, 1.0))
-        # drafting registration mark, top-right
-        cx, cy = rect.right() - 46, rect.top() + 42
-        painter.drawLine(QPointF(cx - 10, cy), QPointF(cx + 10, cy))
-        painter.drawLine(QPointF(cx, cy - 10), QPointF(cx, cy + 10))
-        painter.drawEllipse(QPointF(cx, cy), 16.0, 16.0)
         # diagonal hatch block, bottom-left
         hatch = QRectF(rect.left() + 30, rect.bottom() - 66, 120, 40)
         painter.save()
@@ -1066,6 +1195,33 @@ class EmptyCanvas(QFrame):
 
 class RailNote(QFrame):
     """Small outlined card on the dark command rail."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        policy = self.sizePolicy()
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        layout = self.layout()
+        if layout is None:
+            return super().sizeHint()
+        hint = layout.sizeHint()
+        if not layout.hasHeightForWidth():
+            return hint
+        width = self.width() if self.width() > 1 else hint.width()
+        return QSize(hint.width(), layout.heightForWidth(width))
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt override
+        layout = self.layout()
+        if layout is None:
+            return super().heightForWidth(width)
+        if layout.hasHeightForWidth():
+            return layout.heightForWidth(width)
+        return layout.sizeHint().height()
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt override
+        return True
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         del event

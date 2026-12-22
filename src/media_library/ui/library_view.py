@@ -472,10 +472,11 @@ class LibraryListModel(QAbstractTableModel):
 class LibraryCardDelegate(QStyledItemDelegate):
     """Paints the Endfield index card: full-bleed cover, title band, file no.
 
-    The active record fills its title band with the single signal colour and
-    switches the band copy to ink. Selection is carried by that filled band
-    and a trace border rather than yellow text on an ink surface. Keyboard
-    focus draws registration brackets on any focused card.
+    Selection (RV-13) no longer floods the title band with signal: the card
+    keeps its paper ground, draws a 2 px trace border, grows a 4 px signal bar
+    along the bottom edge as the landing animation runs and prints the file
+    number on a small signal cut-corner block.  Title and meta copy keep their
+    ordinary ink / ink2 hierarchy so both themes stay readable.
     """
 
     cover_ready = Signal()
@@ -575,16 +576,16 @@ class LibraryCardDelegate(QStyledItemDelegate):
         if item.badges:
             self._paint_badges(painter, item, cover, palette, selected)
 
-        # The selected record uses a solid signal title band with ink text
-        # (and its existing numbering) instead of the old left trace strip.
-        shift = 0.0
+        # A selected card marks only a narrow bottom bar (grows with the
+        # landing animation) and the file-number block; the title band stays
+        # on the paper ground so no large signal slab competes with content.
         if selected:
-            band_top = cover.bottom() + 2.0
-            band_height = max(0.0, (card.bottom() - 2.0 - band_top) * progress)
+            bar_height = 4.0
+            bar_width = max(0.0, (card.width() - 4.0) * progress)
             painter.save()
             painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
             painter.fillRect(
-                QRectF(card.left() + 2.0, band_top, card.width() - 4.0, band_height),
+                QRectF(card.left() + 2.0, card.bottom() - bar_height, bar_width, bar_height),
                 QColor(palette["selected_bg"]),
             )
             painter.restore()
@@ -592,15 +593,15 @@ class LibraryCardDelegate(QStyledItemDelegate):
         title_font = _font(13, 800)
         painter.setFont(title_font)
         if selected:
-            title_color = QColor(palette["title_selected"])
+            title_color = QColor(palette["title_available"])
         elif item.availability == "available":
             title_color = QColor(palette["title_available"])
         else:
             title_color = QColor(palette["title_unavailable"])
         painter.setPen(title_color)
-        text_width_available = max(1.0, card.width() - 22.0 - shift)
+        text_width_available = max(1.0, card.width() - 22.0)
         title_rect = QRectF(
-            card.left() + 11.0 + shift,
+            card.left() + 11.0,
             cover.bottom() + 9,
             text_width_available,
             20,
@@ -613,17 +614,17 @@ class LibraryCardDelegate(QStyledItemDelegate):
 
         meta_font = _font(11, 600)
         painter.setFont(meta_font)
-        # Ink on the signal band: never grey or yellow text on a coloured fill.
-        meta_color = QColor(palette["title_selected"] if selected else palette["meta_text"])
+        meta_color = QColor(palette["meta_text"])
         painter.setPen(meta_color)
         meta_rect = QRectF(
-            card.left() + 11.0 + shift,
+            card.left() + 11.0,
             title_rect.bottom() + 1,
             text_width_available,
             15,
         )
         category_label = self.category_labels.get(item.category, item.category)
-        left_text = f"No.{index.row() + 1:03d} / {category_label}"
+        number_text = f"No.{index.row() + 1:03d}"
+        left_text = f"{number_text} / {category_label}"
         kind_label = self.folder_label if item.kind == "folder" else item.kind.upper()
         kind_font = _font(11, 600, width=125)
         kind_width = min(
@@ -638,11 +639,35 @@ class LibraryCardDelegate(QStyledItemDelegate):
         )
         painter.setFont(meta_font)
         left_width = max(1.0, meta_rect.width() - kind_width - 8.0)
-        painter.drawText(
-            QRectF(meta_rect.left(), meta_rect.top(), left_width, 15),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            elide(left_text, meta_font, left_width),
-        )
+        if selected:
+            number_font = _font(11, 700)
+            marker = QRectF(
+                meta_rect.left() - 2.0,
+                meta_rect.top() + 0.5,
+                measure_text(number_text, number_font) + 8.0,
+                meta_rect.height() - 1.0,
+            )
+            painter.fillPath(cut_path(marker, 3.0), QColor(palette["selected_bg"]))
+            painter.setFont(number_font)
+            painter.setPen(QColor(palette["title_selected"]))
+            painter.drawText(marker, int(Qt.AlignmentFlag.AlignCenter), number_text)
+            rest_text = f"/ {category_label}"
+            rest_x = marker.right() + 5.0
+            rest_width = max(0.0, meta_rect.left() + left_width - rest_x)
+            painter.setFont(meta_font)
+            painter.setPen(meta_color)
+            if rest_width > 8.0:
+                painter.drawText(
+                    QRectF(rest_x, meta_rect.top(), rest_width, 15),
+                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                    elide(rest_text, meta_font, rest_width),
+                )
+        else:
+            painter.drawText(
+                QRectF(meta_rect.left(), meta_rect.top(), left_width, 15),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                elide(left_text, meta_font, left_width),
+            )
         if focused:
             # Registration brackets show keyboard focus on both selected and
             # unselected cards. They sit just outside the card on the viewport
@@ -912,7 +937,7 @@ class LibraryTableHeader(QHeaderView):
 
 
 class LibraryRowDelegate(QStyledItemDelegate):
-    """Paints one compact-table cell: title hierarchy, signal-filled selection."""
+    """Paints one compact-table cell: title hierarchy, chip + trace selection."""
 
     def paint(
         self,
@@ -929,14 +954,20 @@ class LibraryRowDelegate(QStyledItemDelegate):
         focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
         rect = QRectF(option.rect)
         if selected:
-            background = widget_token(option.widget, "signal")
-            foreground = widget_token(option.widget, "on_signal")
+            background = widget_token(option.widget, "chip")
+            foreground = widget_token(option.widget, "ink" if column == 0 else "ink2")
         else:
             background = widget_token(option.widget, "chip" if hovered else "paper")
             foreground = widget_token(option.widget, "ink" if column == 0 else "ink2")
         painter.save()
         painter.fillRect(option.rect, background)
-        if not selected:
+        if selected:
+            # RV-13: a 4 px trace bar marks the selected row instead of a
+            # full-width signal fill; trace is ink in light, signal in dark.
+            painter.fillRect(
+                rect.left(), rect.top(), 4.0, rect.height(), widget_token(option.widget, "trace")
+            )
+        else:
             painter.fillRect(
                 rect.left(),
                 rect.bottom(),
@@ -946,7 +977,8 @@ class LibraryRowDelegate(QStyledItemDelegate):
             )
         display = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         font = _font(13, 600 if column == 0 else 400)
-        text_rect = rect.adjusted(TABLE_CELL_PAD, 0, -TABLE_CELL_PAD, 0)
+        left_pad = TABLE_CELL_PAD + (4.0 if selected and column == 0 else 0.0)
+        text_rect = rect.adjusted(left_pad, 0, -TABLE_CELL_PAD, 0)
         painter.setFont(font)
         painter.setPen(foreground)
         ellipsized = elide(display, font, text_rect.width())

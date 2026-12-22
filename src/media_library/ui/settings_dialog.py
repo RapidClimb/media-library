@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -452,8 +453,10 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._fulltext_progress)
         actions = QHBoxLayout()
         actions.setSpacing(12)
+        # RV-11: one primary per settings page; 来源 keeps 保存来源 as the
+        # page's primary and starts / rebuilds the index as secondary.
         self._fulltext_start_button = self._new_button(
-            card, "primaryButton", self._on_fulltext_start_clicked
+            card, "secondaryButton", self._on_fulltext_start_clicked
         )
         self._fulltext_cancel_button = self._new_button(
             card, "secondaryButton", self._on_fulltext_cancel_clicked
@@ -496,6 +499,10 @@ class SettingsDialog(QDialog):
         key_row.setSpacing(12)
         self._tmdb_api_key_label = self._new_label(card, "settingsHint")
         self._tmdb_api_key_label.setMinimumWidth(156)
+        # RV-17: the English label ("TMDB API Key / Access Token", ~195 px)
+        # was clipped to 156 px in the narrow settings layout; let it wrap
+        # onto a second line instead of cutting the text.
+        self._tmdb_api_key_label.setWordWrap(True)
         self._tmdb_api_key_edit = QLineEdit(card)
         self._tmdb_api_key_edit.setObjectName("metadataInput")
         self._tmdb_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
@@ -536,19 +543,33 @@ class SettingsDialog(QDialog):
         self._auto_fingerprints_checkbox.setObjectName("settingsCheck")
         self._auto_fingerprints_checkbox.toggled.connect(self._on_auto_fingerprints_toggled)
         layout.addWidget(self._auto_fingerprints_checkbox)
-        actions = QHBoxLayout()
-        actions.setSpacing(12)
+        actions = QGridLayout()
+        actions.setHorizontalSpacing(12)
+        actions.setVerticalSpacing(8)
         self._backup_button = self._new_button(card, "secondaryButton", self._on_backup_clicked)
-        self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
+        self._full_backup_button = self._new_button(
+            card, "secondaryButton", self._on_full_backup_clicked
+        )
         self._restore_button = self._new_button(card, "secondaryButton", self._on_restore_clicked)
+        self._full_restore_button = self._new_button(
+            card, "secondaryButton", self._on_full_restore_clicked
+        )
+        self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
+        self._import_metadata_button = self._new_button(
+            card, "secondaryButton", self._on_import_metadata_clicked
+        )
         self._diagnostics_button = self._new_button(
             card, "secondaryButton", self._on_export_diagnostics_clicked
         )
-        actions.addWidget(self._backup_button)
-        actions.addWidget(self._export_button)
-        actions.addWidget(self._restore_button)
-        actions.addWidget(self._diagnostics_button)
-        actions.addStretch(1)
+        actions.addWidget(self._backup_button, 0, 0)
+        actions.addWidget(self._full_backup_button, 0, 1)
+        actions.addWidget(self._restore_button, 1, 0)
+        actions.addWidget(self._full_restore_button, 1, 1)
+        actions.addWidget(self._export_button, 2, 0)
+        actions.addWidget(self._import_metadata_button, 2, 1)
+        actions.addWidget(self._diagnostics_button, 3, 0, 1, 2)
+        actions.setColumnStretch(0, 1)
+        actions.setColumnStretch(1, 1)
         layout.addSpacing(4)
         layout.addLayout(actions)
         self._storage_status_label = self._new_label(card, "settingsHint")
@@ -975,6 +996,129 @@ class SettingsDialog(QDialog):
             return
         self._set_storage_status(self._t("settings.storage.backup_done", path=str(path)))
 
+    def _on_full_backup_clicked(self) -> None:
+        try:
+            path = self._context.backup_service.backup_full()
+        except Exception as exc:
+            logger.exception("Could not create full backup package")
+            self._set_storage_status(
+                self._t("settings.storage.full_backup_failed", detail=str(exc))
+            )
+            return
+        self._set_storage_status(self._t("settings.storage.full_backup_done", path=str(path)))
+
+    def _on_full_restore_clicked(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.full_restore_dialog_title"),
+            str(self._context.backup_service.backups_dir),
+            self._t("settings.storage.full_backup_filter"),
+        )
+        if selected:
+            self._restore_full_from_path(Path(selected))
+
+    def _restore_full_from_path(self, path: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.full_restore_confirm_title"),
+            self._t("settings.storage.full_restore_confirm", name=path.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self._context.backup_service.restore_full_backup(path)
+        except Exception as exc:
+            logger.exception("Could not restore full backup package")
+            self._set_storage_status(
+                self._t("settings.storage.full_restore_failed", detail=str(exc))
+            )
+            return False
+        volumes = getattr(self._context, "playback_volumes", None)
+        if volumes is not None and hasattr(volumes, "reload"):
+            volumes.reload()
+        self._set_storage_status(
+            self._t("settings.storage.full_restore_done", path=str(result.restored_from))
+        )
+        self._refresh_cache_label()
+        QMessageBox.information(
+            self,
+            self._t("settings.storage.full_restore_confirm_title"),
+            self._t("settings.storage.full_restore_restart", safety=str(result.safety_backup)),
+        )
+        return True
+
+    def _on_import_metadata_clicked(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.import_metadata_dialog_title"),
+            str(self._context.backup_service.exports_dir),
+            self._t("settings.storage.import_metadata_filter"),
+        )
+        if selected:
+            self._import_metadata_from_path(Path(selected))
+
+    def _import_metadata_from_path(self, path: Path) -> bool:
+        try:
+            preview = self._context.backup_service.preview_metadata_import(path)
+        except Exception as exc:
+            logger.exception("Could not preview metadata JSON import")
+            self._set_storage_status(
+                self._t("settings.storage.import_metadata_failed", detail=str(exc))
+            )
+            return False
+        if preview.conflicts:
+            lines = [
+                self._t(
+                    "settings.storage.import_metadata_conflict_line",
+                    name=conflict.item_name,
+                    field=conflict.field,
+                    current=conflict.current_value,
+                    incoming=conflict.incoming_value,
+                )
+                for conflict in preview.conflicts[:8]
+            ]
+            if len(preview.conflicts) > 8:
+                lines.append("…")
+            conflicts_text = "\n".join(lines)
+        else:
+            conflicts_text = self._t("settings.storage.import_metadata_no_conflicts")
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.import_metadata_preview_title"),
+            self._t(
+                "settings.storage.import_metadata_preview",
+                matched=preview.matched_items,
+                unmatched=preview.unmatched_items,
+                new=preview.new_fields,
+                updated=preview.updated_fields,
+                unchanged=preview.unchanged_fields,
+                conflicts=len(preview.conflicts),
+                conflicts_text=conflicts_text,
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self._context.backup_service.import_metadata(path)
+        except Exception as exc:
+            logger.exception("Could not import metadata JSON")
+            self._set_storage_status(
+                self._t("settings.storage.import_metadata_failed", detail=str(exc))
+            )
+            return False
+        self._set_storage_status(
+            self._t(
+                "settings.storage.import_metadata_done",
+                applied=result.applied_fields,
+                conflicts=result.skipped_conflicts,
+            )
+        )
+        return True
+
     def _on_export_clicked(self) -> None:
         try:
             path = self._context.backup_service.export_metadata()
@@ -1158,8 +1302,11 @@ class SettingsDialog(QDialog):
         self._storage_title.setText(t("settings.storage.title"))
         self._storage_hint.setText(t("settings.storage.hint"))
         self._backup_button.setText(t("settings.storage.backup"))
+        self._full_backup_button.setText(t("settings.storage.full_backup"))
         self._export_button.setText(t("settings.storage.export"))
+        self._import_metadata_button.setText(t("settings.storage.import_metadata"))
         self._restore_button.setText(t("settings.storage.restore"))
+        self._full_restore_button.setText(t("settings.storage.full_restore"))
         self._diagnostics_button.setText(t("settings.storage.diagnostics"))
         self._disk_usage_title.setText(t("settings.storage.disk_title"))
         self._disk_usage_hint.setText(t("settings.storage.disk_hint"))

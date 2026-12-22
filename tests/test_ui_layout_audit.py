@@ -17,8 +17,11 @@ from ui_layout_audit import (
     AUDIT_DIALOG_SIZES,
     AUDIT_LANGUAGES,
     AUDIT_WINDOW_SIZES,
+    CONTRAST_PAIRS,
     SETTINGS_SECTIONS,
+    audit_contrast,
     audit_layout,
+    contrast_ratio,
     create_audit_env,
     create_audit_window,
     dialog_factories,
@@ -27,6 +30,7 @@ from ui_layout_audit import (
 )
 
 from media_library.ui.dialog_scaffold import WrappedLabel
+from media_library.ui.paint_kit import set_ui_language, ui_font
 from media_library.ui.settings_dialog import SettingsDialog
 
 
@@ -77,6 +81,60 @@ def test_audit_helpers_detect_clipped_wrapped_label(qapp) -> None:
     kinds = {finding.kind for finding in audit_layout(host)}
     assert "wrapped-label-clipped" in kinds
     host.close()
+
+
+def test_audit_helpers_detect_clipped_plain_label(qapp) -> None:
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    label = QLabel("A label whose text is wider than its box", host)
+    label.setFixedWidth(40)
+    label.setToolTip("")
+    layout.addWidget(label)
+    host.resize(240, 60)
+    host.show()
+    qapp.processEvents()
+    findings = audit_layout(host)
+    assert "label-clipped" in {finding.kind for finding in findings}
+    host.close()
+
+
+def test_audit_helpers_detect_missing_glyph_boxes(qapp) -> None:
+    # RV-8 regression probe: U+25BE fell into Saira, which has no glyph for
+    # it.  Shaping "继续 2 ▾" with the zh_CN stack must surface one .notdef;
+    # the same text without the caret is clean.
+    set_ui_language("zh_CN")
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    label = QLabel("继续 2 ▾", host)
+    label.setFont(ui_font(13, 500))
+    layout.addWidget(label)
+    host.resize(260, 60)
+    host.show()
+    qapp.processEvents()
+    try:
+        findings = audit_layout(host)
+        assert "glyph-missing" in {finding.kind for finding in findings}
+        label.setText("继续 2")
+        qapp.processEvents()
+        assert audit_layout(host) == []
+    finally:
+        host.close()
+
+
+def test_audit_contrast_passes_both_themes_and_catches_the_rv7_pair() -> None:
+    from media_library.ui.endfield import endfield_tokens
+
+    assert audit_contrast() == []
+    for theme in ("default", "dark"):
+        tokens = endfield_tokens(theme)
+        for state, foreground, background, minimum in CONTRAST_PAIRS:
+            ratio = contrast_ratio(tokens[foreground], tokens[background])
+            assert ratio + 1e-6 >= minimum, (
+                f"{theme}/{state} {foreground} on {background} is {ratio:.2f}:1 < {minimum}:1"
+            )
+    # White text on signal yellow (the old dark selection) is far below AA.
+    assert contrast_ratio("#FFFFFF", "#FFFA00") < 1.5
+    assert contrast_ratio("#161616", "#FFFA00") > 7.0
 
 
 def test_audit_helpers_detect_overlapping_siblings(qapp) -> None:
@@ -134,24 +192,33 @@ def test_dialog_layout_audit_across_languages_and_sizes(
     _settle(qapp)
 
 
-def test_main_window_layout_audit_across_languages_and_sizes(qapp, audit_env, audit_window) -> None:
+def test_main_window_layout_audit_across_themes_languages_and_sizes(
+    qapp, audit_env, audit_window
+) -> None:
     window = audit_window
-    for language in AUDIT_LANGUAGES:
-        assert window.set_language(language) is True
-        _settle(qapp)
-        for width, height in AUDIT_WINDOW_SIZES:
-            window.resize(width, height)
+    try:
+        for theme in ("default", "dark"):
+            assert window.set_theme(theme) is True
             _settle(qapp, 40)
-            if window._model.rowCount() > 0:
-                window._list_view.setCurrentIndex(window._model.index(0, 0))
+            for language in AUDIT_LANGUAGES:
+                assert window.set_language(language) is True
                 _settle(qapp)
-            findings = audit_layout(window)
-            assert findings == [], format_findings(
-                f"MainWindow at {window.width()}x{window.height()} [{language}]",
-                findings,
-            )
-    assert window.set_language("zh_CN") is True
-    _settle(qapp)
+                for width, height in AUDIT_WINDOW_SIZES:
+                    window.resize(width, height)
+                    _settle(qapp, 40)
+                    if window._model.rowCount() > 0:
+                        window._list_view.setCurrentIndex(window._model.index(0, 0))
+                        _settle(qapp)
+                    findings = audit_layout(window)
+                    assert findings == [], format_findings(
+                        f"MainWindow [{theme}] at {window.width()}x{window.height()} [{language}]",
+                        findings,
+                    )
+    finally:
+        assert window.set_theme("default") is True
+        assert window.set_language("zh_CN") is True
+        window.resize(1280, 800)
+        _settle(qapp)
 
 
 def test_detail_primary_actions_stay_visible_at_minimum_size(qapp, audit_env, audit_window) -> None:

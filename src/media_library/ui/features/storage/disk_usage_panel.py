@@ -221,6 +221,7 @@ class DiskUsagePanel(QWidget):
         )
         used_bar = QProgressBar(row)
         used_bar.setObjectName("diskUsedBar")
+        used_bar.setProperty("endfieldProgressTone", "capacity")
         used_bar.setRange(0, 1000)
         used_bar.setValue(max(0, min(1000, round(record.used_percent * 10))))
         used_bar.setTextVisible(False)

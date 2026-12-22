@@ -26,6 +26,7 @@ from ..metadata.providers import provider_available
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
+from .paint_kit import text_width
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -82,6 +83,9 @@ class MetadataBatchDialog(QDialog):
         self.resize(1020, 740)
         self._build_ui()
         polish_endfield(self)
+        self._source_label.setMinimumWidth(
+            text_width(self._source_label.text(), self._source_label.font()) + 4
+        )
         self.batch_item_started.connect(self._on_item_started)
         self.batch_item_finished.connect(self._on_item_finished)
         self.batch_finished.connect(self._on_batch_finished)
@@ -107,9 +111,9 @@ class MetadataBatchDialog(QDialog):
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
-        source_label = QLabel(t("metadata.batch.source"), self)
-        source_label.setObjectName("detailKey")
-        controls.addWidget(source_label)
+        self._source_label = QLabel(t("metadata.batch.source"), self)
+        self._source_label.setObjectName("detailKey")
+        controls.addWidget(self._source_label)
         self._source_combo = QComboBox(self)
         self._source_combo.setObjectName("categoryCombo")
         if self._online:
@@ -187,8 +191,10 @@ class MetadataBatchDialog(QDialog):
         right.addWidget(self._candidate_list, 1)
         bind_row = QHBoxLayout()
         bind_row.setSpacing(8)
+        # RV-11: 开始查询 owns the primary emphasis; per-candidate binding
+        # is a secondary action.
         self._bind_button = QPushButton(t("metadata.batch.bind"), self)
-        self._bind_button.setObjectName("primaryButton")
+        self._bind_button.setObjectName("secondaryButton")
         self._bind_button.setEnabled(False)
         self._bind_button.clicked.connect(self._bind_selected_candidate)
         bind_row.addWidget(self._bind_button)

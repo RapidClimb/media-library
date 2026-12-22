@@ -47,6 +47,27 @@ class FullTextHitDialog(CenteredDialog):
         self.resize(640, 480)
         self._build_ui(item_title)
         polish_endfield(self)
+        self._fit_to_content()
+
+    def _fit_to_content(self) -> None:
+        """Grow the dialog to the height of its wrapped header and rows.
+
+        RV-17: the dialog kept a fixed 640x480 / 560x420 envelope from when
+        the header description fit on one line; once it wrapped (and with
+        the selectable rows above the snippet) the layout squeezed the
+        snippet and let the footer overlap it.  The default height now
+        follows the layout, and the minimum height is what the same copy
+        needs at the narrowest allowed width.
+        """
+        root = self.findChild(QWidget, "root")
+        layout = root.layout() if root is not None else None
+        if layout is None:
+            return
+        required = max(480, layout.sizeHint().height())
+        narrow = layout.heightForWidth(560) if layout.hasHeightForWidth() else 0
+        minimum = narrow if narrow > 0 else layout.sizeHint().height()
+        self.setMinimumSize(560, max(420, minimum))
+        self.resize(640, max(required, minimum))
 
     @property
     def hit(self) -> TextHit:

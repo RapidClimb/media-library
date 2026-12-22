@@ -379,20 +379,25 @@ def test_selected_card_paint_follows_progress_and_palette(qapp, theme: str) -> N
         assert _diff_pixels(halfway, landed) > 0
         assert _diff_pixels(resting, landed) > 0
 
-        band = QColor(palette["selected_bg"])
+        bar = QColor(palette["selected_bg"])
         paper = QColor(palette["card_bg"])
-        # The selected title band is a signal rectangle that grows downward;
-        # the surrounding card ground stays paper. Ink is used as its text
-        # colour, not as the band fill (and signal never becomes a text colour).
-        assert halfway.pixelColor(10, 140) == band
+        # RV-13: selection keeps the card on paper; a 4 px signal bar along
+        # the bottom edge grows with the landing animation and the title band
+        # never fills yellow.
+        assert landed.pixelColor(10, 140) == paper
+        assert landed.pixelColor(10, 160) == paper
+        assert halfway.pixelColor(10, 140) == paper
         assert halfway.pixelColor(10, 160) == paper
-        assert landed.pixelColor(10, 160) == band
-        assert landed.pixelColor(10, 140) == band
-        # The placeholder cover does not invert into ink; selection is carried
-        # by the signal title band and trace border alone.
-        assert landed.pixelColor(20, 60) == QColor(palette["cover_bg"])
-        # At zero progress the selected card has not painted its title band yet.
         assert resting.pixelColor(10, 160) == paper
+        # The placeholder cover does not invert into ink either.
+        assert landed.pixelColor(20, 60) == QColor(palette["cover_bg"])
+        # Bottom signal bar: present when landed / halfway, zero-width at rest.
+        bar_y = CELL_HEIGHT - 6
+        assert landed.pixelColor(30, bar_y) == bar
+        assert halfway.pixelColor(30, bar_y) == bar
+        assert halfway.pixelColor(180, bar_y) == paper
+        assert landed.pixelColor(180, bar_y) == bar
+        assert resting.pixelColor(30, bar_y) == paper
     finally:
         widget.close()
         widget.deleteLater()

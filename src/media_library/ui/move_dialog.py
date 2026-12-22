@@ -25,6 +25,7 @@ from .dialog_scaffold import DialogHeader, WrappedLabel
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_size
+from .paint_kit import LABEL_WIDTH, text_width, ui_font
 from .status_feedback import announce_status
 from .widgets import LanguageComboBox
 
@@ -148,9 +149,19 @@ class MoveDialog(CenteredDialog):
 
         category_row = QHBoxLayout()
         category_row.setSpacing(12)
+        # RV-17: key column was a fixed 110 px; "Destination folder" in en
+        # needs ~122 px and was clipped.  Measure the longest localized key.
+        key_font = ui_font(11, 700, width=LABEL_WIDTH)
+        key_width = max(
+            [110]
+            + [
+                text_width(t(key), key_font) + 2
+                for key in ("inbox.move.category_label", "inbox.move.root_label")
+            ]
+        )
         category_label = QLabel(t("inbox.move.category_label"), root)
         category_label.setObjectName("detailKey")
-        category_label.setFixedWidth(110)
+        category_label.setFixedWidth(key_width)
         self._category_combo = LanguageComboBox(root)
         self._category_combo.setObjectName("categoryCombo")
         self._category_combo.setMinimumWidth(290)
@@ -175,7 +186,7 @@ class MoveDialog(CenteredDialog):
         root_row.setSpacing(12)
         root_label = QLabel(t("inbox.move.root_label"), root)
         root_label.setObjectName("detailKey")
-        root_label.setFixedWidth(110)
+        root_label.setFixedWidth(key_width)
         self._root_combo = LanguageComboBox(root)
         self._root_combo.setObjectName("categoryCombo")
         self._root_combo.setMinimumWidth(290)

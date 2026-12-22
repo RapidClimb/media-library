@@ -108,19 +108,23 @@ def test_polish_uses_wide_label_axis_for_uppercase_eyebrows_only(qapp) -> None:
 
 
 def test_attention_and_muted_tones_are_readable_ink_not_signal_or_red(qapp) -> None:
-    assert set(_TONE_COLOR) == {"ink", "muted", "attention"}
-    assert set(_TONE_COLOR.values()) == {"ink", "ink2"}
+    assert set(_TONE_COLOR) == {"ink", "muted", "attention", "on_signal"}
+    assert set(_TONE_COLOR.values()) == {"ink", "ink2", "on_signal"}
     parent = QWidget()
     label = QLabel("status", parent)
-    for theme, ink, muted in (
-        ("default", "#161616", "#5C5C5C"),
-        ("dark", "#EDEDED", "#A3A3A3"),
+    for theme, ink, muted, on_signal in (
+        ("default", "#161616", "#5C5C5C", "#161616"),
+        ("dark", "#EDEDED", "#A3A3A3", "#161616"),
     ):
         parent.setProperty("endfieldTheme", theme)
         set_text_tone(label, "attention")
         assert label.palette().color(QPalette.ColorRole.WindowText).name().upper() == ink
         set_text_tone(label, "muted")
         assert label.palette().color(QPalette.ColorRole.WindowText).name().upper() == muted
+        # Selected rows sit on the signal fill; their labels switch to the
+        # on_signal ink so dark mode clears 16:1 instead of white-on-yellow.
+        set_text_tone(label, "on_signal")
+        assert label.palette().color(QPalette.ColorRole.WindowText).name().upper() == on_signal
     with pytest.raises(ValueError, match="Unknown text tone"):
         set_text_tone(label, "danger")
 

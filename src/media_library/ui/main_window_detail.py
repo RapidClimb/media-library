@@ -39,6 +39,8 @@ from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
     BOOKMARKS,
     COVER_KEYS,
+    DETAIL_KEY_MAX_WIDTH,
+    DETAIL_KEY_MIN_WIDTH,
     MIXED_VIEW,
 )
 from .metadata_batch_dialog import MetadataBatchDialog
@@ -46,6 +48,7 @@ from .metadata_dialog import MetadataDialog
 from .metadata_health_dialog import MetadataHealthDialog
 from .move_dialog import MoveDialog
 from .move_history_dialog import MoveHistoryDialog
+from .paint_kit import LABEL_WIDTH, text_width, ui_font
 
 if TYPE_CHECKING:
     pass
@@ -185,7 +188,33 @@ class DetailMixin(MainWindowMixinBase):
         self._populate_detail_membership(item, is_bookmark)
         self._populate_detail_rating(item)
         self._update_refetch_button()
+        self._update_detail_key_column_width()
+        self._sync_detail_action_rows()
         self._detail_stack.setCurrentIndex(1)
+
+    def _update_detail_key_column_width(self) -> None:
+        """Size the detail key column from the active language's longest key.
+
+        A fixed 68 px column clipped "Library folder", "In collections" and the
+        Japanese "ライブラリフォルダー" (RV-9).  Measuring every key label with
+        the detailKey font keeps the column stable per language while letting
+        the value column use the rest of the 332 px dossier.
+        """
+        if not self._detail_key_labels:
+            return
+        font = ui_font(11, 700, width=LABEL_WIDTH)
+        widest = max(text_width(label.text(), font) for label in self._detail_key_labels.values())
+        width = max(DETAIL_KEY_MIN_WIDTH, min(int(widest) + 2, DETAIL_KEY_MAX_WIDTH))
+        for label in self._detail_key_labels.values():
+            if label.width() != width or label.minimumWidth() != width:
+                label.setFixedWidth(width)
+        self._detail_key_column_width = width
+
+    def _sync_detail_action_rows(self) -> None:
+        """Show a field's action row only while one of its buttons is visible."""
+        for field, widget in self._detail_action_widgets.items():
+            buttons = self._detail_action_buttons[field]
+            widget.setVisible(any(not button.isHidden() for button in buttons))
 
     def _set_detail_value(self, field: str, text: str, visible: bool | None = None) -> None:
         self._detail_values[field].setText(text)

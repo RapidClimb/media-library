@@ -21,7 +21,12 @@ from typing import TYPE_CHECKING
 
 from .database import Database, escape_like
 from .library.models import IGNORED_NAMES, item_is_missing
-from .search_index import match_query
+from .search_index import (
+    TEXT_SHORT_TABLE,
+    bigram_tokens,
+    ensure_text_short_index,
+    query_plan,
+)
 from .text_sources import (
     MAX_SOURCES_PER_ITEM,
     SourceTooLarge,
@@ -262,6 +267,15 @@ class FullTextIndex:
 
     @staticmethod
     def _delete_orphan_chunks(connection: sqlite3.Connection) -> None:
+        try:
+            connection.execute(
+                f"DELETE FROM {TEXT_SHORT_TABLE} "
+                "WHERE source_id NOT IN (SELECT id FROM text_sources)"
+            )
+            connection.commit()
+        except sqlite3.Error:
+            connection.rollback()
+            logger.warning("Could not prune orphan short text chunks")
         while True:
             rows = connection.execute(
                 """
@@ -290,7 +304,8 @@ class FullTextIndex:
         chunks: list[str],
         now: str,
         chunk_offsets: list[int] | None = None,
-    ) -> int:
+        next_chunk_rowid: int = 1,
+    ) -> tuple[int, int]:
         offsets_json = json.dumps(list(chunk_offsets or []))
         if existing_id is None:
             cursor = connection.execute(
@@ -317,6 +332,7 @@ class FullTextIndex:
         else:
             source_id = int(existing_id)
             connection.execute("DELETE FROM library_text_search WHERE source_id = ?", (source_id,))
+            connection.execute(f"DELETE FROM {TEXT_SHORT_TABLE} WHERE source_id = ?", (source_id,))
             connection.execute(
                 """
                 UPDATE text_sources
@@ -336,15 +352,19 @@ class FullTextIndex:
                     source_id,
                 ),
             )
+        next_rowid = next_chunk_rowid
         if chunks:
+            chunk_rowids = list(range(next_chunk_rowid, next_chunk_rowid + len(chunks)))
+            next_rowid = next_chunk_rowid + len(chunks)
             connection.executemany(
                 """
                 INSERT INTO library_text_search (
-                    source_id, item_id, source_kind, relative_path, chunk_index, text
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    rowid, source_id, item_id, source_kind, relative_path, chunk_index, text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
+                        chunk_rowid,
                         source_id,
                         candidate.item_id,
                         candidate.source_kind,
@@ -352,10 +372,23 @@ class FullTextIndex:
                         index,
                         chunk,
                     )
-                    for index, chunk in enumerate(chunks)
+                    for chunk_rowid, (index, chunk) in zip(
+                        chunk_rowids, enumerate(chunks), strict=True
+                    )
                 ],
             )
-        return source_id
+            connection.executemany(
+                f"""
+                INSERT INTO {TEXT_SHORT_TABLE} (
+                    source_id, item_id, chunk_rowid, tokens
+                ) VALUES (?, ?, ?, ?)
+                """,
+                [
+                    (source_id, candidate.item_id, chunk_rowid, bigram_tokens(chunk))
+                    for chunk_rowid, chunk in zip(chunk_rowids, chunks, strict=True)
+                ],
+            )
+        return source_id, next_rowid
 
     # ------------------------------------------------------------------ refresh
     def _refresh_items(self) -> list[_RefreshItem]:
@@ -442,7 +475,16 @@ class FullTextIndex:
         items = self._refresh_items()
         connection = self.database.connect()
         try:
+            ensure_text_short_index(connection)
             self._delete_orphan_chunks(connection)
+            next_chunk_rowid = (
+                int(
+                    connection.execute(
+                        "SELECT COALESCE(MAX(rowid), 0) FROM library_text_search"
+                    ).fetchone()[0]
+                )
+                + 1
+            )
             existing = self._existing_sources(connection)
             candidates: list[_Candidate] = []
             expected_keys: set[tuple[int, str]] = set()
@@ -474,6 +516,9 @@ class FullTextIndex:
                     for record in stale_rows:
                         connection.execute(
                             "DELETE FROM library_text_search WHERE source_id = ?", (record.id,)
+                        )
+                        connection.execute(
+                            f"DELETE FROM {TEXT_SHORT_TABLE} WHERE source_id = ?", (record.id,)
                         )
                         connection.execute("DELETE FROM text_sources WHERE id = ?", (record.id,))
                     connection.commit()
@@ -576,7 +621,7 @@ class FullTextIndex:
                             ) = entry
                             connection.execute("SAVEPOINT text_source")
                             try:
-                                self._store_source(
+                                _source_id, next_chunk_rowid = self._store_source(
                                     connection,
                                     candidate,
                                     prior.id if prior is not None else None,
@@ -585,6 +630,7 @@ class FullTextIndex:
                                     chunks=chunks,
                                     chunk_offsets=chunk_offsets,
                                     now=_utc_now(),
+                                    next_chunk_rowid=next_chunk_rowid,
                                 )
                                 connection.execute("RELEASE SAVEPOINT text_source")
                                 stored.append(entry)
@@ -603,7 +649,7 @@ class FullTextIndex:
                                     [],
                                     [],
                                 )
-                                self._store_source(
+                                _source_id, next_chunk_rowid = self._store_source(
                                     connection,
                                     candidate,
                                     prior.id if prior is not None else None,
@@ -612,6 +658,7 @@ class FullTextIndex:
                                     chunks=[],
                                     chunk_offsets=[],
                                     now=_utc_now(),
+                                    next_chunk_rowid=next_chunk_rowid,
                                 )
                                 stored.append(prepared_error)
                         connection.commit()
@@ -670,6 +717,10 @@ class FullTextIndex:
         try:
             total = int(connection.execute("SELECT COUNT(*) FROM text_sources").fetchone()[0])
             connection.execute("DELETE FROM library_text_search")
+            try:
+                connection.execute(f"DELETE FROM {TEXT_SHORT_TABLE}")
+            except sqlite3.Error:
+                logger.warning("Could not clear the short full-text index")
             connection.execute("DELETE FROM text_sources")
             connection.commit()
             return total
@@ -723,38 +774,89 @@ class FullTextIndex:
         text = query.strip()
         if not text:
             return []
-        match = match_query(text)
+        plan = query_plan(text)
         rows: list[sqlite3.Row] = []
         safe_limit = max(1, min(int(limit), 500))
         connection = self.database.connect()
         if cancel is not None:
             connection.set_progress_handler(lambda: 1 if cancel() else 0, 10_000)
         try:
-            if match is not None:
+            if plan is not None:
                 try:
-                    rows = connection.execute(
-                        """
-                        SELECT library_text_search.item_id, library_text_search.source_kind,
-                               library_text_search.relative_path,
-                               library_text_search.chunk_index, library_text_search.text,
-                               source.chunk_offsets_json
-                        FROM library_text_search
-                        JOIN text_sources AS source
-                          ON source.id = library_text_search.source_id
-                        WHERE library_text_search MATCH ? AND source.status = 'indexed'
-                        ORDER BY bm25(library_text_search), library_text_search.item_id,
-                                 library_text_search.chunk_index
-                        LIMIT ?
-                        """,
-                        (match, safe_limit),
-                    ).fetchall()
+                    if plan.short_tokens and not ensure_text_short_index(connection):
+                        plan = None
+                    elif plan.trigram is not None and plan.short_tokens:
+                        trigram_match = plan.trigram
+                        short_match = " ".join(
+                            '"' + token.replace('"', '""') + '"' for token in plan.short_tokens
+                        )
+                        rows = connection.execute(
+                            """
+                            SELECT chunk.item_id, chunk.source_kind, chunk.relative_path,
+                                   chunk.chunk_index, chunk.text, source.chunk_offsets_json
+                            FROM library_text_search AS chunk
+                            JOIN text_sources AS source ON source.id = chunk.source_id
+                            WHERE chunk.rowid IN (
+                                SELECT rowid FROM library_text_search
+                                WHERE library_text_search MATCH ?
+                                INTERSECT
+                                SELECT CAST(chunk_rowid AS INTEGER)
+                                FROM library_text_search_short
+                                WHERE library_text_search_short MATCH ?
+                            )
+                            AND source.status = 'indexed'
+                            ORDER BY chunk.item_id, chunk.chunk_index
+                            LIMIT ?
+                            """,
+                            (trigram_match, short_match, safe_limit),
+                        ).fetchall()
+                    elif plan.short_tokens:
+                        short_match = " ".join(
+                            '"' + token.replace('"', '""') + '"' for token in plan.short_tokens
+                        )
+                        rows = connection.execute(
+                            """
+                            SELECT chunk.item_id, chunk.source_kind, chunk.relative_path,
+                                   chunk.chunk_index, chunk.text, source.chunk_offsets_json
+                            FROM library_text_search_short
+                            JOIN library_text_search AS chunk
+                              ON chunk.rowid = CAST(
+                                  library_text_search_short.chunk_rowid AS INTEGER
+                              )
+                            JOIN text_sources AS source
+                              ON source.id = library_text_search_short.source_id
+                            WHERE library_text_search_short MATCH ?
+                              AND source.status = 'indexed'
+                            ORDER BY bm25(library_text_search_short),
+                                     chunk.item_id, chunk.chunk_index
+                            LIMIT ?
+                            """,
+                            (short_match, safe_limit),
+                        ).fetchall()
+                    else:
+                        rows = connection.execute(
+                            """
+                            SELECT library_text_search.item_id, library_text_search.source_kind,
+                                   library_text_search.relative_path,
+                                   library_text_search.chunk_index, library_text_search.text,
+                                   source.chunk_offsets_json
+                            FROM library_text_search
+                            JOIN text_sources AS source
+                              ON source.id = library_text_search.source_id
+                            WHERE library_text_search MATCH ? AND source.status = 'indexed'
+                            ORDER BY bm25(library_text_search), library_text_search.item_id,
+                                     library_text_search.chunk_index
+                            LIMIT ?
+                            """,
+                            (plan.trigram, safe_limit),
+                        ).fetchall()
                 except sqlite3.Error:
                     if cancel is not None and cancel():
                         raise TextSearchCancelled() from None
                     logger.exception("Full-text chunk query failed; falling back to LIKE")
                     rows = []
-                    match = None
-            if match is None:
+                    plan = None
+            if plan is None:
                 pattern = f"%{escape_like(text)}%"
                 rows = connection.execute(
                     """

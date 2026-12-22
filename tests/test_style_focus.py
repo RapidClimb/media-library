@@ -327,8 +327,8 @@ def test_frame_focus_rect_brackets_use_trace(qapp, theme: str) -> None:
 
 
 @pytest.mark.parametrize("theme", [LIGHT, DARK], ids=["light", "dark"])
-def test_frame_focus_rect_on_a_selected_row_uses_ink_on_signal(qapp, theme: str) -> None:
-    """A selected row is filled signal; dark-theme trace (= signal) would vanish."""
+def test_frame_focus_rect_on_a_selected_row_uses_trace(qapp, theme: str) -> None:
+    """RV-13: selected rows sit on chip, so focus brackets use trace."""
     style = EndfieldStyle()
     widget = _widget(theme)
     option = QStyleOption()
@@ -340,10 +340,10 @@ def test_frame_focus_rect_on_a_selected_row_uses_ink_on_signal(qapp, theme: str)
         lambda painter: style.drawPrimitive(PE.PE_FrameFocusRect, option, painter, widget),
     )
     brackets = image.pixelColor(5, 1)
-    assert _rgb_near(brackets, _token(theme, "on_signal"))
-    assert _count_near(image, _token(theme, "on_signal")) > 40
+    assert _rgb_near(brackets, _token(theme, "trace"))
+    assert _count_near(image, _token(theme, "trace")) > 40
     if theme == DARK:
-        assert _count_near(image, _token(theme, "trace")) == 0
+        assert _count_near(image, _token(theme, "on_signal")) == 0
 
 
 TOOL_CASES = [

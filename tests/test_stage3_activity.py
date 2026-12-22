@@ -603,7 +603,7 @@ def test_main_window_activity_entry_panel_and_three_languages(
             assert window._activity_button.toolTip().startswith("3 recent")
             assert window.set_language("ja") is True
             qapp.processEvents()
-            assert window._activity_button.text() == "アクティビティ"
+            assert window._activity_button.text() == "操作履歴"
             assert "最近 3 件" in window._activity_button.toolTip()
             assert window.set_language("zh_CN") is True
             qapp.processEvents()

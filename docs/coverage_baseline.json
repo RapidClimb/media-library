@@ -1,0 +1,20 @@
+{
+  "format": "media-library-coverage-baseline",
+  "version": 1,
+  "updated_at": "2026-12-22T11:10:43+00:00",
+  "services": {
+    "database": 95.05,
+    "library.service": 86.7,
+    "search_index": 82.56,
+    "text_index": 85.1,
+    "backup": 82.87,
+    "maintenance": 87.0,
+    "tagging": 87.62,
+    "collections": 95.57,
+    "bookmarks": 91.6,
+    "metadata.service": 88.97,
+    "playback.positions": 96.58,
+    "playback.volumes": 87.39,
+    "settings": 91.82
+  }
+}

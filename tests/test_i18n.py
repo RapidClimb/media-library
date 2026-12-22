@@ -39,7 +39,7 @@ def test_translator_switches_live_and_emits_once(qapp) -> None:
     assert translator.native_name("ja") == "日本語"
     translator.set_language("ja")
     assert translator.tr("app.name") == "メディアライブラリ"
-    assert translator.tr("update.title") == "アップデートを確認"
+    assert translator.tr("update.title") == "更新を確認"
 
 
 def test_translator_formats_values_and_handles_missing_keys(qapp) -> None:
@@ -111,3 +111,45 @@ def test_guide_uses_current_settings_section_names() -> None:
         guide = catalog["guide.settings.body"]
         for section in ("interface", "network", "sources", "storage", "about"):
             assert catalog[f"settings.nav.{section}"] in guide, (language, section)
+
+
+def _deprecated_terms_from_terminology_doc() -> list[str]:
+    doc = Path(__file__).resolve().parents[1] / "docs" / "JAPANESE_UI_TERMINOLOGY.md"
+    assert doc.is_file()
+    text = doc.read_text(encoding="utf-8")
+    assert "| 采用 | 废弃 | 保留 | 备注 |" in text
+    terms: list[str] = []
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) != 4:
+            continue
+        adopted, deprecated, kept, note = cells
+        if adopted in {"采用", "---"} or set(adopted) <= {"-", ":"}:
+            continue
+        if not deprecated or deprecated == "—":
+            continue
+        terms.extend(re.findall(r"`([^`]+)`", deprecated))
+    assert terms, "terminology doc must list deprecated writings"
+    return terms
+
+
+def test_p2_4_deprecated_terminology_is_absent() -> None:
+    japanese = load_catalogs()["ja"]
+    deprecated_terms = _deprecated_terms_from_terminology_doc()
+    assert len(deprecated_terms) >= 50
+    for term in deprecated_terms:
+        hits = [key for key, value in japanese.items() if term in value]
+        assert not hits, f"deprecated Japanese UI wording {term!r} still used by {hits[:5]}"
+
+
+def test_p2_4_katakana_ratio_target() -> None:
+    japanese = load_catalogs()["ja"]
+    katakana = re.compile(r"[\u30a0-\u30ff\u31f0-\u31ff]")
+    total_chars = sum(len(value) for value in japanese.values())
+    katakana_chars = sum(len(katakana.findall(value)) for value in japanese.values())
+    assert total_chars > 0
+    assert katakana_chars / total_chars <= 0.20, (
+        f"katakana character ratio {katakana_chars / total_chars:.2%} exceeds 20%"
+    )
