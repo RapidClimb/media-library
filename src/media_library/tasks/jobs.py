@@ -257,6 +257,14 @@ class JobManager(QObject):
         if len(self._pending) >= self._max_pending:
             return False
         self._pending.append(spec)
+        self.event.emit(
+            JobEvent(
+                key=spec.key,
+                kind=spec.kind,
+                event="queued",
+                group=spec.group,
+            )
+        )
         self._pump()
         return True
 

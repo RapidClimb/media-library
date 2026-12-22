@@ -324,9 +324,12 @@ def test_main_window_continue_watching_button_opens_item_and_clears_filters(
             return int(QDialog.DialogCode.Accepted)
 
     monkeypatch.setattr(main_window_module, "ContinueWatchingDialog", FakeContinueWatchingDialog)
-    assert win._continue_watching_button.text() == "继续观看…"
-    assert win._continue_watching_button.accessibleName() == "继续观看…"
-    assert win._continue_watching_button.isEnabled() is True
+    assert win._continue_button.text() == "继续 1 ▾"
+    assert win._continue_button.accessibleName() == "继续观看与阅读，共 1 项"
+    assert win._continue_button.isEnabled() is True
+    assert win._continue_watching_action.text() == "继续观看（1）…"
+    assert win._continue_watching_action.isVisible() is True
+    assert win._continue_reading_action.isVisible() is False
 
     # Put the window in a state where Alpha is hidden by every filter layer.
     win._nav_buttons["games"].click()
@@ -336,7 +339,7 @@ def test_main_window_continue_watching_button_opens_item_and_clears_filters(
     win._apply_filter_state(LibraryFilterState(completion="finished", favorites_only=True))
     assert _model_names(win) == []
 
-    win._continue_watching_button.click()
+    win._continue_watching_action.trigger()
     qapp.processEvents()
     assert calls[0] == (True, True)
     assert calls[1] == "exec"
@@ -382,9 +385,11 @@ def test_main_window_manual_completion_toggle_updates_detail_button_and_filter(
     # is still selected, so its toggle button is rebuilt with the English label.
     assert win.set_language("en") is True
     qapp.processEvents()
-    assert win._continue_watching_button.text() == "Continue watching…"
+    assert win._continue_button.text() == "Continue 1 ▾"
+    assert win._continue_watching_action.text() == "Continue watching (1)…"
     assert win._current_item is not None and win._current_item.id == items["Alpha"].id
     assert win._completion_button.text() == "Mark finished"
     win.set_language("zh_CN")
     qapp.processEvents()
-    assert win._continue_watching_button.text() == "继续观看…"
+    assert win._continue_button.text() == "继续 1 ▾"
+    assert win._continue_watching_action.text() == "继续观看（1）…"

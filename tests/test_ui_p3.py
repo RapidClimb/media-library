@@ -98,7 +98,10 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
     # search, the frequent continue-watching action, tools and scan remain.
     assert window._search_input.width() >= 420
     assert window._search_input.isVisible()
-    assert window._continue_watching_button.isVisible()
+    assert window._continue_button.isVisible() is False
+    assert window._continue_button.text() == "继续 0 ▾"
+    assert window._continue_reading_action.isVisible() is False
+    assert window._continue_watching_action.isVisible() is False
     assert window._tools_button.isVisible()
     assert window._scan_button.isVisible()
     assert window._scan_button.objectName() == "primaryButton"
@@ -110,16 +113,24 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
     assert window._tools_button.accessibleName() == "工具"
     actions = window._tools_menu.actions()
     assert [action.text() for action in actions] == [
-        "管理目录",
-        "馆藏体检…",
+        "入库",
+        "管理目录…",
         "导入预览…",
+        "资料与维护",
         "合集…",
+        "文件与目录体检…",
+        "查找与阅读",
         "阅读器…",
         "全文搜索…",
         "重复文件…",
         "相似图片…",
     ]
-    assert actions == list(window._tool_actions)
+    assert [action for action in actions if not action.isSeparator()] == list(window._tool_actions)
+    assert [action.text() for action in window._tools_section_actions.values()] == [
+        "入库",
+        "资料与维护",
+        "查找与阅读",
+    ]
     assert not hasattr(window, "_move_history_action")
 
     # Clicking the tools button pops its QMenu.
@@ -141,7 +152,7 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
         assert window._scan_button.text() == "正在扫描…"
         assert window._tools_button.isEnabled() is False
         assert all(action.isEnabled() is False for action in window._tool_actions)
-        assert window._continue_watching_button.isEnabled() is True
+        assert window._continue_button.isEnabled() is True
     finally:
         window._scanning = False
         window._update_scan_button()
@@ -360,7 +371,7 @@ def test_main_window_tool_strips_are_neutral_except_metadata_progress(
     assert window._scan_button.objectName() == "primaryButton"
     for button in (
         window._tools_button,
-        window._continue_watching_button,
+        window._continue_button,
         window._tag_manager_button,
         window._bulk_tags_button,
     ):

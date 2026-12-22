@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Signal
 
 from ..filters import LibraryFilterState
 from ..settings import (
+    LIBRARY_VIEW_MODES,
     PROXY_MODES,
     THEMES,
     AppSettings,
@@ -163,6 +164,39 @@ class SettingsController(QObject):
             return True
         candidate = replace(self._settings, view_state=view_state)
         return self._save(candidate, "error.save_view_state")
+
+    def set_remember_window_state(self, enabled: bool) -> bool:
+        if not isinstance(enabled, bool):
+            raise ValueError("remember_window_state must be a boolean")
+        if enabled == self._settings.remember_window_state:
+            return True
+        candidate = replace(self._settings, remember_window_state=enabled)
+        if not self._save(candidate, "error.save_remember_window_state"):
+            return False
+        logger.info("Remember window state enabled=%s", enabled)
+        return True
+
+    def set_library_view_mode(self, mode: str) -> bool:
+        if mode not in LIBRARY_VIEW_MODES:
+            raise ValueError(f"Unsupported library_view_mode: {mode}")
+        if mode == self._settings.library_view_mode:
+            return True
+        candidate = replace(self._settings, library_view_mode=mode)
+        if not self._save(candidate, "error.save_library_view_mode"):
+            return False
+        logger.info("Library view mode changed to %s", mode)
+        return True
+
+    def set_reader_comic_immersive(self, enabled: bool) -> bool:
+        if not isinstance(enabled, bool):
+            raise ValueError("reader_comic_immersive must be a boolean")
+        if enabled == self._settings.reader_comic_immersive:
+            return True
+        candidate = replace(self._settings, reader_comic_immersive=enabled)
+        if not self._save(candidate, "error.save_reader_comic_immersive"):
+            return False
+        logger.info("Comic immersive mode enabled=%s", enabled)
+        return True
 
     def set_online_metadata_sources(
         self, enabled_sources: list[str] | tuple[str, ...], tmdb_api_key: str

@@ -27,7 +27,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 播放 / 阅读 | `playback_sessions`、`game_sessions`、`reading_positions` 等 | 播放位置、历史、完播状态、游戏计时与阅读进度；阅读版式偏好是全局设置。 |
 | 全文索引 | `text_sources` | 从 TXT / EPUB / 字幕 / LRC / NFO 提取文本并分片，FTS5 检索；v23 增加绝对偏移映射用于阅读器定位。 |
 | 维护 | 指纹索引、体检、移动历史、重复 / 相似查找 | 指纹归位、根重定位、导入预览、扫描规则、可撤销移动；重复 / 相似查找只读。 |
-| 基础设施 | 设置、备份、诊断、自检、任务、缓存 | `settings.py`（schema 12）、`backup.py`、`diagnostics.py`、`selfcheck.py`、`tasks/`、`online_cache.py`。 |
+| 基础设施 | 设置、会话与活动状态、备份、诊断、自检、任务、缓存 | `settings.py`（schema 13）、`ui_state.py`、`activity.py`、`backup.py`、`diagnostics.py`、`selfcheck.py`、`tasks/`、`online_cache.py`。 |
 
 ## 3. 分层架构
 
@@ -41,6 +41,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 │ 应用服务层                                                    │
 │ library · metadata · playback · reader · text_index/search    │
 │ collections · mixed · images · storage · maintenance · tasks   │
+│ activity（观察任务事件流、脱敏历史与取消 / 重试委托）             │
 └───────────────┬──────────────────────────────────────────────┘
                 │ 领域对象、事务、作业取消 / 进度
 ┌───────────────▼──────────────────────────────────────────────┐
@@ -51,7 +52,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL；大库目录查询经 `CatalogController.query_page` 投递到有界 `JobManager` 后台作业并用信号回主线程，其余后台任务通过 `TaskCenter` / `JobManager` + 信号回到主线程。
+- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin（含会话恢复 `session`、拖放导入 `drop` 与活动入口 `activity`）；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL；大库目录查询经 `CatalogController.query_page` 投递到有界 `JobManager` 后台作业并用信号回主线程，其余后台任务通过 `TaskCenter` / `JobManager` + 信号回到主线程。活动入口只订阅 `TaskCenter.job_event` 并由 `ActivityService` 记录，不另建调度器。
 - **应用服务层**：领域逻辑与文件访问集中于此；`media_files.py`、`identity.py`、`path_identity.py`、`filesystem.py` 统一路径身份、排序、目录项与链接判断。只读领域（`images/`、`mixed/`、`storage/`）不提供删除 / 清理能力。
 - **基础设施层**：`database.py` 负责迁移与连接；`paths.py` 决定运行根（冻结态为 exe 上两级，开发态为 `.dev-home/`，可由 `MEDIA_LIBRARY_HOME` 覆盖）；`backup.py` 在迁移前创建并校验快照。
 - **外部适配**：`playback/` 封装 libmpv；`games.py` 用 Windows Job Object 跟踪进程树；`image_plugins.py` 容错注册 AVIF / HEIF；`metadata/` 封装本地解析与在线来源。
@@ -65,6 +66,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 5. **播放 / 阅读**：播放器成功载入后开始会话，结束 / 切换 / 退出时结算；游戏通过 Job Object 统计活动进程数归零时结束会话；阅读进度按“条目 + 相对路径”保存，版式偏好写入全局设置。
 6. **备份与自检**：迁移前自动生成并校验 `library-pre-migration-*.db`；`--self-check` 在隔离 home 中检查版本、schema、翻译完整性、libmpv、AVIF / HEIF 与数据库完整性，输出 `data/self-check.json`。
 7. **目录查询与绘制**：馆藏 ≤1000 条同步刷新以保持低延迟；超过阈值时输入防抖 160 ms，在后台按 SQL 排序 / 分页查询（`CatalogPageQuery`，每页 300），过期或取消的结果直接丢弃，结果在主线程应用并保留选中与滚动；根解析结果与合集 / 混合合集徽标集合按 revision 缓存，计数查询跳过投影专用 JOIN。`LibraryCardDelegate.paint()` 只读内存封面缓存，未命中按稳定 key 与设备像素比排入 `CoverArtLoader` 的 `JobManager`（最新请求优先、全局 `cover_art=2`）；缩略图生成按目标路径单飞，失败 / 取消不写 `(0,0)` 负缓存。
+8. **会话与活动**：开启“记住窗口状态”时，`UiStateStore` 读写 `data/ui_state.json`（schema 1，窗口几何 / 最大化 / 屏幕 / 详情栏开合）；位置与缩放 400 ms 防抖保存，关闭详情栏与退出时立即保存，屏幕越界或损坏文件安全回退，关闭开关清除该文件。`ActivityService` 观察 `TaskCenter.job_event`（含 `JobManager` 的 queued / started / progress / finished / failed / cancelled 事件），把活动与最近 50 条结束摘要写入脱敏的 `data/activity.json`，仅在主线程更新活动面板；取消 / 重试委托既有任务入口，启动时把遗留未完成任务标记为上次运行中断。
 
 ## 5. 工程护栏
 
@@ -87,9 +89,9 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 项目 | 值 |
 |---|---|
 | 版本 / 状态 | `1.17.0`，2026-12-21 正式发布（未签名） |
-| 数据库 / 设置 schema | v24 / v12 |
-| 翻译 | `zh_CN` / `en` / `ja` 各 1,699 keys |
-| 源码 / 测试 | 154 个 Python 源文件（`ui/` 75 个）；107 个 `test_*.py`，当前工作树全量基线 1051 passed / 4 skipped |
+| 数据库 / 设置 schema | v24 / v13 |
+| 翻译 | `zh_CN` / `en` / `ja` 各 1,777 keys |
+| 源码 / 测试 | 160 个 Python 源文件（`ui/` 79 个）；112 个 `test_*.py`，当前工作树全量基线 1079 passed / 4 skipped（阶段 3 待提交） |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

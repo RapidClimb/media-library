@@ -126,6 +126,7 @@ class TaskCenter(QObject):
     scan_started = Signal()
     scan_finished = Signal(object)
     scan_failed = Signal(str)
+    scan_cancelled = Signal()
     metadata_started = Signal(int)
     metadata_item_started = Signal(str)
     metadata_item_updated = Signal(int)
@@ -135,6 +136,7 @@ class TaskCenter(QObject):
     fingerprints_progress = Signal(int, int)
     fingerprints_finished = Signal(object)
     fingerprints_failed = Signal(str)
+    fingerprints_cancelled = Signal()
     busy_changed = Signal()
     job_event = Signal(object)
 
@@ -181,6 +183,7 @@ class TaskCenter(QObject):
                     self.busy_changed.emit()
                 elif event.event == "cancelled":
                     self._scan_job_active = False
+                    self.scan_cancelled.emit()
                     self.busy_changed.emit()
             elif event.key == METADATA_JOB_KEY:
                 if event.event == "finished":
@@ -212,6 +215,7 @@ class TaskCenter(QObject):
                     self.busy_changed.emit()
                 elif event.event == "cancelled":
                     self._fingerprint_job_active = False
+                    self.fingerprints_cancelled.emit()
                     self.busy_changed.emit()
         self.job_event.emit(event)
 
@@ -254,6 +258,7 @@ class TaskCenter(QObject):
         signals.item_updated.connect(self.metadata_item_updated.emit)
         signals.item_started.connect(self.metadata_item_started.emit)
         signals.progress.connect(self.metadata_progress.emit)
+        signals.progress.connect(self._emit_metadata_activity_progress)
 
         def runner(context: JobContext) -> object:
             cancel_adapter: object = _TokenCancelEvent(context.token, cancel_event)
@@ -287,6 +292,19 @@ class TaskCenter(QObject):
         self.metadata_started.emit(len(items))
         self.busy_changed.emit()
         return True
+
+    def _emit_metadata_activity_progress(self, done: int, total: int) -> None:
+        """Mirror metadata progress into the unified job event stream."""
+        self.job_event.emit(
+            JobEvent(
+                key=METADATA_JOB_KEY,
+                kind="metadata",
+                event="progress",
+                group="metadata",
+                done=int(done),
+                total=int(total),
+            )
+        )
 
     def _finish_metadata(self, report: object) -> None:
         signals = self._metadata_signals

@@ -54,7 +54,12 @@ def test_toolbar_width_and_readout_stay_stable_at_minimum_height(qapp, window) -
     window.resize(1120, 680)
     qapp.processEvents()
     expected = window._telemetry_bar.geometry()
-    assert expected.width() > 300
+    if window._telemetry_bar.isHidden():
+        # An empty library hides the telemetry band; the title column and
+        # toolbar width still need to stay fixed across categories.
+        assert window._library_is_empty()
+    else:
+        assert expected.width() > 300
     for category in ("games", "bookmarks", "mixed", "all"):
         window._on_category_clicked(category)
         qapp.processEvents()

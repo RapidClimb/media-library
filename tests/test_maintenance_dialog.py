@@ -155,7 +155,7 @@ def test_dialog_shows_root_health_missing_item_and_fingerprint_overview(
     dialog = open_dialog(env.context)
 
     assert dialog.objectName() == "maintenanceDialog"
-    assert dialog.windowTitle() == "馆藏体检"
+    assert dialog.windowTitle() == "文件与目录体检"
     assert dialog.isModal() is True
     # The dialog can now fit a 1280x720 logical screen (available height 680).
     assert dialog.minimumWidth() == 1000

@@ -600,7 +600,7 @@ def test_fulltext_setting_round_trip_defaults_and_errors(tmp_path: Path, monkeyp
 
     store.save(AppSettings(language="en", fulltext_search_enabled=False))
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == 12
+    assert raw["schema_version"] == 13
     assert raw["fulltext_search_enabled"] is False
     assert store.load().fulltext_search_enabled is False
 

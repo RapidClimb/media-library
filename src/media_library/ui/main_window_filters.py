@@ -300,16 +300,8 @@ class FilterMixin(MainWindowMixinBase):
         library_view = self._is_library_view()
         bookmark_view = self._current_category == BOOKMARKS
         filter_view = self._is_filter_view()
-        self._library_controls.setVisible(filter_view)
-        self._tag_filter_button.setVisible(filter_view)
-        self._saved_filters_button.setVisible(filter_view)
-        self._bulk_tags_button.setVisible(library_view)
-        self._tag_manager_button.setVisible(library_view)
-        self._new_bookmark_button.setVisible(bookmark_view)
-        self._favorites_only_button.setVisible(filter_view)
+        self._apply_chrome_visibility()
         self._favorites_only_button.setChecked(self._favorites_only)
-        self._sort_label.setVisible(filter_view)
-        self._sort_combo.setVisible(filter_view)
         tag_filter_active = filter_view and bool(self._selected_tag_ids)
         advanced_active = library_view and self._advanced_filter_active()
         active = tag_filter_active or advanced_active

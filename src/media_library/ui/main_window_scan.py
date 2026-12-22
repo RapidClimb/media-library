@@ -28,6 +28,9 @@ class ScanMixin(MainWindowMixinBase):
         self._scan_button.setText(
             t("library.scan.scanning") if self._scanning else t("library.scan.button")
         )
+        self._scan_button.setToolTip(
+            t("library.scan.scanning") if self._scanning else t("library.scan.button_tooltip")
+        )
         self._scan_button.setEnabled(not self._scanning)
         self._tools_button.setEnabled(not self._scanning)
         for action in self._tool_actions:
@@ -189,6 +192,16 @@ class ScanMixin(MainWindowMixinBase):
             )
             self._scan_status_label.setText(self._scan_status_text())
 
+    def _on_scan_cancelled(self) -> None:
+        self._scanning = False
+        self._pending_rescan = False
+        self._scan_error = None
+        self._stats_dirty = True
+        self._update_scan_button()
+        self._scan_status_label.setText(self._scan_status_text())
+        if self._current_item is None:
+            self._reload_items(preserve_selection=True)
+
     def _on_scan_finished(self, report: object) -> None:
         if not isinstance(report, ScanReport):
             self._on_scan_failed("Unexpected scan result")
@@ -259,6 +272,13 @@ class ScanMixin(MainWindowMixinBase):
         if self._auto_fingerprint_rerun and self._settings.auto_build_fingerprints:
             self._auto_fingerprint_rerun = False
             self._maybe_start_auto_fingerprints()
+
+    def _on_fingerprints_cancelled(self) -> None:
+        self._fingerprint_progress = None
+        self._fingerprint_error = None
+        self._last_fingerprint_report = None
+        self._auto_fingerprint_rerun = False
+        self._scan_status_label.setText(self._scan_status_text())
 
     def _on_fingerprints_failed(self, message: str) -> None:
         self._fingerprint_progress = None

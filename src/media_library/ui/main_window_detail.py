@@ -113,10 +113,12 @@ class DetailMixin(MainWindowMixinBase):
     def _toggle_detail_panel(self) -> None:
         self._set_detail_collapsed(not self._detail_collapsed)
 
-    def _set_detail_collapsed(self, collapsed: bool) -> None:
+    def _set_detail_collapsed(self, collapsed: bool, *, persist: bool = True) -> None:
         self._detail_collapsed = bool(collapsed)
         self._detail_panel.setVisible(not self._detail_collapsed)
         self._update_detail_toggle_text()
+        if persist:
+            self._save_session_state_now()
 
     def _on_image_detail_item(self, item: LibraryItem | None) -> None:
         """Show the selected image-page card in the shared right dossier."""

@@ -56,7 +56,7 @@ def _write(path: Path, data: bytes = b"x") -> None:
 
 
 def test_default_settings_include_dlsite_and_save_writes_schema_8(tmp_path: Path) -> None:
-    assert SETTINGS_SCHEMA_VERSION == 12
+    assert SETTINGS_SCHEMA_VERSION == 13
     assert ONLINE_METADATA_SOURCE_IDS == ALL_SOURCES
     assert AppSettings().online_metadata_sources == ALL_SOURCES
     assert normalize_online_metadata_sources(["dlsite", "steam", "dlsite"]) == ("steam", "dlsite")
@@ -69,7 +69,7 @@ def test_default_settings_include_dlsite_and_save_writes_schema_8(tmp_path: Path
 
     assert store.load().online_metadata_sources == ALL_SOURCES
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 13
     assert raw["online_metadata_sources"] == list(ALL_SOURCES)
 
 
@@ -79,7 +79,7 @@ def test_disabling_dlsite_persists_and_is_not_readded_on_load(tmp_path: Path) ->
     store.save(AppSettings(online_metadata_sources=WITHOUT_DLSITE))
 
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == 12
+    assert raw["schema_version"] == 13
     assert raw["online_metadata_sources"] == list(WITHOUT_DLSITE)
     # Both the running store and a fresh store (next application start) keep it off.
     assert store.load().online_metadata_sources == WITHOUT_DLSITE
@@ -148,7 +148,7 @@ def test_legacy_credential_rewrite_keeps_migrated_dlsite_source(tmp_path: Path) 
 
     assert first.online_metadata_sources == ("tmdb", "dlsite")
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == 12
+    assert raw["schema_version"] == 13
     # The rewrite must persist the migrated list; a bare schema bump would make
     # the next load read the missing "dlsite" as an explicit opt-out.
     assert raw["online_metadata_sources"] == ["tmdb", "dlsite"]
@@ -354,7 +354,7 @@ def test_settings_dialog_dlsite_checkbox_saves_and_restores_switch(
         assert dialog._sources_status_label.text() == "来源设置已保存并立即生效。"
         assert checkbox.isChecked() is False
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
-        assert saved["schema_version"] == 12
+        assert saved["schema_version"] == 13
         assert saved["online_metadata_sources"] == list(WITHOUT_DLSITE)
 
         # English copy is translated from the same catalogue keys.
@@ -375,7 +375,7 @@ def test_settings_dialog_dlsite_checkbox_saves_and_restores_switch(
         assert window._settings.online_metadata_sources == ALL_SOURCES
         assert context.settings.online_metadata_sources == ALL_SOURCES
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
-        assert saved["schema_version"] == 12
+        assert saved["schema_version"] == 13
         assert saved["online_metadata_sources"] == list(ALL_SOURCES)
         assert SettingsStore(home / "data" / "config.json").load().online_metadata_sources == (
             ALL_SOURCES
@@ -487,7 +487,7 @@ def test_main_window_dlsite_switch_gates_buttons_and_fetch_entry_points(
         assert win._settings.online_metadata_sources == WITHOUT_DLSITE
         assert context.settings.online_metadata_sources == WITHOUT_DLSITE
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
-        assert saved["schema_version"] == 12
+        assert saved["schema_version"] == 13
         assert saved["online_metadata_sources"] == list(WITHOUT_DLSITE)
         assert win._fetch_new_metadata_button.isHidden() is True
         assert win._fetch_all_metadata_button.isHidden() is True
@@ -532,7 +532,7 @@ def test_main_window_dlsite_switch_gates_buttons_and_fetch_entry_points(
         assert win.set_online_metadata_sources(ALL_SOURCES, "") is True
         qapp.processEvents()
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
-        assert saved["schema_version"] == 12
+        assert saved["schema_version"] == 13
         assert saved["online_metadata_sources"] == list(ALL_SOURCES)
         assert win._fetch_new_metadata_button.isHidden() is False
         assert win._fetch_new_metadata_button.isEnabled() is True

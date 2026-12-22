@@ -9,7 +9,7 @@ of the window so existing behaviour and tests are unchanged.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction
@@ -61,12 +61,20 @@ if TYPE_CHECKING:
 ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
 MIXED_VIEW = "mixed"
-NAV_ENTRIES: tuple[str, ...] = (
-    ALL_VIEW,
-    *FOLDER_CATEGORIES,
-    BOOKMARKS,
-    MIXED_VIEW,
-    INBOX_CATEGORY,
+NAV_BROWSE: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
+NAV_ORGANIZE: tuple[str, ...] = (MIXED_VIEW, INBOX_CATEGORY)
+NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("browse", NAV_BROWSE),
+    ("organize", NAV_ORGANIZE),
+)
+NAV_ENTRIES: tuple[str, ...] = NAV_BROWSE + NAV_ORGANIZE
+# Transitional label: the collection workspace still opens the existing mixed
+# collections page until UI-3 adds the virtual / mixed tabs.
+NAV_LABEL_KEYS: dict[str, str] = {MIXED_VIEW: "nav.collections"}
+TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("ingest", ("manage", "import_preview")),
+    ("maintain", ("collections", "maintenance")),
+    ("find", ("reader", "fulltext_search", "duplicates", "similar_images")),
 )
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
 # Reserved heading width (covers the longest localized category title at the
@@ -99,13 +107,21 @@ class MainWindowChromeMixin:
         def _on_search_changed(self, text: str) -> None: ...
         def _open_roots_dialog(self) -> None: ...
         def _open_maintenance_dialog(self) -> None: ...
-        def _open_import_preview_dialog(self) -> None: ...
+        def _open_import_preview_dialog(
+            self, *args: Any, initial_source: Any = None, **kwargs: Any
+        ) -> None: ...
+        def _position_drop_hint(self) -> None: ...
+        def _hide_drop_hint(self) -> None: ...
+        def _open_activity_panel(self) -> None: ...
         def _open_collections_dialog(self, initial_collection_id: int | None = None) -> None: ...
         def _open_fulltext_search(self, initial_query: str = "") -> None: ...
         def _open_fulltext_search_from_search(self) -> None: ...
         def cancel_text_index(self) -> bool: ...
         def _open_continue_watching_dialog(self) -> None: ...
         def _open_continue_reading_dialog(self) -> None: ...
+        def _show_continue_menu(self) -> None: ...
+        def _update_continue_controls(self) -> None: ...
+        def _run_empty_state_action(self) -> None: ...
         def _open_reader_dialog(self) -> None: ...
         def _open_duplicates(self) -> None: ...
         def _open_similar_images(self) -> None: ...
@@ -148,6 +164,13 @@ class MainWindowChromeMixin:
         def _open_move_history(self) -> None: ...
 
     # ------------------------------------------------------------------ small factories
+    def _is_empty_state_showing(self) -> bool:
+        return (
+            hasattr(self, "_stack")
+            and hasattr(self, "_empty_state")
+            and self._stack.currentWidget() is self._empty_state
+        )
+
     def _new_button(self, parent: QWidget, object_name: str = "secondaryButton", *, handler=None):
         button = ChamferButton(parent)
         button.setObjectName(object_name)
@@ -181,7 +204,24 @@ class MainWindowChromeMixin:
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
         root_layout.addWidget(self._build_sidebar(root))
-        root_layout.addWidget(self._build_content(root), 1)
+        content = self._build_content(root)
+        root_layout.addWidget(content, 1)
+        self._root_widget = root
+        self._content_widget = content
+        self._drop_hint_frame = ToneFrame(root, alert=True)
+        self._drop_hint_frame.setObjectName("dropHintFrame")
+        self._drop_hint_frame.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        drop_hint_layout = QHBoxLayout(self._drop_hint_frame)
+        drop_hint_layout.setContentsMargins(16, 12, 16, 12)
+        drop_hint_layout.setSpacing(0)
+        self._drop_hint_label = QLabel(self._drop_hint_frame)
+        self._drop_hint_label.setObjectName("dropHintLabel")
+        self._drop_hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._drop_hint_label.setWordWrap(True)
+        self._drop_hint_label.setMaximumWidth(460)
+        self._drop_hint_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        drop_hint_layout.addWidget(self._drop_hint_label)
+        self._drop_hint_frame.hide()
 
     # ------------------------------------------------------------------ command rail
     def _build_sidebar(self, parent: QWidget) -> QFrame:
@@ -213,23 +253,32 @@ class MainWindowChromeMixin:
 
         self._section_label = QLabel(sidebar)
         self._section_label.setObjectName("sectionLabel")
+        self._sidebar_group_labels: dict[str, QLabel] = {"browse": self._section_label}
         layout.addWidget(self._section_label)
         layout.addSpacing(S["sm"])
 
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
-        for _index, category in enumerate(NAV_ENTRIES):
-            button = ChamferButton(sidebar)
-            button.setObjectName("navButton")
-            button.setCheckable(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(
-                lambda checked=False, value=category: self._on_category_clicked(value)
-            )
-            self._button_group.addButton(button)
-            self._nav_buttons[category] = button
-            layout.addWidget(button)
-            layout.addSpacing(S["xs"])
+        for group_key, entries in NAV_GROUPS:
+            if group_key != "browse":
+                layout.addSpacing(S["sm"])
+                organize_label = QLabel(sidebar)
+                organize_label.setObjectName("sectionLabel")
+                self._sidebar_group_labels[group_key] = organize_label
+                layout.addWidget(organize_label)
+                layout.addSpacing(S["xs"])
+            for category in entries:
+                button = ChamferButton(sidebar)
+                button.setObjectName("navButton")
+                button.setCheckable(True)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.clicked.connect(
+                    lambda checked=False, value=category: self._on_category_clicked(value)
+                )
+                self._button_group.addButton(button)
+                self._nav_buttons[category] = button
+                layout.addWidget(button)
+                layout.addSpacing(S["xs"])
         self._nav_buttons[self._current_category].setChecked(True)
 
         layout.addStretch(1)
@@ -308,14 +357,19 @@ class MainWindowChromeMixin:
         self._search_input.textChanged.connect(self._on_search_changed)
         self._search_input.returnPressed.connect(self._open_fulltext_search_from_search)
         toolbar.addWidget(self._search_input, 1)
-        self._continue_watching_button = self._new_button(
-            content, handler=self._open_continue_watching_dialog
+        self._continue_button = self._new_button(content, handler=self._show_continue_menu)
+        toolbar.addWidget(self._continue_button)
+        self._continue_menu = QMenu(content)
+        self._continue_menu.setObjectName("continueMenu")
+        self._continue_menu.setToolTipsVisible(True)
+        self._continue_watching_action = self._new_tool_action(
+            content, self._open_continue_watching_dialog
         )
-        toolbar.addWidget(self._continue_watching_button)
-        self._continue_reading_button = self._new_button(
-            content, handler=self._open_continue_reading_dialog
+        self._continue_reading_action = self._new_tool_action(
+            content, self._open_continue_reading_dialog
         )
-        toolbar.addWidget(self._continue_reading_button)
+        self._continue_menu.addAction(self._continue_watching_action)
+        self._continue_menu.addAction(self._continue_reading_action)
         self._tools_button = self._new_button(content, handler=self._show_tools_menu)
         toolbar.addWidget(self._tools_button)
         self._build_tools_menu(content)
@@ -381,6 +435,12 @@ class MainWindowChromeMixin:
         info_row.addWidget(self._hidden_mixed_button)
         info_row.addWidget(self._move_history_button)
         info_row.addWidget(self._detail_toggle_button)
+        self._activity_button = self._new_button(
+            content, "miniButton", handler=self._open_activity_panel
+        )
+        self._activity_button.setProperty("activityEntry", True)
+        self._activity_button.hide()
+        info_row.addWidget(self._activity_button)
         info_row.addStretch(1)
         info_row.addWidget(self._game_status_label)
         info_row.addWidget(self._scan_status_label)
@@ -441,7 +501,7 @@ class MainWindowChromeMixin:
         return content
 
     def _build_tools_menu(self, parent: QWidget) -> None:
-        """One menu for the secondary tools that used to crowd the toolbar."""
+        """One menu for the secondary tools, grouped by task."""
         menu = QMenu(parent)
         menu.setObjectName("toolsMenu")
         menu.setToolTipsVisible(True)
@@ -455,18 +515,27 @@ class MainWindowChromeMixin:
         self._fulltext_search_action = self._new_tool_action(parent, self._open_fulltext_search)
         self._duplicates_action = self._new_tool_action(parent, self._open_duplicates)
         self._similar_images_action = self._new_tool_action(parent, self._open_similar_images)
-        self._tool_actions: tuple[QAction, ...] = (
-            self._manage_action,
-            self._maintenance_action,
-            self._import_preview_action,
-            self._collections_action,
-            self._reader_action,
-            self._fulltext_search_action,
-            self._duplicates_action,
-            self._similar_images_action,
-        )
-        for action in self._tool_actions:
-            menu.addAction(action)
+        actions_by_key = {
+            "manage": self._manage_action,
+            "maintenance": self._maintenance_action,
+            "import_preview": self._import_preview_action,
+            "collections": self._collections_action,
+            "reader": self._reader_action,
+            "fulltext_search": self._fulltext_search_action,
+            "duplicates": self._duplicates_action,
+            "similar_images": self._similar_images_action,
+        }
+        self._tool_actions_by_key: dict[str, QAction] = actions_by_key
+        self._tools_section_actions: dict[str, QAction] = {}
+        ordered: list[QAction] = []
+        for group_key, action_keys in TOOLS_GROUPS:
+            section = menu.addSection("")
+            self._tools_section_actions[group_key] = section
+            for action_key in action_keys:
+                action = actions_by_key[action_key]
+                menu.addAction(action)
+                ordered.append(action)
+        self._tool_actions: tuple[QAction, ...] = tuple(ordered)
         self._tools_menu = menu
 
     # ------------------------------------------------------------------ toolbar / controls
@@ -510,7 +579,7 @@ class MainWindowChromeMixin:
         controls = QWidget(parent)
         row = QHBoxLayout(controls)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(4)
 
         def add_button(handler, object_name: str = "secondaryButton") -> ChamferButton:
             button = self._new_button(controls, object_name, handler=handler)
@@ -537,7 +606,7 @@ class MainWindowChromeMixin:
         row.addWidget(self._sort_label)
         self._sort_combo = LanguageComboBox(controls)
         self._sort_combo.setObjectName("categoryCombo")
-        self._sort_combo.setMinimumWidth(132)
+        self._sort_combo.setMinimumWidth(128)
         self._sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         row.addWidget(self._sort_combo)
         controls.hide()
@@ -632,6 +701,22 @@ class MainWindowChromeMixin:
         empty_layout.addWidget(self._empty_roots_heading)
         empty_layout.addSpacing(8)
         empty_layout.addWidget(self._empty_roots, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addSpacing(24)
+        self._empty_action_button = self._new_button(
+            self._empty_state, "primaryButton", handler=self._run_empty_state_action
+        )
+        self._empty_action_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._empty_action_button.hide()
+        empty_layout.addWidget(self._empty_action_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addSpacing(S["md"])
+        self._empty_secondary_button = self._new_button(
+            self._empty_state, handler=self._open_roots_dialog
+        )
+        self._empty_secondary_button.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._empty_secondary_button.hide()
+        empty_layout.addWidget(self._empty_secondary_button, 0, Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch(1)
         self._stack.addWidget(self._empty_state)
         column.addWidget(self._stack, 1)

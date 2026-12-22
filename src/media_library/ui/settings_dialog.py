@@ -214,7 +214,10 @@ class SettingsDialog(QDialog):
         # is visible, so the scroll area stays short and each page reads as a
         # flat list of fields separated by hairlines (no cut-corner cards).
         groups = (
-            ("interface", (self._build_language_card, self._build_theme_card)),
+            (
+                "interface",
+                (self._build_language_card, self._build_theme_card, self._build_session_card),
+            ),
             ("network", (self._build_network_card,)),
             (
                 "sources",
@@ -323,6 +326,21 @@ class SettingsDialog(QDialog):
             self._theme_buttons[theme] = button
             theme_row.addWidget(button, 1)
         layout.addLayout(theme_row)
+        return card
+
+    def _on_remember_window_toggled(self, checked: bool) -> None:
+        if checked == self._context.settings.remember_window_state:
+            return
+        if not self._host.set_remember_window_state(checked):
+            self._sync_controls()
+
+    def _build_session_card(self, content: QWidget) -> QWidget:
+        card, layout = self._new_section(content, "_session_title", "_session_hint")
+        layout.addSpacing(4)
+        self._remember_window_checkbox = QCheckBox(card)
+        self._remember_window_checkbox.setObjectName("settingsCheck")
+        self._remember_window_checkbox.toggled.connect(self._on_remember_window_toggled)
+        layout.addWidget(self._remember_window_checkbox)
         return card
 
     def _build_network_card(self, content: QWidget) -> QWidget:
@@ -593,6 +611,9 @@ class SettingsDialog(QDialog):
         theme = self._context.settings.theme
         for key, button in self._theme_buttons.items():
             button.setChecked(key == theme)
+        self._remember_window_checkbox.blockSignals(True)
+        self._remember_window_checkbox.setChecked(self._context.settings.remember_window_state)
+        self._remember_window_checkbox.blockSignals(False)
         mode = self._context.settings.proxy_mode
         mode_index = self._proxy_mode_combo.findData(mode)
         if mode_index >= 0:
@@ -1074,6 +1095,10 @@ class SettingsDialog(QDialog):
         for theme, button in self._theme_buttons.items():
             button.setText(t(f"settings.theme.{theme}"))
             button.setToolTip(t(f"settings.theme.{theme}_hint"))
+        self._session_title.setText(t("settings.session.title"))
+        self._session_hint.setText(t("settings.session.hint"))
+        self._remember_window_checkbox.setText(t("settings.session.remember"))
+        self._remember_window_checkbox.setToolTip(t("settings.session.remember_hint"))
         self._network_title.setText(t("settings.network.title"))
         self._network_hint.setText(t("settings.network.hint"))
         self._proxy_mode_label.setText(t("settings.network.proxy_mode"))

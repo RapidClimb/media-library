@@ -43,6 +43,7 @@ from .features.mixed import MixedCollectionsPage
 from .formatting import format_local_time, format_size
 from .library_view import LibraryCardDelegate, LibraryListModel
 from .main_window_actions import ActionsMixin
+from .main_window_activity import ActivityMixin
 from .main_window_catalog import CatalogMixin
 from .main_window_chrome import (
     ALL_VIEW,
@@ -53,11 +54,13 @@ from .main_window_chrome import (
     MainWindowChromeMixin,
 )
 from .main_window_detail import DetailMixin
+from .main_window_drop import DropImportMixin
 from .main_window_filters import FilterMixin
 from .main_window_fulltext import FullTextMixin
 from .main_window_games import GamesMixin, _ActiveGame
 from .main_window_metadata import MetadataSyncMixin
 from .main_window_scan import ScanMixin
+from .main_window_session import SessionStateMixin
 from .metadata_controller import MetadataController
 from .settings_controller import SettingsController
 from .settings_dialog import SettingsDialog
@@ -90,6 +93,9 @@ class MainWindow(
     FullTextMixin,
     GamesMixin,
     ActionsMixin,
+    SessionStateMixin,
+    DropImportMixin,
+    ActivityMixin,
     QMainWindow,
 ):
     """Top-level library window with live language switching and search."""
@@ -180,14 +186,20 @@ class MainWindow(
         self.resize(1380, 860)
         self._image_page_instance: ImageBrowserWidget | None = None
         self._mixed_page_instance: MixedCollectionsPage | None = None
+        self._init_session_state()
         self._build_ui()
+        self._init_drop_import()
+        self._init_activity_service()
         self._delegate.cover_ready.connect(self._list_view.viewport().update)
         self._restore_view_state()
+        self._restore_session_state()
         self._rating_widget.valueChanged.connect(self._on_rating_changed)
         polish_endfield(self)
         self._settings_ctl.theme_changed.connect(self._apply_theme)
         self._task_center.scan_finished.connect(self._on_scan_finished)
         self._task_center.scan_failed.connect(self._on_scan_failed)
+        self._task_center.scan_cancelled.connect(self._on_scan_cancelled)
+        self._task_center.fingerprints_cancelled.connect(self._on_fingerprints_cancelled)
         self._task_center.fingerprints_started.connect(self._on_fingerprints_started)
         self._task_center.fingerprints_progress.connect(self._on_fingerprints_progress)
         self._task_center.fingerprints_finished.connect(self._on_fingerprints_finished)
@@ -205,7 +217,6 @@ class MainWindow(
         self._retranslate_ui()
         self._install_shortcuts()
         self._sync_library_watcher(force=True)
-        self._center_on_screen()
         self._context.startup_timing.setdefault("window_constructed", time.perf_counter())
         self._startup_phase = 0
         self._startup_timer = QTimer(self)
@@ -387,13 +398,21 @@ class MainWindow(
         self.setWindowTitle(t("app.name"))
         self._brand_title.setText(t("app.name"))
         self._brand_tagline.setText(t("app.tagline"))
-        self._section_label.setText(t("nav.section"))
-        for index, category in enumerate(NAV_ENTRIES):
-            label = t(f"nav.{category}")
+        self._section_label.setText(t("nav.browse"))
+        self._sidebar_group_labels["organize"].setText(t("nav.organize"))
+        for index, category in enumerate(NAV_ENTRIES, start=1):
+            label_key = {
+                MIXED_VIEW: "nav.collections",
+            }.get(category, f"nav.{category}")
+            label = t(label_key)
             button = self._nav_buttons[category]
             visible_label = label.replace("&", "&&")
             button.setText(f"{index:02d}     {visible_label}")
             button.setAccessibleName(label)
+            tooltip = t("nav.shortcut_tooltip", label=label, shortcut=index)
+            if category == MIXED_VIEW:
+                tooltip = f"{tooltip}\n{t('nav.collections_tooltip')}"
+            button.setToolTip(tooltip)
         self._note_title.setText(t("sidebar.note.title"))
         self._note_body.setText(t("sidebar.note.body"))
         self._sidebar_stage.setText(t("sidebar.stage", version=__version__))
@@ -401,12 +420,16 @@ class MainWindow(
         self._page_title.setText(t(f"nav.{self._current_category}"))
         self._settings_button.setText(t("settings.open_button"))
         self._settings_button.setAccessibleName(t("settings.open_button"))
+        self._settings_button.setToolTip(t("settings.open_tooltip"))
         self._update_search_placeholder()
         self._search_input.setAccessibleName(t("library.search.accessible"))
+        self._search_input.setToolTip(t("library.search.tooltip"))
         tools_label = t("tools.label")
         self._tools_button.setText(f"{tools_label} ▾")
         self._tools_button.setAccessibleName(tools_label)
         self._tools_button.setToolTip(tools_label)
+        for group_key, section_action in self._tools_section_actions.items():
+            section_action.setText(t(f"tools.group.{group_key}"))
         self._manage_action.setText(t("library.roots.button"))
         self._maintenance_action.setText(t("maintenance.button"))
         self._maintenance_action.setToolTip(t("maintenance.button_tooltip"))
@@ -422,12 +445,7 @@ class MainWindow(
         self._duplicates_action.setToolTip(t("tools.duplicates_tooltip"))
         self._similar_images_action.setText(t("tools.similar_images"))
         self._similar_images_action.setToolTip(t("tools.similar_images_tooltip"))
-        self._continue_watching_button.setText(t("continue.watching.button"))
-        self._continue_watching_button.setAccessibleName(t("continue.watching.button"))
-        self._continue_watching_button.setToolTip(t("continue.watching.button_tooltip"))
-        self._continue_reading_button.setText(t("continue.reading.button"))
-        self._continue_reading_button.setAccessibleName(t("continue.reading.title"))
-        self._continue_reading_button.setToolTip(t("continue.reading.button_tooltip"))
+        self._update_continue_controls()
         self._read_button.setText(t("reader.open_button"))
         self._read_button.setToolTip(t("reader.open_tooltip"))
         self._read_button.setAccessibleName(t("reader.open_tooltip"))
@@ -477,6 +495,7 @@ class MainWindow(
         self._move_history_button.setText(t("inbox.history.button"))
         self._move_history_button.setToolTip(t("inbox.history.button"))
         self._update_scan_button()
+        self._update_activity_entry()
         self._scan_status_label.setText(self._scan_status_text())
         self._update_text_index_ui()
         if self._metadata_ctl.active:
@@ -494,6 +513,7 @@ class MainWindow(
         if self._startup_phase != 0:
             return
         self._startup_phase = 1
+        self._set_session_ready()
         self._context.startup_timing.setdefault("shown", time.perf_counter())
         self._startup_timer.start(0)
 
@@ -548,6 +568,7 @@ class MainWindow(
                 self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
             self._game_timer.stop()
             self._update_game_status_label()
+        self._flush_session_state_on_close()
         self._startup_timer.stop()
         self._task_center.shutdown()
         self._watcher.stop()

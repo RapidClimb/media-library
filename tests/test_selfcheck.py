@@ -43,7 +43,7 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert checks["translation_key_count"] > 100
     assert checks["image_avif"] is True
     assert checks["image_heif"] is True
-    assert checks["settings_schema"] == SETTINGS_SCHEMA_VERSION == 12
+    assert checks["settings_schema"] == SETTINGS_SCHEMA_VERSION == 13
     assert checks["auto_build_fingerprints"] is True
     assert checks["data_writable"] is True
     assert checks["thumbs_dir_ready"] is True

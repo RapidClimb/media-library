@@ -22,7 +22,7 @@ from ..media_files import (
     discover_media_files,
     media_action,
 )
-from ..reader import ReadableFile, discover_readable_files
+from ..reader import ReadableFile, ReadingPositions, discover_readable_files
 from .book_picker_dialog import BookPickerDialog
 from .collections_dialog import CollectionsDialog
 from .continue_reading_dialog import ContinueReadingDialog
@@ -114,16 +114,64 @@ class ActionsMixin(MainWindowMixinBase):
             return
         self._reload_items(preserve_selection=True)
 
+    def _continue_counts(self) -> tuple[int, int]:
+        """Return the real numbers of resumable playback and reading entries."""
+        watching = 0
+        reading = 0
+        try:
+            roots = {root.id: root.online for root in self._context.library.list_roots()}
+            watching = len(self._context.playback_positions.resumable(roots=roots))
+        except Exception:
+            logger.exception("Could not count resumable playback positions")
+        try:
+            recent = ReadingPositions(self._context.database).list_recent(limit=None)
+            reading = sum(1 for entry in recent if entry.percent < 99.5)
+        except Exception:
+            logger.exception("Could not count reading positions")
+        return watching, reading
+
+    def _update_continue_controls(self) -> None:
+        if not hasattr(self, "_continue_button"):
+            return
+        t = self._t
+        watching, reading = self._continue_counts()
+        total = watching + reading
+        self._continue_watching_action.setText(t("continue.watching.menu", count=watching))
+        self._continue_reading_action.setText(t("continue.reading.menu", count=reading))
+        self._continue_watching_action.setVisible(watching > 0)
+        self._continue_reading_action.setVisible(reading > 0)
+        label = t("continue.merged.button", count=total)
+        self._continue_button.setText(label)
+        self._continue_button.setAccessibleName(t("continue.merged.accessible", count=total))
+        self._continue_button.setToolTip(t("continue.merged.tooltip"))
+        visible = total > 0 and not self._library_is_empty() and not self._is_empty_state_showing()
+        self._continue_button.setVisible(visible)
+
+    def _show_continue_menu(self) -> None:
+        if not self._continue_button.isEnabled():
+            return
+        self._update_continue_controls()
+        self._continue_menu.popup(
+            self._continue_button.mapToGlobal(self._continue_button.rect().bottomLeft())
+        )
+
     def _open_continue_watching_dialog(self) -> None:
         dialog = ContinueWatchingDialog(self._context, self)
-        exec_and_release(dialog)
-        if dialog.selected_item_id is not None:
-            self.open_item_by_id(dialog.selected_item_id)
+        try:
+            exec_and_release(dialog)
+            selected_item_id = dialog.selected_item_id
+        finally:
+            self._update_continue_controls()
+        if selected_item_id is not None:
+            self.open_item_by_id(selected_item_id)
 
     def _open_continue_reading_dialog(self) -> None:
         dialog = ContinueReadingDialog(self._context, self)
-        exec_and_release(dialog)
-        position = dialog.selected_position
+        try:
+            exec_and_release(dialog)
+            position = dialog.selected_position
+        finally:
+            self._update_continue_controls()
         if position is None:
             return
         if position.item_id is None:
@@ -229,10 +277,13 @@ class ActionsMixin(MainWindowMixinBase):
         if self._current_item is not None:
             self._open_reader_for_item(self._current_item)
 
-    def _open_import_preview_dialog(self) -> None:
+    def _open_import_preview_dialog(self, *, initial_source: Path | None = None) -> None:
         if self._scanning:
             return
-        dialog = ImportPreviewDialog(self._context, self)
+        if initial_source is None:
+            dialog = ImportPreviewDialog(self._context, self)
+        else:
+            dialog = ImportPreviewDialog(self._context, self, initial_source=initial_source)
         exec_and_release(dialog)
         self._stats_dirty = True
         self._reload_items(preserve_selection=True)
@@ -314,4 +365,5 @@ class ActionsMixin(MainWindowMixinBase):
         # window size and position.
         if not getattr(self, "_screen_centered_on_show", False):
             self._screen_centered_on_show = True
-            self._center_on_screen()
+            if not self._apply_pending_window_state():
+                self._center_on_screen()

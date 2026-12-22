@@ -74,6 +74,7 @@ def run_self_check() -> int:
         checks["schema_at_least_18"] = context.schema_version >= 18
         checks["schema_at_least_19"] = context.schema_version >= 19
         checks["settings_schema"] = SETTINGS_SCHEMA_VERSION
+        checks["settings_schema_at_least_13"] = SETTINGS_SCHEMA_VERSION >= 13
         settings = context.settings
         checks["settings_language"] = settings.language
         checks["settings_theme"] = settings.theme
@@ -130,6 +131,7 @@ def run_self_check() -> int:
         report["home"] = str(paths.home)
         required = (
             "schema_at_least_18",
+            "settings_schema_at_least_13",
             "database_integrity_ok",
             "translations_complete",
             "image_avif",

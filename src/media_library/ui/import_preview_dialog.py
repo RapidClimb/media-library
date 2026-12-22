@@ -197,7 +197,13 @@ class ImportCommitWorker(QRunnable):
 class ImportPreviewDialog(ToolDialog):
     """Bilingual import preview: roots, candidates, and a confirmed import."""
 
-    def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        context: AppContext,
+        parent: QWidget | None = None,
+        *,
+        initial_source: Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self._context = context
         self._t = context.translator.tr
@@ -228,6 +234,11 @@ class ImportPreviewDialog(ToolDialog):
         self._update_selected_count()
         self._center_on_parent(parent)
         self.fit_to_available_screen()
+        if initial_source is not None:
+            # Layout is complete here. Fill the source and start the regular
+            # read-only preview worker; the user still has to confirm import.
+            self._source_edit.setText(str(initial_source))
+            self._on_analyze()
 
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:

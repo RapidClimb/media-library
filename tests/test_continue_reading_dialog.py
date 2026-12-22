@@ -187,7 +187,7 @@ def test_continue_reading_dialog_empty_state(qapp, tmp_path: Path) -> None:
         assert "暂无正在阅读的书" in dialog._empty_label.description_label.text()
         assert dialog._summary_label.isVisible() is False
         assert dialog._open_button.isEnabled() is False
-        assert dialog._open_button.isHidden() is True
+        assert dialog._open_button.isVisible() is False
         dialog._open_selected()
         assert dialog.selected_position is None
         assert dialog.result() != int(QDialog.DialogCode.Accepted)
@@ -279,6 +279,16 @@ def test_main_window_continue_reading_button_opens_reader_by_item_and_standalone
 
     win, context, items, loose = window
     folder = items["合集"]
+    _save(
+        context,
+        folder.id,
+        "卷一.txt",
+        Path(folder.full_path) / "卷一.txt",
+        40.0,
+        "2026-12-17T10:00:00+00:00",
+    )
+    ReadingPositions(context.database).save(loose, text_locator(0, 1), percent=12.0)
+    win._update_continue_controls()
     calls: list[object] = []
     selected: list[ReadingPosition | None] = []
 
@@ -302,15 +312,21 @@ def test_main_window_continue_reading_button_opens_reader_by_item_and_standalone
     monkeypatch.setattr(main_window_module, "ContinueReadingDialog", FakeContinueReadingDialog)
     monkeypatch.setattr(main_window_module, "ReaderDialog", FakeReaderDialog)
 
-    assert win._continue_reading_button.isEnabled() is True
-    assert win._continue_reading_button.text() == "继续阅读"
-    assert win._continue_reading_button.accessibleName() == "继续阅读"
-    assert win._continue_reading_button.toolTip() == "打开最近读过的书，从上次停下的位置继续"
+    assert win._continue_button.isEnabled() is True
+    assert win._continue_button.text() == "继续 2 ▾"
+    assert win._continue_button.accessibleName() == "继续观看与阅读，共 2 项"
+    assert win._continue_button.toolTip() == "从上次停下的位置继续观看或阅读"
+    assert win._continue_reading_action.text() == "继续阅读（2）…"
+    assert win._continue_reading_action.isVisible() is True
+    assert win._continue_watching_action.isVisible() is False
+
+    def open_reading_dialog() -> None:
+        win._continue_reading_action.trigger()
+        qapp.processEvents()
 
     # Cancelling the dialog opens nothing.
     selected.append(None)
-    win._continue_reading_button.click()
-    qapp.processEvents()
+    open_reading_dialog()
     assert calls == [("dialog", True, True), "dialog-exec"]
 
     # A book inside a library item: the path is rebuilt from the item folder
@@ -328,8 +344,7 @@ def test_main_window_continue_reading_button_opens_reader_by_item_and_standalone
         category="voice",
         root_id=folder.root_id,
     )
-    win._continue_reading_button.click()
-    qapp.processEvents()
+    open_reading_dialog()
     assert calls[0] == ("dialog", True, True)
     assert calls[1] == "dialog-exec"
     assert calls[2][0] == "reader"
@@ -349,8 +364,7 @@ def test_main_window_continue_reading_button_opens_reader_by_item_and_standalone
         percent=12.0,
         updated_at="2026-12-17T09:00:00+00:00",
     )
-    win._continue_reading_button.click()
-    qapp.processEvents()
+    open_reading_dialog()
     assert calls[0] == ("dialog", True, True)
     assert calls[1] == "dialog-exec"
     assert calls[2][0] == "reader"
@@ -373,21 +387,19 @@ def test_main_window_continue_reading_button_opens_reader_by_item_and_standalone
         relative_path="卷一.txt",
         title="已删除 / 卷一",
     )
-    win._continue_reading_button.click()
-    qapp.processEvents()
+    open_reading_dialog()
     assert calls == [("dialog", True, True), "dialog-exec"]
 
     # The toolbar entry follows the language switch.
     assert win.set_language("en") is True
     qapp.processEvents()
-    assert win._continue_reading_button.text() == "Continue reading"
-    assert win._continue_reading_button.accessibleName() == "Continue reading"
-    assert win._continue_reading_button.toolTip() == (
-        "Open a recently read book and pick up where you stopped"
-    )
+    assert win._continue_button.text() == "Continue 2 ▾"
+    assert win._continue_button.accessibleName() == "Continue watching and reading, 2 items"
+    assert win._continue_button.toolTip() == ("Resume watching or reading where you stopped")
+    assert win._continue_reading_action.text() == "Continue reading (2)…"
     assert win.set_language("zh_CN") is True
     qapp.processEvents()
-    assert win._continue_reading_button.text() == "继续阅读"
+    assert win._continue_button.text() == "继续 2 ▾"
 
 
 def test_continue_reading_dialog_lists_every_unfinished_book(qapp, tmp_path: Path) -> None:

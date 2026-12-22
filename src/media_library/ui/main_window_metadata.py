@@ -28,7 +28,7 @@ class MetadataSyncMixin(MainWindowMixinBase):
             return
         sync = self._dlsite_sync
         ctl = self._metadata_ctl
-        show_actions = self._is_library_view()
+        show_actions = self._is_library_view() and not self._is_empty_state_showing()
         self._metadata_actions_bar.setVisible(show_actions)
         self._batch_metadata_button.setVisible(show_actions)
         self._metadata_health_button.setVisible(show_actions)

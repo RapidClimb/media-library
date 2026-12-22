@@ -31,7 +31,7 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
     assert store.load() == AppSettings(language="en")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw == {
-        "schema_version": 12,
+        "schema_version": SETTINGS_SCHEMA_VERSION,
         "language": "en",
         "theme": "default",
         "proxy_mode": "system",
@@ -47,6 +47,9 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
         "reader_line_height": 185,
         "reader_measure": 640,
         "replaygain_mode": "off",
+        "remember_window_state": True,
+        "library_view_mode": "cards",
+        "reader_comic_immersive": True,
         "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb", "dlsite"],
         "view_state": {
             "category": "all",
@@ -191,7 +194,7 @@ def test_view_state_round_trips_and_v3_config_loads_defaults(tmp_path: Path) -> 
     )
     store.save(AppSettings(language="en", view_state=state))
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 13
     assert raw["view_state"]["tags"] == [3, 1]
     assert store.load().view_state == state
 
@@ -271,7 +274,7 @@ def test_legacy_plaintext_tmdb_key_is_migrated_out_of_config(tmp_path: Path) -> 
     assert "legacy-plaintext-key" not in raw_text
     raw = json.loads(raw_text)
     assert "tmdb_api_key" not in raw
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 13
     # The credential rewrite must persist the migrated sources list, otherwise
     # the next load would read the missing "dlsite" as an explicit opt-out.
     assert raw["online_metadata_sources"] == ["tmdb", "dlsite"]
@@ -327,7 +330,7 @@ def test_auto_build_fingerprints_defaults_to_true_and_round_trips(tmp_path: Path
     store.save(AppSettings(auto_build_fingerprints=False))
     assert store.load().auto_build_fingerprints is False
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 13
     assert raw["auto_build_fingerprints"] is False
     store.save(AppSettings(auto_build_fingerprints=True))
     assert store.load().auto_build_fingerprints is True
@@ -423,7 +426,7 @@ def test_player_settings_defaults_round_trip_and_legacy_v9_files(tmp_path: Path)
         )
     )
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 12
+    assert raw["schema_version"] == SETTINGS_SCHEMA_VERSION == 13
     assert raw["subtitle_font_size"] == 52
     assert raw["subtitle_outline"] == 3.5
     assert raw["replaygain_mode"] == "track"

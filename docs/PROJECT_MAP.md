@@ -1,13 +1,13 @@
 # 项目文件地图（v1.17.0）
 
-> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前版本 **1.17.0**（2026-12-21 正式发布；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v24**，设置 schema **v12**。
+> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前版本 **1.17.0**（2026-12-21 正式发布；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v24**，设置 schema **v13**。
 
 ## 顶层结构
 
 | 路径 | 内容 |
 |---|---|
-| `src/media_library/` | 应用源码：154 个 Python 文件（其中 `ui/` 75 个）+ 三语 locale + 字体 / Logo 资源 |
-| `tests/` | pytest 测试：107 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1051 passed / 4 skipped |
+| `src/media_library/` | 应用源码：160 个 Python 文件（其中 `ui/` 79 个）+ 三语 locale + 字体 / Logo 资源 |
+| `tests/` | pytest 测试：112 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1079 passed / 4 skipped（阶段 3 待提交） |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
@@ -22,7 +22,8 @@
 **入口与基础设施**
 
 - `app.py` — 组装 `AppContext`、bootstrap、后台服务装配；`__main__.py` / `__init__.py` — 入口与版本。
-- `database.py` — SQLite 迁移 v1–v24（v24 `recoverable_library_roots`：`library_roots.removed_at` 与仅约束活动根的身份唯一索引）；`settings.py` — 设置 schema 12（含全局阅读偏好）；`paths.py` / `json_store.py` / `credentials.py` — 路径、原子 JSON、Windows 凭据管理器。
+- `database.py` — SQLite 迁移 v1–v24（v24 `recoverable_library_roots`：`library_roots.removed_at` 与仅约束活动根的身份唯一索引）；`settings.py` — 设置 schema 13（含全局阅读偏好、`remember_window_state`、`library_view_mode`、`reader_comic_immersive`）；`ui_state.py` — 窗口状态 schema 1 存储与屏幕夹取；`paths.py` / `json_store.py` / `credentials.py` — 路径、原子 JSON、Windows 凭据管理器。
+- `activity.py` — 最小活动中心（`ActivityRecord` / `ActivityStore` / `ActivityService`、错误脱敏分类、`data/activity.json` 历史与取消 / 重试委托）。
 - `backup.py` / `diagnostics.py` / `selfcheck.py` — 备份恢复、迁移快照、脱敏诊断包、`--self-check`。
 - `logging_setup.py` / `i18n.py` / `filters.py` / `image_plugins.py` / `update_check.py` — 日志、三语、过滤、AVIF/HEIF 注册、手动检查更新。
 
@@ -35,6 +36,7 @@
 - `collections.py` / `inbox.py` / `moving.py` / `tagging.py` / `media_files.py` / `metadata_health.py` / `thumbnails.py` / `online_cache.py` — 虚拟合集、未分类、整理移动与撤销、标签、媒体文件发现、体检、缩略图、持久候选缓存。
 - 只读领域：`mixed/`（混合合集）、`images/`（图片与相册）、`storage/`（`inventory.py`、`disk_usage.py`、`duplicates.py`、`similar_images.py`）。
 - `tasks/` — `center.py`（统一后台任务）、`jobs.py`（单飞 / 并发 / 进度 / 取消）、`pending.py`、`watcher.py`（目录监视）。
+- `ui/main_window_session.py` — 窗口状态加载 / 防抖保存 / 详情栏开合与开关关闭清理；`ui/main_window_drop.py` — 文件夹拖放校验与覆盖提示；`ui/main_window_activity.py` — 活动入口、取消 / 重试路由与完成闪烁；`ui/activity_panel.py` — 活动行、最近记录与日志对话框。
 
 **元数据 `metadata/`**
 
@@ -51,7 +53,7 @@
 
 **界面 `ui/`**
 
-- 外壳：`main_window.py` 门面 + `main_window_{chrome,actions,catalog,detail,filters,fulltext,games,metadata,scan,base}.py`；`controllers/catalog_controller.py`、`settings_controller.py`、`metadata_controller.py`。
+- 外壳：`main_window.py` 门面 + `main_window_{chrome,actions,catalog,detail,filters,fulltext,games,metadata,scan,base,session,drop,activity}.py`；`controllers/catalog_controller.py`、`settings_controller.py`、`metadata_controller.py`。
 - 设计系统：`theme.py`、`endfield.py`、`endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py`、`motion.py`、`list_rows.py`、`status_feedback.py`、`dialog_scaffold.py`、`dialog_base.py`、`dialog_utils.py`、`formatting.py`、`branding.py`。
 - 页面与渲染：`library_view.py`（网格模型与卡片 delegate）、`cover_loader.py`（异步封面 / 图标加载与内存缓存）、`features/common/card_page.py`、`features/images/image_page.py`、`features/mixed/{mixed_page,mixed_manager_dialog}.py`、`features/storage/{disk_usage_panel,duplicates_dialog,similar_images_dialog}.py`。
 - 对话框：`settings_dialog.py`、`metadata_dialog.py`、`metadata_batch_dialog.py`、`metadata_health_dialog.py`、`local_metadata_dialog.py`、`metadata_derivation_dialog.py`、`fulltext_search_dialog.py`、`fulltext_hit_dialog.py`、`update_check_dialog.py`、`reader_dialog.py`、`continue_reading_dialog.py`、`book_picker_dialog.py`、`player_dialog.py`、`player_widgets.py`、`image_viewer.py`、`maintenance_dialog.py`、`import_preview_dialog.py`、`collections_dialog.py`、`continue_watching_dialog.py`、`move_dialog.py`、`move_history_dialog.py`、`tag_manager_dialog.py`、`tag_picker_dialog.py`、`game_actions_dialog.py`、`game_history_dialog.py`、`bookmark_dialog.py`、`guide_dialog.py`、`roots_dialog.py`、`scan_rules_dialog.py`。
@@ -60,15 +62,15 @@
 
 - `assets/branding/` — `catgirl_icon_rounded_dark.ico`、`catgirl_icon_transparent.png`、来源说明 `README.md`。
 - `assets/fonts/` — `Saira.ttf` + `Saira-OFL.txt`。
-- `locales/{zh_CN,en,ja}.json` — 各 1,699 keys，键集合与占位符一致。
+- `locales/{zh_CN,en,ja}.json` — 各 1,777 keys，键集合与占位符一致。
 
 ## 测试地图 `tests/`
 
-- 基础设施：`test_database.py`、`test_settings.py`、`test_backup.py`、`test_diagnostics.py`、`test_selfcheck.py`、`test_version.py`、`test_i18n.py`、`test_credentials.py`。
+- 基础设施：`test_database.py`、`test_settings.py`、`test_settings_v13.py`、`test_ui_state.py`、`test_stage3_activity.py`、`test_backup.py`、`test_diagnostics.py`、`test_selfcheck.py`、`test_version.py`、`test_i18n.py`、`test_credentials.py`。
 - 馆藏 / 维护：`test_library.py`、`test_root_removal.py`、`test_incremental_indexing.py`、`test_identity.py`、`test_maintenance.py`、`test_fingerprint_index.py`、`test_import_preview.py`、`test_scan_rules_dialog.py`、`test_moving.py`、`test_collections.py`、`test_mixed_collections.py`、`test_image_catalog.py`、`test_storage_inventory.py`、`test_similar_images.py`。
 - 元数据：`test_metadata.py`、`test_metadata_providers.py`、`test_online_metadata.py`、`test_online_sources_dlsite.py`、`test_dlsite_online.py`、`test_dlsite_sync.py`、`test_local_metadata.py`、`test_local_metadata_ui.py`。
 - 播放 / 阅读 / 搜索：`test_playback*.py`、`test_reader.py`、`test_fulltext_stage6.py`、`test_continue_reading_dialog.py`、`test_book_picker_dialog.py`、`test_playback_volumes.py`。
-- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_library_view_polish.py`、`test_catalog_async.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
+- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_ui_entry_tightening.py`、`test_import_drop.py`、`test_stage3_activity.py`、`test_library_view_polish.py`、`test_catalog_async.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
 - 打包：`test_packaging_installer.py`。
 
 ## 打包、脚本与文档

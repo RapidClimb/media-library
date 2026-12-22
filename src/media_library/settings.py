@@ -17,10 +17,12 @@ from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from .json_store import write_json_atomic
 
 logger = logging.getLogger(__name__)
-SETTINGS_SCHEMA_VERSION = 12
+SETTINGS_SCHEMA_VERSION = 13
 TMDB_CREDENTIAL_NAME = "tmdb-api-key"
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
+LIBRARY_VIEW_MODES: tuple[str, ...] = ("cards", "compact")
+DEFAULT_LIBRARY_VIEW_MODE = "cards"
 PROXY_MODES: tuple[str, ...] = ("system", "none", "custom")
 DEFAULT_CACHE_TTL_DAYS = 30
 DEFAULT_SUBTITLE_FONT_SIZE = 44
@@ -111,6 +113,9 @@ class AppSettings:
     reader_line_height: int = DEFAULT_READER_LINE_HEIGHT
     reader_measure: int = DEFAULT_READER_MEASURE
     replaygain_mode: str = DEFAULT_REPLAYGAIN_MODE
+    remember_window_state: bool = True
+    library_view_mode: str = DEFAULT_LIBRARY_VIEW_MODE
+    reader_comic_immersive: bool = True
 
 
 class SettingsStore:
@@ -320,6 +325,18 @@ class SettingsStore:
         ):
             logger.warning("Invalid reader_measure in settings; using default")
             reader_measure = DEFAULT_READER_MEASURE
+        remember_window_state = raw.get("remember_window_state", True)
+        if not isinstance(remember_window_state, bool):
+            logger.warning("Invalid remember_window_state setting; remembering by default")
+            remember_window_state = True
+        library_view_mode = raw.get("library_view_mode", DEFAULT_LIBRARY_VIEW_MODE)
+        if library_view_mode not in LIBRARY_VIEW_MODES:
+            logger.warning("Invalid library_view_mode setting; using cards")
+            library_view_mode = DEFAULT_LIBRARY_VIEW_MODE
+        reader_comic_immersive = raw.get("reader_comic_immersive", True)
+        if not isinstance(reader_comic_immersive, bool):
+            logger.warning("Invalid reader_comic_immersive setting; using immersive by default")
+            reader_comic_immersive = True
         return AppSettings(
             language=language,
             theme=theme,
@@ -339,6 +356,9 @@ class SettingsStore:
             reader_line_height=reader_line_height,
             reader_measure=reader_measure,
             replaygain_mode=replaygain_mode,
+            remember_window_state=remember_window_state,
+            library_view_mode=library_view_mode,
+            reader_comic_immersive=reader_comic_immersive,
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -405,6 +425,12 @@ class SettingsStore:
             )
         if not isinstance(settings.view_state, LibraryFilterState):
             raise ValueError("view_state must be a LibraryFilterState")
+        if not isinstance(settings.remember_window_state, bool):
+            raise ValueError("remember_window_state must be a boolean")
+        if settings.library_view_mode not in LIBRARY_VIEW_MODES:
+            raise ValueError(f"Unsupported library_view_mode: {settings.library_view_mode!r}")
+        if not isinstance(settings.reader_comic_immersive, bool):
+            raise ValueError("reader_comic_immersive must be a boolean")
         online_sources = normalize_online_metadata_sources(settings.online_metadata_sources)
         tmdb_api_key = normalize_api_key(settings.tmdb_api_key)
         payload = {
@@ -424,6 +450,9 @@ class SettingsStore:
             "reader_line_height": settings.reader_line_height,
             "reader_measure": settings.reader_measure,
             "replaygain_mode": settings.replaygain_mode,
+            "remember_window_state": settings.remember_window_state,
+            "library_view_mode": settings.library_view_mode,
+            "reader_comic_immersive": settings.reader_comic_immersive,
             "view_state": settings.view_state.to_dict(),
             "online_metadata_sources": list(online_sources),
         }

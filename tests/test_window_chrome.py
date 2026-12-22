@@ -57,13 +57,13 @@ def test_telemetry_strip_and_sidebar_counts_are_whole_library_totals(qapp, tmp_p
         assert {key: button.nav_count() for key, button in window._nav_buttons.items()} == {
             "all": "3",
             "games": "1",
-            "anime": "0",
-            "videos": "0",
-            "images": "0",
+            "anime": "",
+            "videos": "",
+            "images": "",
             "voice": "2",
-            "mixed": "0",
-            "inbox": "0",
-            "bookmarks": "0",
+            "mixed": "",
+            "inbox": "",
+            "bookmarks": "",
         }
         assert window._catalog_stats.size_bytes == 60
 

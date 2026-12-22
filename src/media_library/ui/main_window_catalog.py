@@ -60,6 +60,43 @@ class CatalogMixin(MainWindowMixinBase):
         self._stats_dirty = False
         self._apply_catalog_stats()
 
+    def _library_is_empty(self) -> bool:
+        """True when no category has any indexed, bookmark, mixed, or inbox item."""
+        stats = self._catalog_stats
+        counts = self._category_counts or {}
+        media_empty = stats is None or stats.total == 0
+        return media_empty and all(
+            counts.get(category, 0) == 0 for category in (BOOKMARKS, MIXED_VIEW, INBOX_CATEGORY)
+        )
+
+    def _apply_chrome_visibility(self) -> None:
+        """Hide controls that have nothing to act on in an empty region."""
+        if not hasattr(self, "_stack") or not hasattr(self, "_library_controls"):
+            return
+        empty_state = self._is_empty_state_showing()
+        filter_view = self._is_filter_view()
+        library_view = self._is_library_view()
+        bookmark_view = self._current_category == BOOKMARKS
+        controls_visible = filter_view and not empty_state
+        self._library_controls.setVisible(controls_visible)
+        self._tag_filter_button.setVisible(controls_visible)
+        self._saved_filters_button.setVisible(controls_visible)
+        self._bulk_tags_button.setVisible(library_view and not empty_state)
+        self._tag_manager_button.setVisible(library_view and not empty_state)
+        self._new_bookmark_button.setVisible(bookmark_view and not empty_state)
+        self._favorites_only_button.setVisible(controls_visible)
+        self._sort_label.setVisible(controls_visible)
+        self._sort_combo.setVisible(controls_visible)
+        self._results_label.setVisible(not empty_state)
+        self._detail_toggle_button.setVisible(not empty_state)
+        stats = self._catalog_stats
+        self._telemetry_bar.setVisible(stats is not None and stats.total > 0)
+
+    def _update_primary_chrome_visibility(self) -> None:
+        self._apply_chrome_visibility()
+        self._update_metadata_action_buttons()
+        self._update_continue_controls()
+
     def _apply_catalog_stats(self) -> None:
         """Push cached totals to the sidebar badges and telemetry strip."""
         if self._stats_dirty or self._catalog_stats is None or self._category_counts is None:
@@ -69,7 +106,8 @@ class CatalogMixin(MainWindowMixinBase):
         stats = self._catalog_stats
         counts = self._category_counts
         for category, button in self._nav_buttons.items():
-            button.set_nav_count(counts.get(category, 0))
+            count = counts.get(category, 0)
+            button.set_nav_count(count if count > 0 else None)
         self._telemetry_bar.set_cells(
             (
                 (t("library.stats.items"), f"{stats.total:03d}"),
@@ -79,6 +117,9 @@ class CatalogMixin(MainWindowMixinBase):
                 (t("library.stats.size"), format_size(stats.size_bytes) or "0 B"),
             )
         )
+        self._telemetry_bar.setVisible(stats.total > 0)
+        if hasattr(self, "_results_label") and self._is_empty_state_showing():
+            self._results_label.hide()
 
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
         self._ensure_catalog_query_state()
@@ -108,6 +149,7 @@ class CatalogMixin(MainWindowMixinBase):
             # of always dropping back to the empty detail page.
             if selected_key is None or not self._image_page.select_card(selected_key):
                 self._show_no_detail()
+            self._update_primary_chrome_visibility()
             return
         if self._current_category == MIXED_VIEW:
             self._current_item = None
@@ -122,6 +164,7 @@ class CatalogMixin(MainWindowMixinBase):
             self._hidden_mixed_button.hide()
             self._search_input.setEnabled(True)
             self._show_no_detail()
+            self._update_primary_chrome_visibility()
             return
         if self._current_category == INBOX_CATEGORY:
             items = self._inbox.library_items(query_text)
@@ -213,6 +256,7 @@ class CatalogMixin(MainWindowMixinBase):
             self._stack.setCurrentWidget(self._empty_state)
             self._fit_empty_state_text()
             self._show_no_detail()
+            self._update_primary_chrome_visibility()
             return
 
         self._stack.setCurrentWidget(self._list_view)
@@ -228,6 +272,7 @@ class CatalogMixin(MainWindowMixinBase):
             bar = self._list_view.verticalScrollBar()
             bar.setValue(min(max(0, scroll_value), bar.maximum()))
         self._update_bulk_tags_button()
+        self._update_primary_chrome_visibility()
 
     # ------------------------------------------------------------------ async catalog query
     def _ensure_catalog_query_state(self) -> None:
@@ -563,7 +608,61 @@ class CatalogMixin(MainWindowMixinBase):
         self._empty_roots_heading.setVisible(heading_visible)
         self._empty_roots.setText(roots_text)
         self._empty_roots.setVisible(bool(roots_text))
+        self._update_empty_state_actions(
+            category=category,
+            show_roots=show_roots,
+            blocked=(tag_filter_active or favorites_active or bool(query) or self._scanning),
+        )
         self._fit_empty_state_text()
+
+    def _update_empty_state_actions(
+        self, *, category: str, show_roots: bool, blocked: bool
+    ) -> None:
+        t = self._t
+        self._empty_action_kind: str | None = None
+        self._empty_action_button.hide()
+        self._empty_secondary_button.hide()
+        if blocked:
+            return
+        if category in (ALL_VIEW, *FOLDER_CATEGORIES) and show_roots:
+            try:
+                roots = [
+                    root
+                    for root in self._library.list_roots()
+                    if category == ALL_VIEW or root.category == category
+                ]
+            except Exception:
+                logger.exception("Could not list roots for the empty state")
+                roots = []
+            scanned = self._last_scan_report is not None
+            if roots and scanned:
+                self._empty_action_kind = "scan"
+                self._empty_action_button.setText(t("library.empty.action.scan"))
+                self._empty_action_button.setAccessibleName(t("library.empty.action.scan"))
+                self._empty_action_button.show()
+                self._empty_secondary_button.setText(t("library.empty.action.add_folder"))
+                self._empty_secondary_button.setAccessibleName(t("library.empty.action.add_folder"))
+                self._empty_secondary_button.show()
+            else:
+                self._empty_action_kind = "add_folder"
+                self._empty_action_button.setText(t("library.empty.action.add_folder"))
+                self._empty_action_button.setAccessibleName(t("library.empty.action.add_folder"))
+                self._empty_action_button.show()
+            return
+        if category == BOOKMARKS:
+            self._empty_action_kind = "new_bookmark"
+            self._empty_action_button.setText(t("bookmark.button.new"))
+            self._empty_action_button.setAccessibleName(t("bookmark.button.new"))
+            self._empty_action_button.show()
+
+    def _run_empty_state_action(self) -> None:
+        kind = getattr(self, "_empty_action_kind", None)
+        if kind == "scan":
+            self._start_scan()
+        elif kind == "add_folder":
+            self._open_roots_dialog()
+        elif kind == "new_bookmark":
+            self._open_new_bookmark_dialog()
 
     def _fit_empty_state_text(self) -> None:
         """Size wrapped empty-state labels explicitly so long CJK copy never clips.
@@ -601,6 +700,8 @@ class CatalogMixin(MainWindowMixinBase):
         super().resizeEvent(event)
         self._fit_empty_state_text()
         self._update_sidebar_compact()
+        self._position_drop_hint()
+        self._on_session_geometry_changed()
 
     def _update_sidebar_compact(self) -> None:
         if hasattr(self, "_sidebar_note"):

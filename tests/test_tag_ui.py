@@ -89,7 +89,7 @@ def test_tag_filter_combines_any_all_category_search_and_clear(
     assert win._selected_tag_ids == [tags["asmr"].id, tags["ear"].id]
     assert win._tag_match_mode == "any"
     assert win._active_tag_filter_bar.isHidden() is False
-    assert win._tag_filter_button.text() == "标签筛选（2）"
+    assert win._tag_filter_button.text() == "标签筛选（2）…"
     summary = win._tag_filter_summary_label.text()
     assert "标签筛选（任一满足）" in summary
     assert "ASMR" in summary and "耳かき" in summary

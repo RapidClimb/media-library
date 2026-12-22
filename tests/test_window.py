@@ -40,8 +40,13 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window._sidebar_stage.text() == f"版本 v{__version__}"
     assert len(window._nav_buttons) == len(NAV_ENTRIES) == 9
     assert window._nav_buttons[ALL_VIEW].isChecked()
-    assert window._nav_buttons[ALL_VIEW].text() == "00     全部馆藏"
-    assert window._nav_buttons["games"].text() == "01     游戏"
+    assert window._nav_buttons[ALL_VIEW].text() == "01     全部馆藏"
+    assert window._nav_buttons["games"].text() == "02     游戏"
+    assert window._nav_buttons[ALL_VIEW].toolTip() == "全部馆藏（Ctrl+1）"
+    assert window._sidebar_group_labels["browse"].text() == "浏览"
+    assert window._sidebar_group_labels["organize"].text() == "整理"
+    assert window._nav_buttons[MIXED_VIEW].text() == "08     合集"
+    assert window._nav_buttons[MIXED_VIEW].accessibleName() == "合集"
     assert window._nav_buttons["bookmarks"].accessibleName() == "网站书签"
     assert window._settings_button.text() == "设置"
     assert window._settings_button.objectName() == "settingsSidebarButton"
@@ -54,8 +59,8 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     # tools live as actions in the tools menu.
     assert window._tools_button.text() == "工具 ▾"
     assert window._tools_button.accessibleName() == "工具"
-    assert window._manage_action.text() == "管理目录"
-    assert window._maintenance_action.text() == "馆藏体检…"
+    assert window._manage_action.text() == "管理目录…"
+    assert window._maintenance_action.text() == "文件与目录体检…"
     assert window._maintenance_action.isEnabled()
     assert window._import_preview_action.text() == "导入预览…"
     assert window._import_preview_action.isEnabled()
@@ -63,15 +68,19 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window._collections_action.isEnabled()
     assert window._reader_action.text() == "阅读器…"
     assert [action.text() for action in window._tools_menu.actions()] == [
-        "管理目录",
-        "馆藏体检…",
+        "入库",
+        "管理目录…",
         "导入预览…",
+        "资料与维护",
         "合集…",
+        "文件与目录体检…",
+        "查找与阅读",
         "阅读器…",
         "全文搜索…",
         "重复文件…",
         "相似图片…",
     ]
+    assert list(window._tools_section_actions) == ["ingest", "maintain", "find"]
     for removed in (
         "_manage_button",
         "_maintenance_button",
@@ -81,8 +90,17 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     ):
         assert not hasattr(window, removed)
     assert hasattr(window, "_move_history_button")
-    assert window._results_label.text() == "共 0 个条目"
+    assert window._results_label.isHidden() is True
+    assert window._library_controls.isHidden() is True
+    assert window._metadata_actions_bar.isHidden() is True
+    assert window._detail_toggle_button.isHidden() is True
+    assert window._telemetry_bar.isHidden() is True
+    assert window._continue_button.isHidden() is True
     assert window._stack.currentWidget() is window._empty_state
+    assert window._empty_action_button.text() == "扫描媒体库"
+    assert window._empty_action_button.isVisible() is True
+    assert window._empty_secondary_button.text() == "添加已有文件夹…"
+    assert window._empty_secondary_button.isVisible() is True
     assert window._empty_title.text() == "媒体库还是空的"
     roots_text = window._empty_roots.text()
     for label in ("游戏:", "番剧:", "视频:", "图片:", "音声:"):
@@ -132,15 +150,16 @@ def test_language_switch_retranslates_and_persists(
 
     assert window.windowTitle() == "Media Library"
     assert window.findChild(QLabel, "pageTitle").text() == "All titles"
-    assert window.findChild(QLabel, "sectionLabel").text() == "LIBRARY"
+    assert window.findChild(QLabel, "sectionLabel").text() == "Browse"
+    assert window._sidebar_group_labels["organize"].text() == "Organize"
     assert window._sidebar_stage.text() == f"Version v{__version__}"
     assert window.findChild(QLabel, "eyebrow").text() == (f"// MEDIA LIBRARY | v{__version__}")
     assert window._settings_button.text() == "Settings"
     assert window._scan_button.text() == "Scan library"
     assert window._tools_button.text() == "Tools ▾"
     assert window._tools_button.accessibleName() == "Tools"
-    assert window._manage_action.text() == "Manage folders"
-    assert window._maintenance_action.text() == "Collection health…"
+    assert window._manage_action.text() == "Manage folders…"
+    assert window._maintenance_action.text() == "File & folder check…"
     assert window._import_preview_action.text() == "Import preview…"
     assert window._import_preview_action.toolTip().startswith(
         "Preview how a source folder would be imported"
@@ -201,7 +220,7 @@ def test_settings_dialog_changes_language_and_theme_live(
         assert dialog._theme_buttons["dark"].isChecked() is True
         saved = json.loads((tmp_path / "home" / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved == {
-            "schema_version": 12,
+            "schema_version": 13,
             "language": "en",
             "theme": "dark",
             "proxy_mode": "system",
@@ -217,6 +236,9 @@ def test_settings_dialog_changes_language_and_theme_live(
             "reader_line_height": 185,
             "reader_measure": 640,
             "replaygain_mode": "off",
+            "remember_window_state": True,
+            "library_view_mode": "cards",
+            "reader_comic_immersive": True,
             "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb", "dlsite"],
             "view_state": {
                 "category": "all",
@@ -450,7 +472,7 @@ def test_settings_about_version_summary_and_guide_dialog(
         assert f"版本 v{__version__}" in dialog._about_version_label.text()
         assert "GPL-3.0-only" in dialog._about_version_label.text()
         assert "数据库 schema v24" in dialog._about_summary_label.text()
-        assert "设置 schema v12" in dialog._about_summary_label.text()
+        assert "设置 schema v13" in dialog._about_summary_label.text()
         assert dialog._guide_button.text() == "打开软件功能与使用指南"
         assert dialog.findChild(QScrollArea, "settingsScroll") is not None
 

@@ -191,7 +191,7 @@ def test_disabling_auto_fingerprints_cancels_running_job_and_persists(
         assert context.settings.auto_build_fingerprints is False
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved["auto_build_fingerprints"] is False
-        assert saved["schema_version"] == 12
+        assert saved["schema_version"] == 13
         report = window._last_fingerprint_report
         assert report is not None and report.cancelled is True
         assert window._fingerprint_progress is None
@@ -231,7 +231,7 @@ def test_settings_dialog_auto_fingerprint_checkbox_updates_setting_and_config(
         assert checkbox.text() == "扫描后自动建立指纹索引（默认开启）"
         assert checkbox.toolTip() == (
             "扫描后在后台为新增或变化的条目建立指纹；不会修改媒体文件。"
-            "关闭后仍可在「馆藏体检」中手动更新。"
+            "关闭后仍可在「文件与目录体检」中手动更新。"
         )
 
         window.set_language("en")
@@ -243,7 +243,7 @@ def test_settings_dialog_auto_fingerprint_checkbox_updates_setting_and_config(
         assert checkbox.toolTip() == (
             "After a scan, fingerprints for new or changed items are built in the background. "
             "Media files are only read. When off, you can still update them manually in "
-            "Collection Checkup."
+            "File & folder check."
         )
         window.set_language("zh_CN")
         qapp.processEvents()
@@ -254,7 +254,7 @@ def test_settings_dialog_auto_fingerprint_checkbox_updates_setting_and_config(
         assert context.settings.auto_build_fingerprints is False
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved["auto_build_fingerprints"] is False
-        assert saved["schema_version"] == 12
+        assert saved["schema_version"] == 13
         assert checkbox.isChecked() is False
 
         checkbox.setChecked(True)

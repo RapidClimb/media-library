@@ -228,7 +228,7 @@ def test_advanced_filter_dialog_state_saved_filters_and_restart(
         assert window._creator_query == "valve"
         assert window._artists_query == "ellen"
         assert window._availability_filter == "available"
-        assert window._tag_filter_button.text() == "筛选（5）"
+        assert window._tag_filter_button.text() == "筛选（5）…"
         assert window._active_tag_filter_bar.isHidden() is False
         assert "评分 ≥ 4 星" in window._tag_filter_summary_label.text()
         assert "2024 年及以后" in window._tag_filter_summary_label.text()

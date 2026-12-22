@@ -624,7 +624,7 @@ def test_settings_schema_nine_and_local_metadata_toggle(tmp_path: Path) -> None:
     assert context.settings.local_metadata_enabled is True
     context.settings_store.save(context.settings)
     raw = json.loads(context.paths.settings_path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == 12
+    assert raw["schema_version"] == 13
     assert raw["local_metadata_enabled"] is True
     disabled = replace(context.settings, local_metadata_enabled=False)
     context.settings_store.save(disabled)
