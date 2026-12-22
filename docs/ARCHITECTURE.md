@@ -91,7 +91,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 版本 / 状态 | `1.17.0`，2026-12-21 正式发布（未签名） |
 | 数据库 / 设置 schema | v24 / v13 |
 | 翻译 | `zh_CN` / `en` / `ja` 各 2,009 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
-| 源码 / 测试 | 173 个 Python 源文件（`ui/` 91 个）；119 个 `test_*.py`，全量基线 1155 passed / 4 skipped（418.52s，阶段 7 工作树，未提交）；分支覆盖率 85.19%，关键服务基线见 `docs/coverage_baseline.json` |
+| 源码 / 测试 | 173 个 Python 源文件（`ui/` 91 个）；119 个 `test_*.py`，全量基线 1155 passed / 4 skipped（418.52s，阶段 7，已本地提交 `0b92a03`）；分支覆盖率 85.19%，关键服务基线见 `docs/coverage_baseline.json` |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

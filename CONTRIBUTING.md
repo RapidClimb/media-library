@@ -23,7 +23,7 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 .\.venv\Scripts\python.exe scripts\check_release.py
 ```
 
-Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前工作树全量测试基线为 **1155 passed, 4 skipped**（`-W error`；418.52s；v1.17.0 发布时为 1015）。`dev` 依赖固定 `mypy==1.20.2` 与 `coverage==7.18.0`；CI 在 Windows Python 3.12 / 3.13 / 3.14 上运行同样的 Ruff / mypy / `check_release.py` / pytest（3.14 带分支覆盖率与 `scripts/coverage_trend.py`），并运行 quick UI 预算门禁与 `package-windows` 冻结构建 + `--self-check` 冒烟；可用 `packaging\build.ps1 -Python <python>`（或 `MEDIA_LIBRARY_PYTHON`）指定干净 runner 的解释器。阶段 7 工作树在本机 Python 3.14.6 采集的分支覆盖率为 **85.19%**（173 个文件），关键服务基线保存在 `docs/coverage_baseline.json`（13 项，默认允许回退 1.0 百分点）；更新基线的命令为 `scripts\coverage_trend.py .local\stage7\coverage\coverage.json --update-baseline`。
+Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前主线（阶段 7，已本地提交 `0b92a03`）全量测试基线为 **1155 passed, 4 skipped**（`-W error`；418.52s；v1.17.0 发布时为 1015）。`dev` 依赖固定 `mypy==1.20.2` 与 `coverage==7.18.0`；CI 在 Windows Python 3.12 / 3.13 / 3.14 上运行同样的 Ruff / mypy / `check_release.py` / pytest（3.14 带分支覆盖率与 `scripts/coverage_trend.py`），并运行 quick UI 预算门禁与 `package-windows` 冻结构建 + `--self-check` 冒烟；可用 `packaging\build.ps1 -Python <python>`（或 `MEDIA_LIBRARY_PYTHON`）指定干净 runner 的解释器。阶段 7 工作树在本机 Python 3.14.6 采集的分支覆盖率为 **85.19%**（173 个文件），关键服务基线保存在 `docs/coverage_baseline.json`（13 项，默认允许回退 1.0 百分点）；更新基线的命令为 `scripts\coverage_trend.py .local\stage7\coverage\coverage.json --update-baseline`。
 
 ## 工程约定
 
