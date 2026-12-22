@@ -6,7 +6,7 @@
 - 基线：数据库 schema **v24**、设置 schema **v13**、三语各 **1,989 keys**；173 个源文件（`ui/` 91 个）、116 个测试文件；当前工作树全量测试基线 **1134 passed / 4 skipped**。
 - 发布证据：`.local/v1.17.0/final-dist/` 保留已发布产物的原样副本；冻结自检、隔离安装验证、基准 JSON 与审计截图保留在 `.local/v1.17.0/`，不进入仓库。
 - 分发状态：未签名、无自动更新；`dist/` 仍保留 v1.16.8 / v1.16.5 旧资产。
-- 工作树：阶段 0（`9f9b947` / `8bab295`）、阶段 1（`2b01a95`）、阶段 2（`d35a6d3` / `18301bd`，状态同步 `dfa9f29`）、阶段 3（`c6f94f0`）、阶段 4（`5c0d339`）、阶段 5（`b373f8d`）与文档同步（`b29af88`）**已本地提交**；**阶段 6（UI-3 + F）在工作树中完成，待提交**；未 push、未打新 tag。
+- 工作树：阶段 0（`9f9b947` / `8bab295`）、阶段 1（`2b01a95`）、阶段 2（`d35a6d3` / `18301bd`，状态同步 `dfa9f29`）、阶段 3（`c6f94f0`）、阶段 4（`5c0d339`）、阶段 5（`b373f8d`）与文档同步（`b29af88`）、**阶段 6（UI-3 + F，`630d562`）均已本地提交**；未 push、未打新 tag。
 
 ## 版本里程碑
 
@@ -58,17 +58,17 @@
 | A | 会话状态与开关（含设置 schema v13） | 体验批次 1 | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
 | UI-1 | 收紧一级与二级入口 | 低风险（先做） | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
 | E | 拖放文件夹到导入预览 | 体验批次 1 | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
-| B | 统一活动中心 | 体验批次 1→2 | 已完成（阶段 3 最小 `c6f94f0`；阶段 4 完整面板 2026-12-22，工作树待提交） | PF-2 同批设计 | 阶段 3（最小）→ 阶段 4（完整） |
-| UI-2 | 让操作跟随当前情境 | 中等 | 已完成（2026-12-22，工作树待提交） | UI-1；P1-2 同批验收 | 阶段 4 |
-| D | 批量回执与会话内撤销 | 体验批次 2 | 已完成（2026-12-22，工作树待提交） | UI-2 选中态操作条 | 阶段 4 |
-| C | 卡片 / 紧凑列表视图 | 体验批次 2 | 已完成（2026-12-22，工作树待提交） | P1-2 完成 | 阶段 4 |
+| B | 统一活动中心 | 体验批次 1→2 | 已完成（阶段 3 最小 `c6f94f0`；阶段 4 完整面板 2026-12-22，已本地提交） | PF-2 同批设计 | 阶段 3（最小）→ 阶段 4（完整） |
+| UI-2 | 让操作跟随当前情境 | 中等 | 已完成（2026-12-22，已本地提交） | UI-1；P1-2 同批验收 | 阶段 4 |
+| D | 批量回执与会话内撤销 | 体验批次 2 | 已完成（2026-12-22，已本地提交） | UI-2 选中态操作条 | 阶段 4 |
+| C | 卡片 / 紧凑列表视图 | 体验批次 2 | 已完成（2026-12-22，已本地提交） | P1-2 完成 | 阶段 4 |
 | G1 | 阅读器：可重排文本的字号选择 | 阅读器线 | 已完成（工作树） | 14 / 17 / 20 / 24 / 28 / 32 下拉 + A± 同步 | 阶段 5 |
 | G2 | DOCX 阅读 | 阅读器线 | 已完成（工作树） | 标准库解析、ZIP 上限保护 | 阶段 5 |
 | G3 | PDF 只读查看 | 阅读器线 | 已完成（工作树） | QtPdf 冻结可行性通过、只读 PdfReaderView | 阶段 5 |
 | G4 | 漫画标准 / 沉浸模式与底部控制行 | 阅读器线 | 已完成（工作树） | 默认沉浸、2.5 s 自动隐藏、边距 8 | 阶段 5 |
 | PF-5 | 大图、漫画与 PDF 的解码异步化 | P2 | 已完成（工作树） | 图片 / 漫画有界 worker、PDF 异步就绪 | 阶段 5 |
-| UI-3 | 整合工作区与统一命令组件 | 结构 | 已完成（2026-12-22，工作树待提交） | UI-1 / UI-2、设计说明更新 | 阶段 6 |
-| F | 命令面板与快捷键帮助 | 结构 | 已完成（2026-12-22，工作树待提交） | UI-3 的 `CommandSpec` | 阶段 6 |
+| UI-3 | 整合工作区与统一命令组件 | 结构 | 已完成（2026-12-22，已本地提交） | UI-1 / UI-2、设计说明更新 | 阶段 6 |
+| F | 命令面板与快捷键帮助 | 结构 | 已完成（2026-12-22，已本地提交） | UI-3 的 `CommandSpec` | 阶段 6 |
 | P2-1 | CI 与发布门禁对齐文档 | P2 | 待办 | — | 阶段 7 |
 | P2-2 | 中日文短词搜索与查询开销 | P2 | 待办 | 可随 P1-2 索引改造提前 | 阶段 7 |
 | P2-3 | 完整备份与 JSON 导入 | P2 | 待办 | — | 阶段 7 |
@@ -103,7 +103,7 @@
 **阶段 4 · 体验批次 2（操作与数据量）**
 
 - 交付：B 完整面板与历史（移除常驻进度条）；UI-2；D 回执与会话内撤销；C 紧凑列表（必须等 P1-2 完成）。
-- 进展（2026-12-22 实现，工作树待提交）：阶段 4 四批全部完成。① UI-2 + B 完整：顶部操作收敛为搜索 / 继续 / 工具 / 扫描与筛选 / 只看收藏 / 排序 / 视图；筛选 chips、选中态操作条、全文索引对话框、元数据完整度对话框托管 DLsite 同步、活动面板耗时 / 摘要 / 脱敏原因与未知错误回退；② D：`UndoService` 会话令牌（默认 1 条、无 redo）、标签 / 合集 / 完成状态前后快照与冲突检测，选中条与合集 / 标签 / 元数据批处理对话框统一回执（元数据批处理只回执 + 重试，不提供撤销）；③ C：`LibraryListModel` 升为 7 列 `QAbstractTableModel` 并与卡片网格共享筛选 / 排序 / 选中 / 详情，紧凑表格含本地化表头、排序指示与行代理，排序扩展并覆盖书签，视图偏好写入 settings v13 `library_view_mode`；④ 审计、截图与文档同步。
+- 进展（2026-12-22 实现，已本地提交）：阶段 4 四批全部完成。① UI-2 + B 完整：顶部操作收敛为搜索 / 继续 / 工具 / 扫描与筛选 / 只看收藏 / 排序 / 视图；筛选 chips、选中态操作条、全文索引对话框、元数据完整度对话框托管 DLsite 同步、活动面板耗时 / 摘要 / 脱敏原因与未知错误回退；② D：`UndoService` 会话令牌（默认 1 条、无 redo）、标签 / 合集 / 完成状态前后快照与冲突检测，选中条与合集 / 标签 / 元数据批处理对话框统一回执（元数据批处理只回执 + 重试，不提供撤销）；③ C：`LibraryListModel` 升为 7 列 `QAbstractTableModel` 并与卡片网格共享筛选 / 排序 / 选中 / 详情，紧凑表格含本地化表头、排序指示与行代理，排序扩展并覆盖书签，视图偏好写入 settings v13 `library_view_mode`；④ 审计、截图与文档同步。
 - 验证（2026-12-22，工作树）：全量 `pytest -q` **1106 passed / 4 skipped**（313.43s，日志 `.local/stage4_batch3_full.txt`）；Ruff check / format 通过；mypy **166 source files** 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage4.json`，`budgets_ok=true`）；5 万条合成库复测（`.local/ui_bench/benchmark_ui_50000_stage4.json`）卡片↔紧凑切换 25.0 ms / 返回 11.6 ms、表头排序总 375.7 ms（主线程最长切片 98.8 ms）、紧凑视图筛选总 1,158.1 ms（含 160 ms 防抖，主线程最长切片 95.2 ms），异步模式首屏 300 行；原生 Windows 1120×680 三语 × 100% / 125% / 150% 布局冒烟每档 261 个布局 0 finding；离屏三语 × 双主题 × 最小 / 常规尺寸的卡片、紧凑与筛选 chips 36 组 0 finding；以 150% 原生截图重拍 `docs/screenshots/default-light.png` 与 `dark.png`（哈希不同、目视检查）。未提交、未 push、未打 tag。
 - 退出：UI-2、D、B、C 验收通过；三语、双主题、1120×680、100%–150% 缩放通过并重拍受影响截图。**以上退出条件已由测试、基准、布局冒烟与截图审计验证。**
 
@@ -115,7 +115,7 @@
 **阶段 6 · 结构收口**
 
 - 交付：UI-3（浏览 / 整理导航、“合集”工作区与二级页签、统一菜单组件、卡片右键共用命令定义、`CommandSpec`）→ F（`Ctrl+K` 命令面板、F1 快捷键帮助）；设置页分组复审作为 UI-3 可延后子项。
-- 进展（2026-12-22 实现，工作树待提交）：UI-3 与 F 全部落地。`ui/command_registry.py` 提供 `CommandRegistry` / `CommandSpec`（标题、分组、快捷键、关键词、surface、启用 / 禁用原因、勾选状态），`ui/endfield_menu.py` 用 QPainter / QProxyStyle 统一工具菜单、筛选方案、卡片右键、详情“更多”与路径菜单；`ui/collections_workspace.py` 将“合集”整合为独立工作区，页内“虚拟合集 / 混合合集”两个页签复用原两套模型，虚拟合集面板嵌入式复用 `CollectionsDialog` 全部操作，进入合集时隐藏详情栏以在 1120×680 保持全宽；`ui/command_palette.py` 提供 `Ctrl+K` 非破坏性命令面板（按当前语言搜索、分组、禁用原因、方向键 / Enter / Esc）；`ui/shortcut_help_dialog.py` 提供 `F1` 帮助并直接读取同一注册表；`ui/main_window_commands.py` 注册导航 9 项与 14 个窗口快捷键、9 个工具命令、7 个条目命令（卡片右键与详情“更多”共用，删除类不进入卡片）和阅读 / 播放帮助项。设置页分组复审仍为可延后子项，本轮未改。
+- 进展（2026-12-22 实现，已本地提交）：UI-3 与 F 全部落地。`ui/command_registry.py` 提供 `CommandRegistry` / `CommandSpec`（标题、分组、快捷键、关键词、surface、启用 / 禁用原因、勾选状态），`ui/endfield_menu.py` 用 QPainter / QProxyStyle 统一工具菜单、筛选方案、卡片右键、详情“更多”与路径菜单；`ui/collections_workspace.py` 将“合集”整合为独立工作区，页内“虚拟合集 / 混合合集”两个页签复用原两套模型，虚拟合集面板嵌入式复用 `CollectionsDialog` 全部操作，进入合集时隐藏详情栏以在 1120×680 保持全宽；`ui/command_palette.py` 提供 `Ctrl+K` 非破坏性命令面板（按当前语言搜索、分组、禁用原因、方向键 / Enter / Esc）；`ui/shortcut_help_dialog.py` 提供 `F1` 帮助并直接读取同一注册表；`ui/main_window_commands.py` 注册导航 9 项与 14 个窗口快捷键、9 个工具命令、7 个条目命令（卡片右键与详情“更多”共用，删除类不进入卡片）和阅读 / 播放帮助项。设置页分组复审仍为可延后子项，本轮未改。
 - 验证（2026-12-22，工作树）：全量 pytest **1134 passed / 4 skipped**（354.66s，`.local/stage6/full_pytest_pass.txt`）；新增 `tests/test_ui_stage6_commands.py`（8 项：注册表解析 / 搜索 / 破坏性过滤、Endfield 菜单、卡片与详情命令一致性、命令面板搜索 / 键盘 / 禁用原因、快捷键帮助同源、合集工作区页签 / 嵌入操作 / 回执 / 三语 1120×680 审计）；`tests/conftest.py` 新增 autouse 夹具在每个测试后分发 `DeferredDelete`、清理隐藏顶层窗口并 `gc.collect()`，修复长时间离屏会话中泄漏窗口耗尽 Qt 字体数据库导致的两项字体测量失败；Ruff check / format（293 files）、mypy（173 source files）、`git diff --check` 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage6.json`，`budgets_ok=true`）；三语各 1,989 keys；离屏三语 × 双主题 × 1120×680 / 1.25 / 1.5 缩放共 18 组 × 5 个 surface = 90 个阶段 6 布局审计 0 finding（`.local/stage6/layout_audit.jsonl`）；阶段 6 截图（工作区双页签、命令面板、快捷键帮助、卡片菜单、主窗口 150%）见 `.local/stage6/shots/`，其中 150% 浅色 / 深色主窗口重拍为 `docs/screenshots/default-light.png` 与 `dark.png`；`scripts/ui_audit_shots.py` 补齐 `--lang` 真实建窗语言与阶段 6 截图入口。未提升版本号、未提交、未 push、未打 tag。
 - 退出：UI-3 / F 验收通过；菜单、卡片右键、命令面板与快捷键帮助共用同一注册表；不出现第三层菜单。**以上退出条件已由测试、布局审计与截图验证。**
 
@@ -180,7 +180,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 
 #### UI / 信息架构优化计划（UI-1–UI-3）
 
-依据 refactoring-ui 的层级、分组、空状态原则与 endfield-ui 的单强调色、切角、真实数字、细线、机械动效规则，在现有 archive 变体与 QPainter 设计系统内重排。UI-1 已完成（已提交 `c6f94f0`）；UI-2 已完成（阶段 4，已提交 `5c0d339`）；UI-3 已完成（阶段 6，工作树待提交）。除 `DECISIONS.md` 已修订的原则外，不改数据模型、只读边界或视觉主题。配套的会话、活动、列表、撤销、拖放、命令面板与阅读器工作包见下；设计约束与排期以本文件的「前置约束」「依赖图」为准。
+依据 refactoring-ui 的层级、分组、空状态原则与 endfield-ui 的单强调色、切角、真实数字、细线、机械动效规则，在现有 archive 变体与 QPainter 设计系统内重排。UI-1 已完成（已提交 `c6f94f0`）；UI-2 已完成（阶段 4，已提交 `5c0d339`）；UI-3 已完成（阶段 6，已本地提交）。除 `DECISIONS.md` 已修订的原则外，不改数据模型、只读边界或视觉主题。配套的会话、活动、列表、撤销、拖放、命令面板与阅读器工作包见下；设计约束与排期以本文件的「前置约束」「依赖图」为准。
 
 **UI-1 · 收紧一级与二级入口（低风险，先做，已完成）**
 
@@ -200,7 +200,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - [x] 移除常驻元数据动作条，以及 `批量标签…`、`批量匹配元数据…` 的常驻位置；对应动作只在选中态操作条中出现。
 - [x] 明确搜索范围：当前视图筛选与全文搜索使用可见的范围或入口区分，Enter 行为与范围一致；与本清单 P1-2“大库搜索与筛选不阻塞界面”同批验收，避免先改 UI 再返工。
 - **验收**：网格上方常驻操作不超过两排（结果计数压入网格标题行，状态与进度只在需要时出现）；选中态操作条只在有选择时出现；5 万条合成库输入不冻结，筛选后选中与滚动位置保持。
-- 实现与验证（2026-12-22，工作树待提交）：新增 `ui/filter_chips.py`（单条移除 / 清除全部、纯文本 tooltip 摘要）、`ui/selection_bar.py`（显式禁用原因、标签 / 合集 / 元数据 / 标记已看完）、`ui/fulltext_index_dialog.py` 与 `ui/collection_picker_dialog.py`；`main_window_chrome.py` / `main_window_filters.py` 收敛顶部两排并把结果计数移入网格标题行，`main_window_scan.py` 扫描状态仅在运行或错误显示；搜索 Enter 仅筛选当前视图，全文搜索入口独立可见；活动中心接管进度与取消（见 B）；元数据完整度对话框托管 DLsite 同步。测试：`tests/test_ui_stage4_ui2.py`（11 项）与既有窗口 / 目录异步测试。
+- 实现与验证（2026-12-22，已本地提交）：新增 `ui/filter_chips.py`（单条移除 / 清除全部、纯文本 tooltip 摘要）、`ui/selection_bar.py`（显式禁用原因、标签 / 合集 / 元数据 / 标记已看完）、`ui/fulltext_index_dialog.py` 与 `ui/collection_picker_dialog.py`；`main_window_chrome.py` / `main_window_filters.py` 收敛顶部两排并把结果计数移入网格标题行，`main_window_scan.py` 扫描状态仅在运行或错误显示；搜索 Enter 仅筛选当前视图，全文搜索入口独立可见；活动中心接管进度与取消（见 B）；元数据完整度对话框托管 DLsite 同步。测试：`tests/test_ui_stage4_ui2.py`（11 项）与既有窗口 / 目录异步测试。
 
 **UI-3 · 整合工作区与统一命令组件（结构）**
 
@@ -209,11 +209,11 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - [x] 卡片增加右键菜单（播放 / 打开 / 阅读、在文件夹中显示、复制路径、加入合集、标签、收藏 / 已看完），与详情“更多”共用命令定义；删除类动作不进入卡片右键。
 - [ ] 设置页分组复审（可独立延后）：在不增加一级分区的前提下，复核“元数据与网络 / 来源与搜索”等标题与目录监视、缓存、代理、全文索引的归属；用找入口任务做小样本走查，只移动有证据的项。**本轮未改，保留为可独立延后的后续项。**
 - **验收**：`合集` 页内二级页签能完成现有虚拟合集与混合合集全部操作；菜单全键盘可用、读屏可读、当前项不只靠颜色表达；卡片右键与详情动作结果一致；三语、双主题、1120×680、100%–150% 缩放通过并重拍受影响截图。
-- 实现与验证（2026-12-22，工作树待提交）：新增 `ui/command_registry.py`（`CommandContext` / `CommandSpec` / `CommandResolution` / `CommandRegistry`，`GROUP_ORDER` 顺序 navigation / library / organize / reading / collections / tools / filters，搜索按当前语言标题 + 关键词 + id 多 token AND 且过滤 `destructive=True`）与 `ui/endfield_menu.py`（QPainter / QProxyStyle 菜单：分组标题、细线、右侧快捷键、勾选方框、禁用原因 tooltip、当前 / 悬停 `signal` 填充与四角括号，无 QSS）；工具菜单、筛选方案、卡片右键、详情“更多”、详情路径标签右键均改用 `EndfieldMenu` + 注册表命令。`ui/collections_workspace.py` 将“合集”改为独立工作区：顶部两个切角二级页签“虚拟合集 / 混合合集”切换 `CollectionsDialog(embedded=True)` 与 `MixedCollectionsPage`；嵌入虚拟面板保留创建 / 重命名 / 描述 / 评分 / 成员增删 / 封面 / 删除全部操作，使用紧凑双栏布局与隐藏重复说明，集合 / 成员变更发出 `contentChanged` / `receiptRecorded` 并更新结果计数；成员与全文搜索结果跳转改为打开合集工作区对应页签，保留 `_open_collections_dialog` 兼容旧入口。主窗口进入合集工作区时临时隐藏详情栏与折叠按钮（离开恢复用户偏好），保证 1120×680 全宽且不被挤压；卡片右键与详情“更多”共用 7 个 `item.*` 命令（播放 / 打开 / 阅读、在文件夹中显示、复制完整路径、收藏、加入合集、标签、标记已看完），卡片不注册删除类动作；主窗口窗口级快捷键 14 个（Ctrl+1–9、Ctrl+F、Ctrl+,、Ctrl+K、F1、F5），工具按钮 tooltip 补齐 Ctrl+K / F1 提示。验证：`tests/test_ui_stage6_commands.py` 与既有受影响的 10 个测试文件更新后全量通过；三语 / 双主题 / 100%–150% 缩放共 90 个布局审计（18 组 × 5 surface）0 finding；受影响截图见 `.local/stage6/shots/` 并重拍主窗口浅 / 深色 150% 截图。
+- 实现与验证（2026-12-22，已本地提交）：新增 `ui/command_registry.py`（`CommandContext` / `CommandSpec` / `CommandResolution` / `CommandRegistry`，`GROUP_ORDER` 顺序 navigation / library / organize / reading / collections / tools / filters，搜索按当前语言标题 + 关键词 + id 多 token AND 且过滤 `destructive=True`）与 `ui/endfield_menu.py`（QPainter / QProxyStyle 菜单：分组标题、细线、右侧快捷键、勾选方框、禁用原因 tooltip、当前 / 悬停 `signal` 填充与四角括号，无 QSS）；工具菜单、筛选方案、卡片右键、详情“更多”、详情路径标签右键均改用 `EndfieldMenu` + 注册表命令。`ui/collections_workspace.py` 将“合集”改为独立工作区：顶部两个切角二级页签“虚拟合集 / 混合合集”切换 `CollectionsDialog(embedded=True)` 与 `MixedCollectionsPage`；嵌入虚拟面板保留创建 / 重命名 / 描述 / 评分 / 成员增删 / 封面 / 删除全部操作，使用紧凑双栏布局与隐藏重复说明，集合 / 成员变更发出 `contentChanged` / `receiptRecorded` 并更新结果计数；成员与全文搜索结果跳转改为打开合集工作区对应页签，保留 `_open_collections_dialog` 兼容旧入口。主窗口进入合集工作区时临时隐藏详情栏与折叠按钮（离开恢复用户偏好），保证 1120×680 全宽且不被挤压；卡片右键与详情“更多”共用 7 个 `item.*` 命令（播放 / 打开 / 阅读、在文件夹中显示、复制完整路径、收藏、加入合集、标签、标记已看完），卡片不注册删除类动作；主窗口窗口级快捷键 14 个（Ctrl+1–9、Ctrl+F、Ctrl+,、Ctrl+K、F1、F5），工具按钮 tooltip 补齐 Ctrl+K / F1 提示。验证：`tests/test_ui_stage6_commands.py` 与既有受影响的 10 个测试文件更新后全量通过；三语 / 双主题 / 100%–150% 缩放共 90 个布局审计（18 组 × 5 surface）0 finding；受影响截图见 `.local/stage6/shots/` 并重拍主窗口浅 / 深色 150% 截图。
 
 #### 持续体验与阅读器工程计划（A–G）
 
-下列工作包 A–G 对应维护者已确认的 7 项需求；阶段 3–6 已依次完成 A、E、B、C、D、G1–G4、PF-5、UI-3 与 F（其中阶段 6 当前位于工作树待提交）。它们与 UI-1 至 UI-3 统一排期，不改变现有只读、确认与数据库备份边界。
+下列工作包 A–G 对应维护者已确认的 7 项需求；阶段 3–6 已依次完成 A、E、B、C、D、G1–G4、PF-5、UI-3 与 F（其中阶段 6 当前位于已本地提交）。它们与 UI-1 至 UI-3 统一排期，不改变现有只读、确认与数据库备份边界。
 
 **已确认的产品决策**（详细条文见 [DECISIONS.md](DECISIONS.md)）
 
@@ -245,7 +245,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 顶部或网格标题行增加单一“活动 N”入口（不再保留扫描、元数据、全文索引的多套常驻进度条）：打开活动面板，按“运行中 / 最近”显示行，包含真实进度、取消、重试与查看日志入口；失败只显示脱敏摘要，完整路径留在日志。成功完成时入口短时高亮，遵循现有状态色与减少动态效果。
 - **验收**：扫描 + 全文索引 + 元数据并发时能看到全部任务并分别取消；一项失败不影响其他任务；结束后摘要写入且重启后仍可查看最近记录；活动 JSON 不含媒体标题、绝对路径或凭据；UI-2 移除常驻进度面板后所有任务仍有可见状态与取消路径。
 - **阶段 3 最小入口完成（2026-12-21 实现，已提交 `c6f94f0`）**：`src/media_library/activity.py`（`ActivityRecord` / `ActivityStore` / `ActivityService`，监听 `TaskCenter.job_event`，错误仅存分类键并彻底清空 `message` 与路径，原子 JSON 保留活动 + 最近 50 条结束记录，启动将遗留任务标记 interrupted，取消 / 重试只委托 handler）；`ui/activity_panel.py`（运行中 / 最近行、进度、取消 / 重试 / 查看日志、清空历史）；`ui/main_window_activity.py`（信息栏活动入口、成功 1400 ms 静态闪烁、扫描 / 混合扫描 / 全文 / 指纹 / 元数据取消路由）；`tasks/jobs.py` 发出 `queued` 事件，`tasks/center.py` 增加 `scan_cancelled` / `fingerprints_cancelled` 与 metadata progress 镜像。测试：`tests/test_stage3_activity.py`（9 项）。完整面板与移除旧常驻进度条仍留阶段 4。
-- **阶段 4 完整面板完成（2026-12-22，工作树待提交）**：`ui/activity_panel.py` 活动行补齐真实耗时 / 进度 meta、结束摘要与脱敏错误分类（未知错误回退为通称，不泄露路径）；`ui/fulltext_index_dialog.py` 作为全文索引唯一开关 / 进度 / 清空入口，原常驻进度条改为仅活动时展示，扫描 / 元数据 / 指纹 / 全文任务统一经“活动 N”入口查看、取消与重试；`ui/main_window_fulltext.py` / `main_window_scan.py` / `main_window_activity.py` 接入单入口并保留 1400 ms 完成闪烁与减少动态效果。测试：`tests/test_stage3_activity.py`（9 项）、`tests/test_ui_stage4_ui2.py` 活动行 / 全文索引对话框 / 扫描状态用例，以及全量回归。
+- **阶段 4 完整面板完成（2026-12-22，已本地提交）**：`ui/activity_panel.py` 活动行补齐真实耗时 / 进度 meta、结束摘要与脱敏错误分类（未知错误回退为通称，不泄露路径）；`ui/fulltext_index_dialog.py` 作为全文索引唯一开关 / 进度 / 清空入口，原常驻进度条改为仅活动时展示，扫描 / 元数据 / 指纹 / 全文任务统一经“活动 N”入口查看、取消与重试；`ui/main_window_fulltext.py` / `main_window_scan.py` / `main_window_activity.py` 接入单入口并保留 1400 ms 完成闪烁与减少动态效果。测试：`tests/test_stage3_activity.py`（9 项）、`tests/test_ui_stage4_ui2.py` 活动行 / 全文索引对话框 / 扫描状态用例，以及全量回归。
 
 **工作包 C · 卡片 / 紧凑列表视图**
 
@@ -254,7 +254,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 视图模式写入 settings v13（`library_view_mode`），切换时按条目 id 保留选中项与当前详情，不清空筛选；横向滚动、列宽、文本省略和键盘选择在三语与 150% 缩放下不裁切。
 - **依赖**：必须先完成 P1-2“大库搜索与筛选不阻塞界面”的后台查询与 SQL 侧过滤 / 排序 / 分页；禁止在 GUI 线程全量加载 5 万条后再填表。验证 5 万条合成库切换、排序与筛选不冻结。
 - **验收**：卡片 ↔ 紧凑列表切换后筛选、排序、选中、详情一致；表头排序与现有排序菜单结果一致；键盘与读屏能读出表头与单元格；现有网格模型与卡片截图不回归。
-- **阶段 4 完成（2026-12-22，工作树待提交）**：`ui/library_view.py` 将 `LibraryListModel` 升为 7 列 `QAbstractTableModel`（标题 / 分类 / 状态 / 评分 / 收藏 / 大小 / 修改时间，单元格仅读已加载 `LibraryItem`，无逐行查询），新增本地化表头、`LibraryTableHeader`（排序 signal 填充 + ↑/↓）、`LibraryRowDelegate` 与 `LibraryTableView`（行选择、无网格、按本地化文本算列宽、禁用原生排序）；`filters.py` / `library/service.py` / `bookmarks.py` 扩展排序键并保持表头与菜单 / 服务层结果一致；`main_window_chrome.py` / `catalog.py` / `filters.py` / `detail.py` 接入 `卡片 / 列表` 互斥切换，按条目 id 保留筛选 / 排序 / 选中 / 当前详情（空选中切换不误选首行），异步分页、加载更多与滚动条在两种视图同步；`settings` v13 `library_view_mode` 持久化并在重启恢复，图片页 / 混合合集页 / 收件箱不显示切换。三语 locale 各 1,894 keys。测试：`tests/test_compact_view.py`（8 项，含三语最小尺寸布局审计、书签排序与异步分页）。5 万条复测见阶段 4 验证与 BENCHMARK。
+- **阶段 4 完成（2026-12-22，已本地提交）**：`ui/library_view.py` 将 `LibraryListModel` 升为 7 列 `QAbstractTableModel`（标题 / 分类 / 状态 / 评分 / 收藏 / 大小 / 修改时间，单元格仅读已加载 `LibraryItem`，无逐行查询），新增本地化表头、`LibraryTableHeader`（排序 signal 填充 + ↑/↓）、`LibraryRowDelegate` 与 `LibraryTableView`（行选择、无网格、按本地化文本算列宽、禁用原生排序）；`filters.py` / `library/service.py` / `bookmarks.py` 扩展排序键并保持表头与菜单 / 服务层结果一致；`main_window_chrome.py` / `catalog.py` / `filters.py` / `detail.py` 接入 `卡片 / 列表` 互斥切换，按条目 id 保留筛选 / 排序 / 选中 / 当前详情（空选中切换不误选首行），异步分页、加载更多与滚动条在两种视图同步；`settings` v13 `library_view_mode` 持久化并在重启恢复，图片页 / 混合合集页 / 收件箱不显示切换。三语 locale 各 1,894 keys。测试：`tests/test_compact_view.py`（8 项，含三语最小尺寸布局审计、书签排序与异步分页）。5 万条复测见阶段 4 验证与 BENCHMARK。
 
 **工作包 D · 批量回执与会话内撤销**
 
@@ -262,7 +262,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 会话内 `UndoService` 只保留最新 / 有限数量的逆操作令牌；每个令牌记录动作类型、受影响条目、操作前状态、操作后校验值与领域版本。重启清空；任一相关领域的新写入使旧令牌失效；撤销前再次校验操作后状态，不满足时报“已变化，无法撤销”，不覆盖新数据，不支持重做。
 - 第一版可撤销范围：批量添加 / 移除手动标签、加入 / 移出虚拟合集、批量标记 / 取消已看完；对应的 `TagService`、`CollectionService`、`PlaybackCompletion` 提供事务内返回前后快照或可逆命令。元数据候选批量绑定如要纳入撤销，必须额外覆盖 provider 字段、来源链接与缓存封面，未完成前只提供回执与重试，不显示“撤销”。整理移动继续链接现有持久 `move_history` 撤销。
 - **验收**：每种可撤销命令先保存前后快照，撤销后数据库逐字段恢复且不改动手动 / 元数据标签的来源；重启后撤销入口消失；相关写入后旧撤销被禁用或拒绝；集合被删除 / 条目被移除时给出明确冲突；失败与跳过数量真实，可展开而不能只显示“成功”。
-- **阶段 4 完成（2026-12-22，工作树待提交）**：新增 `undo.py`（`OperationReceipt` / `UndoOutcome` / `UndoToken` / `UndoService`，会话内存 deque 默认仅保留 1 条，无 redo，只有 `success_count > 0` 才可撤销）与 `ui/receipt_bar.py`（可关闭、可展开失败 / 跳过原因、真实数量与撤销动作）；`TagService` / `CollectionService` / `PlaybackCompletion` 增加领域 revision、前后快照与冲突检测，标签撤销只改 `origin='manual'` 行并保留原始时间戳与重建搜索索引，合集恢复保留成员顺序、时间戳与封面，完成状态快照恢复失败 / 跳过逐条统计；标签 / 合集 / 元数据批处理对话框统一走快照 API 并记录回执，主窗口接入回执条、撤销、重试与冲突提示。元数据批处理仅回执 + 重试，不显示撤销；重启后无令牌。三语新增 `receipt.*` / `undo.error.*` 等键。测试：`tests/test_undo_receipts.py`（8 项）与受影响对话框 / 全量回归。
+- **阶段 4 完成（2026-12-22，已本地提交）**：新增 `undo.py`（`OperationReceipt` / `UndoOutcome` / `UndoToken` / `UndoService`，会话内存 deque 默认仅保留 1 条，无 redo，只有 `success_count > 0` 才可撤销）与 `ui/receipt_bar.py`（可关闭、可展开失败 / 跳过原因、真实数量与撤销动作）；`TagService` / `CollectionService` / `PlaybackCompletion` 增加领域 revision、前后快照与冲突检测，标签撤销只改 `origin='manual'` 行并保留原始时间戳与重建搜索索引，合集恢复保留成员顺序、时间戳与封面，完成状态快照恢复失败 / 跳过逐条统计；标签 / 合集 / 元数据批处理对话框统一走快照 API 并记录回执，主窗口接入回执条、撤销、重试与冲突提示。元数据批处理仅回执 + 重试，不显示撤销；重启后无令牌。三语新增 `receipt.*` / `undo.error.*` 等键。测试：`tests/test_undo_receipts.py`（8 项）与受影响对话框 / 全量回归。
 
 **工作包 E · 拖放文件夹到导入预览**
 
@@ -276,7 +276,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 在 UI-3 完成统一菜单与 `CommandSpec` 后，增加 `Ctrl+K` 命令面板：按当前语言标题 + 关键词搜索，列出分组与当前不可用原因；方向键选择、Enter 执行、Esc 关闭；只包含非破坏性命令，删除不进入面板或仍走原确认流程。
 - 增加 `F1` 快捷键帮助（不用会被输入框吞掉的 `?` 作为唯一入口）：按导航、馆藏操作、阅读 / 播放分组列出已注册快捷键；读取同一注册表，禁止手写第二份列表。补齐 `Ctrl+F / F5 / Ctrl+, / Ctrl+1–9` 及新面板快捷键的可见提示。
 - **验收**：菜单、卡片右键、命令面板与快捷键帮助对同一动作的名称 / 启用条件一致；三语下可搜索到同一命令；禁用命令给出原因；键盘全程可操作；不出现第三层菜单。若 UI-3 未完成，本包不启动。
-- 实现与验证（2026-12-22，工作树待提交）：新增 `ui/command_palette.py`（`CommandPaletteDialog` + 自绘 delegate：当前语言标题 / 关键词搜索、分组标题不可选、方向键跨组、Enter 执行、Esc 关闭、禁用项底部显示“不可用：原因”、列表项右侧真实快捷键与勾选标记、当前行 `signal` 填充 + 四角括号，复用 `CommandRegistry.search` 过滤破坏性命令）与 `ui/shortcut_help_dialog.py`（`F1` 两列树按 `registry.grouped(SURFACE_HELP)` 生成导航 / 馆藏操作 / 整理 / 阅读·播放快捷键，快捷键列按实际字宽分配，不手写第二份列表）。`ui/main_window_commands.py` 注册导航、工具、保存筛选与 7 个条目命令及阅读 / 播放帮助项，`_install_shortcuts` 按注册表创建 14 个 `QShortcut`；卡片右键与详情“更多”共用 `_build_item_command_menu`，菜单名称、勾选、禁用原因与执行结果一致。三语 locale 各 1,989 keys。测试：`tests/test_ui_stage6_commands.py`（注册表、菜单、卡片 / 详情同源、命令面板搜索 / 键盘 / 禁用原因 / 破坏性过滤、帮助同源、工作区页签与回执），三语 × 双主题 × 100%–150% 阶段 6 截图与布局审计 0 finding。
+- 实现与验证（2026-12-22，已本地提交）：新增 `ui/command_palette.py`（`CommandPaletteDialog` + 自绘 delegate：当前语言标题 / 关键词搜索、分组标题不可选、方向键跨组、Enter 执行、Esc 关闭、禁用项底部显示“不可用：原因”、列表项右侧真实快捷键与勾选标记、当前行 `signal` 填充 + 四角括号，复用 `CommandRegistry.search` 过滤破坏性命令）与 `ui/shortcut_help_dialog.py`（`F1` 两列树按 `registry.grouped(SURFACE_HELP)` 生成导航 / 馆藏操作 / 整理 / 阅读·播放快捷键，快捷键列按实际字宽分配，不手写第二份列表）。`ui/main_window_commands.py` 注册导航、工具、保存筛选与 7 个条目命令及阅读 / 播放帮助项，`_install_shortcuts` 按注册表创建 14 个 `QShortcut`；卡片右键与详情“更多”共用 `_build_item_command_menu`，菜单名称、勾选、禁用原因与执行结果一致。三语 locale 各 1,989 keys。测试：`tests/test_ui_stage6_commands.py`（注册表、菜单、卡片 / 详情同源、命令面板搜索 / 键盘 / 禁用原因 / 破坏性过滤、帮助同源、工作区页签与回执），三语 × 双主题 × 100%–150% 阶段 6 截图与布局审计 0 finding。
 
 **工作包 G · 阅读器：字号选择、PDF / DOCX、沉浸漫画**
 
@@ -303,7 +303,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 以当前离屏基线（1100×800，漫画页 `page_label` 约 1052×639，占客户区高度 79.9%）为对照：沉浸模式目标画布高度占比 ≥95%，标准模式 ≥85%；在 880×620 最小尺寸与 150% 缩放下不裁切、不遮挡关键控件。图片保持 KeepAspectRatio，不新增旋转 / 裁剪 / 缩略图；左右键、PgUp/PgDn、Home/End、Esc 行为保持，模式切换后重新计算缩放并保留当前页与进度。
 - **验收**：切换模式不丢当前页、不误触翻页；悬浮控制可键盘聚焦、鼠标可点击，隐藏时不阻挡翻页与滚动；缩放 / Resize 后缓存正确失效；控制行在三语下不溢出；截图同时覆盖标准 / 沉浸、浅 / 深主题与最小窗口。
 
-> **G1–G4 / PF-5 实施进展（2026-12-22，工作树待提交）**：
+> **G1–G4 / PF-5 实施进展（2026-12-22，已本地提交）**：
 > - **G1**：`reader_dialog.py` 增加 `FONT_PRESETS=(14,17,20,24,28,32)`、字号 `QComboBox`（位于 A− / A+ 之间）与 `_sync_font_preset_combo()`；A± 2 px 微调同步下拉，始终包含并显示当前字号（11–36 边界禁用），设置继续写 `reader_font_size`；漫画 / PDF 隐藏文本字号控件；三语新增 `reader.font_preset_*`。
 > - **G2**：`reader.py` 新增 `load_docx` / `DOCX_EXTENSIONS`，用标准库读取 ZIP 与 `word/document.xml`，解析 Heading1–6 / 标题 / Title / outlineLvl、段落、`w:br`、tab、列表 `w:numPr` 与表格文本，生成 `BookContent` 章节与目录；校验条目数（2048）、累计解压大小（128 MiB）、单成员（32 MiB）、文本总长（2,000,000 字符）、ZIP 加密标志与 DOCTYPE / ENTITY，坏包 / 缺主文档返回可读 `ReaderError`；文件选择器、`discover_readable_files`、继续阅读接入 `.docx`；第一版不保留字体 / 颜色 / 图片 / 批注 / 修订 / 宏，不纳入全文索引。
 > - **G3**：先用 `QPdfWriter` 样本 + PyInstaller onefile 最小探针确认 QtPdf / QtPdfWidgets 冻结运行成功（`pdf_probe_ok True`，exit 0）。新增只读 `PdfReaderView`（`QPdfDocument` + `QPdfView` 连续滚动、上一页 / 下一页 / 页码、`fit_page` / `fit_width` / `100` / `125` / `150` 缩放预设、损坏 / 加密错误态、吞掉左键链接 / 表单），`load_book` 仍拒绝直接解析 PDF，由 `ReaderDialog` 以独立 `pdf` locator（页码 + 滚动比例）保存与恢复；`selfcheck.py` 增加 `pdf_available` / `qtpdf_version` 并列入 required；`packaging/media_library.spec` 显式收集 `PySide6.QtPdf` / `PySide6.QtPdfWidgets`。完整便携构建与冻结自检结果见 `HANDOFF.md`；加密 PDF 测试以 `passwordRequired` 信号路径模拟。

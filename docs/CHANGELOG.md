@@ -4,7 +4,7 @@
 
 ## 最新发布
 
-### 阶段 6：统一命令、合集工作区与命令面板（2026-12-22，工作树待提交，未发布）
+### 阶段 6：统一命令、合集工作区与命令面板（2026-12-22，已本地提交 `630d562`，未发布）
 
 - **UI-3 统一命令模型**：新增 `ui/command_registry.py`（`CommandContext` / `CommandSpec` / `CommandResolution` / `CommandRegistry`：id、标题键、分组、快捷键、关键词、surface、启用 / 禁用原因、勾选状态），搜索按当前语言标题 + 关键词 + id 多 token AND 匹配并排除破坏性命令。
 - **Endfield 菜单组件**：新增 `ui/endfield_menu.py`（QPainter / QProxyStyle，无 QSS）：分组标题 + 细线、右侧真实快捷键、勾选方框、禁用原因 tooltip、当前 / 悬浮 `signal` 填充与四角括号；工具菜单、筛选方案菜单、卡片右键、详情“更多”与详情路径标签右键全部改用同一组件与 `item.*` 命令定义，不再保留第三层菜单。

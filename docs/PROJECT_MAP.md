@@ -7,7 +7,7 @@
 | 路径 | 内容 |
 |---|---|
 | `src/media_library/` | 应用源码：173 个 Python 文件（其中 `ui/` 91 个）+ 三语 locale + 字体 / Logo 资源 |
-| `tests/` | pytest 测试：116 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1134 passed / 4 skipped（阶段 6 待提交） |
+| `tests/` | pytest 测试：116 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1134 passed / 4 skipped（阶段 6 已本地提交 `630d562`） |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
