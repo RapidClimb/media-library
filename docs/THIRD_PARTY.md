@@ -20,7 +20,7 @@
 
 | 组件 | 版本 | 许可 / 说明 |
 |---|---|---|
-| PySide6 | 6.11.0 | LGPLv3（或商业 / GPL，以实际安装包为准）；本机由 Anaconda base 提供，项目 `.venv` 以 `--system-site-packages` 复用；分发二进制需随附 Qt / PySide6 许可与署名 |
+| PySide6 | 6.11.0 | LGPLv3（或商业 / GPL，以实际安装包为准）；本机由 Anaconda base 提供，项目 `.venv` 以 `--system-site-packages` 复用；分发二进制需随附 Qt / PySide6 许可与署名。PDF 只读查看使用随 PySide6 分发的 QtPdf / QtPdfWidgets（Qt6Pdf DLL），未新增 pip 运行时依赖 |
 | Pillow | 13.0.0 | HPND |
 | pillow-avif-plugin | 1.6.0 | MIT；`_avif` 原生扩展随 PyInstaller 收集，许可复制到 `app\licenses\pillow-avif-plugin\` |
 | pillow-heif | 1.9.0 | BSD-3-Clause；wheel 附带 libheif 1.23.7（LGPLv3）、libde265 1.1.3（LGPLv3）、x265 4.3（GPLv2）与 MinGW DLL；许可复制到 `app\licenses\pillow-heif\` |
@@ -38,5 +38,5 @@
 ## 分发前核对清单
 
 - 源代码：GPL-3.0-only；分发二进制时随附许可证并提供对应源代码（含打包脚本与修改）。
-- libmpv、Qt / PySide6、Pillow 插件原生库、字体：保留许可文本与署名，确认 LGPL 组件的替换 / 重新链接途径与 GPL 组件（x265）的源码提供方式。
+- libmpv、Qt / PySide6（含 QtPdf / QtPdfWidgets）、Pillow 插件原生库、字体：保留许可文本与署名，确认 LGPL 组件的替换 / 重新链接途径与 GPL 组件（x265）的源码提供方式。
 - 凭据：TMDB Key / Token 不进入仓库、日志、测试或截图；运行时保存在 Windows 凭据管理器或环境变量。不要提交 `.local/`、`.dev-home/`、`data/`、`dist/`、`config.json` 或真实媒体。

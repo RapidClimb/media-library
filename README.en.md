@@ -32,7 +32,7 @@ Media Library never asks you to rename, move, or import files. It indexes your e
 ## Features
 
 - **One catalog, easy to search** — games, anime, videos, images, voice/ASMR, and website bookmarks; favorites, ratings, multi-condition filters, and keyword search. Virtual Collections and Mixed Collections group items across categories without moving files.
-- **Play, read, and view** — a built-in player for video and audio with subtitles, audio tracks, speed control, A-B loop, playlists, LRC lyrics, chapters, resume, and completion tracking; a reader for TXT, DRM-free EPUB, and CBZ / ZIP comics with TOC, bookmarks, progress, and Continue Reading; image support for folder albums, collection albums, zoom, pan, fullscreen, and AVIF / HEIC / HEIF.
+- **Play, read, and view** — a built-in player for video and audio with subtitles, audio tracks, speed control, A-B loop, playlists, LRC lyrics, chapters, resume, and completion tracking; a reader for TXT, DRM-free EPUB, DOCX, read-only PDF, and CBZ / ZIP comics with TOC, bookmarks, progress, and Continue Reading. Text reading offers font-size presets plus A− / A+ fine tuning; comics offer standard and immersive modes with overlay controls; PDF offers continuous scrolling, page navigation, and zoom presets; image support includes folder and collection albums, asynchronous decoding, zoom, pan, fullscreen, and AVIF / HEIC / HEIF.
 - **Full-text search that takes you there** — search TXT / EPUB bodies, subtitles, LRC, and NFO. TXT / EPUB hits jump to the matching passage in the reader and highlight it.
 - **Metadata when you want it** — read NFO / ComicInfo / EPUB / audio tags and sidecar covers, and define editable filename regex derivation rules. Online sources include Steam, Bangumi, VNDB, optional TMDB, and manual DLsite lookup through a public read-only API.
 - **Tidy up safely** — preview imports, set ignore rules per folder, check library health, relocate roots, recover moved items by content fingerprint, and undo moves. Read-only disk usage, duplicate-file search, and similar-image grouping.
@@ -93,7 +93,7 @@ Detailed project documents are currently maintained in Chinese; this README is t
 
 - Windows 10 / 11 x64 only; no macOS or Linux builds.
 - Builds are unsigned and have no automatic updates. The installer and portable package have not yet been verified on a second clean machine.
-- The reader does not support CBR / RAR, DRM-protected EPUB, MOBI / AZW3, or PDF.
+- The reader does not support CBR / RAR, DRM-protected EPUB, MOBI / AZW3, legacy `.doc`, or `.odt`. The first DOCX version reflows text and does not preserve original fonts, colors, images, annotations, revisions, or macros. PDF viewing is read-only: editing, annotations, forms, JavaScript, and full-text search are not supported. DOCX and PDF are not yet included in full-text indexing or in-app search.
 - Full-text search reads bounded local text sources. Queries shorter than three characters fall back to `LIKE` and may be slow on large libraries. Subtitle, LRC, and NFO hits show a read-only snippet without seeking the playback timeline.
 - Large-library benchmarks use synthetic data at the service layer; they do not represent real libraries, real disk I/O, or desktop rendering performance.
 - No plugin system, generic custom fields, or store / emulator configuration yet.

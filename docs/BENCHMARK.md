@@ -48,6 +48,9 @@ CI 快速回归使用 `--quick --check-budgets`（300 条、重复 3 次、启�
 | 卡片 paint 冷 / 热 | 25 ms / 25 ms |
 | 缩略图冷 / 热 | 800 ms / 50 ms |
 | 图片查看器翻页 | 500 ms |
+| 卡片 ↔ 紧凑列表切换 | 500 ms |
+| 紧凑表头排序主线程最长切片 | 500 ms |
+| 紧凑视图筛选主线程最长切片 | 500 ms |
 
 ### 阶段 2 改后（P1-2 / P1-3 / PF-1 / PF-2 / PF-3 / PF-4，2026-12-21）
 
@@ -79,6 +82,24 @@ CI 快速回归使用 `--quick --check-budgets`（300 条、重复 3 次、启�
 | 绘制与查看后内存 | RSS 412.0 MB / 峰值 421.2 MB | RSS 264.3 MB / 峰值 273.5 MB | 封面缓存 54 项约 5.305 MiB（基线 52 项 5.12 MiB）；缩略图 24 文件约 0.105 MB |
 
 结论（仅限合成路径）：5 万条馆藏下输入事件主线程阻塞降至毫秒级（p95 3.51 ms），筛选提交从 2.48 s 降至 233 ms，启动与主窗口构造明显缩短，分页使窗口内存下降约 147 MB；首屏结果已分页（300 行）且默认指标不含加载更多。短词（1–2 字）仍走 `LIKE` 回退，使输入到结果 p95 达 2.08 s（仍在后台线程执行），列为阶段 7 P2-2 的优化依据；主线程单次结果应用 / 绘制切片最高约 109 ms，后续 C 紧凑列表与 P2-2 可继续压缩。
+
+### 阶段 4 紧凑列表复测（工作项 C，2026-12-22）
+
+脚本在阶段 2 基础上新增紧凑列表切换 / 表头排序 / 紧凑筛选指标，参数与基线相同：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output .local\ui_bench\benchmark_ui_50000_stage4.json`；原始 JSON 保留在 `.local/ui_bench/`（不提交）。环境：同机 Windows 11 AMD64、32 逻辑处理器、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。本次写入合成文件 73.56 s、首次扫描 19.82 s（仍受磁盘环境波动影响），结果仅作为合成路径趋势证据。
+
+| 指标 | 阶段 4 | 说明 |
+|---|---:|---|
+| 卡片 → 紧凑列表切换 | 25.0 ms | 两次重复中位；含视图偏好写入、选中 / 详情按 id 恢复、活动视图切换 |
+| 紧凑列表 → 卡片切换 | 11.6 ms | 两次重复中位 |
+| 紧凑表头排序（单次点击到结果可用） | 375.7 ms（主线程最长切片 98.8 ms） | 异步目录查询首屏 300 / 总数 50,000；点击后主线程只发起查询，应用结果切片不足 100 ms |
+| 紧凑视图筛选（输入到首屏结果） | 1,158.1 ms（主线程最长切片 95.2 ms） | 查询「作品 00」含 160 ms 防抖与后台 SQLite 查询；不整表加载 5 万条，主线程不冻结 |
+| 紧凑首屏行数 | 300 | 与卡片视图共用分页阈值 1,000 / 页大小 300 |
+
+quick 300 条 `--quick --check-budgets` 通过（`.local/ui_bench/benchmark_ui_quick_stage4.json`，`budgets_ok=true`；`compact_view_switch_ms = 23.2 ms`、`compact_sort_main_thread_max_ms = 71.3 ms`、`compact_filter_main_thread_max_ms = 85.5 ms`）。基线时“紧凑列表切换不可用”的记录已从 `not_available` 移除；漫画翻页（G4）已在阶段 5 实现，但尚未纳入基准脚本指标，JSON 中仍记为 `not_available`。
+
+### 阶段 5 快速门禁复测（工作项 G1–G4 / PF-5，2026-12-22）
+
+仅重跑 quick 档：`scripts/benchmark_ui.py --quick --check-budgets --output .local\ui_bench\benchmark_ui_quick_stage5.json`（300 条、重复 3、启动采样 2、12 张卡片；同机、Qt `offscreen`、缩放 1.0、`zh_CN`）。`budgets_ok=true`，全部预算通过：`compact_view_switch_ms = 36.2 ms`、`compact_view_switch_back_ms = 13.4 ms`、`compact_sort_main_thread_max_ms = 87.7 ms`、`compact_filter_main_thread_max_ms = 24.3 ms`、`card_paint_cold / warm = 0.97 / 0.76 ms`、`image_viewer_open / flip = 5.2 / 3.3 ms`（异步解码后该指标只反映发起延迟，不代表实际解码完成时间）、`window_show_to_first_paint_ms = 248.7 ms`、`bootstrap_ms = 216.9 ms`、RSS 145.3 MB（峰值 153.5 MB）。阶段 5 未重跑 5 万条完整档；上表阶段 4 的 5 万条数据仍是最近一次完整复测。漫画异步翻页与沉浸布局的专项证据见 `.local/stage5/comic_shots_1` / `comic_shots_1_5` 与 HANDOFF。
 
 ## v1.17.0 合成大库（10k / 30k / 50k，2026-12-21）
 

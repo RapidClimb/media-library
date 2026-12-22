@@ -44,7 +44,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
   -InnoCompiler "$env:LOCALAPPDATA\Programs\Inno\ISCC.exe"
 ```
 
-`build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。
+`build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。
 
 参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`。
 
@@ -133,6 +133,6 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 ## 8. 已知限制
 
 - 未签名、无自动更新、仅每用户安装；未在第二台干净 Windows 机器 / 无 Python 环境验证。
-- 自检最低 schema 断言、打包数据文件与 hiddenimports 需随新功能 / 新依赖同步更新；新增迁移时更新 `selfcheck.py` 与测试。
+- 自检最低 schema 断言、打包数据文件与 hiddenimports 需随新功能 / 新依赖同步更新；新增迁移时更新 `selfcheck.py` 与测试。阶段 5 起自检包含 `pdf_available` 与 `qtpdf_version`（要求 PySide6 自带 QtPdf / QtPdfWidgets 可导入），并纳入 `required` 必过检查；spec 显式收集 `PySide6.QtPdf` / `PySide6.QtPdfWidgets`。
 - 第三方许可（libmpv、PySide6、Pillow 插件原生库、Saira 字体等）分发前按 [THIRD_PARTY.md](THIRD_PARTY.md) 复核；本说明不构成法律意见。
 - 签名接入评估见 [CODE_SIGNING.md](CODE_SIGNING.md)；签名必须在生成 `SHA256SUMS.txt` 之前完成。

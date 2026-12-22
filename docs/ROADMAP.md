@@ -58,15 +58,15 @@
 | A | 会话状态与开关（含设置 schema v13） | 体验批次 1 | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
 | UI-1 | 收紧一级与二级入口 | 低风险（先做） | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
 | E | 拖放文件夹到导入预览 | 体验批次 1 | 已完成（已提交 `c6f94f0`） | — | 阶段 3 |
-| B | 统一活动中心 | 体验批次 1→2 | 阶段 3 最小已完成（已提交 `c6f94f0`）；完整面板待办 | PF-2 同批设计 | 阶段 3（最小）→ 阶段 4（完整） |
-| UI-2 | 让操作跟随当前情境 | 中等 | 待办 | UI-1；P1-2 同批验收 | 阶段 4 |
-| D | 批量回执与会话内撤销 | 体验批次 2 | 待办 | UI-2 选中态操作条 | 阶段 4 |
-| C | 卡片 / 紧凑列表视图 | 体验批次 2 | 待办 | P1-2 完成 | 阶段 4 |
-| G1 | 阅读器：可重排文本的字号选择 | 阅读器线 | 待办 | — | 阶段 5 |
-| G2 | DOCX 阅读 | 阅读器线 | 待办 | G1 / 适配层 | 阶段 5 |
-| G3 | PDF 只读查看 | 阅读器线 | 待办 | QtPdf 冻结可行性验证 | 阶段 5 |
-| G4 | 漫画标准 / 沉浸模式与底部控制行 | 阅读器线 | 待办 | 设置 schema v13 | 阶段 5 |
-| PF-5 | 大图、漫画与 PDF 的解码异步化 | P2 | 待办 | G4；PF-2 | 阶段 5 |
+| B | 统一活动中心 | 体验批次 1→2 | 已完成（阶段 3 最小 `c6f94f0`；阶段 4 完整面板 2026-12-22，工作树待提交） | PF-2 同批设计 | 阶段 3（最小）→ 阶段 4（完整） |
+| UI-2 | 让操作跟随当前情境 | 中等 | 已完成（2026-12-22，工作树待提交） | UI-1；P1-2 同批验收 | 阶段 4 |
+| D | 批量回执与会话内撤销 | 体验批次 2 | 已完成（2026-12-22，工作树待提交） | UI-2 选中态操作条 | 阶段 4 |
+| C | 卡片 / 紧凑列表视图 | 体验批次 2 | 已完成（2026-12-22，工作树待提交） | P1-2 完成 | 阶段 4 |
+| G1 | 阅读器：可重排文本的字号选择 | 阅读器线 | 已完成（工作树） | 14 / 17 / 20 / 24 / 28 / 32 下拉 + A± 同步 | 阶段 5 |
+| G2 | DOCX 阅读 | 阅读器线 | 已完成（工作树） | 标准库解析、ZIP 上限保护 | 阶段 5 |
+| G3 | PDF 只读查看 | 阅读器线 | 已完成（工作树） | QtPdf 冻结可行性通过、只读 PdfReaderView | 阶段 5 |
+| G4 | 漫画标准 / 沉浸模式与底部控制行 | 阅读器线 | 已完成（工作树） | 默认沉浸、2.5 s 自动隐藏、边距 8 | 阶段 5 |
+| PF-5 | 大图、漫画与 PDF 的解码异步化 | P2 | 已完成（工作树） | 图片 / 漫画有界 worker、PDF 异步就绪 | 阶段 5 |
 | UI-3 | 整合工作区与统一命令组件 | 结构 | 待办 | UI-1 / UI-2、设计说明更新 | 阶段 6 |
 | F | 命令面板与快捷键帮助 | 结构 | 待办 | UI-3 的 `CommandSpec` | 阶段 6 |
 | P2-1 | CI 与发布门禁对齐文档 | P2 | 待办 | — | 阶段 7 |
@@ -103,7 +103,9 @@
 **阶段 4 · 体验批次 2（操作与数据量）**
 
 - 交付：B 完整面板与历史（移除常驻进度条）；UI-2；D 回执与会话内撤销；C 紧凑列表（必须等 P1-2 完成）。
-- 退出：UI-2、D、B、C 验收通过；三语、双主题、1120×680、100%–150% 缩放通过并重拍受影响截图。
+- 进展（2026-12-22 实现，工作树待提交）：阶段 4 四批全部完成。① UI-2 + B 完整：顶部操作收敛为搜索 / 继续 / 工具 / 扫描与筛选 / 只看收藏 / 排序 / 视图；筛选 chips、选中态操作条、全文索引对话框、元数据完整度对话框托管 DLsite 同步、活动面板耗时 / 摘要 / 脱敏原因与未知错误回退；② D：`UndoService` 会话令牌（默认 1 条、无 redo）、标签 / 合集 / 完成状态前后快照与冲突检测，选中条与合集 / 标签 / 元数据批处理对话框统一回执（元数据批处理只回执 + 重试，不提供撤销）；③ C：`LibraryListModel` 升为 7 列 `QAbstractTableModel` 并与卡片网格共享筛选 / 排序 / 选中 / 详情，紧凑表格含本地化表头、排序指示与行代理，排序扩展并覆盖书签，视图偏好写入 settings v13 `library_view_mode`；④ 审计、截图与文档同步。
+- 验证（2026-12-22，工作树）：全量 `pytest -q` **1106 passed / 4 skipped**（313.43s，日志 `.local/stage4_batch3_full.txt`）；Ruff check / format 通过；mypy **166 source files** 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage4.json`，`budgets_ok=true`）；5 万条合成库复测（`.local/ui_bench/benchmark_ui_50000_stage4.json`）卡片↔紧凑切换 25.0 ms / 返回 11.6 ms、表头排序总 375.7 ms（主线程最长切片 98.8 ms）、紧凑视图筛选总 1,158.1 ms（含 160 ms 防抖，主线程最长切片 95.2 ms），异步模式首屏 300 行；原生 Windows 1120×680 三语 × 100% / 125% / 150% 布局冒烟每档 261 个布局 0 finding；离屏三语 × 双主题 × 最小 / 常规尺寸的卡片、紧凑与筛选 chips 36 组 0 finding；以 150% 原生截图重拍 `docs/screenshots/default-light.png` 与 `dark.png`（哈希不同、目视检查）。未提交、未 push、未打 tag。
+- 退出：UI-2、D、B、C 验收通过；三语、双主题、1120×680、100%–150% 缩放通过并重拍受影响截图。**以上退出条件已由测试、基准、布局冒烟与截图审计验证。**
 
 **阶段 5 · 阅读器并行线**
 
@@ -191,11 +193,12 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 
 **UI-2 · 让操作跟随当前情境（中等）**
 
-- [ ] 筛选区收敛为 `筛选 (N) ▾` + `只看收藏` + 已启用条件 chips + 排序；`标签管理…` 与元数据体检移出筛选区。chips 可逐个移除，“清除全部”保持次操作。
-- [ ] 增加选中态操作条：`已选 N 项` + `标签…` + `加入合集…` + `匹配元数据…`（适用时含 `标记已看完`）；未选中或动作不适用时隐藏或禁用并说明原因。
-- [ ] 移除常驻元数据动作条，以及 `批量标签…`、`批量匹配元数据…` 的常驻位置；对应动作只在选中态操作条中出现。
-- [ ] 明确搜索范围：当前视图筛选与全文搜索使用可见的范围或入口区分，Enter 行为与范围一致；与本清单 P1-2“大库搜索与筛选不阻塞界面”同批验收，避免先改 UI 再返工。
+- [x] 筛选区收敛为 `筛选 (N) ▾` + `只看收藏` + 已启用条件 chips + 排序；`标签管理…` 与元数据体检移出筛选区。chips 可逐个移除，“清除全部”保持次操作。
+- [x] 增加选中态操作条：`已选 N 项` + `标签…` + `加入合集…` + `匹配元数据…`（适用时含 `标记已看完`）；未选中或动作不适用时隐藏或禁用并说明原因。
+- [x] 移除常驻元数据动作条，以及 `批量标签…`、`批量匹配元数据…` 的常驻位置；对应动作只在选中态操作条中出现。
+- [x] 明确搜索范围：当前视图筛选与全文搜索使用可见的范围或入口区分，Enter 行为与范围一致；与本清单 P1-2“大库搜索与筛选不阻塞界面”同批验收，避免先改 UI 再返工。
 - **验收**：网格上方常驻操作不超过两排（结果计数压入网格标题行，状态与进度只在需要时出现）；选中态操作条只在有选择时出现；5 万条合成库输入不冻结，筛选后选中与滚动位置保持。
+- 实现与验证（2026-12-22，工作树待提交）：新增 `ui/filter_chips.py`（单条移除 / 清除全部、纯文本 tooltip 摘要）、`ui/selection_bar.py`（显式禁用原因、标签 / 合集 / 元数据 / 标记已看完）、`ui/fulltext_index_dialog.py` 与 `ui/collection_picker_dialog.py`；`main_window_chrome.py` / `main_window_filters.py` 收敛顶部两排并把结果计数移入网格标题行，`main_window_scan.py` 扫描状态仅在运行或错误显示；搜索 Enter 仅筛选当前视图，全文搜索入口独立可见；活动中心接管进度与取消（见 B）；元数据完整度对话框托管 DLsite 同步。测试：`tests/test_ui_stage4_ui2.py`（11 项）与既有窗口 / 目录异步测试。
 
 **UI-3 · 整合工作区与统一命令组件（结构）**
 
@@ -239,6 +242,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 顶部或网格标题行增加单一“活动 N”入口（不再保留扫描、元数据、全文索引的多套常驻进度条）：打开活动面板，按“运行中 / 最近”显示行，包含真实进度、取消、重试与查看日志入口；失败只显示脱敏摘要，完整路径留在日志。成功完成时入口短时高亮，遵循现有状态色与减少动态效果。
 - **验收**：扫描 + 全文索引 + 元数据并发时能看到全部任务并分别取消；一项失败不影响其他任务；结束后摘要写入且重启后仍可查看最近记录；活动 JSON 不含媒体标题、绝对路径或凭据；UI-2 移除常驻进度面板后所有任务仍有可见状态与取消路径。
 - **阶段 3 最小入口完成（2026-12-21 实现，已提交 `c6f94f0`）**：`src/media_library/activity.py`（`ActivityRecord` / `ActivityStore` / `ActivityService`，监听 `TaskCenter.job_event`，错误仅存分类键并彻底清空 `message` 与路径，原子 JSON 保留活动 + 最近 50 条结束记录，启动将遗留任务标记 interrupted，取消 / 重试只委托 handler）；`ui/activity_panel.py`（运行中 / 最近行、进度、取消 / 重试 / 查看日志、清空历史）；`ui/main_window_activity.py`（信息栏活动入口、成功 1400 ms 静态闪烁、扫描 / 混合扫描 / 全文 / 指纹 / 元数据取消路由）；`tasks/jobs.py` 发出 `queued` 事件，`tasks/center.py` 增加 `scan_cancelled` / `fingerprints_cancelled` 与 metadata progress 镜像。测试：`tests/test_stage3_activity.py`（9 项）。完整面板与移除旧常驻进度条仍留阶段 4。
+- **阶段 4 完整面板完成（2026-12-22，工作树待提交）**：`ui/activity_panel.py` 活动行补齐真实耗时 / 进度 meta、结束摘要与脱敏错误分类（未知错误回退为通称，不泄露路径）；`ui/fulltext_index_dialog.py` 作为全文索引唯一开关 / 进度 / 清空入口，原常驻进度条改为仅活动时展示，扫描 / 元数据 / 指纹 / 全文任务统一经“活动 N”入口查看、取消与重试；`ui/main_window_fulltext.py` / `main_window_scan.py` / `main_window_activity.py` 接入单入口并保留 1400 ms 完成闪烁与减少动态效果。测试：`tests/test_stage3_activity.py`（9 项）、`tests/test_ui_stage4_ui2.py` 活动行 / 全文索引对话框 / 扫描状态用例，以及全量回归。
 
 **工作包 C · 卡片 / 紧凑列表视图**
 
@@ -247,6 +251,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 视图模式写入 settings v13（`library_view_mode`），切换时按条目 id 保留选中项与当前详情，不清空筛选；横向滚动、列宽、文本省略和键盘选择在三语与 150% 缩放下不裁切。
 - **依赖**：必须先完成 P1-2“大库搜索与筛选不阻塞界面”的后台查询与 SQL 侧过滤 / 排序 / 分页；禁止在 GUI 线程全量加载 5 万条后再填表。验证 5 万条合成库切换、排序与筛选不冻结。
 - **验收**：卡片 ↔ 紧凑列表切换后筛选、排序、选中、详情一致；表头排序与现有排序菜单结果一致；键盘与读屏能读出表头与单元格；现有网格模型与卡片截图不回归。
+- **阶段 4 完成（2026-12-22，工作树待提交）**：`ui/library_view.py` 将 `LibraryListModel` 升为 7 列 `QAbstractTableModel`（标题 / 分类 / 状态 / 评分 / 收藏 / 大小 / 修改时间，单元格仅读已加载 `LibraryItem`，无逐行查询），新增本地化表头、`LibraryTableHeader`（排序 signal 填充 + ↑/↓）、`LibraryRowDelegate` 与 `LibraryTableView`（行选择、无网格、按本地化文本算列宽、禁用原生排序）；`filters.py` / `library/service.py` / `bookmarks.py` 扩展排序键并保持表头与菜单 / 服务层结果一致；`main_window_chrome.py` / `catalog.py` / `filters.py` / `detail.py` 接入 `卡片 / 列表` 互斥切换，按条目 id 保留筛选 / 排序 / 选中 / 当前详情（空选中切换不误选首行），异步分页、加载更多与滚动条在两种视图同步；`settings` v13 `library_view_mode` 持久化并在重启恢复，图片页 / 混合合集页 / 收件箱不显示切换。三语 locale 各 1,894 keys。测试：`tests/test_compact_view.py`（8 项，含三语最小尺寸布局审计、书签排序与异步分页）。5 万条复测见阶段 4 验证与 BENCHMARK。
 
 **工作包 D · 批量回执与会话内撤销**
 
@@ -254,6 +259,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 会话内 `UndoService` 只保留最新 / 有限数量的逆操作令牌；每个令牌记录动作类型、受影响条目、操作前状态、操作后校验值与领域版本。重启清空；任一相关领域的新写入使旧令牌失效；撤销前再次校验操作后状态，不满足时报“已变化，无法撤销”，不覆盖新数据，不支持重做。
 - 第一版可撤销范围：批量添加 / 移除手动标签、加入 / 移出虚拟合集、批量标记 / 取消已看完；对应的 `TagService`、`CollectionService`、`PlaybackCompletion` 提供事务内返回前后快照或可逆命令。元数据候选批量绑定如要纳入撤销，必须额外覆盖 provider 字段、来源链接与缓存封面，未完成前只提供回执与重试，不显示“撤销”。整理移动继续链接现有持久 `move_history` 撤销。
 - **验收**：每种可撤销命令先保存前后快照，撤销后数据库逐字段恢复且不改动手动 / 元数据标签的来源；重启后撤销入口消失；相关写入后旧撤销被禁用或拒绝；集合被删除 / 条目被移除时给出明确冲突；失败与跳过数量真实，可展开而不能只显示“成功”。
+- **阶段 4 完成（2026-12-22，工作树待提交）**：新增 `undo.py`（`OperationReceipt` / `UndoOutcome` / `UndoToken` / `UndoService`，会话内存 deque 默认仅保留 1 条，无 redo，只有 `success_count > 0` 才可撤销）与 `ui/receipt_bar.py`（可关闭、可展开失败 / 跳过原因、真实数量与撤销动作）；`TagService` / `CollectionService` / `PlaybackCompletion` 增加领域 revision、前后快照与冲突检测，标签撤销只改 `origin='manual'` 行并保留原始时间戳与重建搜索索引，合集恢复保留成员顺序、时间戳与封面，完成状态快照恢复失败 / 跳过逐条统计；标签 / 合集 / 元数据批处理对话框统一走快照 API 并记录回执，主窗口接入回执条、撤销、重试与冲突提示。元数据批处理仅回执 + 重试，不显示撤销；重启后无令牌。三语新增 `receipt.*` / `undo.error.*` 等键。测试：`tests/test_undo_receipts.py`（8 项）与受影响对话框 / 全量回归。
 
 **工作包 E · 拖放文件夹到导入预览**
 
@@ -292,6 +298,13 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 保留 `QDialog` 窗口，不强制系统全屏；新增“沉浸阅读”开关，默认沉浸，偏好写入 settings v13 的 `reader_comic_immersive`。沉浸模式下顶栏与底部控制改为悬浮在画布上的覆盖层，默认空闲约 2.5 秒后隐藏，移动鼠标 / 点击 / 方向键时重新显示；标准模式仍保持可发现性。两模式都压缩外边距（24 → 8/12 量级），底部把上一页、页码、下一页与进度合为一条紧凑控制行，不挤占图片布局高度。
 - 以当前离屏基线（1100×800，漫画页 `page_label` 约 1052×639，占客户区高度 79.9%）为对照：沉浸模式目标画布高度占比 ≥95%，标准模式 ≥85%；在 880×620 最小尺寸与 150% 缩放下不裁切、不遮挡关键控件。图片保持 KeepAspectRatio，不新增旋转 / 裁剪 / 缩略图；左右键、PgUp/PgDn、Home/End、Esc 行为保持，模式切换后重新计算缩放并保留当前页与进度。
 - **验收**：切换模式不丢当前页、不误触翻页；悬浮控制可键盘聚焦、鼠标可点击，隐藏时不阻挡翻页与滚动；缩放 / Resize 后缓存正确失效；控制行在三语下不溢出；截图同时覆盖标准 / 沉浸、浅 / 深主题与最小窗口。
+
+> **G1–G4 / PF-5 实施进展（2026-12-22，工作树待提交）**：
+> - **G1**：`reader_dialog.py` 增加 `FONT_PRESETS=(14,17,20,24,28,32)`、字号 `QComboBox`（位于 A− / A+ 之间）与 `_sync_font_preset_combo()`；A± 2 px 微调同步下拉，始终包含并显示当前字号（11–36 边界禁用），设置继续写 `reader_font_size`；漫画 / PDF 隐藏文本字号控件；三语新增 `reader.font_preset_*`。
+> - **G2**：`reader.py` 新增 `load_docx` / `DOCX_EXTENSIONS`，用标准库读取 ZIP 与 `word/document.xml`，解析 Heading1–6 / 标题 / Title / outlineLvl、段落、`w:br`、tab、列表 `w:numPr` 与表格文本，生成 `BookContent` 章节与目录；校验条目数（2048）、累计解压大小（128 MiB）、单成员（32 MiB）、文本总长（2,000,000 字符）、ZIP 加密标志与 DOCTYPE / ENTITY，坏包 / 缺主文档返回可读 `ReaderError`；文件选择器、`discover_readable_files`、继续阅读接入 `.docx`；第一版不保留字体 / 颜色 / 图片 / 批注 / 修订 / 宏，不纳入全文索引。
+> - **G3**：先用 `QPdfWriter` 样本 + PyInstaller onefile 最小探针确认 QtPdf / QtPdfWidgets 冻结运行成功（`pdf_probe_ok True`，exit 0）。新增只读 `PdfReaderView`（`QPdfDocument` + `QPdfView` 连续滚动、上一页 / 下一页 / 页码、`fit_page` / `fit_width` / `100` / `125` / `150` 缩放预设、损坏 / 加密错误态、吞掉左键链接 / 表单），`load_book` 仍拒绝直接解析 PDF，由 `ReaderDialog` 以独立 `pdf` locator（页码 + 滚动比例）保存与恢复；`selfcheck.py` 增加 `pdf_available` / `qtpdf_version` 并列入 required；`packaging/media_library.spec` 显式收集 `PySide6.QtPdf` / `PySide6.QtPdfWidgets`。完整便携构建与冻结自检结果见 `HANDOFF.md`；加密 PDF 测试以 `passwordRequired` 信号路径模拟。
+> - **G4**：`ReaderDialog` 读取并写回 settings v13 `reader_comic_immersive`（默认沉浸）；新增“沉浸阅读”可勾选按钮；标准 / 沉浸两模式外边距均为 8 px，漫画标题采用 18 px `readerComicTitle`（`endfield_polish` 已登记），底部一条控制行整合上一页 / 页码 / 下一页 / 进度与模式开关；沉浸模式顶栏与底部控制为悬浮 `_OverlayBar`（panel + rule 自绘）、空闲 2.5 s 自动隐藏，鼠标移动 / 点击 / 方向键 / Home / End / 翻页按钮重新显示，隐藏时不阻挡画布点击与翻页；模式切换保留当前页与进度并重新计算 KeepAspectRatio 缩放，Resize 后 `_scaled_target` 缓存正确失效。实测 1100×800 标准 88.5% / 沉浸 98.0%，880×620 标准 85.2% / 沉浸 97.4%；离屏 1.0 / 1.5 缩放 × 三语 × 双主题 × 最小 / 基线窗口共 48 组截图与边界审计 0 溢出（`.local/stage5/comic_shots_1`、`comic_shots_1_5`）。
+> - **PF-5**：`ImageViewerDialog` 将 `load_qimage` / 邻图预读移入单线程有界 `QThreadPool`，增加 4 MiB 以上大图的预览 → 全尺寸两阶段、请求代次 + 取消令牌丢弃过期结果、缓存同时受限条数 5 与 192 MiB 字节上限、关闭时取消队列与在途结果；漫画 `_load_comic_page` 的读取 / `QImage` 解码 / 缩放移入 2 线程有界 worker（`_ComicDecodeTask`），UI 显示载入占位并仅在当前页代次匹配时应用结果，失败只影响当前页、仍可继续翻页；PDF 使用 `QPdfDocument` 异步状态与载入占位，页面未就绪不阻塞 GUI 线程；关闭阅读器 / 查看器取消在途结果。
 
 #### 性能工程补充（PF-1–PF-6）
 
@@ -342,11 +355,12 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 已实现：`MainWindow` 不再在构造时创建图片页与混合页；两者首次访问 / 恢复该分类时才实例化并刷新（`defer_load` 避免重复扫描），回归：`tests/test_window.py::test_secondary_workspaces_are_built_only_when_opened`。
 - 阶段 2 收尾（2026-12-21，已提交 `18301bd`）：启动扫描 / 混合扫描改为 `showEvent` 后单个 owned `_startup_timer` 驱动的 `_startup_phase` 状态机：show 后 0 ms 记录 `first_frame`、写启动分段日志（`Startup timing: process->bootstrap ... total`），再延时 50 ms 才调用 `_start_scan()` / `_start_mixed_scan()`；`closeEvent` 停止 timer。`app.py` 记录 `PROCESS_STARTED_AT`，`AppContext.startup_timing` 写入 `process_started` / `bootstrap_finished` / `window_constructed` / `shown` / `first_frame` / `background_started`；`scripts/benchmark_ui.py` 启动探针与进程内分段输出冷 / 热启动各段耗时，不引入遥测。回归：`tests/test_window.py`、`tests/test_scan_rules_dialog.py`、`tests/test_tasks.py`、`tests/test_jobs.py` 与 `tests/test_benchmark_ui.py`。
 
-**PF-5 · 大图、漫画与 PDF 的解码异步化（P2，随 G 阅读器）**
+**PF-5 · 大图、漫画与 PDF 的解码异步化（P2，随 G 阅读器，已完成）**
 
 - 图片查看器把 `load_qimage` 与相邻图预读移出 GUI 线程，按字节限制缓存，只预解码下一张 / 上一张中最少需要的一张，先显示可用预览再完成全尺寸；快速连续翻页用请求代次丢弃过期解码。
 - 漫画 `_load_comic_page` 的字节解码与缩放移入有界 worker，保留当前页一致性；PDF 渲染使用 QtPdf 的异步就绪信号，页面未就绪时显示占位而不是阻塞主线程。任何失败只影响当前页并允许继续翻页。
 - 验收：4K / 8K 图片切换时界面不冻结，连续翻页的 p95 时间可复测；缓存内存有明确上限且不随翻页增长；关闭查看器 / 阅读器后取消在途解码；现有缩放、位置保存、翻页与错误态测试不回归。
+- 已实现（2026-12-22，工作树）：见上方“G1–G4 / PF-5 实施进展”与 `tests/test_image_viewer.py` / `tests/test_reader_dialog.py` 的 PF-5 回归（离屏线程、占位态、代次丢弃、关闭取消、192 MiB 字节上限、预览 → 全尺寸）。
 
 **PF-6 · 可复现的 UI 性能基准与预算（P1，已完成基线）**
 
@@ -356,6 +370,7 @@ G（阅读器）可独立并行：G1 ──→ G2 / G3（共用格式适配层�
 - 已实现（2026-12-21）：`scripts/benchmark_ui.py`（`--quick --check-budgets` 13 项宽松阈值、`--items 50000` 完整档，JSON 记录环境 / 样本 / 重复 / 未实现能力）；`tests/test_benchmark_ui.py` 覆盖预算判定与 quick 冒烟；CI 在 pytest 后运行 quick 门禁。5 万条基线摘要已写入 [BENCHMARK.md](BENCHMARK.md)「UI / 交互测量」，原始 JSON 保留在 `.local/ui_bench/benchmark_ui_50000.json`。基线显示输入到结果 p95 2.91 s、筛选提交 2.48 s（P1-2 的改前依据）；紧凑列表切换 / 漫画翻页在基线时未实现，JSON 中明确标注。
 - 阶段 2 适配（2026-12-21，已提交 `18301bd`）：基准脚本适配大库异步分页：等待 `catalog_query_active()` 结束，分别输出输入事件主线程阻塞（`search_input_*`）、输入到结果分布（`search_result_p50/p95/max`）、筛选提交主线程阻塞与结果耗时、最长主线程应用切片、Qt `set_items` 刷新耗时、徽标冷 / 缓存 / 当前页应用耗时、筛选结果总数与首屏行数、是否包含加载更多（默认否，另以 `catalog_load_more_ms` 单独测一页追加）、显式一页加载更多耗时，以及冷 / 热启动分段（进程→bootstrap→窗口→show / 首帧→后台启动延迟）。quick 300 条仍走同步路径，预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage2.json`，`budgets_ok=true`）。
 - 阶段 3 复测（2026-12-21，已提交 `c6f94f0`）：quick 300 条 `--check-budgets` 通过，结果写入 `.local/ui_bench/benchmark_ui_quick_stage3.json`（`budgets_ok=true`）；未改变调度与查询路径，作为后续阶段对比基线。
+- 阶段 4 复测（2026-12-22，工作树）：脚本新增 `compact_view_switch_ms` / `compact_sort_*` / `compact_filter_*` 指标并移除紧凑列表“不可用”标记；quick 300 条 `--check-budgets` 通过（`.local/ui_bench/benchmark_ui_quick_stage4.json`）；5 万条完整档写入 `.local/ui_bench/benchmark_ui_50000_stage4.json`，卡片↔紧凑切换 25.0 ms / 11.6 ms、紧凑表头排序总 375.7 ms（主线程最长切片 98.8 ms）、紧凑筛选总 1,158.1 ms（含防抖，主线程最长切片 95.2 ms），异步分页保留 300 行首屏。详细数值与说明见 BENCHMARK。
 
 #### 统一验证与门禁
 
