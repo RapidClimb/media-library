@@ -40,6 +40,7 @@ from media_library.settings import (
 )
 from media_library.ui.main_window import MainWindow
 from media_library.ui.metadata_dialog import MetadataDialog
+from media_library.ui.metadata_health_dialog import MetadataHealthDialog
 from media_library.ui.settings_dialog import SettingsDialog
 
 ALL_SOURCES = ("steam", "bangumi", "vndb", "tmdb", "dlsite")
@@ -466,14 +467,21 @@ def test_main_window_dlsite_switch_gates_buttons_and_fetch_entry_points(
     qapp, tmp_path: Path, wait_for_scan, monkeypatch
 ) -> None:
     win, client, context, home = _window_with_voice_items(qapp, tmp_path, wait_for_scan)
+    dialog = MetadataHealthDialog(context, win, sync_host=win)
+    dialog.fetch_new_requested.connect(win._fetch_new_metadata)
+    dialog.fetch_all_requested.connect(lambda: win._fetch_all_metadata(parent=dialog))
+    dialog.retry_failed_requested.connect(win._retry_failed_metadata)
+    dialog.show()
+    qapp.processEvents()
     try:
         assert win._settings.online_metadata_sources == ALL_SOURCES
-        assert win._fetch_new_metadata_button.isHidden() is False
-        assert win._fetch_new_metadata_button.isEnabled() is True
-        assert win._fetch_new_metadata_button.text() == "获取新媒体（2）"
-        assert win._fetch_all_metadata_button.isHidden() is False
-        assert win._fetch_all_metadata_button.isEnabled() is True
-        assert win._fetch_all_metadata_button.text() == "全量获取（2）"
+        assert dialog._sync_frame.isHidden() is False
+        assert dialog._fetch_new_metadata_button.isHidden() is False
+        assert dialog._fetch_new_metadata_button.isEnabled() is True
+        assert dialog._fetch_new_metadata_button.text() == "获取新媒体（2）"
+        assert dialog._fetch_all_metadata_button.isHidden() is False
+        assert dialog._fetch_all_metadata_button.isEnabled() is True
+        assert dialog._fetch_all_metadata_button.text() == "全量获取（2）"
         win._on_category_clicked("voice")
         qapp.processEvents()
         assert win._current_item is not None
@@ -483,23 +491,22 @@ def test_main_window_dlsite_switch_gates_buttons_and_fetch_entry_points(
         # Switching the source off saves schema 8 without "dlsite" and hides every
         # DLsite online action at once.
         assert win.set_online_metadata_sources(WITHOUT_DLSITE, "") is True
+        dialog.refresh_sync()
         qapp.processEvents()
         assert win._settings.online_metadata_sources == WITHOUT_DLSITE
         assert context.settings.online_metadata_sources == WITHOUT_DLSITE
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved["schema_version"] == 13
         assert saved["online_metadata_sources"] == list(WITHOUT_DLSITE)
-        assert win._fetch_new_metadata_button.isHidden() is True
-        assert win._fetch_all_metadata_button.isHidden() is True
-        assert win._retry_failed_metadata_button.isHidden() is True
+        assert dialog._sync_frame.isHidden() is True
         assert win._refetch_metadata_button.isHidden() is True
         # Detail repopulation calls this directly; it must keep the gate too.
         win._update_refetch_button()
         qapp.processEvents()
         assert win._refetch_metadata_button.isHidden() is True
-        # The non-DLsite online actions (batch matching / health) stay available.
-        assert win._batch_metadata_button.isHidden() is False
-        assert win._metadata_health_button.isHidden() is False
+        # The non-DLsite actions (selection-bar metadata match / health dialog) stay.
+        assert win._selection_bar.metadata_button.isEnabled() is True
+        assert "metadata_health" in win._tool_actions_by_key
 
         calls: list[str] = []
         with monkeypatch.context() as patch:
@@ -530,23 +537,27 @@ def test_main_window_dlsite_switch_gates_buttons_and_fetch_entry_points(
 
         # Re-checking restores the buttons and the real click path works again.
         assert win.set_online_metadata_sources(ALL_SOURCES, "") is True
+        dialog.refresh_sync()
         qapp.processEvents()
         saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
         assert saved["schema_version"] == 13
         assert saved["online_metadata_sources"] == list(ALL_SOURCES)
-        assert win._fetch_new_metadata_button.isHidden() is False
-        assert win._fetch_new_metadata_button.isEnabled() is True
-        assert win._fetch_new_metadata_button.text() == "获取新媒体（2）"
-        assert win._fetch_all_metadata_button.isHidden() is False
-        assert win._fetch_all_metadata_button.isEnabled() is True
+        assert dialog._sync_frame.isHidden() is False
+        assert dialog._fetch_new_metadata_button.isHidden() is False
+        assert dialog._fetch_new_metadata_button.isEnabled() is True
+        assert dialog._fetch_new_metadata_button.text() == "获取新媒体（2）"
+        assert dialog._fetch_all_metadata_button.isHidden() is False
+        assert dialog._fetch_all_metadata_button.isEnabled() is True
         assert win._refetch_metadata_button.isHidden() is False
         assert win._refetch_metadata_button.isEnabled() is True
 
-        win._fetch_new_metadata_button.click()
+        dialog._fetch_new_metadata_button.click()
         assert _wait_for_metadata_idle(qapp, win) is True
         assert sorted(client.calls) == ["RJ01234567", "RJ02345678"]
-        assert win._fetch_new_metadata_button.text() == "获取新媒体（0）"
+        assert dialog._fetch_new_metadata_button.text() == "获取新媒体（0）"
     finally:
+        dialog.close()
+        dialog.deleteLater()
         _close_window(qapp, win)
 
 
@@ -569,13 +580,17 @@ def test_window_started_with_dlsite_off_keeps_actions_hidden(
     win = MainWindow(context)
     win.show()
     qapp.processEvents()
+    dialog = MetadataHealthDialog(context, win, sync_host=win)
+    dialog.show()
+    qapp.processEvents()
     try:
         assert wait_for_scan(win) is True
         qapp.processEvents()
         assert win._settings.online_metadata_sources == WITHOUT_DLSITE
-        assert win._fetch_new_metadata_button.isHidden() is True
-        assert win._fetch_all_metadata_button.isHidden() is True
-        assert win._retry_failed_metadata_button.isHidden() is True
+        assert dialog._sync_frame.isHidden() is True
+        assert dialog._fetch_new_metadata_button.isVisible() is False
+        assert dialog._fetch_all_metadata_button.isVisible() is False
+        assert dialog._retry_failed_metadata_button.isVisible() is False
 
         win._on_category_clicked("voice")
         qapp.processEvents()
@@ -595,6 +610,8 @@ def test_window_started_with_dlsite_off_keeps_actions_hidden(
         assert "RJ01234567" in voice.name
         assert context.metadata.effective(voice.id).link is None
     finally:
+        dialog.close()
+        dialog.deleteLater()
         _close_window(qapp, win)
 
 
@@ -605,9 +622,15 @@ def test_disabling_dlsite_cancels_in_flight_sync_and_discards_late_answer(
     win, client, context, _home = _window_with_voice_items(qapp, tmp_path, wait_for_scan, gate=gate)
     cancel_calls: list[str] = []
     original_cancel = win._metadata_ctl.cancel
+    dialog = MetadataHealthDialog(context, win, sync_host=win)
+    dialog.fetch_new_requested.connect(win._fetch_new_metadata)
+    dialog.fetch_all_requested.connect(lambda: win._fetch_all_metadata(parent=dialog))
+    dialog.retry_failed_requested.connect(win._retry_failed_metadata)
+    dialog.show()
+    qapp.processEvents()
     try:
-        assert win._fetch_new_metadata_button.isEnabled() is True
-        win._fetch_new_metadata_button.click()
+        assert dialog._fetch_new_metadata_button.isEnabled() is True
+        dialog._fetch_new_metadata_button.click()
         assert client.started.wait(timeout=3.0) is True
         assert win._metadata_ctl.active is True
         first_rj = client.calls[0]
@@ -623,8 +646,8 @@ def test_disabling_dlsite_cancels_in_flight_sync_and_discards_late_answer(
         assert cancel_calls == ["cancel"]
         assert win._task_center._metadata_cancel is not None
         assert win._task_center._metadata_cancel.is_set() is True
-        assert win._fetch_new_metadata_button.isHidden() is True
-        assert win._fetch_all_metadata_button.isHidden() is True
+        dialog.refresh_sync()
+        assert dialog._sync_frame.isHidden() is True
         assert win._refetch_metadata_button.isHidden() is True
 
         # Let the in-flight request finish. The worker must stop at that boundary:
@@ -637,17 +660,21 @@ def test_disabling_dlsite_cancels_in_flight_sync_and_discards_late_answer(
         for item in context.library.list_items("voice"):
             assert context.metadata.effective(item.id).link is None
         assert win._metadata_ctl.pending_count() == 0
-        # Buttons stay hidden after the worker reports its cancelled result.
-        assert win._fetch_new_metadata_button.isHidden() is True
-        assert win._fetch_all_metadata_button.isHidden() is True
+        # Actions stay hidden after the worker reports its cancelled result.
+        dialog.refresh_sync()
+        assert dialog._sync_frame.isHidden() is True
         assert win._refetch_metadata_button.isHidden() is True
 
         # Re-enabling is enough to offer both targets again.
         assert win.set_online_metadata_sources(ALL_SOURCES, "") is True
+        dialog.refresh_sync()
         qapp.processEvents()
-        assert win._fetch_new_metadata_button.isHidden() is False
-        assert win._fetch_new_metadata_button.isEnabled() is True
-        assert win._fetch_new_metadata_button.text() == "获取新媒体（2）"
+        assert dialog._sync_frame.isHidden() is False
+        assert dialog._fetch_new_metadata_button.isHidden() is False
+        assert dialog._fetch_new_metadata_button.isEnabled() is True
+        assert dialog._fetch_new_metadata_button.text() == "获取新媒体（2）"
     finally:
+        dialog.close()
+        dialog.deleteLater()
         gate.set()
         _close_window(qapp, win)

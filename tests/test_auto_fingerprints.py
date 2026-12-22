@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QMessageBox
 from media_library.app import bootstrap
 from media_library.fingerprint_index import FingerprintRefreshReport
 from media_library.ui.main_window import MainWindow
+from media_library.ui.main_window_fulltext import TEXT_INDEX_JOB_KEY
 from media_library.ui.settings_dialog import SettingsDialog
 
 
@@ -31,6 +32,18 @@ def _wait_until(qapp, predicate, timeout: float = 10.0) -> bool:
         time.sleep(0.01)
     qapp.processEvents()
     return bool(predicate())
+
+
+def _wait_text_index_idle(qapp, window: MainWindow, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if not window.text_index_active():
+            qapp.processEvents()
+            return True
+        time.sleep(0.01)
+    qapp.processEvents()
+    return not window.text_index_active()
 
 
 def _fingerprint_rows(database) -> list[dict]:
@@ -95,6 +108,12 @@ def test_scan_finishes_into_background_fingerprint_refresh_by_default(
         assert wait_for_scan(window, 10.0) is True
         assert window._settings.auto_build_fingerprints is True
         assert _wait_until(qapp, lambda: _fingerprints_done(context, window, 2)) is True
+        # The automatic full-text index job runs alongside fingerprinting; wait
+        # until it finishes so this assertion tests the steady-state status.
+        assert (
+            _wait_until(qapp, lambda: not window._task_center.jobs.is_active(TEXT_INDEX_JOB_KEY))
+            is True
+        )
         assert window._last_fingerprint_report is not None
         report = window._last_fingerprint_report
         assert (report.total, report.candidates, report.succeeded, report.failed) == (2, 2, 2, 0)
@@ -112,14 +131,17 @@ def test_scan_finishes_into_background_fingerprint_refresh_by_default(
             assert rows[item.id]["source_modified_ns"] == item.modified_ns
 
         text = window._scan_status_label.text()
-        assert "指纹已更新 2 项，失败 0 项" in text
+        # Completed recaps are intentionally no longer part of the single-line
+        # status; silent steady state is covered here.
+        assert text == ""
         assert "正在建立指纹" not in text
         window._mixed_scanning = True
-        window._scan_status_label.setText(window._scan_status_text())
+        window._update_scan_status_label()
         mixed_text = window._scan_status_label.text()
-        assert "指纹已更新 2 项，失败 0 项" in mixed_text
-        assert "正在刷新混合合集…" in mixed_text
+        assert mixed_text == "扫描：正在刷新混合合集…"
         window._mixed_scanning = False
+        window._update_scan_status_label()
+        assert window._scan_status_label.text() == ""
     finally:
         _close_window(qapp, window)
 
@@ -195,8 +217,10 @@ def test_disabling_auto_fingerprints_cancels_running_job_and_persists(
         report = window._last_fingerprint_report
         assert report is not None and report.cancelled is True
         assert window._fingerprint_progress is None
-        # A cancelled run with no attempts has nothing to summarize in the status.
-        assert "指纹" not in window._scan_status_label.text()
+        # A cancelled run is reported through the activity history, not the
+        # single-line status (wait for the parallel full-text index run).
+        assert _wait_text_index_idle(qapp, window) is True
+        assert window._scan_status_label.text() == ""
 
         # Turning it back on while idle starts a real refresh right away.
         window._fingerprints = context.fingerprints
@@ -204,7 +228,8 @@ def test_disabling_auto_fingerprints_cancels_running_job_and_persists(
         assert _wait_until(qapp, lambda: _fingerprints_done(context, window, 1)) is True
         report = window._last_fingerprint_report
         assert report is not None and report.succeeded == 1 and report.failed == 0
-        assert "指纹已更新 1 项，失败 0 项" in window._scan_status_label.text()
+        assert _wait_text_index_idle(qapp, window) is True
+        assert window._scan_status_label.text() == ""
     finally:
         _close_window(qapp, window)
 
@@ -382,6 +407,6 @@ def test_closing_import_preview_and_maintenance_dialogs_starts_auto_fingerprints
         report = window._last_fingerprint_report
         assert report is not None and report.succeeded == 1 and report.failed == 0
         assert report.candidates == 1 and report.skipped == 1
-        assert "指纹已更新 1 项，失败 0 项" in window._scan_status_label.text()
+        assert window._scan_status_label.text() == ""
     finally:
         _close_window(qapp, window)

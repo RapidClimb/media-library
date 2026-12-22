@@ -102,6 +102,29 @@ class TagMergeResult:
     moved_bookmark_links: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class TagManualRow:
+    """One manual item-tag link captured inside a reversible snapshot."""
+
+    item_id: int
+    tag_id: int
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class TagMutationResult:
+    """Counts plus before/after manual snapshots for one tag command."""
+
+    action: str
+    item_ids: tuple[int, ...]
+    tag_ids: tuple[int, ...]
+    success_count: int
+    skipped_count: int
+    before: tuple[TagManualRow, ...]
+    after: tuple[TagManualRow, ...]
+    revision: int
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
@@ -219,6 +242,12 @@ class TagService:
 
     def __init__(self, database: Database) -> None:
         self.database = database
+        self._revision = 0
+
+    @property
+    def revision(self) -> int:
+        """Monotonic write revision used to invalidate stale session undo tokens."""
+        return self._revision
 
     def _require_item(self, connection, item_id: int) -> None:
         row = connection.execute(
@@ -377,6 +406,7 @@ class TagService:
                 "已经有同名标签；如果它们相同，可以使用“合并”。",
                 code="tag.error.duplicate",
             ) from exc
+        self._revision += 1
         return self.get_tag(tag_id)
 
     def update_tag(
@@ -463,6 +493,7 @@ class TagService:
                 "已经有同名标签；如果它们相同，可以使用“合并”。",
                 code="tag.error.duplicate",
             ) from exc
+        self._revision += 1
         return self.get_tag(current.id)
 
     def save_tag(
@@ -602,6 +633,7 @@ class TagService:
                 "已经有同名标签；如果它们相同，可以使用“合并”。",
                 code="tag.error.duplicate",
             ) from exc
+        self._revision += 1
         return self.get_tag(saved_id)
 
     def add_tag_alias(self, tag_id: int, alias: str) -> Tag:
@@ -634,6 +666,7 @@ class TagService:
                 raise TagError(
                     "这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate"
                 ) from exc
+        self._revision += 1
         return self.get_tag(current.id)
 
     def delete_tag(self, tag_id: int) -> None:
@@ -642,6 +675,7 @@ class TagService:
             connection.execute("DELETE FROM tags WHERE id = ?", (int(tag_id),))
             rebuild_search_index(connection)
             connection.commit()
+        self._revision += 1
 
     def merge_tags(self, source_id: int, target_id: int) -> TagMergeResult:
         source_id = int(source_id)
@@ -731,6 +765,7 @@ class TagService:
             except sqlite3.Error:
                 connection.rollback()
                 raise
+        self._revision += 1
         return TagMergeResult(
             source_id=source_id,
             target_id=target_id,
@@ -805,6 +840,7 @@ class TagService:
             except sqlite3.Error:
                 connection.rollback()
                 raise
+        self._revision += 1
 
     def set_metadata_tags(self, item_id: int, tag_ids: Iterable[int]) -> None:
         """Model a future re-scrape: replace metadata links without manual loss."""
@@ -830,6 +866,7 @@ class TagService:
             except sqlite3.Error:
                 connection.rollback()
                 raise
+        self._revision += 1
 
     def tags_for_bookmark(self, bookmark_id: int) -> list[ItemTag]:
         with self.database.connection() as connection:
@@ -911,6 +948,7 @@ class TagService:
             except sqlite3.Error:
                 connection.rollback()
                 raise
+        self._revision += 1
 
     def add_tags_to_items(
         self,
@@ -949,6 +987,8 @@ class TagService:
             except sqlite3.Error:
                 connection.rollback()
                 raise
+        if added:
+            self._revision += 1
         return added
 
     def remove_tags_from_items(
@@ -978,4 +1018,236 @@ class TagService:
             if cursor.rowcount > 0:
                 rebuild_search_index(connection)
             connection.commit()
-            return int(cursor.rowcount)
+            removed = int(cursor.rowcount)
+        if removed:
+            self._revision += 1
+        return removed
+
+    # ------------------------------------------------------------------ snapshots / undo
+    def _manual_rows(
+        self, connection: sqlite3.Connection, item_ids: Sequence[int]
+    ) -> tuple[TagManualRow, ...]:
+        values = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+        if not values:
+            return ()
+        placeholders = ", ".join("?" for _ in values)
+        rows = connection.execute(
+            f"""
+            SELECT item_id, tag_id, created_at FROM item_tags
+            WHERE origin = 'manual' AND item_id IN ({placeholders})
+            ORDER BY item_id, tag_id
+            """,
+            values,
+        ).fetchall()
+        return tuple(
+            TagManualRow(
+                item_id=int(row["item_id"]),
+                tag_id=int(row["tag_id"]),
+                created_at=str(row["created_at"]),
+            )
+            for row in rows
+        )
+
+    def apply_manual_tag_change(
+        self,
+        item_ids: Sequence[int],
+        tag_ids: Sequence[int],
+        *,
+        action: str,
+    ) -> TagMutationResult:
+        """Add or remove manual tag links transactionally with before/after snapshots."""
+        if action not in ("add", "remove"):
+            raise ValueError("action must be 'add' or 'remove'")
+        item_values = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+        with self.database.connection() as connection:
+            for item_id in item_values:
+                self._require_item(connection, item_id)
+            ids = self._require_tags(connection, tag_ids)
+            before = self._manual_rows(connection, item_values)
+            if not item_values or not ids:
+                return TagMutationResult(
+                    action=action,
+                    item_ids=tuple(item_values),
+                    tag_ids=tuple(ids),
+                    success_count=0,
+                    skipped_count=0,
+                    before=before,
+                    after=before,
+                    revision=self._revision,
+                )
+            try:
+                success = 0
+                if action == "add":
+                    now = _utc_now()
+                    for item_id in item_values:
+                        for tag_id in ids:
+                            cursor = connection.execute(
+                                """
+                                INSERT OR IGNORE INTO item_tags
+                                    (item_id, tag_id, origin, created_at)
+                                VALUES (?, ?, 'manual', ?)
+                                """,
+                                (item_id, tag_id, now),
+                            )
+                            if cursor.rowcount > 0:
+                                success += 1
+                else:
+                    item_placeholders = ", ".join("?" for _ in item_values)
+                    tag_placeholders = ", ".join("?" for _ in ids)
+                    cursor = connection.execute(
+                        f"""
+                        DELETE FROM item_tags
+                        WHERE origin = 'manual' AND item_id IN ({item_placeholders})
+                          AND tag_id IN ({tag_placeholders})
+                        """,
+                        [*item_values, *ids],
+                    )
+                    success = max(0, int(cursor.rowcount))
+                after = self._manual_rows(connection, item_values)
+                if success or before != after:
+                    rebuild_search_index(connection)
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
+            if success or before != after:
+                self._revision += 1
+            skipped = max(0, len(item_values) * len(ids) - success)
+            return TagMutationResult(
+                action=action,
+                item_ids=tuple(item_values),
+                tag_ids=tuple(ids),
+                success_count=success,
+                skipped_count=skipped,
+                before=before,
+                after=after,
+                revision=self._revision,
+            )
+
+    def replace_manual_tags_with_snapshot(
+        self, item_id: int, tag_ids: Iterable[int]
+    ) -> TagMutationResult:
+        """Replace one item's manual tags, keeping unchanged link timestamps intact."""
+        item_key = int(item_id)
+        with self.database.connection() as connection:
+            self._require_item(connection, item_key)
+            ids = self._require_tags(connection, tag_ids)
+            before = self._manual_rows(connection, [item_key])
+            current = {row.tag_id: row.created_at for row in before}
+            desired = list(dict.fromkeys(ids))
+            to_remove = sorted(set(current) - set(desired))
+            to_add = [tag_id for tag_id in desired if tag_id not in current]
+            try:
+                if to_remove:
+                    placeholders = ", ".join("?" for _ in to_remove)
+                    connection.execute(
+                        f"""
+                        DELETE FROM item_tags
+                        WHERE origin = 'manual' AND item_id = ? AND tag_id IN ({placeholders})
+                        """,
+                        [item_key, *to_remove],
+                    )
+                now = _utc_now()
+                for tag_id in to_add:
+                    connection.execute(
+                        """
+                        INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+                        VALUES (?, ?, 'manual', ?)
+                        """,
+                        (item_key, tag_id, now),
+                    )
+                after = self._manual_rows(connection, [item_key])
+                changed = before != after
+                if changed:
+                    rebuild_search_index(connection)
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
+            if changed:
+                self._revision += 1
+            return TagMutationResult(
+                action="replace",
+                item_ids=(item_key,),
+                tag_ids=tuple(desired),
+                success_count=len(to_remove) + len(to_add),
+                skipped_count=0,
+                before=before,
+                after=after,
+                revision=self._revision,
+            )
+
+    def manual_tag_conflict(self, result: TagMutationResult) -> str:
+        """Return an undo conflict key, or '' when the captured after-state still holds."""
+        with self.database.connection() as connection:
+            items = list(result.item_ids)
+            if items:
+                placeholders = ", ".join("?" for _ in items)
+                found = {
+                    int(row["id"])
+                    for row in connection.execute(
+                        f"SELECT id FROM library_items WHERE id IN ({placeholders})", items
+                    ).fetchall()
+                }
+                if any(item_id not in found for item_id in items):
+                    return "undo.error.item_missing"
+            tag_ids = sorted(
+                {row.tag_id for row in (*result.before, *result.after) if row.item_id in set(items)}
+                | set(result.tag_ids)
+            )
+            if tag_ids:
+                placeholders = ", ".join("?" for _ in tag_ids)
+                found_tags = {
+                    int(row["id"])
+                    for row in connection.execute(
+                        f"SELECT id FROM tags WHERE id IN ({placeholders})", tag_ids
+                    ).fetchall()
+                }
+                if any(tag_id not in found_tags for tag_id in tag_ids):
+                    return "undo.error.tag_missing"
+            current = self._manual_rows(connection, items)
+        if current != result.after or self._revision != result.revision:
+            return "undo.error.changed"
+        return ""
+
+    def restore_manual_tag_snapshot(self, result: TagMutationResult) -> bool:
+        """Restore the captured before-state if the manual rows are unchanged."""
+        if self.manual_tag_conflict(result):
+            return False
+        items = list(result.item_ids)
+        if not items:
+            return False
+        with self.database.connection() as connection:
+            try:
+                current = self._manual_rows(connection, items)
+                if current != result.after or self._revision != result.revision:
+                    return False
+                tag_ids = sorted({row.tag_id for row in result.before})
+                if tag_ids:
+                    placeholders = ", ".join("?" for _ in tag_ids)
+                    found = connection.execute(
+                        f"SELECT id FROM tags WHERE id IN ({placeholders})", tag_ids
+                    ).fetchall()
+                    if len(found) != len(tag_ids):
+                        return False
+                placeholders = ", ".join("?" for _ in items)
+                connection.execute(
+                    "DELETE FROM item_tags WHERE origin = 'manual' "
+                    f"AND item_id IN ({placeholders})",
+                    items,
+                )
+                for row in result.before:
+                    connection.execute(
+                        """
+                        INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+                        VALUES (?, ?, 'manual', ?)
+                        """,
+                        (row.item_id, row.tag_id, row.created_at),
+                    )
+                rebuild_search_index(connection)
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                return False
+        self._revision += 1
+        return True

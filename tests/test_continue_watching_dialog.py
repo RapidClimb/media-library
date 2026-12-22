@@ -274,9 +274,10 @@ def test_main_window_completion_filter_summary_and_persistence(qapp, window, mon
     qapp.processEvents()
     assert win._completion_filter == "finished"
     assert _model_names(win) == ["Beta"]
-    assert win._active_tag_filter_bar.isVisible() is True
-    summary = win._tag_filter_summary_label.text()
-    assert "完成状态：已看完" in summary
+    assert win._filter_chips_bar.isVisible() is True
+    chip = win._filter_chips_bar.chip_for("adv:completion")
+    assert chip is not None and "完成状态：已看完" in chip.text()
+    assert win._tag_filter_button.text() == "筛选（1）▾"
     assert win._results_label.text().startswith("找到") and "1" in win._results_label.text()
     assert win._context.settings_store.load().view_state.completion == "finished"
 
@@ -285,14 +286,16 @@ def test_main_window_completion_filter_summary_and_persistence(qapp, window, mon
     qapp.processEvents()
     assert win._completion_filter == "unfinished"
     assert _model_names(win) == ["Alpha", "Gamma"]
-    assert "完成状态：未看完" in win._tag_filter_summary_label.text()
+    chip = win._filter_chips_bar.chip_for("adv:completion")
+    assert chip is not None and "完成状态：未看完" in chip.text()
     assert win._context.settings_store.load().view_state.completion == "unfinished"
 
-    win._tag_filter_clear_button.click()
+    win._filter_chips_bar.clear_button.click()
     qapp.processEvents()
     assert win._completion_filter == "all"
     assert _model_names(win) == ["Alpha", "Beta", "Gamma"]
-    assert win._active_tag_filter_bar.isVisible() is False
+    assert win._filter_chips_bar.isVisible() is False
+    assert win._tag_filter_button.text() == "筛选 ▾"
     assert win._context.settings_store.load().view_state.completion == "all"
 
     # Restoring a saved state also filters and persists through the same fields.

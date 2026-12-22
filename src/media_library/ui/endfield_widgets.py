@@ -77,7 +77,7 @@ class ChamferButton(QPushButton):
 
     _NAV: ClassVar[set[str]] = {"navButton", "settingsSidebarButton", "settingsNavButton"}
     _CHOICE: ClassVar[set[str]] = {"themeChoiceButton"}
-    _WIPE: ClassVar[set[str]] = {"primary", "secondary", "mini"}
+    _WIPE: ClassVar[set[str]] = {"primary", "secondary", "mini", "filterChip"}
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -102,7 +102,7 @@ class ChamferButton(QPushButton):
             return "choice"
         if name == "primaryButton":
             return "primary"
-        if name == "miniButton":
+        if name == "miniButton" or name == "filterChip":
             return "mini"
         if name == "dangerButton":
             return "danger"

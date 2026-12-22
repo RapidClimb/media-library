@@ -74,6 +74,9 @@ QUICK_BUDGETS: dict[str, float] = {
     "thumbnail_cold_ms": 800.0,
     "thumbnail_warm_ms": 50.0,
     "image_viewer_flip_ms": 500.0,
+    "compact_view_switch_ms": 500.0,
+    "compact_sort_main_thread_max_ms": 500.0,
+    "compact_filter_main_thread_max_ms": 500.0,
 }
 
 # Metrics measured in milliseconds (for budget evaluation / summary only).
@@ -91,6 +94,12 @@ MS_METRICS: tuple[str, ...] = tuple(QUICK_BUDGETS) + (
     "catalog_load_more_ms",
     "catalog_main_thread_block_max_ms",
     "catalog_model_refresh_ms",
+    "compact_view_switch_ms",
+    "compact_view_switch_back_ms",
+    "compact_sort_total_ms",
+    "compact_sort_main_thread_max_ms",
+    "compact_filter_total_ms",
+    "compact_filter_main_thread_max_ms",
 )
 
 
@@ -596,6 +605,70 @@ def _measure_image_viewer(app, context, work_dir: Path, count: int = 4) -> dict[
     }
 
 
+def _measure_compact_view(app, window, repeat: int) -> dict[str, object]:
+    """Measure cards <-> compact switching, header sorting and filtering."""
+    previous_mode = getattr(window, "_catalog_view_mode", "cards")
+    previous_sort = getattr(window, "_sort_key", "default")
+    previous_query = window._search_input.text()
+
+    switch_times: list[float] = []
+    back_times: list[float] = []
+    for _ in range(max(1, repeat)):
+        started = time.perf_counter()
+        window._set_catalog_view_mode("compact")
+        app.processEvents()
+        switch_times.append(time.perf_counter() - started)
+        started = time.perf_counter()
+        window._set_catalog_view_mode("cards")
+        app.processEvents()
+        back_times.append(time.perf_counter() - started)
+    window._set_catalog_view_mode("compact")
+    app.processEvents()
+
+    sort_main: list[float] = []
+    sort_total: list[float] = []
+    sort_blocks: list[float] = []
+    for index in range(max(1, repeat)):
+        # Alternate columns so each click maps to a different sort key.
+        column = 0 if index % 2 == 0 else 5
+        started = time.perf_counter()
+        window._on_table_sort_requested(column)
+        sort_main.append(time.perf_counter() - started)
+        sort_blocks.append(_wait_catalog_idle(app, window, timeout=120.0))
+        sort_total.append(time.perf_counter() - started)
+
+    filter_total: list[float] = []
+    filter_blocks: list[float] = []
+    for index in range(max(1, repeat)):
+        query = "作品 00" if index % 2 == 0 else "作品 0"
+        started = time.perf_counter()
+        window._search_input.setText(query)
+        app.processEvents()
+        filter_blocks.append(_wait_catalog_idle(app, window, timeout=120.0))
+        filter_total.append(time.perf_counter() - started)
+    window._search_input.setText("")
+    filter_blocks.append(_wait_catalog_idle(app, window, timeout=120.0))
+
+    if previous_sort != window._sort_key:
+        window._sort_key = previous_sort
+        window._sync_sort_combo_selection()
+        window._update_table_sort_indicator()
+    window._search_input.setText(previous_query)
+    window._reload_items()
+    _wait_catalog_idle(app, window, timeout=120.0)
+    window._set_catalog_view_mode(previous_mode)
+    app.processEvents()
+    return {
+        "compact_view_switch_ms": _ms(statistics.median(switch_times)),
+        "compact_view_switch_back_ms": _ms(statistics.median(back_times)),
+        "compact_view_rows": window._model.rowCount(),
+        "compact_sort_total_ms": _ms(statistics.median(sort_total)),
+        "compact_sort_main_thread_max_ms": _ms(max(sort_main + sort_blocks)),
+        "compact_filter_total_ms": _ms(statistics.median(filter_total)),
+        "compact_filter_main_thread_max_ms": _ms(max(filter_blocks)),
+    }
+
+
 def run_benchmark(
     items: int,
     repeat: int,
@@ -829,6 +902,7 @@ def run_benchmark(
         if model_refresh_samples:
             result["catalog_model_refresh_ms"] = _ms(statistics.median(model_refresh_samples))
         window._model.set_items = original_set_items  # type: ignore[method-assign]
+        result.update(_measure_compact_view(app, window, repeat))
 
         result.update(
             _measure_thumbnails(context_inproc, work_dir, max(4, cover_count // 2), repeat)
@@ -845,7 +919,6 @@ def run_benchmark(
 
         # Future surfaces are explicitly reported as not available at baseline.
         result["not_available"] = {
-            "compact_list_switch_ms": "not implemented yet (work item C, stage 4)",
             "comic_page_turn_ms": "not implemented yet (work item G4, stage 5)",
         }
 

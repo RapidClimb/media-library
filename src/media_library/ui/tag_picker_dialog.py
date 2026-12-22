@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..library import LibraryItem
-from ..tagging import TagError, order_tag_tree
+from ..tagging import TagError, TagMutationResult, order_tag_tree
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
@@ -74,10 +74,13 @@ class TagAssignmentDialog(QDialog):
         self._checks: dict[int, QCheckBox] = {}
         self._read_only_tag_ids: set[int] = set()
         self._item_tag_ids: set[int] = set()
+        self._item_manual_tag_ids: set[int] = set()
         self.saved = False
+        self.mutation: TagMutationResult | None = None
         if self._single:
             item_tags = self._service.tags_for_item(item_list[0].id)
             self._item_tag_ids = {tag.id for tag in item_tags}
+            self._item_manual_tag_ids = {tag.id for tag in item_tags if tag.is_manual}
             self._read_only_tag_ids = {tag.id for tag in item_tags if tag.is_metadata}
 
         self.setObjectName("tagAssignmentDialog")
@@ -253,14 +256,18 @@ class TagAssignmentDialog(QDialog):
             return
         if self._single:
             item = self._items[0]
+            desired = [
+                tag.id
+                for tag in self._tags
+                if tag.id not in self._read_only_tag_ids and self._checks[tag.id].isChecked()
+            ]
+            desired.extend(
+                tag.id
+                for tag in self._tags
+                if tag.id in (self._read_only_tag_ids & self._item_manual_tag_ids)
+            )
             try:
-                for tag in self._tags:
-                    if tag.id in self._read_only_tag_ids:
-                        continue
-                    if self._checks[tag.id].isChecked():
-                        self._service.add_tags_to_items([item.id], [tag.id])
-                    else:
-                        self._service.remove_tags_from_items([item.id], [tag.id])
+                self.mutation = self._service.replace_manual_tags_with_snapshot(item.id, desired)
             except TagError as exc:
                 self._error_label.setText(tag_error_text(self._context.translator, exc))
                 return
@@ -271,10 +278,10 @@ class TagAssignmentDialog(QDialog):
                 return
             item_ids = [item.id for item in self._items]
             try:
-                if self._bulk_remove_radio.isChecked():
-                    self._service.remove_tags_from_items(item_ids, selected, origin="manual")
-                else:
-                    self._service.add_tags_to_items(item_ids, selected)
+                action = "remove" if self._bulk_remove_radio.isChecked() else "add"
+                self.mutation = self._service.apply_manual_tag_change(
+                    item_ids, selected, action=action
+                )
             except TagError as exc:
                 self._error_label.setText(tag_error_text(self._context.translator, exc))
                 return

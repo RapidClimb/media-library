@@ -35,6 +35,7 @@ from ..metadata import (
 )
 from ..reader import READER_EXTENSIONS, ReadableFile, discover_readable_files
 from ..tagging import TAG_KINDS, ItemTag
+from ..undo import OperationReceipt
 from .collections_dialog import CollectionsDialog
 from .dialog_utils import exec_and_release
 from .formatting import format_clock, format_local_time, format_size
@@ -64,8 +65,8 @@ class DetailMixin(MainWindowMixinBase):
         self._play_button.hide()
         self._read_button.hide()
         self._detail_stack.setCurrentIndex(0)
-        if hasattr(self, "_bulk_tags_button"):
-            self._update_bulk_tags_button()
+        if hasattr(self, "_selection_bar"):
+            self._update_selection_bar()
 
     def _on_current_changed(self, current, previous) -> None:
         del previous
@@ -81,8 +82,8 @@ class DetailMixin(MainWindowMixinBase):
 
     def _on_selection_changed(self, selected, deselected) -> None:
         del selected, deselected
-        if hasattr(self, "_bulk_tags_button"):
-            self._update_bulk_tags_button()
+        if hasattr(self, "_selection_bar"):
+            self._update_selection_bar()
         if self._selection_sync_pending:
             return
         # Accessibility clients can select an item without changing the current
@@ -94,13 +95,16 @@ class DetailMixin(MainWindowMixinBase):
         self._selection_sync_pending = False
         if not hasattr(self, "_list_view"):
             return
-        selection_model = self._list_view.selectionModel()
+        active = self._active_catalog_view()
+        selection_model = active.selectionModel()
         indexes = selection_model.selectedIndexes()
-        if len(indexes) != 1:
+        rows = {index.row() for index in indexes if index.isValid()}
+        if len(rows) != 1:
             return
-        index = indexes[0]
-        if index.isValid() and index != self._list_view.currentIndex():
-            self._list_view.setCurrentIndex(index)
+        row = next(iter(rows))
+        target = self._model.index(row, 0)
+        if target.isValid() and active.currentIndex().row() != row:
+            active.setCurrentIndex(target)
 
     def _update_detail_toggle_text(self) -> None:
         t = self._t
@@ -638,12 +642,44 @@ class DetailMixin(MainWindowMixinBase):
                 self._t("metadata.batch.select_hint"),
             )
             return
+        self._run_metadata_batch_dialog(items[:30])
+
+    def _run_metadata_batch_dialog(self, items: list[LibraryItem]) -> None:
+        """Run candidate matching for up to 30 items and post a non-undoable receipt."""
         dialog = MetadataBatchDialog(self._context, items[:30], self)
         exec_and_release(dialog)
+        success = len(dialog.bound_item_ids)
+        failed = len(dialog.failed_item_ids)
+        if success or failed:
+            skipped = max(0, min(len(items), 30) - success - failed)
+            retry_ids = tuple(dialog.unbound_item_ids)
+            receipt = OperationReceipt(
+                action="metadata_batch",
+                success=success,
+                skipped=skipped,
+                failed=failed,
+                failures=tuple(dialog.failure_groups.items()),
+                undoable=False,
+                retryable=bool(retry_ids),
+            )
+            retry = (lambda ids=retry_ids: self._retry_metadata_batch(ids)) if retry_ids else None
+            self._show_receipt(receipt, retry=retry)
         self._reload_items(preserve_selection=True)
 
+    def _retry_metadata_batch(self, item_ids: tuple[int, ...]) -> None:
+        lookup = {item.id: item for item in self._context.library.list_items()}
+        retry_items = [lookup[item_id] for item_id in item_ids if item_id in lookup][:30]
+        if not retry_items:
+            self._dismiss_receipt()
+            self._reload_items(preserve_selection=True)
+            return
+        self._run_metadata_batch_dialog(retry_items)
+
     def _open_metadata_health_dialog(self) -> None:
-        dialog = MetadataHealthDialog(self._context, self)
+        dialog = MetadataHealthDialog(self._context, self, sync_host=self)
+        dialog.fetch_new_requested.connect(self._fetch_new_metadata)
+        dialog.fetch_all_requested.connect(lambda: self._fetch_all_metadata(parent=dialog))
+        dialog.retry_failed_requested.connect(self._retry_failed_metadata)
         exec_and_release(dialog)
         self._reload_items(preserve_selection=True)
 

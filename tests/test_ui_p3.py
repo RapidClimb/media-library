@@ -119,6 +119,8 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
         "资料与维护",
         "合集…",
         "文件与目录体检…",
+        "标签管理…",
+        "元数据完整度…",
         "查找与阅读",
         "阅读器…",
         "全文搜索…",
@@ -362,9 +364,9 @@ def test_accent_title_has_no_yellow_bar_and_tone_frames_only_alert(qapp) -> None
 def test_main_window_tool_strips_are_neutral_except_metadata_progress(
     qapp, window: MainWindow
 ) -> None:
-    assert window._metadata_progress_panel.is_alert() is True
-    assert window._metadata_actions_bar.is_alert() is False
-    assert window._active_tag_filter_bar.is_alert() is False
+    assert window._metadata_strip.is_alert() is True
+    assert window._text_index_strip.is_alert() is False
+    assert window._selection_bar.is_alert() is False
     assert window._signal_bar.height() == 3
     assert window._page_title.indent() <= 0
     # Only one accent-filled primary action lives in the toolbar row.
@@ -372,8 +374,10 @@ def test_main_window_tool_strips_are_neutral_except_metadata_progress(
     for button in (
         window._tools_button,
         window._continue_button,
-        window._tag_manager_button,
-        window._bulk_tags_button,
+        window._tag_filter_button,
+        window._saved_filters_button,
+        window._favorites_only_button,
+        window._fulltext_search_button,
     ):
         assert button.objectName() != "primaryButton"
 

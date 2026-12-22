@@ -53,7 +53,8 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window._delegate.thumbnails is window._context.thumbnails
     assert not hasattr(window, "_language_combo")
     assert window._search_input.isEnabled()
-    assert window._search_input.placeholderText() == "搜索标题、正文、合集或筛选方案…"
+    assert window._search_input.placeholderText() == ("筛选当前视图：标题、正文、合集或筛选方案…")
+    assert window._fulltext_search_button.text() == "全文搜索…"
     assert window._scan_button.text() == "扫描媒体库"
     # The toolbar is search + continue watching + tools menu + scan; the other
     # tools live as actions in the tools menu.
@@ -74,6 +75,8 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
         "资料与维护",
         "合集…",
         "文件与目录体检…",
+        "标签管理…",
+        "元数据完整度…",
         "查找与阅读",
         "阅读器…",
         "全文搜索…",
@@ -92,7 +95,8 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert hasattr(window, "_move_history_button")
     assert window._results_label.isHidden() is True
     assert window._library_controls.isHidden() is True
-    assert window._metadata_actions_bar.isHidden() is True
+    assert window._selection_bar.isHidden() is True
+    assert window._filter_chips_bar.isHidden() is True
     assert window._detail_toggle_button.isHidden() is True
     assert window._telemetry_bar.isHidden() is True
     assert window._continue_button.isHidden() is True
@@ -172,7 +176,7 @@ def test_language_switch_retranslates_and_persists(
     assert not hasattr(window, "_disk_usage_action")
     assert not hasattr(window, "_move_history_action")
     assert window._search_input.placeholderText() == (
-        "Search titles, text, collections or filters…"
+        "Filter this view: title, body text, collections or saved filters…"
     )
     assert window._search_input.accessibleName() == "Search library"
     assert window._results_label.text() == "Items: 0"

@@ -773,8 +773,10 @@ def test_settings_dialog_fulltext_card_and_window_wiring(qapp, tmp_path: Path) -
     try:
         stats = window._context.text_index.stats()
         assert stats.total == 1 and stats.indexed == 1
-        assert window._search_input.placeholderText() == "搜索标题、正文、合集或筛选方案…"
-        assert window._text_index_progress_panel.isHidden()
+        assert window._search_input.placeholderText() == (
+            "筛选当前视图：标题、正文、合集或筛选方案…"
+        )
+        assert window._text_index_strip.isHidden()
         assert window._fulltext_search_action.text() == "全文搜索…"
         assert window._fulltext_search_action.isEnabled()
         assert window._fulltext_search_action in window._tools_menu.actions()
@@ -805,7 +807,7 @@ def test_settings_dialog_fulltext_card_and_window_wiring(qapp, tmp_path: Path) -
             qapp.processEvents()
             assert window._context.settings.fulltext_search_enabled is False
             assert window._settings.fulltext_search_enabled is False
-            assert window._search_input.placeholderText() == "搜索馆藏标题或文件名…"
+            assert window._search_input.placeholderText() == "筛选当前视图的标题或文件名…"
             assert dialog._fulltext_start_button.isEnabled() is False
             assert dialog._fulltext_status_label.text().startswith("全文搜索已关闭")
             saved = json.loads((home / "data" / "config.json").read_text(encoding="utf-8"))
@@ -814,7 +816,9 @@ def test_settings_dialog_fulltext_card_and_window_wiring(qapp, tmp_path: Path) -
             dialog._fulltext_checkbox.click()
             qapp.processEvents()
             assert window._context.settings.fulltext_search_enabled is True
-            assert window._search_input.placeholderText() == "搜索标题、正文、合集或筛选方案…"
+            assert window._search_input.placeholderText() == (
+                "筛选当前视图：标题、正文、合集或筛选方案…"
+            )
             assert _wait_index_idle(qapp, window) is True
             assert window._context.text_index.stats().total == 1
         finally:
@@ -856,18 +860,21 @@ def test_window_text_index_progress_panel_and_cancel(qapp, tmp_path: Path, monke
         assert entered.is_set()
         qapp.processEvents()
         assert window.text_index_active() is True
-        assert window._text_index_progress_panel.isHidden() is False
-        assert window._text_index_progress_label.text() == "正在建立全文索引 1/2"
-        assert window._text_index_progress_bar.value() == 1
+        assert window._text_index_strip.isHidden() is False
+        assert window._text_index_strip_label.text() == "正在建立全文索引 1/2"
+        assert window._text_index_strip_label.toolTip() == "slow-path"
         assert window._text_index_cancel_button.isEnabled() is True
         assert "全文索引 1/2" in window._scan_status_label.text()
 
         assert window.cancel_text_index() is True
         assert _wait_index_idle(qapp, window) is True
         assert window.text_index_was_cancelled() is True
-        assert window._text_index_progress_panel.isHidden() is True
-        assert "全文索引已停止" in window._scan_status_label.text()
-        assert window._search_input.placeholderText() == "搜索标题、正文、合集或筛选方案…"
+        assert window._text_index_strip.isHidden() is True
+        # Stopped recaps are not part of the single-line status any more.
+        assert window._scan_status_label.text() == ""
+        assert window._search_input.placeholderText() == (
+            "筛选当前视图：标题、正文、合集或筛选方案…"
+        )
     finally:
         window.close()
         window.deleteLater()

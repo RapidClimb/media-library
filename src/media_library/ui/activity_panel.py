@@ -52,6 +52,47 @@ def _activity_status(t: Callable[..., str], record: ActivityRecord) -> str:
     return text if text != key else t("activity.status.failed")
 
 
+def _format_duration(t: Callable[..., str], seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return t("activity.duration.hours", hours=hours, minutes=minutes)
+    if minutes:
+        return t("activity.duration.minutes", minutes=minutes, seconds=secs)
+    return t("activity.duration.seconds", seconds=secs)
+
+
+def _activity_duration_text(t: Callable[..., str], record: ActivityRecord) -> str:
+    if not record.started_at:
+        return ""
+    end = record.finished_at if record.finished_at else datetime.now().timestamp()
+    try:
+        elapsed = max(0.0, float(end) - float(record.started_at))
+    except (TypeError, ValueError):
+        return ""
+    return _format_duration(t, elapsed)
+
+
+def _activity_meta(t: Callable[..., str], record: ActivityRecord) -> str:
+    started = _format_timestamp(record.started_at)
+    if started == "—":
+        return ""
+    duration = _activity_duration_text(t, record)
+    if not duration:
+        return started
+    key = "activity.meta" if record.finished_at else "activity.meta.running"
+    return t(key, started=started, duration=duration)
+
+
+def _activity_reason(t: Callable[..., str], record: ActivityRecord) -> str:
+    """Sanitized failure reason; unknown keys fall back to the generic label."""
+    if not record.error:
+        return ""
+    text = t(record.error)
+    return text if text != record.error else t("activity.error.failed")
+
+
 class ActivityRow(QFrame):
     """One task row; widgets are reused while the record id stays the same."""
 
@@ -96,6 +137,11 @@ class ActivityRow(QFrame):
         self.progress_label.setObjectName("activityRowProgressLabel")
         progress_row.addWidget(self.progress_label)
         layout.addLayout(progress_row)
+
+        self.meta_label = QLabel(self)
+        self.meta_label.setObjectName("activityRowMeta")
+        self.meta_label.setWordWrap(True)
+        layout.addWidget(self.meta_label)
 
         self.summary_label = QLabel(self)
         self.summary_label.setObjectName("activityRowSummary")
@@ -145,12 +191,20 @@ class ActivityRow(QFrame):
             self.progress_bar.hide()
             self.progress_label.hide()
 
+        meta_text = _activity_meta(t, record)
+        if meta_text:
+            self.meta_label.setText(meta_text)
+            self.meta_label.show()
+        else:
+            self.meta_label.clear()
+            self.meta_label.hide()
+
         show_summary = bool(record.error) and record.status in (
             STATUS_FAILED,
             STATUS_INTERRUPTED,
         )
         if show_summary:
-            self.summary_label.setText(t(record.error))
+            self.summary_label.setText(_activity_reason(t, record))
             set_text_tone(self.summary_label, "ink")
             self.summary_label.show()
         else:
@@ -213,12 +267,14 @@ class ActivityLogDialog(ToolDialog):
         self.text_view = QPlainTextEdit(self)
         self.text_view.setObjectName("activityLogText")
         self.text_view.setReadOnly(True)
-        summary = t(record.error) if record.error else t("activity.log.empty_detail")
+        summary = _activity_reason(t, record) if record.error else t("activity.log.empty_detail")
+        duration = _activity_duration_text(t, record) or "—"
         lines = [
             f"{t('activity.field.title')}: {_activity_title(t, record)}",
             f"{t('activity.field.status')}: {_activity_status(t, record)}",
             f"{t('activity.field.started')}: {_format_timestamp(record.started_at)}",
             f"{t('activity.field.finished')}: {_format_timestamp(record.finished_at)}",
+            f"{t('activity.field.duration')}: {duration}",
             f"{t('activity.field.error')}: {summary}",
             "",
             t("activity.log.note"),
@@ -275,6 +331,9 @@ class ActivityPanelDialog(ToolDialog):
             trailing=close_button,
         )
         header.add_to(layout)
+        self.summary_label = QLabel("", content)
+        self.summary_label.setObjectName("activitySummary")
+        layout.addWidget(self.summary_label)
 
         self.active_heading = QLabel(t("activity.section.active"), content)
         self.active_heading.setObjectName("sectionHeading")
@@ -347,6 +406,15 @@ class ActivityPanelDialog(ToolDialog):
     def _refresh(self) -> None:
         active = self._service.active_records()
         recent = self._service.recent_records()
+        failed = sum(1 for record in recent if record.status in (STATUS_FAILED, STATUS_INTERRUPTED))
+        self.summary_label.setText(
+            self._t(
+                "activity.summary",
+                active=len(active),
+                recent=len(recent),
+                failed=failed,
+            )
+        )
         self._keep_ids = {record.id for record in active} | {record.id for record in recent}
         self.active_empty_label.setVisible(not active)
         self.recent_empty_label.setVisible(not recent)

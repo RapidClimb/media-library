@@ -135,6 +135,32 @@ def _run_child(args: argparse.Namespace) -> int:
                                 findings,
                             )
                         )
+                compact_button = getattr(window, "_view_compact_button", None)
+                if compact_button is not None and not compact_button.isHidden():
+                    compact_button.click()
+                    _settle(app, 40)
+                    for width, height in AUDIT_WINDOW_SIZES:
+                        window.resize(width, height)
+                        _settle(app, 40)
+                        if window._model.rowCount() > 0:
+                            window._table_view.selectRow(0)
+                            _settle(app)
+                        findings = audit_layout(window)
+                        audited += 1
+                        if findings:
+                            failures.append(
+                                format_findings(
+                                    f"[scale {args.scale}] MainWindow compact [{language}] "
+                                    f"at {width}x{height}",
+                                    findings,
+                                )
+                            )
+                    if language == "zh_CN":
+                        window.resize(1280, 800)
+                        _settle(app, 40)
+                        capture(window, f"main_compact__zh_CN__scale{args.scale}.png")
+                    window._view_cards_button.click()
+                    _settle(app, 40)
                 if language == "zh_CN":
                     window.resize(1280, 800)
                     _settle(app, 40)

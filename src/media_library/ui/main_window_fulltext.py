@@ -10,6 +10,7 @@ from ..tasks.jobs import JobEvent, JobSpec
 from ..text_index import TextHit, TextIndexReport
 from .dialog_utils import exec_and_release
 from .fulltext_hit_dialog import FullTextHitDialog
+from .fulltext_index_dialog import FullTextIndexDialog
 from .fulltext_search_dialog import FullTextSearchDialog
 from .main_window_base import MainWindowMixinBase
 from .reader_dialog import ReaderDialog
@@ -121,25 +122,25 @@ class FullTextMixin(MainWindowMixinBase):
         self._emit_text_index_changed()
 
     def _update_text_index_ui(self) -> None:
-        if not hasattr(self, "_text_index_progress_panel"):
-            return
-        active = self._task_center.jobs.is_active(TEXT_INDEX_JOB_KEY)
-        self._text_index_progress_panel.setVisible(active)
-        if active:
-            done, total = self._text_index_progress or (0, 0)
-            if total > 0:
-                self._text_index_progress_label.setText(
-                    self._t("fulltext.progress", done=done, total=total)
-                )
+        if hasattr(self, "_text_index_strip"):
+            t = self._t
+            active = self._settings.fulltext_search_enabled and (
+                self._task_center.jobs.is_active(TEXT_INDEX_JOB_KEY)
+            )
+            if active:
+                done, total = self._text_index_progress or (0, 0)
+                if total > 0:
+                    text = t("fulltext.progress", done=done, total=total)
+                else:
+                    text = t("fulltext.preparing")
+                self._text_index_strip_label.setText(text)
+                self._text_index_strip_label.setToolTip(self._text_index_progress_message or text)
+                self._text_index_cancel_button.setText(t("fulltext.cancel_index"))
+                self._text_index_cancel_button.setAccessibleName(t("fulltext.cancel_index"))
+                self._text_index_strip.show()
             else:
-                self._text_index_progress_label.setText(self._t("fulltext.preparing"))
-            self._text_index_progress_bar.setRange(0, max(1, total))
-            self._text_index_progress_bar.setValue(min(max(0, done), max(1, total)))
-            self._text_index_progress_label.setToolTip(self._text_index_progress_message)
-            self._text_index_cancel_button.setText(self._t("fulltext.cancel_index"))
-            self._text_index_cancel_button.setAccessibleName(self._t("fulltext.cancel_index"))
-        if hasattr(self, "_scan_status_label"):
-            self._scan_status_label.setText(self._scan_status_text())
+                self._text_index_strip.hide()
+        self._update_scan_status_label()
 
     def _text_index_status_part(self) -> str:
         if not self._settings.fulltext_search_enabled:
@@ -152,17 +153,6 @@ class FullTextMixin(MainWindowMixinBase):
             return t("library.scan.text_preparing")
         if self._text_index_error is not None:
             return t("library.scan.text_failed")
-        if self._text_index_cancelled:
-            return t("library.scan.text_cancelled")
-        report = self._text_index_report
-        if isinstance(report, TextIndexReport) and (
-            report.indexed or report.skipped or report.removed or report.unchanged
-        ):
-            return t(
-                "library.scan.text_done",
-                indexed=report.indexed,
-                skipped=report.skipped,
-            )
         return ""
 
     # ------------------------------------------------------------------ window host API
@@ -258,6 +248,10 @@ class FullTextMixin(MainWindowMixinBase):
         return bool(self._text_index_cancelled)
 
     # ------------------------------------------------------------------ dialog launch
+    def _open_fulltext_index_dialog(self) -> None:
+        dialog = FullTextIndexDialog(self._context, self, self)
+        exec_and_release(dialog)
+
     def _open_fulltext_search_from_search(self) -> None:
         self._open_fulltext_search(initial_query=self._search_input.text())
 
@@ -288,12 +282,12 @@ class FullTextMixin(MainWindowMixinBase):
                 return False
             if getattr(item, "availability", "available") != "available":
                 self.open_item_by_id(hit.item_id)
-                self._scan_status_label.setText(self._t("fulltext.jump.file_missing"))
+                self._set_scan_status_text(self._t("fulltext.jump.file_missing"))
                 return True
             path = self._item_book_path(item, hit.relative_path)
             if not Path(path).is_file():
                 self.open_item_by_id(hit.item_id)
-                self._scan_status_label.setText(self._t("fulltext.jump.file_missing"))
+                self._set_scan_status_text(self._t("fulltext.jump.file_missing"))
                 return True
             reader = ReaderDialog(
                 self._context,

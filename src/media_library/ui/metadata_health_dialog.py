@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import logging
+from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -12,6 +13,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QProgressBar,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -25,29 +28,116 @@ from .dialog_scaffold import DialogHeader
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
+from .endfield_widgets import ToneFrame
 from .metadata_dialog import MetadataDialog
 
 if TYPE_CHECKING:
     from ..app import AppContext
 
+logger = logging.getLogger(__name__)
+
 
 class MetadataHealthDialog(QDialog):
-    """List media items with missing metadata fields and open their editor."""
+    """List incomplete metadata records, open their editor and run DLsite sync."""
 
-    def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
+    fetch_new_requested = Signal()
+    fetch_all_requested = Signal()
+    retry_failed_requested = Signal()
+
+    def __init__(
+        self,
+        context: AppContext,
+        parent: QWidget | None = None,
+        *,
+        sync_host: Any = None,
+    ) -> None:
         super().__init__(parent)
         self._context = context
         self._t = context.translator.tr
+        self._sync_host = sync_host
         self._records: list[MetadataHealthRecord] = []
         self._visible: list[MetadataHealthRecord] = []
         self.setObjectName("metadataHealthDialog")
         self.setWindowTitle(self._t("health.title"))
         self.setModal(True)
-        self.setMinimumSize(720, 560)
-        self.resize(820, 640)
+        self.setMinimumSize(720, 640)
+        self.resize(820, 700)
         self._build_ui()
         polish_endfield(self)
         self._reload_records()
+        self._connect_sync()
+        self.refresh_sync()
+
+    def _connect_sync(self) -> None:
+        host = self._sync_host
+        if host is None:
+            return
+        ctl = getattr(host, "_metadata_ctl", None)
+        if ctl is None:
+            return
+        for signal_name, handler in (
+            ("progress_changed", self.refresh_sync),
+            ("state_changed", self.refresh_sync),
+            ("finished", self._on_sync_finished),
+        ):
+            signal = getattr(ctl, signal_name, None)
+            if signal is not None:
+                signal.connect(handler)
+
+    def refresh_sync(self, *_args) -> None:
+        """Mirror the window's DLsite sync availability, counts and progress."""
+        host = self._sync_host
+        if host is None or not hasattr(self, "_sync_frame"):
+            return
+        try:
+            dlsite_sync = getattr(host, "_dlsite_sync", None)
+            available = bool(host._dlsite_online_enabled()) and dlsite_sync is not None
+        except Exception:
+            available = False
+        self._sync_frame.setVisible(available)
+        if not available:
+            return
+        t = self._t
+        ctl = host._metadata_ctl
+        try:
+            new_count = len(ctl.new_targets())
+            all_count = len(ctl.all_targets())
+            pending_count = ctl.pending_count()
+        except Exception:
+            logger.exception("Could not count DLsite metadata targets")
+            new_count = all_count = pending_count = 0
+        active = bool(ctl.active)
+        self._fetch_new_metadata_button.setText(t("metadata.fetch.new_button", count=new_count))
+        self._fetch_new_metadata_button.setToolTip(t("metadata.fetch.new_tooltip"))
+        self._fetch_new_metadata_button.setEnabled(not active and new_count > 0)
+        self._fetch_all_metadata_button.setText(t("metadata.fetch.all_button", count=all_count))
+        self._fetch_all_metadata_button.setToolTip(t("metadata.fetch.all_tooltip"))
+        self._fetch_all_metadata_button.setEnabled(not active and all_count > 0)
+        self._retry_failed_metadata_button.setText(
+            t("metadata.retry.pending_button", count=pending_count)
+        )
+        self._retry_failed_metadata_button.setToolTip(t("metadata.retry.pending_tooltip"))
+        self._retry_failed_metadata_button.setEnabled(not active and pending_count > 0)
+        self._retry_failed_metadata_button.setVisible(pending_count > 0)
+        self._sync_progress_label.setVisible(active)
+        self._sync_progress_bar.setVisible(active)
+        if active:
+            if ctl.current_rj:
+                text = t(
+                    "metadata.fetch.progress_label",
+                    rj=ctl.current_rj,
+                    done=ctl.done,
+                    total=ctl.total,
+                )
+            else:
+                text = t("metadata.fetch.progress_start", total=ctl.total)
+            self._sync_progress_label.setText(text)
+            self._sync_progress_bar.setRange(0, max(1, ctl.total))
+            self._sync_progress_bar.setValue(min(max(0, ctl.done), max(1, ctl.total)))
+
+    def _on_sync_finished(self, *_args) -> None:
+        self._reload_records()
+        self.refresh_sync()
 
     def _build_ui(self) -> None:
         t = self._t
@@ -62,6 +152,72 @@ class MetadataHealthDialog(QDialog):
         )
         self._header.add_to(outer)
         outer.addSpacing(16)
+        self._sync_frame = ToneFrame(self)
+        self._sync_frame.setObjectName("healthSyncFrame")
+        sync_layout = QVBoxLayout(self._sync_frame)
+        sync_layout.setContentsMargins(16, 12, 12, 12)
+        sync_layout.setSpacing(8)
+        sync_top = QHBoxLayout()
+        sync_top.setSpacing(8)
+        self._sync_heading = QLabel(t("metadata.sync.heading"), self._sync_frame)
+        self._sync_heading.setObjectName("metadataGroupLabel")
+        sync_top.addWidget(self._sync_heading)
+        self._sync_hint = QLabel(t("metadata.sync.hint"), self._sync_frame)
+        self._sync_hint.setObjectName("metadataHint")
+        self._sync_hint.setWordWrap(True)
+        sync_top.addWidget(self._sync_hint, 1)
+        sync_layout.addLayout(sync_top)
+        sync_actions = QHBoxLayout()
+        sync_actions.setSpacing(8)
+        self._fetch_new_metadata_button = QPushButton(self._sync_frame)
+        self._fetch_new_metadata_button.setObjectName("secondaryButton")
+        self._fetch_new_metadata_button.clicked.connect(
+            lambda _checked=False: self.fetch_new_requested.emit()
+        )
+        self._fetch_all_metadata_button = QPushButton(self._sync_frame)
+        self._fetch_all_metadata_button.setObjectName("secondaryButton")
+        self._fetch_all_metadata_button.clicked.connect(
+            lambda _checked=False: self.fetch_all_requested.emit()
+        )
+        self._retry_failed_metadata_button = QPushButton(self._sync_frame)
+        self._retry_failed_metadata_button.setObjectName("secondaryButton")
+        self._retry_failed_metadata_button.clicked.connect(
+            lambda _checked=False: self.retry_failed_requested.emit()
+        )
+        for button in (
+            self._fetch_new_metadata_button,
+            self._fetch_all_metadata_button,
+            self._retry_failed_metadata_button,
+        ):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setAutoDefault(False)
+            sync_actions.addWidget(button)
+        sync_actions.addStretch(1)
+        sync_layout.addLayout(sync_actions)
+        sync_progress_row = QHBoxLayout()
+        sync_progress_row.setSpacing(12)
+        self._sync_progress_label = QLabel("", self._sync_frame)
+        self._sync_progress_label.setObjectName("healthSyncStatus")
+        self._sync_progress_label.setMinimumWidth(0)
+        self._sync_progress_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        sync_progress_row.addWidget(self._sync_progress_label, 1)
+        self._sync_progress_bar = QProgressBar(self._sync_frame)
+        self._sync_progress_bar.setObjectName("metadataProgress")
+        self._sync_progress_bar.setTextVisible(False)
+        self._sync_progress_bar.setFixedHeight(8)
+        self._sync_progress_bar.setMinimumWidth(160)
+        self._sync_progress_bar.setRange(0, 1)
+        self._sync_progress_bar.setValue(0)
+        sync_progress_row.addWidget(self._sync_progress_bar)
+        sync_layout.addLayout(sync_progress_row)
+        self._sync_progress_label.hide()
+        self._sync_progress_bar.hide()
+        self._sync_frame.hide()
+        outer.addWidget(self._sync_frame)
+        outer.addSpacing(12)
+
         self._summary_label = QLabel("", self)
         self._summary_label.setObjectName("metadataStatus")
         self._summary_label.setWordWrap(True)

@@ -67,6 +67,34 @@ class CollectionMember:
 
 
 @dataclass(frozen=True, slots=True)
+class CollectionMembershipRow:
+    """One membership row captured inside a reversible snapshot."""
+
+    item_id: int
+    added_at: str
+    sort_order: int
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionMutationResult:
+    """Counts plus before/after snapshots for one collection membership command."""
+
+    action: str
+    collection_id: int
+    collection_name: str
+    item_ids: tuple[int, ...]
+    success_count: int
+    skipped_count: int
+    before: tuple[CollectionMembershipRow, ...]
+    after: tuple[CollectionMembershipRow, ...]
+    before_updated_at: str
+    after_updated_at: str
+    before_cover_item_id: int | None
+    after_cover_item_id: int | None
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
 class CollectionStats:
     """Usage totals for the current members of one collection.
 
@@ -423,6 +451,146 @@ class CollectionService:
         logger.info("Deleted collection id=%s (library items untouched)", collection_key)
 
     # ------------------------------------------------------------------ membership
+    @staticmethod
+    def _membership_rows(
+        connection: sqlite3.Connection, collection_id: int
+    ) -> tuple[CollectionMembershipRow, ...]:
+        rows = connection.execute(
+            """
+            SELECT item_id, added_at, sort_order FROM collection_items
+            WHERE collection_id = ? ORDER BY sort_order, added_at, item_id
+            """,
+            (int(collection_id),),
+        ).fetchall()
+        return tuple(
+            CollectionMembershipRow(
+                item_id=int(row["item_id"]),
+                added_at=str(row["added_at"]),
+                sort_order=int(row["sort_order"]),
+            )
+            for row in rows
+        )
+
+    def add_items_with_snapshot(
+        self, collection_id: int, item_ids: Iterable[int]
+    ) -> CollectionMutationResult:
+        """Append items and return counts plus before/after membership snapshots."""
+        collection_key = _coerce_id(collection_id, "Collection id")
+        normalized_ids = _normalize_item_ids(item_ids)
+        with self._transaction() as connection:
+            row = self._require_collection(connection, collection_key)
+            collection_name = str(row["name"])
+            before_updated_at = str(row["updated_at"])
+            cover_value = row["cover_item_id"]
+            before_cover = int(cover_value) if cover_value is not None else None
+            self._require_items(connection, normalized_ids)
+            before = self._membership_rows(connection, collection_key)
+            existing = {member.item_id for member in before}
+            pending = [item_id for item_id in normalized_ids if item_id not in existing]
+            if pending:
+                next_order = max((member.sort_order for member in before), default=-1) + 1
+                now = _utc_now()
+                for item_id in pending:
+                    connection.execute(
+                        """
+                        INSERT INTO collection_items
+                            (collection_id, item_id, added_at, sort_order)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (collection_key, item_id, now, next_order),
+                    )
+                    next_order += 1
+                connection.execute(
+                    "UPDATE collections SET updated_at = ? WHERE id = ?",
+                    (now, collection_key),
+                )
+                after_row = self._require_collection(connection, collection_key)
+                after_updated_at = str(after_row["updated_at"])
+            else:
+                after_row = row
+                after_updated_at = before_updated_at
+            after = self._membership_rows(connection, collection_key)
+            after_cover_raw = after_row["cover_item_id"]
+            after_cover = int(after_cover_raw) if after_cover_raw is not None else None
+        return CollectionMutationResult(
+            action="add",
+            collection_id=collection_key,
+            collection_name=collection_name,
+            item_ids=tuple(normalized_ids),
+            success_count=len(pending),
+            skipped_count=max(0, len(normalized_ids) - len(pending)),
+            before=before,
+            after=after,
+            before_updated_at=before_updated_at,
+            after_updated_at=after_updated_at,
+            before_cover_item_id=before_cover,
+            after_cover_item_id=after_cover,
+            revision=self._revision,
+        )
+
+    def remove_items_with_snapshot(
+        self,
+        collection_id: int,
+        item_ids: Iterable[int],
+        *,
+        clear_cover_if_removed: bool = False,
+    ) -> CollectionMutationResult:
+        """Remove memberships (optionally clearing their cover) with snapshots."""
+        collection_key = _coerce_id(collection_id, "Collection id")
+        normalized_ids = _normalize_item_ids(item_ids)
+        with self._transaction() as connection:
+            row = self._require_collection(connection, collection_key)
+            collection_name = str(row["name"])
+            before_updated_at = str(row["updated_at"])
+            cover_value = row["cover_item_id"]
+            before_cover = int(cover_value) if cover_value is not None else None
+            self._require_items(connection, normalized_ids)
+            before = self._membership_rows(connection, collection_key)
+            existing = {member.item_id for member in before}
+            chosen = [item_id for item_id in normalized_ids if item_id in existing]
+            if chosen:
+                placeholders = ", ".join("?" for _ in chosen)
+                connection.execute(
+                    f"""
+                    DELETE FROM collection_items
+                    WHERE collection_id = ? AND item_id IN ({placeholders})
+                    """,
+                    [collection_key, *chosen],
+                )
+                after_cover = (
+                    None if clear_cover_if_removed and before_cover in set(chosen) else before_cover
+                )
+                now = _utc_now()
+                connection.execute(
+                    "UPDATE collections SET updated_at = ?, cover_item_id = ? WHERE id = ?",
+                    (now, after_cover, collection_key),
+                )
+                after_row = self._require_collection(connection, collection_key)
+                after_updated_at = str(after_row["updated_at"])
+            else:
+                after_cover = before_cover
+                after_row = row
+                after_updated_at = before_updated_at
+            after = self._membership_rows(connection, collection_key)
+            after_cover_raw = after_row["cover_item_id"]
+            after_cover = int(after_cover_raw) if after_cover_raw is not None else None
+            removed = len(chosen)
+        return CollectionMutationResult(
+            action="remove",
+            collection_id=collection_key,
+            collection_name=collection_name,
+            item_ids=tuple(normalized_ids),
+            success_count=removed,
+            skipped_count=max(0, len(normalized_ids) - removed),
+            before=before,
+            after=after,
+            before_updated_at=before_updated_at,
+            after_updated_at=after_updated_at,
+            before_cover_item_id=before_cover,
+            after_cover_item_id=after_cover,
+            revision=self._revision,
+        )
+
     def add_items(self, collection_id: int, item_ids: Iterable[int]) -> int:
         """Append existing items to a collection and return how many were added.
 
@@ -430,68 +598,106 @@ class CollectionService:
         ignored, so repeating the call is safe. New members are appended in the
         given order with strictly increasing ``sort_order`` values starting at 0.
         """
-        collection_key = _coerce_id(collection_id, "Collection id")
-        normalized_ids = _normalize_item_ids(item_ids)
-        with self._transaction() as connection:
-            self._require_collection(connection, collection_key)
-            self._require_items(connection, normalized_ids)
-            existing = {
-                int(row["item_id"])
-                for row in connection.execute(
-                    "SELECT item_id FROM collection_items WHERE collection_id = ?",
-                    (collection_key,),
-                ).fetchall()
-            }
-            pending = [item_id for item_id in normalized_ids if item_id not in existing]
-            if not pending:
-                return 0
-            last_order = connection.execute(
-                "SELECT COALESCE(MAX(sort_order), -1) AS last_order "
-                "FROM collection_items WHERE collection_id = ?",
-                (collection_key,),
-            ).fetchone()["last_order"]
-            next_order = int(last_order) + 1
-            now = _utc_now()
-            for item_id in pending:
-                connection.execute(
-                    """
-                    INSERT INTO collection_items
-                        (collection_id, item_id, added_at, sort_order)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (collection_key, item_id, now, next_order),
-                )
-                next_order += 1
-            connection.execute(
-                "UPDATE collections SET updated_at = ? WHERE id = ?",
-                (now, collection_key),
-            )
-        return len(pending)
+        return self.add_items_with_snapshot(collection_id, item_ids).success_count
 
     def remove_items(self, collection_id: int, item_ids: Iterable[int]) -> int:
         """Remove memberships from one collection and return how many were removed."""
-        collection_key = _coerce_id(collection_id, "Collection id")
-        normalized_ids = _normalize_item_ids(item_ids)
-        with self._transaction() as connection:
-            self._require_collection(connection, collection_key)
-            self._require_items(connection, normalized_ids)
-            if not normalized_ids:
-                return 0
-            placeholders = ", ".join("?" for _ in normalized_ids)
-            cursor = connection.execute(
-                f"""
-                DELETE FROM collection_items
-                WHERE collection_id = ? AND item_id IN ({placeholders})
-                """,
-                [collection_key, *normalized_ids],
-            )
-            removed = int(cursor.rowcount)
-            if removed:
+        return self.remove_items_with_snapshot(collection_id, item_ids).success_count
+
+    def collection_mutation_conflict(self, result: CollectionMutationResult) -> str:
+        """Return an undo conflict key, or '' when the captured after-state still holds."""
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT id, updated_at, cover_item_id FROM collections WHERE id = ?",
+                (int(result.collection_id),),
+            ).fetchone()
+            if row is None:
+                return "undo.error.collection_missing"
+            items = list(result.item_ids)
+            if items:
+                placeholders = ", ".join("?" for _ in items)
+                found = {
+                    int(item["id"])
+                    for item in connection.execute(
+                        f"SELECT id FROM library_items WHERE id IN ({placeholders})", items
+                    ).fetchall()
+                }
+                if any(item_id not in found for item_id in items):
+                    return "undo.error.item_missing"
+            current = self._membership_rows(connection, result.collection_id)
+            current_updated = str(row["updated_at"])
+            cover_value = row["cover_item_id"]
+            current_cover = int(cover_value) if cover_value is not None else None
+        if (
+            current != result.after
+            or current_updated != result.after_updated_at
+            or current_cover != result.after_cover_item_id
+            or self._revision != result.revision
+        ):
+            return "undo.error.changed"
+        return ""
+
+    def restore_collection_membership(self, result: CollectionMutationResult) -> bool:
+        """Restore membership order/timestamps and collection cover/updated_at."""
+        if self.collection_mutation_conflict(result):
+            return False
+        try:
+            with self._transaction() as connection:
+                row = connection.execute(
+                    "SELECT updated_at, cover_item_id FROM collections WHERE id = ?",
+                    (int(result.collection_id),),
+                ).fetchone()
+                if row is None:
+                    raise CollectionError("collection removed")
+                current = self._membership_rows(connection, result.collection_id)
+                cover_value = row["cover_item_id"]
+                current_cover = int(cover_value) if cover_value is not None else None
+                if (
+                    current != result.after
+                    or str(row["updated_at"]) != result.after_updated_at
+                    or current_cover != result.after_cover_item_id
+                    or self._revision != result.revision
+                ):
+                    raise CollectionError("collection changed")
+                items = list(result.item_ids)
+                if items:
+                    placeholders = ", ".join("?" for _ in items)
+                    found = connection.execute(
+                        f"SELECT COUNT(*) AS count FROM library_items WHERE id IN ({placeholders})",
+                        items,
+                    ).fetchone()
+                    if int(found["count"]) != len(set(items)):
+                        raise CollectionError("item removed")
                 connection.execute(
-                    "UPDATE collections SET updated_at = ? WHERE id = ?",
-                    (_utc_now(), collection_key),
+                    "DELETE FROM collection_items WHERE collection_id = ?",
+                    (int(result.collection_id),),
                 )
-        return removed
+                for member in result.before:
+                    connection.execute(
+                        """
+                        INSERT INTO collection_items
+                            (collection_id, item_id, added_at, sort_order)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            int(result.collection_id),
+                            member.item_id,
+                            member.added_at,
+                            member.sort_order,
+                        ),
+                    )
+                connection.execute(
+                    "UPDATE collections SET updated_at = ?, cover_item_id = ? WHERE id = ?",
+                    (
+                        result.before_updated_at,
+                        result.before_cover_item_id,
+                        int(result.collection_id),
+                    ),
+                )
+                sync_collection(connection, int(result.collection_id))
+        except CollectionError:
+            return False
+        return True
 
     def list_members(self, collection_id: int) -> list[CollectionMember]:
         """Return UI-ready members ordered by ``sort_order``, then ``added_at``."""

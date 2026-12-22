@@ -43,3 +43,14 @@ def format_local_time(timestamp: str | None) -> str:
     # Endfield archive convention: calendar dots (2026.10.12) rather than
     # ISO dashes, with a 24-hour clock appended for record timestamps.
     return parsed.strftime("%Y.%m.%d %H:%M")
+
+
+def format_modified_ns(value: int | None) -> str:
+    """Format a filesystem ``st_mtime_ns`` value in local time."""
+    if value is None or value <= 0:
+        return "—"
+    try:
+        parsed = datetime.fromtimestamp(value / 1_000_000_000)
+    except (OverflowError, OSError, ValueError):
+        return "—"
+    return parsed.strftime("%Y.%m.%d %H:%M")

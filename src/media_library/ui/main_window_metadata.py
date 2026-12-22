@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import (
     QMessageBox,
+    QWidget,
 )
 
 from ..metadata import (
@@ -24,57 +25,13 @@ class MetadataSyncMixin(MainWindowMixinBase):
     """Online metadata fetch/sync actions and their progress handlers."""
 
     def _update_metadata_action_buttons(self) -> None:
-        if not hasattr(self, "_fetch_new_metadata_button"):
-            return
-        sync = self._dlsite_sync
-        ctl = self._metadata_ctl
-        show_actions = self._is_library_view() and not self._is_empty_state_showing()
-        self._metadata_actions_bar.setVisible(show_actions)
-        self._batch_metadata_button.setVisible(show_actions)
-        self._metadata_health_button.setVisible(show_actions)
-        self._batch_metadata_button.setText(self._t("metadata.batch.button"))
-        self._batch_metadata_button.setToolTip(self._t("metadata.batch.button_tooltip"))
-        self._metadata_health_button.setText(self._t("health.button"))
-        self._metadata_health_button.setToolTip(self._t("health.button_tooltip"))
-        if not show_actions:
-            self._fetch_new_metadata_button.hide()
-            self._fetch_all_metadata_button.hide()
-            self._retry_failed_metadata_button.hide()
-            self._update_refetch_button()
-            return
-        if sync is None or not self._dlsite_online_enabled():
-            # "Sync is not configured" and "the user switched DLsite online
-            # fetching off" share the same quiet state; local RJ recognition
-            # lives in the metadata dialog and is deliberately unaffected.
-            self._fetch_new_metadata_button.hide()
-            self._fetch_all_metadata_button.hide()
-            self._retry_failed_metadata_button.hide()
-            self._update_refetch_button()
-            return
-        try:
-            new_count = len(ctl.new_targets())
-            all_count = len(ctl.all_targets())
-            pending_count = ctl.pending_count()
-        except Exception:
-            logger.exception("Could not count DLsite metadata targets")
-            new_count = all_count = pending_count = 0
-        t = self._t
-        active = ctl.active
-        self._fetch_new_metadata_button.setText(t("metadata.fetch.new_button", count=new_count))
-        self._fetch_new_metadata_button.setToolTip(t("metadata.fetch.new_tooltip"))
-        self._fetch_new_metadata_button.setEnabled(not active and new_count > 0)
-        self._fetch_all_metadata_button.setText(t("metadata.fetch.all_button", count=all_count))
-        self._fetch_all_metadata_button.setToolTip(t("metadata.fetch.all_tooltip"))
-        self._fetch_all_metadata_button.setEnabled(not active and all_count > 0)
-        self._fetch_new_metadata_button.show()
-        self._fetch_all_metadata_button.show()
-        self._retry_failed_metadata_button.setText(
-            t("metadata.retry.pending_button", count=pending_count)
-        )
-        self._retry_failed_metadata_button.setToolTip(t("metadata.retry.pending_tooltip"))
-        self._retry_failed_metadata_button.setEnabled(not active and pending_count > 0)
-        self._retry_failed_metadata_button.setVisible(pending_count > 0)
+        """Refresh item-level refetch and selection-bar metadata eligibility.
+
+        The DLsite sync buttons live in the metadata health dialog and bind to
+        the controller signals there, so no chrome buttons are toggled here.
+        """
         self._update_refetch_button()
+        self._update_selection_bar()
 
     def _update_refetch_button(self) -> None:
         if not hasattr(self, "_refetch_metadata_button"):
@@ -105,7 +62,7 @@ class MetadataSyncMixin(MainWindowMixinBase):
             return
         ctl.start_new()
 
-    def _fetch_all_metadata(self) -> None:
+    def _fetch_all_metadata(self, parent: QWidget | None = None) -> None:
         ctl = self._metadata_ctl
         if not self._dlsite_online_enabled() or ctl.sync is None or ctl.active:
             return
@@ -117,7 +74,7 @@ class MetadataSyncMixin(MainWindowMixinBase):
         if not targets:
             return
         answer = QMessageBox.question(
-            self,
+            parent if parent is not None else self,
             self._t("metadata.fetch.all_confirm_title"),
             self._t("metadata.fetch.all_confirm", count=len(targets)),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -171,8 +128,7 @@ class MetadataSyncMixin(MainWindowMixinBase):
         self._metadata_progress.setRange(0, max(1, ctl.total))
         self._metadata_progress.setValue(ctl.done)
         self._update_metadata_progress_label()
-        if hasattr(self, "_scan_status_label"):
-            self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
 
     def _on_metadata_state_changed(self) -> None:
         ctl = self._metadata_ctl
@@ -180,18 +136,18 @@ class MetadataSyncMixin(MainWindowMixinBase):
             self._metadata_progress.setRange(0, max(1, ctl.total))
             self._metadata_progress.setValue(ctl.done)
             self._update_metadata_progress_label()
-            self._metadata_progress_panel.show()
+            self._metadata_strip.show()
         else:
-            self._metadata_progress_panel.hide()
+            self._metadata_strip.hide()
         self._update_metadata_action_buttons()
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
 
     def _on_metadata_item_updated(self, item_id: int) -> None:
         logger.info("DLsite metadata updated; refreshing item %s", item_id)
         self._reload_items(preserve_selection=True)
 
     def _on_metadata_sync_finished(self, report: object) -> None:
-        self._metadata_progress_panel.hide()
+        self._metadata_strip.hide()
         if isinstance(report, DlsiteSyncReport):
             for failure in report.failed:
                 logger.warning(
@@ -205,4 +161,4 @@ class MetadataSyncMixin(MainWindowMixinBase):
         else:
             logger.warning("Unexpected DLsite metadata sync result: %r", report)
         self._update_metadata_action_buttons()
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()

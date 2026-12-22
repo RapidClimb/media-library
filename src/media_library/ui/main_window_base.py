@@ -17,17 +17,14 @@ class MainWindowMixinBase:
 
     # -- window state and chrome widgets (created in MainWindow.__init__ / _build_ui)
     _active_games: Any
-    _active_tag_filter_bar: Any
     _artists_query: Any
     _auto_fingerprint_rerun: Any
     _availability_filter: Any
-    _batch_metadata_button: Any
     _bookmark_edit_button: Any
     _bookmark_map: Any
     _bookmarks: Any
     _brand_tagline: Any
     _brand_title: Any
-    _bulk_tags_button: Any
     _button_group: Any
     _catalog_ctl: Any
     _catalog_active_key: Any
@@ -85,8 +82,8 @@ class MainWindowMixinBase:
     _favorite_button: Any
     _favorites_only: Any
     _favorites_only_button: Any
-    _fetch_all_metadata_button: Any
-    _fetch_new_metadata_button: Any
+    _filter_chips_bar: Any
+    _fulltext_search_button: Any
     _filter_service: Any
     _fingerprint_error: Any
     _fingerprint_progress: Any
@@ -121,17 +118,20 @@ class MainWindowMixinBase:
     _library: Any
     _library_controls: Any
     _list_view: Any
+    _table_view: Any
+    _view_cards_button: Any
+    _view_compact_button: Any
+    _view_mode_group: Any
+    _catalog_view_mode: Any
     _maintenance_action: Any
     _manage_action: Any
     _metadata: Any
-    _metadata_actions_bar: Any
     _metadata_button: Any
     _metadata_ctl: Any
-    _metadata_group_label: Any
-    _metadata_health_button: Any
+    _metadata_health_action: Any
+    _metadata_strip: Any
     _metadata_progress: Any
     _metadata_progress_label: Any
-    _metadata_progress_panel: Any
     _mixed_page: Any
     _activity: Any
     _activity_button: Any
@@ -159,7 +159,6 @@ class MainWindowMixinBase:
     _read_button: Any
     _refetch_metadata_button: Any
     _results_label: Any
-    _retry_failed_metadata_button: Any
     _saved_filters: Any
     _saved_filters_button: Any
     _scan_button: Any
@@ -172,12 +171,17 @@ class MainWindowMixinBase:
     _section_label: Any
     _selected_tag_ids: Any
     _selection_sync_pending: Any
+    _selection_bar: Any
+    _receipt_bar: Any
+    _last_receipt: Any
+    _receipt_retry: Any
     _settings_button: Any
     _settings_ctl: Any
     _shortcuts: Any
     _sidebar_group_labels: Any
     _sidebar_note: Any
     _sidebar_stage: Any
+    _sidebar_index_button: Any
     _signal_bar: Any
     _sort_combo: Any
     _sort_key: Any
@@ -188,10 +192,7 @@ class MainWindowMixinBase:
     _stats_dirty: Any
     _t: Any
     _tag_filter_button: Any
-    _tag_filter_change_button: Any
-    _tag_filter_clear_button: Any
-    _tag_filter_summary_label: Any
-    _tag_manager_button: Any
+    _tag_manager_action: Any
     _tag_match_mode: Any
     _tags: Any
     _task_center: Any
@@ -203,12 +204,11 @@ class MainWindowMixinBase:
     _text_index_pending_after_scan: Any
     _text_index_pending_force: Any
     _text_index_progress: Any
-    _text_index_progress_bar: Any
-    _text_index_progress_label: Any
     _text_index_progress_message: Any
-    _text_index_progress_panel: Any
     _text_index_report: Any
     _text_index_running: Any
+    _text_index_strip: Any
+    _text_index_strip_label: Any
     _title_column: Any
     _tool_actions: Any
     _tool_actions_by_key: Any
@@ -260,7 +260,6 @@ class MainWindowMixinBase:
     def _build_content(self, *args: Any, **kwargs: Any) -> Any: ...
     def _build_detail_panel(self, *args: Any, **kwargs: Any) -> Any: ...
     def _build_library_stack(self, *args: Any, **kwargs: Any) -> Any: ...
-    def _build_metadata_actions_bar(self, *args: Any, **kwargs: Any) -> Any: ...
     def _build_sidebar(self, *args: Any, **kwargs: Any) -> Any: ...
     def _build_tag_filter_bar(self, *args: Any, **kwargs: Any) -> Any: ...
     def _build_tools_menu(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -293,6 +292,16 @@ class MainWindowMixinBase:
     def _install_shortcuts(self, *args: Any, **kwargs: Any) -> Any: ...
     def _is_filter_view(self, *args: Any, **kwargs: Any) -> Any: ...
     def _is_library_view(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _supports_compact_view(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _use_compact_view(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _active_catalog_view(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _sync_view_toggle(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _set_catalog_view_mode(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _apply_catalog_view_mode(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _restore_view_selection(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _on_table_sort_requested(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _sync_sort_combo_selection(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _update_table_sort_indicator(self, *args: Any, **kwargs: Any) -> Any: ...
     def _item_book_path(self, *args: Any, **kwargs: Any) -> Any: ...
     def _item_tag_summary_lines(self, *args: Any, **kwargs: Any) -> Any: ...
     def _launch_game_item(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -442,6 +451,18 @@ class MainWindowMixinBase:
     def _show_continue_menu(self, *args: Any, **kwargs: Any) -> Any: ...
     def _update_continue_controls(self, *args: Any, **kwargs: Any) -> Any: ...
     def _update_empty_state_actions(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _position_selection_bar(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _position_receipt_bar(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _show_receipt(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _dismiss_receipt(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _retry_receipt(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _undo_last_operation(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _record_tag_mutation(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _run_metadata_batch_dialog(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _retry_metadata_batch(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _set_scan_status_text(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _update_scan_status_label(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _update_selection_bar(self, *args: Any, **kwargs: Any) -> Any: ...
     def _update_primary_chrome_visibility(self, *args: Any, **kwargs: Any) -> Any: ...
     def _update_metadata_action_buttons(self, *args: Any, **kwargs: Any) -> Any: ...
     def _update_metadata_progress_label(self, *args: Any, **kwargs: Any) -> Any: ...

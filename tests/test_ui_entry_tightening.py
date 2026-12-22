@@ -70,7 +70,7 @@ def test_tools_menu_has_three_groups_and_dialog_ellipses(
     try:
         assert TOOLS_GROUPS == (
             ("ingest", ("manage", "import_preview")),
-            ("maintain", ("collections", "maintenance")),
+            ("maintain", ("collections", "maintenance", "tag_manager", "metadata_health")),
             ("find", ("reader", "fulltext_search", "duplicates", "similar_images")),
         )
         assert [a.text() for a in window._tools_section_actions.values()] == [
@@ -82,13 +82,16 @@ def test_tools_menu_has_three_groups_and_dialog_ellipses(
         assert window._manage_action.text() == "管理目录…"
         assert window._maintenance_action.text() == "文件与目录体检…"
         assert "根目录" in window._maintenance_action.toolTip()
-        assert window._metadata_health_button.text() == "元数据完整度…"
-        assert "封面" in window._metadata_health_button.toolTip()
-        assert "文件与目录体检" in window._metadata_health_button.toolTip()
+        assert window._metadata_health_action.text() == "元数据完整度…"
+        assert "封面" in window._metadata_health_action.toolTip()
+        assert "文件与目录体检" in window._metadata_health_action.toolTip()
+        assert window._tag_manager_action.text() == "标签管理…"
         assert "虚拟合集" in window._collections_action.toolTip()
         assert "混合合集" in window._collections_action.toolTip()
         assert window._saved_filters_button.text() == "筛选方案 ▾"
-        assert window._tag_filter_button.text() == "标签筛选…"
+        assert window._tag_filter_button.text() == "筛选 ▾"
+        assert window._fulltext_search_button.text() == "全文搜索…"
+        assert window._sidebar_index_button.text() == "打开全文索引…"
         assert window._scan_button.toolTip() == "扫描已配置的目录（F5）"
         assert "Ctrl+F" in window._search_input.toolTip()
         assert "Ctrl+," in window._settings_button.toolTip()
@@ -101,7 +104,8 @@ def test_tools_menu_has_three_groups_and_dialog_ellipses(
             assert all(action.text() for action in window._tools_section_actions.values())
             assert all(action.text().endswith("…") for action in window._tool_actions)
             assert window._maintenance_action.text().endswith("…")
-            assert window._metadata_health_button.text().endswith("…")
+            assert window._metadata_health_action.text().endswith("…")
+            assert window._tag_manager_action.text().endswith("…")
             assert window._tools_button.text().endswith(" ▾")
             assert window._saved_filters_button.text().endswith(" ▾")
             assert "\u00b7" not in window._tools_button.text()
@@ -138,11 +142,13 @@ def test_empty_library_shows_one_primary_action_and_hides_dead_controls(
         assert window._empty_secondary_button.isVisible() is True
         assert window._empty_secondary_button.text() == "添加已有文件夹…"
         assert window._library_controls.isHidden() is True
-        assert window._metadata_actions_bar.isHidden() is True
+        assert window._selection_bar.isHidden() is True
+        assert window._filter_chips_bar.isHidden() is True
         assert window._library_controls.isVisible() is False
         assert window._tag_filter_button.isVisible() is False
-        assert window._bulk_tags_button.isVisible() is False
+        assert window._selection_bar.isVisible() is False
         assert window._favorites_only_button.isVisible() is False
+        assert window._new_bookmark_button.isHidden() is True
         assert window._detail_toggle_button.isHidden() is True
         assert window._results_label.isHidden() is True
         assert window._telemetry_bar.isHidden() is True

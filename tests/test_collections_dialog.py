@@ -691,7 +691,7 @@ def test_collection_errors_are_shown_in_the_status_label(
 
     # Add failure: no membership is added.
     with monkeypatch.context() as patch:
-        patch.setattr(dialog._service, "add_items", refuse)
+        patch.setattr(dialog._service, "add_items_with_snapshot", refuse)
         _pick_items(patch, {ids["Beta"]})
         dialog._add_button.click()
         qapp.processEvents()

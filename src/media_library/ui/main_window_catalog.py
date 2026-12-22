@@ -6,8 +6,9 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QItemSelectionModel, QTimer
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QMessageBox,
 )
 
@@ -16,6 +17,7 @@ from ..library import FOLDER_CATEGORIES
 from ..tasks.jobs import JobEvent, JobManager, JobSpec
 from .controllers.catalog_controller import CatalogPageQuery
 from .formatting import format_size
+from .library_view import BOOKMARK_TABLE_SORT_COLUMNS, next_table_sort_key
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
     ALL_VIEW,
@@ -31,6 +33,14 @@ logger = logging.getLogger(__name__)
 CATALOG_ASYNC_THRESHOLD = 1000
 CATALOG_PAGE_SIZE = 300
 CATALOG_SEARCH_DEBOUNCE_MS = 160
+COMPACT_VIEW_CATEGORIES: tuple[str, ...] = (
+    ALL_VIEW,
+    "games",
+    "anime",
+    "videos",
+    "voice",
+    BOOKMARKS,
+)
 
 
 class CatalogMixin(MainWindowMixinBase):
@@ -69,28 +79,180 @@ class CatalogMixin(MainWindowMixinBase):
             counts.get(category, 0) == 0 for category in (BOOKMARKS, MIXED_VIEW, INBOX_CATEGORY)
         )
 
+    def _supports_compact_view(self) -> bool:
+        """Compact list applies to the generic catalog and bookmarks only."""
+        return self._current_category in COMPACT_VIEW_CATEGORIES
+
+    def _use_compact_view(self) -> bool:
+        return (
+            self._supports_compact_view()
+            and getattr(self, "_catalog_view_mode", "cards") == "compact"
+        )
+
+    def _active_catalog_view(self):
+        """The grid or compact table currently owning catalog selection."""
+        if self._use_compact_view() and hasattr(self, "_table_view"):
+            return self._table_view
+        return self._list_view
+
+    def _sync_view_toggle(self) -> None:
+        if not hasattr(self, "_view_cards_button"):
+            return
+        compact = getattr(self, "_catalog_view_mode", "cards") == "compact"
+        for button, checked in (
+            (self._view_cards_button, not compact),
+            (self._view_compact_button, compact),
+        ):
+            button.blockSignals(True)
+            button.setChecked(checked)
+            button.blockSignals(False)
+
+    def _set_catalog_view_mode(self, mode: str) -> None:
+        """Persist and apply cards/compact while preserving view state."""
+        if mode not in ("cards", "compact"):
+            return
+        if mode != getattr(self, "_catalog_view_mode", "cards"):
+            if not self._settings_ctl.set_library_view_mode(mode):
+                logger.warning(
+                    "Could not persist library view mode (%s)",
+                    self._settings_ctl.last_error_key,
+                )
+                self._show_settings_error()
+                self._sync_view_toggle()
+                return
+            self._apply_catalog_view_mode(mode)
+        else:
+            self._sync_view_toggle()
+
+    def _apply_catalog_view_mode(self, mode: str) -> None:
+        if not hasattr(self, "_stack") or not hasattr(self, "_list_view"):
+            self._catalog_view_mode = mode
+            return
+        selected_ids = [item.id for item in self._selected_items()]
+        current_id = self._current_item.id if self._current_item is not None else None
+        old_view = self._active_catalog_view()
+        if current_id is None and old_view.currentIndex().isValid():
+            current_item = self._model.item(old_view.currentIndex().row())
+            if current_item is not None:
+                current_id = current_item.id
+        self._catalog_view_mode = mode
+        self._sync_view_toggle()
+        self._update_table_sort_indicator()
+        new_view = self._active_catalog_view()
+        on_catalog_view = self._stack.currentWidget() in (
+            self._list_view,
+            getattr(self, "_table_view", None),
+        )
+        if not on_catalog_view:
+            return
+        self._stack.setCurrentWidget(new_view)
+        if self._model.rowCount() > 0:
+            self._restore_view_selection(new_view, selected_ids, current_id)
+            self._update_selection_bar()
+        else:
+            self._update_selection_bar()
+
+    def _restore_view_selection(
+        self, view, selected_ids: list[int], current_id: int | None
+    ) -> None:
+        """Re-select rows by stable item id after swapping card/table views."""
+        rows_by_id: dict[int, int] = {}
+        for row in range(self._model.rowCount()):
+            item = self._model.item(row)
+            if item is not None and item.id not in rows_by_id:
+                rows_by_id[item.id] = row
+        selection_model = view.selectionModel()
+        if selection_model is None:
+            return
+        selection_model.blockSignals(True)
+        current_row: int | None = None
+        try:
+            selection_model.clearSelection()
+            current_row = rows_by_id.get(current_id) if current_id is not None else None
+            if current_row is None:
+                for item_id in selected_ids:
+                    if item_id in rows_by_id:
+                        current_row = rows_by_id[item_id]
+                        break
+            if current_row is not None:
+                view.setCurrentIndex(self._model.index(current_row, 0))
+                # QTableView selects the current row on setCurrentIndex; keep
+                # an intentionally empty selection empty and only re-select ids
+                # that were selected before the switch.
+                selection_model.clearSelection()
+            for item_id in selected_ids:
+                selected_row = rows_by_id.get(item_id)
+                if selected_row is None:
+                    continue
+                index = self._model.index(selected_row, 0)
+                if view is getattr(self, "_table_view", None):
+                    flags = (
+                        QItemSelectionModel.SelectionFlag.Select
+                        | QItemSelectionModel.SelectionFlag.Rows
+                    )
+                else:
+                    flags = QItemSelectionModel.SelectionFlag.Select
+                selection_model.select(index, flags)
+        finally:
+            selection_model.blockSignals(False)
+        if current_row is not None:
+            view.scrollTo(
+                self._model.index(current_row, 0),
+                QAbstractItemView.ScrollHint.EnsureVisible,
+            )
+
+    def _on_table_sort_requested(self, column: int) -> None:
+        if self._current_category == BOOKMARKS and column not in BOOKMARK_TABLE_SORT_COLUMNS:
+            return
+        key = next_table_sort_key(self._sort_key, column)
+        if not key or key == self._sort_key:
+            return
+        self._sort_key = key
+        self._sync_sort_combo_selection()
+        self._update_table_sort_indicator()
+        self._reload_items(preserve_selection=True)
+        self._persist_view_state()
+
+    def _sync_sort_combo_selection(self) -> None:
+        if not hasattr(self, "_sort_combo"):
+            return
+        self._sort_combo.blockSignals(True)
+        index = self._sort_combo.findData(self._sort_key)
+        if index >= 0:
+            self._sort_combo.setCurrentIndex(index)
+        self._sort_combo.blockSignals(False)
+
+    def _update_table_sort_indicator(self) -> None:
+        if hasattr(self, "_table_view"):
+            self._table_view.sync_sort_indicator(self._sort_key)
+
     def _apply_chrome_visibility(self) -> None:
         """Hide controls that have nothing to act on in an empty region."""
         if not hasattr(self, "_stack") or not hasattr(self, "_library_controls"):
             return
         empty_state = self._is_empty_state_showing()
         filter_view = self._is_filter_view()
-        library_view = self._is_library_view()
         bookmark_view = self._current_category == BOOKMARKS
         controls_visible = filter_view and not empty_state
         self._library_controls.setVisible(controls_visible)
         self._tag_filter_button.setVisible(controls_visible)
         self._saved_filters_button.setVisible(controls_visible)
-        self._bulk_tags_button.setVisible(library_view and not empty_state)
-        self._tag_manager_button.setVisible(library_view and not empty_state)
-        self._new_bookmark_button.setVisible(bookmark_view and not empty_state)
         self._favorites_only_button.setVisible(controls_visible)
         self._sort_label.setVisible(controls_visible)
         self._sort_combo.setVisible(controls_visible)
+        compact_supported = self._supports_compact_view()
+        if hasattr(self, "_view_cards_button"):
+            self._view_cards_button.setVisible(controls_visible and compact_supported)
+            self._view_compact_button.setVisible(controls_visible and compact_supported)
+            self._sync_view_toggle()
+        self._new_bookmark_button.setVisible(bookmark_view and not empty_state)
         self._results_label.setVisible(not empty_state)
         self._detail_toggle_button.setVisible(not empty_state)
+        if not self._is_library_view() and hasattr(self, "_selection_bar"):
+            self._selection_bar.hide()
         stats = self._catalog_stats
         self._telemetry_bar.setVisible(stats is not None and stats.total > 0)
+        self._update_scan_status_label()
 
     def _update_primary_chrome_visibility(self) -> None:
         self._apply_chrome_visibility()
@@ -259,7 +421,9 @@ class CatalogMixin(MainWindowMixinBase):
             self._update_primary_chrome_visibility()
             return
 
-        self._stack.setCurrentWidget(self._list_view)
+        view = self._active_catalog_view()
+        self._update_table_sort_indicator()
+        self._stack.setCurrentWidget(view)
         row = 0
         if selected_id is not None:
             for index, item in enumerate(items):
@@ -267,11 +431,11 @@ class CatalogMixin(MainWindowMixinBase):
                     row = index
                     break
         target = self._model.index(row, 0)
-        self._list_view.setCurrentIndex(target)
+        view.setCurrentIndex(target)
         if preserve_selection and scroll_value is not None:
-            bar = self._list_view.verticalScrollBar()
+            bar = view.verticalScrollBar()
             bar.setValue(min(max(0, scroll_value), bar.maximum()))
-        self._update_bulk_tags_button()
+        self._update_selection_bar()
         self._update_primary_chrome_visibility()
 
     # ------------------------------------------------------------------ async catalog query
@@ -295,7 +459,9 @@ class CatalogMixin(MainWindowMixinBase):
         self._catalog_input_started_at: float | None = None
         self.last_catalog_query_ms: float | None = None
         self.last_catalog_apply_ms: float | None = None
-        self._list_view.verticalScrollBar().valueChanged.connect(self._maybe_load_more_catalog)
+        for view in (self._list_view, getattr(self, "_table_view", None)):
+            if view is not None:
+                view.verticalScrollBar().valueChanged.connect(self._maybe_load_more_catalog)
 
     def _should_query_async(self) -> bool:
         if not self._is_library_view():
@@ -317,7 +483,9 @@ class CatalogMixin(MainWindowMixinBase):
         selected = (
             self._current_item.id if preserve_selection and self._current_item is not None else None
         )
-        scroll_value = self._list_view.verticalScrollBar().value() if preserve_selection else 0
+        scroll_value = (
+            self._active_catalog_view().verticalScrollBar().value() if preserve_selection else 0
+        )
         category = None if self._current_category == ALL_VIEW else self._current_category
         return CatalogPageQuery(
             category=category,
@@ -478,11 +646,12 @@ class CatalogMixin(MainWindowMixinBase):
     def _maybe_load_more_catalog(self, value: int) -> None:
         if not hasattr(self, "_catalog_job_manager"):
             return
-        if self._stack.currentWidget() is not self._list_view:
+        active = self._active_catalog_view()
+        if self._stack.currentWidget() is not active:
             return
         if self._catalog_loaded_total >= self._catalog_result_total:
             return
-        bar = self._list_view.verticalScrollBar()
+        bar = active.verticalScrollBar()
         if value < max(0, bar.maximum() - bar.pageStep() * 2):
             return
         self._request_catalog_query(preserve_selection=True, debounce=0, append=True)
@@ -701,7 +870,52 @@ class CatalogMixin(MainWindowMixinBase):
         self._fit_empty_state_text()
         self._update_sidebar_compact()
         self._position_drop_hint()
+        self._position_selection_bar()
         self._on_session_geometry_changed()
+
+    def _position_selection_bar(self) -> None:
+        """Anchor the selection bar over the bottom edge of the library stack."""
+        if not hasattr(self, "_selection_bar") or not hasattr(self, "_stack"):
+            return
+        self._position_receipt_bar()
+        bar = self._selection_bar
+        if bar.isHidden():
+            return
+        stack = self._stack
+        margin = 12
+        width = max(240, stack.width() - 2 * margin)
+        height = max(bar.height_for_width(width), 54)
+        bottom = stack.height() - margin
+        current = stack.currentWidget()
+        if current is getattr(self, "_table_view", None):
+            scrollbar = self._table_view.horizontalScrollBar()
+            if scrollbar.isVisible():
+                bottom -= scrollbar.height()
+        bar.setGeometry(margin, max(0, bottom - height), width, height)
+        bar.raise_()
+
+    def _position_receipt_bar(self) -> None:
+        """Anchor the transient receipt above the selection bar (or stack bottom)."""
+        if not hasattr(self, "_receipt_bar") or not hasattr(self, "_stack"):
+            return
+        bar = self._receipt_bar
+        if bar.isHidden():
+            return
+        stack = self._stack
+        margin = 12
+        width = max(280, stack.width() - 2 * margin)
+        height = max(bar.height_for_width(width), 48)
+        bottom = stack.height() - margin
+        current = stack.currentWidget()
+        if current is getattr(self, "_table_view", None):
+            scrollbar = self._table_view.horizontalScrollBar()
+            if scrollbar.isVisible():
+                bottom -= scrollbar.height()
+        selection = getattr(self, "_selection_bar", None)
+        if selection is not None and not selection.isHidden():
+            bottom -= selection.height() + 8
+        bar.setGeometry(margin, max(0, bottom - height), width, height)
+        bar.raise_()
 
     def _update_sidebar_compact(self) -> None:
         if hasattr(self, "_sidebar_note"):

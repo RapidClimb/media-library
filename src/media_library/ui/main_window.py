@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QKeySequence,
@@ -30,8 +31,9 @@ from ..library import FOLDER_CATEGORIES, LibraryItem, LibraryStats, ScanReport
 from ..metadata import (
     DlsiteMetadataSync,
 )
-from ..settings import DLSITE_SOURCE_ID
+from ..settings import DLSITE_SOURCE_ID, LIBRARY_VIEW_MODES
 from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
+from ..undo import OperationReceipt
 from .branding import make_app_icon
 from .controllers import CatalogController
 from .dialog_utils import exec_and_release
@@ -41,7 +43,7 @@ from .endfield_widgets import ChamferButton
 from .features.images import ImageBrowserWidget
 from .features.mixed import MixedCollectionsPage
 from .formatting import format_local_time, format_size
-from .library_view import LibraryCardDelegate, LibraryListModel
+from .library_view import TABLE_COLUMNS, LibraryCardDelegate, LibraryListModel
 from .main_window_actions import ActionsMixin
 from .main_window_activity import ActivityMixin
 from .main_window_catalog import CatalogMixin
@@ -159,6 +161,10 @@ class MainWindow(
         self._bookmark_map: dict[int, Bookmark] = {}
         self._favorites_only = False
         self._sort_key = "default"
+        saved_view_mode = self._settings.library_view_mode
+        self._catalog_view_mode = (
+            saved_view_mode if saved_view_mode in LIBRARY_VIEW_MODES else "cards"
+        )
         self._rating_min = 0
         self._year_from: int | None = None
         self._year_to: int | None = None
@@ -292,6 +298,56 @@ class MainWindow(
         self._search_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self._search_input.selectAll()
 
+    def _show_receipt(
+        self,
+        receipt: OperationReceipt,
+        retry: Callable[[], None] | None = None,
+    ) -> None:
+        if not hasattr(self, "_receipt_bar"):
+            return
+        self._last_receipt = receipt
+        self._receipt_retry = retry
+        self._receipt_bar.set_receipt(receipt, self._t)
+        self._receipt_bar.show()
+        self._position_receipt_bar()
+        self._receipt_bar.raise_()
+
+    def _dismiss_receipt(self) -> None:
+        if hasattr(self, "_receipt_bar"):
+            self._receipt_bar.hide()
+        self._last_receipt = None
+        self._receipt_retry = None
+
+    def _retry_receipt(self) -> None:
+        callback = self._receipt_retry
+        if callback is None:
+            return
+        self._receipt_retry = None
+        callback()
+
+    def _undo_last_operation(self) -> None:
+        outcome = self._context.undo.undo_latest()
+        if not outcome.ok:
+            if hasattr(self, "_receipt_bar"):
+                self._receipt_bar.show_error(self._t(outcome.reason_key or "undo.error.changed"))
+                self._position_receipt_bar()
+            return
+        self._dismiss_receipt()
+        self._stats_dirty = True
+        self._after_tag_change()
+        if self._current_item is not None and hasattr(self, "_populate_detail_membership"):
+            self._populate_detail_membership(
+                self._current_item, self._current_category == BOOKMARKS
+            )
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+        if watched is getattr(self, "_stack", None) and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+        ):
+            self._position_selection_bar()
+        return super().eventFilter(watched, event)
+
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self._context, self)
         exec_and_release(dialog)
@@ -424,6 +480,12 @@ class MainWindow(
         self._update_search_placeholder()
         self._search_input.setAccessibleName(t("library.search.accessible"))
         self._search_input.setToolTip(t("library.search.tooltip"))
+        self._fulltext_search_button.setText(t("library.search.fulltext_button"))
+        self._fulltext_search_button.setAccessibleName(t("library.search.fulltext_button"))
+        self._fulltext_search_button.setToolTip(t("library.search.fulltext_button_tooltip"))
+        self._sidebar_index_button.setText(t("sidebar.index.link"))
+        self._sidebar_index_button.setAccessibleName(t("sidebar.index.link"))
+        self._sidebar_index_button.setToolTip(t("sidebar.index.tooltip"))
         tools_label = t("tools.label")
         self._tools_button.setText(f"{tools_label} ▾")
         self._tools_button.setAccessibleName(tools_label)
@@ -437,6 +499,10 @@ class MainWindow(
         self._import_preview_action.setToolTip(t("import_preview.button_tooltip"))
         self._collections_action.setText(t("collections.button"))
         self._collections_action.setToolTip(t("collections.button_tooltip"))
+        self._tag_manager_action.setText(t("tag.manage.button"))
+        self._tag_manager_action.setToolTip(t("tag.manage.button"))
+        self._metadata_health_action.setText(t("health.button"))
+        self._metadata_health_action.setToolTip(t("health.button_tooltip"))
         self._reader_action.setText(t("reader.button"))
         self._reader_action.setToolTip(t("reader.button_tooltip"))
         self._fulltext_search_action.setText(t("fulltext.tool"))
@@ -450,11 +516,11 @@ class MainWindow(
         self._read_button.setToolTip(t("reader.open_tooltip"))
         self._read_button.setAccessibleName(t("reader.open_tooltip"))
         self._update_detail_toggle_text()
-        self._tag_manager_button.setText(t("tag.manage.button"))
-        self._bulk_tags_button.setToolTip(t("tag.bulk.tooltip"))
         self._new_bookmark_button.setText(t("bookmark.button.new"))
+        self._new_bookmark_button.setAccessibleName(t("bookmark.button.new"))
         self._delete_bookmark_button.setText(t("bookmark.button.delete"))
         self._favorites_only_button.setText(t("favorite.filter.button"))
+        self._favorites_only_button.setAccessibleName(t("favorite.filter.button"))
         self._favorites_only_button.setToolTip(t("favorite.filter.tooltip"))
         self._saved_filters_button.setText(t("filter.saved.button"))
         self._saved_filters_button.setAccessibleName(t("filter.saved.accessible"))
@@ -463,16 +529,20 @@ class MainWindow(
         )
         self._sort_label.setText(t("sort.label"))
         self._sort_combo.setAccessibleName(t("sort.label"))
+        self._view_cards_button.setText(t("library.view.cards"))
+        self._view_cards_button.setAccessibleName(t("library.view.cards_accessible"))
+        self._view_cards_button.setToolTip(t("library.view.cards_tooltip"))
+        self._view_compact_button.setText(t("library.view.compact"))
+        self._view_compact_button.setAccessibleName(t("library.view.compact_accessible"))
+        self._view_compact_button.setToolTip(t("library.view.compact_tooltip"))
+        self._sync_view_toggle()
         self._rating_label.setText(t("library.detail.rating"))
         self._rating_widget.setAccessibleName(t("library.detail.rating"))
         self._bookmark_edit_button.setText(t("bookmark.button.edit"))
-        self._tag_filter_change_button.setText(t("tag.filter.change_button"))
-        self._tag_filter_clear_button.setText(t("tag.filter.clear_button"))
         self._item_tags_button.setText(t("tag.assign.button"))
         self._detail_empty_title.setText(t("library.detail.prompt_title"))
         self._detail_empty_text.setText(t("library.detail.prompt_text"))
         self._metadata_button.setText(t("metadata.button"))
-        self._metadata_group_label.setText(t("metadata.group"))
         for _field, key_label in self._detail_key_labels.items():
             key_label.setText(t(str(key_label.property("translation_key"))))
         self._delegate.set_texts(
@@ -492,16 +562,35 @@ class MainWindow(
             },
             folder_label=t("library.kind.folder"),
         )
+        self._model.set_texts(
+            headers=tuple(t(f"library.compact.col.{column}") for column in TABLE_COLUMNS),
+            category_labels={
+                category: t(f"nav.{category}")
+                for category in (*FOLDER_CATEGORIES, MIXED_VIEW, BOOKMARKS, INBOX_CATEGORY)
+            },
+            status_labels={
+                "available": t("library.status.available"),
+                "offline": t("library.status.offline"),
+                "missing": t("library.status.missing"),
+            },
+            favorite_accessible_yes=t("library.compact.favorite_yes"),
+            favorite_accessible_no=t("library.compact.favorite_no"),
+            unrated_accessible=t("library.compact.unrated"),
+            sort_tooltip=t("library.compact.sort_tooltip"),
+        )
         self._move_history_button.setText(t("inbox.history.button"))
         self._move_history_button.setToolTip(t("inbox.history.button"))
         self._update_scan_button()
         self._update_activity_entry()
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
         self._update_text_index_ui()
         if self._metadata_ctl.active:
             self._update_metadata_progress_label()
         self._update_game_status_label()
         self._update_tag_filter_ui()
+        if self._last_receipt is not None and hasattr(self, "_receipt_bar"):
+            self._receipt_bar.set_receipt(self._last_receipt, t)
+            self._position_receipt_bar()
         if font_changed:
             from .endfield_polish import polish_endfield
 

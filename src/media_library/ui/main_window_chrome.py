@@ -49,8 +49,11 @@ from .endfield_widgets import (
     TelemetryBar,
     ToneFrame,
 )
-from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView
+from .filter_chips import FilterChipsBar
+from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView, LibraryTableView
 from .paint_kit import SPACE_SCALE as S
+from .receipt_bar import ReceiptBar
+from .selection_bar import SelectionActionBar
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -73,7 +76,7 @@ NAV_ENTRIES: tuple[str, ...] = NAV_BROWSE + NAV_ORGANIZE
 NAV_LABEL_KEYS: dict[str, str] = {MIXED_VIEW: "nav.collections"}
 TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ingest", ("manage", "import_preview")),
-    ("maintain", ("collections", "maintenance")),
+    ("maintain", ("collections", "maintenance", "tag_manager", "metadata_health")),
     ("find", ("reader", "fulltext_search", "duplicates", "similar_images")),
 )
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
@@ -90,11 +93,14 @@ class MainWindowChromeMixin:
     """Builds the painted Endfield shell; mixed into ``MainWindow``."""
 
     if TYPE_CHECKING:
+        _t: Any
         # MainWindow always supplies these attributes and callbacks; declaring
         # them here only for the type checker keeps this construction mixin
         # independent of window orchestration at runtime.
         _current_category: str
         _nav_buttons: dict[str, ChamferButton]
+        _last_receipt: Any
+        _receipt_retry: Any
         _model: LibraryListModel
         _delegate: LibraryCardDelegate
         _detail_field_widgets: dict[str, QWidget]
@@ -128,8 +134,21 @@ class MainWindowChromeMixin:
         def _start_scan(self) -> None: ...
         def _open_metadata_batch_dialog(self) -> None: ...
         def _open_metadata_health_dialog(self) -> None: ...
+        def _open_add_to_collection_dialog(self) -> None: ...
+        def _toggle_selected_completion(self) -> None: ...
+        def _clear_selection(self) -> None: ...
+        def _set_catalog_view_mode(self, mode: str) -> None: ...
+        def _on_table_sort_requested(self, column: int) -> None: ...
+        def _remove_filter_chip(self, key: str) -> None: ...
+        def _on_search_submitted(self) -> None: ...
+        def _open_fulltext_index_dialog(self) -> None: ...
+        def _position_selection_bar(self) -> None: ...
+        def _position_receipt_bar(self) -> None: ...
+        def _undo_last_operation(self) -> None: ...
+        def _retry_receipt(self) -> None: ...
+        def _dismiss_receipt(self) -> None: ...
         def _fetch_new_metadata(self) -> None: ...
-        def _fetch_all_metadata(self) -> None: ...
+        def _fetch_all_metadata(self, parent: Any = None) -> None: ...
         def _retry_failed_metadata(self) -> None: ...
         def _toggle_detail_panel(self) -> None: ...
         def _open_tag_filter_dialog(self) -> None: ...
@@ -308,6 +327,12 @@ class MainWindowChromeMixin:
         self._sidebar_stage = QLabel(sidebar)
         self._sidebar_stage.setObjectName("sidebarStage")
         layout.addWidget(self._sidebar_stage)
+        layout.addSpacing(S["sm"])
+        self._sidebar_index_button = self._new_button(
+            sidebar, "miniButton", handler=self._open_fulltext_index_dialog
+        )
+        self._sidebar_index_button.setAutoDefault(False)
+        layout.addWidget(self._sidebar_index_button)
         return sidebar
 
     # ------------------------------------------------------------------ content deck
@@ -355,8 +380,15 @@ class MainWindowChromeMixin:
         self._search_input.setClearButtonEnabled(True)
         self._search_input.setMaxLength(160)
         self._search_input.textChanged.connect(self._on_search_changed)
-        self._search_input.returnPressed.connect(self._open_fulltext_search_from_search)
+        # Enter only confirms the in-view filter; full-text search has its own
+        # explicit button beside the field.
+        self._search_input.returnPressed.connect(self._on_search_submitted)
         toolbar.addWidget(self._search_input, 1)
+        self._fulltext_search_button = self._new_button(
+            content, handler=self._open_fulltext_search_from_search
+        )
+        self._fulltext_search_button.setAutoDefault(False)
+        toolbar.addWidget(self._fulltext_search_button)
         self._continue_button = self._new_button(content, handler=self._show_continue_menu)
         toolbar.addWidget(self._continue_button)
         self._continue_menu = QMenu(content)
@@ -380,16 +412,11 @@ class MainWindowChromeMixin:
 
         self._library_controls = self._build_view_controls(content)
         layout.addWidget(self._library_controls)
-        layout.addSpacing(S["sm"])
 
-        # Metadata actions live on their own command strip so the search row
-        # never gets crushed when four or five actions are visible.
-        self._metadata_actions_bar = self._build_metadata_actions_bar(content)
-        layout.addWidget(self._metadata_actions_bar)
-        layout.addSpacing(S["sm"])
-
-        self._active_tag_filter_bar = self._build_tag_filter_bar(content)
-        layout.addWidget(self._active_tag_filter_bar)
+        self._filter_chips_bar = FilterChipsBar(self._t, content)
+        self._filter_chips_bar.remove_requested.connect(self._remove_filter_chip)
+        self._filter_chips_bar.clear_requested.connect(self._clear_tag_filter)
+        layout.addWidget(self._filter_chips_bar)
         layout.addSpacing(S["sm"])
 
         layout.addWidget(Hairline(content))
@@ -408,6 +435,16 @@ class MainWindowChromeMixin:
         )
         self._move_history_button.setObjectName("moveHistoryButton")
         self._move_history_button.hide()
+        self._new_bookmark_button = self._new_button(
+            content, "miniButton", handler=self._open_new_bookmark_dialog
+        )
+        self._new_bookmark_button.setAutoDefault(False)
+        self._new_bookmark_button.hide()
+        self._activity_button = self._new_button(
+            content, "miniButton", handler=self._open_activity_panel
+        )
+        self._activity_button.setProperty("activityEntry", True)
+        self._activity_button.hide()
         self._detail_toggle_button = self._new_button(
             content, "miniButton", handler=self._toggle_detail_panel
         )
@@ -431,31 +468,30 @@ class MainWindowChromeMixin:
         self._scan_status_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
+        self._scan_status_label.hide()
         info_row.addWidget(self._results_label)
         info_row.addWidget(self._hidden_mixed_button)
         info_row.addWidget(self._move_history_button)
-        info_row.addWidget(self._detail_toggle_button)
-        self._activity_button = self._new_button(
-            content, "miniButton", handler=self._open_activity_panel
-        )
-        self._activity_button.setProperty("activityEntry", True)
-        self._activity_button.hide()
+        info_row.addWidget(self._new_bookmark_button)
         info_row.addWidget(self._activity_button)
+        info_row.addWidget(self._detail_toggle_button)
         info_row.addStretch(1)
         info_row.addWidget(self._game_status_label)
         info_row.addWidget(self._scan_status_label)
         layout.addLayout(info_row)
         layout.addSpacing(S["sm"])
 
-        self._metadata_progress_panel = ToneFrame(content, alert=True)
-        self._metadata_progress_panel.setObjectName("metadataProgressPanel")
-        progress_layout = QHBoxLayout(self._metadata_progress_panel)
-        progress_layout.setContentsMargins(16, 8, 12, 8)
-        progress_layout.setSpacing(12)
-        self._metadata_progress_label = QLabel(self._metadata_progress_panel)
+        # Running metadata sync surfaces as a compact status strip; idle states
+        # stay silent so the grid header carries the only standing summary.
+        self._metadata_strip = ToneFrame(content, alert=True)
+        self._metadata_strip.setObjectName("metadataStatusStrip")
+        progress_layout = QHBoxLayout(self._metadata_strip)
+        progress_layout.setContentsMargins(S["lg"], S["sm"], S["md"], S["sm"])
+        progress_layout.setSpacing(S["md"])
+        self._metadata_progress_label = QLabel(self._metadata_strip)
         self._metadata_progress_label.setObjectName("metadataProgressLabel")
         progress_layout.addWidget(self._metadata_progress_label, 1)
-        self._metadata_progress = QProgressBar(self._metadata_progress_panel)
+        self._metadata_progress = QProgressBar(self._metadata_strip)
         self._metadata_progress.setObjectName("metadataProgress")
         self._metadata_progress.setTextVisible(False)
         self._metadata_progress.setFixedHeight(8)
@@ -463,33 +499,28 @@ class MainWindowChromeMixin:
         self._metadata_progress.setRange(0, 1)
         self._metadata_progress.setValue(0)
         progress_layout.addWidget(self._metadata_progress)
-        self._metadata_progress_panel.hide()
-        layout.addWidget(self._metadata_progress_panel)
-        layout.addSpacing(S["sm"])
+        self._metadata_strip.hide()
+        layout.addWidget(self._metadata_strip)
 
-        self._text_index_progress_panel = ToneFrame(content)
-        self._text_index_progress_panel.setObjectName("textIndexProgressPanel")
-        text_progress_layout = QHBoxLayout(self._text_index_progress_panel)
-        text_progress_layout.setContentsMargins(16, 8, 12, 8)
-        text_progress_layout.setSpacing(12)
-        self._text_index_progress_label = QLabel(self._text_index_progress_panel)
-        self._text_index_progress_label.setObjectName("textIndexProgressLabel")
-        text_progress_layout.addWidget(self._text_index_progress_label, 1)
-        self._text_index_progress_bar = QProgressBar(self._text_index_progress_panel)
-        self._text_index_progress_bar.setObjectName("textIndexProgress")
-        self._text_index_progress_bar.setTextVisible(False)
-        self._text_index_progress_bar.setFixedHeight(8)
-        self._text_index_progress_bar.setMinimumWidth(180)
-        self._text_index_progress_bar.setRange(0, 1)
-        self._text_index_progress_bar.setValue(0)
-        text_progress_layout.addWidget(self._text_index_progress_bar)
-        self._text_index_cancel_button = self._new_button(
-            self._text_index_progress_panel, "miniButton", handler=self.cancel_text_index
+        self._text_index_strip = ToneFrame(content)
+        self._text_index_strip.setObjectName("textIndexStatusStrip")
+        text_progress_layout = QHBoxLayout(self._text_index_strip)
+        text_progress_layout.setContentsMargins(S["lg"], S["sm"], S["md"], S["sm"])
+        text_progress_layout.setSpacing(S["md"])
+        self._text_index_strip_label = QLabel(self._text_index_strip)
+        self._text_index_strip_label.setObjectName("textIndexStatus")
+        self._text_index_strip_label.setMinimumWidth(0)
+        self._text_index_strip_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        text_progress_layout.addWidget(self._text_index_strip_label, 1)
+        self._text_index_cancel_button = self._new_button(
+            self._text_index_strip, "miniButton", handler=self.cancel_text_index
+        )
+        self._text_index_cancel_button.setAutoDefault(False)
         text_progress_layout.addWidget(self._text_index_cancel_button)
-        self._text_index_progress_panel.hide()
-        layout.addWidget(self._text_index_progress_panel)
-        layout.addSpacing(S["sm"])
+        self._text_index_strip.hide()
+        layout.addWidget(self._text_index_strip)
 
         body = QHBoxLayout()
         body.setSpacing(S["lg"])
@@ -498,6 +529,23 @@ class MainWindowChromeMixin:
         self._detail_collapsed = False
         body.addWidget(self._detail_panel)
         layout.addLayout(body, 1)
+
+        # Anchored over the bottom of the library stack so selecting items
+        # never reflows the grid or covers the detail dossier.
+        self._selection_bar = SelectionActionBar(self._t, self._stack)
+        self._selection_bar.tags_requested.connect(self._open_bulk_tags_dialog)
+        self._selection_bar.collections_requested.connect(self._open_add_to_collection_dialog)
+        self._selection_bar.metadata_requested.connect(self._open_metadata_batch_dialog)
+        self._selection_bar.complete_requested.connect(self._toggle_selected_completion)
+        self._selection_bar.clear_requested.connect(self._clear_selection)
+        self._last_receipt = None
+        self._receipt_retry = None
+        self._receipt_bar = ReceiptBar(self._t, self._stack)
+        self._receipt_bar.undo_requested.connect(self._undo_last_operation)
+        self._receipt_bar.retry_requested.connect(self._retry_receipt)
+        self._receipt_bar.dismiss_requested.connect(self._dismiss_receipt)
+        self._receipt_bar.layout_changed.connect(self._position_receipt_bar)
+        self._stack.installEventFilter(self)
         return content
 
     def _build_tools_menu(self, parent: QWidget) -> None:
@@ -511,6 +559,10 @@ class MainWindowChromeMixin:
             parent, self._open_import_preview_dialog
         )
         self._collections_action = self._new_tool_action(parent, self._open_collections_dialog)
+        self._tag_manager_action = self._new_tool_action(parent, self._open_tag_manager)
+        self._metadata_health_action = self._new_tool_action(
+            parent, self._open_metadata_health_dialog
+        )
         self._reader_action = self._new_tool_action(parent, self._open_reader_dialog)
         self._fulltext_search_action = self._new_tool_action(parent, self._open_fulltext_search)
         self._duplicates_action = self._new_tool_action(parent, self._open_duplicates)
@@ -520,6 +572,8 @@ class MainWindowChromeMixin:
             "maintenance": self._maintenance_action,
             "import_preview": self._import_preview_action,
             "collections": self._collections_action,
+            "tag_manager": self._tag_manager_action,
+            "metadata_health": self._metadata_health_action,
             "reader": self._reader_action,
             "fulltext_search": self._fulltext_search_action,
             "duplicates": self._duplicates_action,
@@ -539,68 +593,25 @@ class MainWindowChromeMixin:
         self._tools_menu = menu
 
     # ------------------------------------------------------------------ toolbar / controls
-    def _build_metadata_actions_bar(self, parent: QWidget) -> QFrame:
-        bar = ToneFrame(parent)
-        bar.setObjectName("metadataActionsBar")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(16, 8, 12, 8)
-        row.setSpacing(8)
-        self._metadata_group_label = QLabel(bar)
-        self._metadata_group_label.setObjectName("metadataGroupLabel")
-        row.addWidget(self._metadata_group_label)
-        row.addSpacing(4)
-        self._batch_metadata_button = self._new_button(
-            bar, handler=self._open_metadata_batch_dialog
-        )
-        self._metadata_health_button = self._new_button(
-            bar, handler=self._open_metadata_health_dialog
-        )
-        row.addWidget(self._batch_metadata_button)
-        row.addWidget(self._metadata_health_button)
-        self._fetch_new_metadata_button = self._new_button(bar, handler=self._fetch_new_metadata)
-        self._fetch_all_metadata_button = self._new_button(bar, handler=self._fetch_all_metadata)
-        self._retry_failed_metadata_button = self._new_button(
-            bar, handler=self._retry_failed_metadata
-        )
-        row.addWidget(self._fetch_new_metadata_button)
-        row.addWidget(self._fetch_all_metadata_button)
-        row.addWidget(self._retry_failed_metadata_button)
-        row.addStretch(1)
-        for button in (
-            self._fetch_new_metadata_button,
-            self._fetch_all_metadata_button,
-            self._retry_failed_metadata_button,
-        ):
-            button.hide()
-        bar.hide()
-        return bar
-
     def _build_view_controls(self, parent: QWidget) -> QWidget:
+        """Second toolbar row: filter, favorites, saved filters and sort only."""
         controls = QWidget(parent)
         row = QHBoxLayout(controls)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
+        row.setSpacing(S["sm"])
 
         def add_button(handler, object_name: str = "secondaryButton") -> ChamferButton:
             button = self._new_button(controls, object_name, handler=handler)
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            button.setAutoDefault(False)
             row.addWidget(button)
             return button
 
         self._tag_filter_button = add_button(self._open_tag_filter_dialog)
-        self._bulk_tags_button = add_button(self._open_bulk_tags_dialog)
-        self._tag_manager_button = add_button(self._open_tag_manager)
-        self._new_bookmark_button = add_button(self._open_new_bookmark_dialog)
-        row.addStretch(1)
-        self._saved_filters_button = self._new_button(
-            controls, handler=self._show_saved_filters_menu
-        )
-        row.addWidget(self._saved_filters_button)
-        self._favorites_only_button = self._new_button(
-            controls, handler=self._on_favorites_only_toggled
-        )
+        self._favorites_only_button = add_button(self._on_favorites_only_toggled)
         self._favorites_only_button.setCheckable(True)
-        row.addWidget(self._favorites_only_button)
+        row.addStretch(1)
+        self._saved_filters_button = add_button(self._show_saved_filters_menu)
         self._sort_label = QLabel(controls)
         self._sort_label.setObjectName("sortLabel")
         row.addWidget(self._sort_label)
@@ -609,36 +620,19 @@ class MainWindowChromeMixin:
         self._sort_combo.setMinimumWidth(128)
         self._sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         row.addWidget(self._sort_combo)
+        self._view_mode_group = QButtonGroup(controls)
+        self._view_mode_group.setExclusive(True)
+        self._view_cards_button = add_button(
+            lambda _checked=False: self._set_catalog_view_mode("cards")
+        )
+        self._view_compact_button = add_button(
+            lambda _checked=False: self._set_catalog_view_mode("compact")
+        )
+        for button in (self._view_cards_button, self._view_compact_button):
+            button.setCheckable(True)
+            self._view_mode_group.addButton(button)
         controls.hide()
         return controls
-
-    def _build_tag_filter_bar(self, parent: QWidget) -> QFrame:
-        bar = ToneFrame(parent)
-        bar.setObjectName("tagFilterBar")
-        bar_layout = QHBoxLayout(bar)
-        bar_layout.setContentsMargins(16, 8, 8, 8)
-        bar_layout.setSpacing(8)
-        self._tag_filter_summary_label = QLabel(bar)
-        self._tag_filter_summary_label.setObjectName("tagFilterSummary")
-        self._tag_filter_summary_label.setWordWrap(False)
-        # Long tag lists are elided/clipped visually and shown in full by the
-        # tooltip; without an ignored horizontal size policy the label's full
-        # text width would become the window's minimum width.
-        self._tag_filter_summary_label.setMinimumWidth(0)
-        self._tag_filter_summary_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
-        bar_layout.addWidget(self._tag_filter_summary_label, 1)
-        self._tag_filter_change_button = self._new_button(
-            bar, "miniButton", handler=self._open_tag_filter_dialog
-        )
-        bar_layout.addWidget(self._tag_filter_change_button)
-        self._tag_filter_clear_button = self._new_button(
-            bar, "miniButton", handler=self._clear_tag_filter
-        )
-        bar_layout.addWidget(self._tag_filter_clear_button)
-        bar.hide()
-        return bar
 
     # ------------------------------------------------------------------ grid + empty state
     def _build_library_stack(self, parent: QWidget) -> QVBoxLayout:
@@ -669,6 +663,15 @@ class MainWindowChromeMixin:
         self._list_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self._list_view.doubleClicked.connect(self._on_item_double_clicked)
         self._stack.addWidget(self._list_view)
+
+        self._table_view = LibraryTableView(self._stack)
+        self._table_view.setObjectName("libraryTableView")
+        self._table_view.setModel(self._model)
+        self._table_view.selectionModel().currentChanged.connect(self._on_current_changed)
+        self._table_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
+        self._table_view.doubleClicked.connect(self._on_item_double_clicked)
+        self._table_view.sort_requested.connect(self._on_table_sort_requested)
+        self._stack.addWidget(self._table_view)
 
         self._empty_state = EmptyCanvas(self._stack)
         self._empty_state.setObjectName("emptyState")

@@ -93,6 +93,9 @@ def test_benchmark_ui_quick_smoke_writes_report_and_meets_budgets(tmp_path: Path
         "thumbnail_cold_ms",
         "thumbnail_warm_ms",
         "image_viewer_flip_ms",
+        "compact_view_switch_ms",
+        "compact_sort_main_thread_max_ms",
+        "compact_filter_main_thread_max_ms",
         "memory_after",
         "cover_cache_estimated_mb",
     ):

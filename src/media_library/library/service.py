@@ -40,12 +40,19 @@ SEED_META_KEY = "default_library_seeded"
 LIBRARY_SORTS = (
     "default",
     "title",
+    "title_desc",
     "recent",
     "modified",
+    "modified_asc",
     "size",
+    "size_asc",
     "favorite_first",
+    "favorite_last",
     "rating_desc",
     "rating_asc",
+    "category_desc",
+    "status_asc",
+    "status_desc",
 )
 _ITEM_FROM = """
     FROM library_items
@@ -94,13 +101,16 @@ def _casefold_value(value: object) -> str:
     return str(value if value is not None else "").casefold()
 
 
-def order_by_sql(sort: str) -> str:
+def order_by_sql(sort: str, offline_root_ids: Sequence[int] = ()) -> str:
     """SQL ORDER BY equivalent to the catalog's in-memory sort rules.
 
     ``CASEFOLD(expr)`` maps to a deterministic SQLite scalar function evaluated
     once per row, so the B-tree sorts native strings instead of calling back
     into Python for every comparison (``COLLATE`` with a Python collation was
     an order of magnitude slower on 50k rows).
+
+    ``offline_root_ids`` lets the table view's status column sort the same
+    way the UI displays availability (offline roots before missing files).
     """
     category = (
         "CASE library_items.category WHEN 'games' THEN 0 WHEN 'anime' THEN 1 "
@@ -111,14 +121,30 @@ def order_by_sql(sort: str) -> str:
     default = f"{category}, {title}, {name}, library_items.id"
     if sort == "title":
         return f"{title}, {name}, library_items.id"
+    if sort == "title_desc":
+        return f"{title} DESC, {name} DESC, library_items.id DESC"
+    if sort == "category_desc":
+        return f"{category} DESC, {title}, {name}, library_items.id"
     if sort == "recent":
         return f"library_items.indexed_at DESC, {default}"
     if sort == "modified":
         return f"COALESCE(library_items.modified_ns, 0) DESC, {default}"
+    if sort == "modified_asc":
+        return (
+            "CASE WHEN library_items.modified_ns IS NULL THEN 1 ELSE 0 END, "
+            f"COALESCE(library_items.modified_ns, 0) ASC, {default}"
+        )
     if sort == "size":
         return f"COALESCE(library_items.size_bytes, -1) DESC, {default}"
+    if sort == "size_asc":
+        return (
+            "CASE WHEN library_items.size_bytes IS NULL THEN 1 ELSE 0 END, "
+            f"COALESCE(library_items.size_bytes, 0) ASC, {default}"
+        )
     if sort == "favorite_first":
         return f"library_items.favorite DESC, {default}"
+    if sort == "favorite_last":
+        return f"library_items.favorite ASC, {default}"
     if sort == "rating_desc":
         return f"library_items.rating DESC, {default}"
     if sort == "rating_asc":
@@ -126,6 +152,18 @@ def order_by_sql(sort: str) -> str:
             "CASE WHEN library_items.rating = 0 THEN 1 ELSE 0 END, "
             f"library_items.rating ASC, {default}"
         )
+    if sort in ("status_asc", "status_desc"):
+        missing = missing_item_predicate("library_items")
+        offline = ", ".join(str(int(root_id)) for root_id in offline_root_ids)
+        if offline:
+            status = (
+                f"CASE WHEN library_items.root_id IN ({offline}) THEN 1 "
+                f"WHEN {missing} THEN 2 ELSE 0 END"
+            )
+        else:
+            status = f"CASE WHEN {missing} THEN 2 ELSE 0 END"
+        direction = "ASC" if sort == "status_asc" else "DESC"
+        return f"{status} {direction}, {default}"
     return default
 
 
@@ -981,6 +1019,7 @@ class LibraryService:
             raise LibraryError("Query offset must be a non-negative integer")
         selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
         roots = {root.id: root for root in self.list_roots()}
+        offline_root_ids = tuple(root_id for root_id, root in roots.items() if not root.online)
         clauses: list[str] = []
         parameters: list[object] = []
         if category_filter is not None:
@@ -1158,7 +1197,7 @@ class LibraryService:
             # projected; full listings keep the faster Python sort below.
             with self.database.connection() as connection:
                 connection.create_function("CASEFOLD", 1, _casefold_value, deterministic=True)
-                sql += f" ORDER BY {order_by_sql(sort)} LIMIT ? OFFSET ?"
+                sql += f" ORDER BY {order_by_sql(sort, offline_root_ids)} LIMIT ? OFFSET ?"
                 parameters.extend((limit, offset))
                 rows = connection.execute(sql, parameters).fetchall()
             items: list[LibraryItem] = []
@@ -1191,23 +1230,61 @@ class LibraryService:
             items.sort(
                 key=lambda item: (item.effective_title.casefold(), item.name.casefold(), item.id)
             )
+        elif sort == "title_desc":
+            items.sort(
+                key=lambda item: (item.effective_title.casefold(), item.name.casefold(), item.id),
+                reverse=True,
+            )
+        elif sort == "category_desc":
+            items.sort(
+                key=lambda item: (
+                    -CATEGORY_ORDER.get(item.category, 99),
+                    item.effective_title.casefold(),
+                    item.name.casefold(),
+                    item.id,
+                )
+            )
         elif sort == "rating_desc":
             items.sort(key=lambda item: (-item.rating, *default_key(item)))
         elif sort == "rating_asc":
             items.sort(key=lambda item: (0 if item.rating else 1, item.rating, *default_key(item)))
+        elif sort in ("status_asc", "status_desc"):
+            status_rank = {"available": 0, "offline": 1, "missing": 2}
+            sign = 1 if sort == "status_asc" else -1
+            items.sort(
+                key=lambda item: (sign * status_rank.get(item.availability, 2), *default_key(item))
+            )
         else:
             items.sort(key=default_key)
             if sort == "recent":
                 items.sort(key=lambda item: item.indexed_at, reverse=True)
             elif sort == "modified":
                 items.sort(key=lambda item: item.modified_ns or 0, reverse=True)
+            elif sort == "modified_asc":
+                items.sort(
+                    key=lambda item: (
+                        item.modified_ns is None,
+                        item.modified_ns or 0,
+                        *default_key(item),
+                    )
+                )
             elif sort == "size":
                 items.sort(
                     key=lambda item: item.size_bytes if item.size_bytes is not None else -1,
                     reverse=True,
                 )
+            elif sort == "size_asc":
+                items.sort(
+                    key=lambda item: (
+                        item.size_bytes is None,
+                        item.size_bytes or 0,
+                        *default_key(item),
+                    )
+                )
             elif sort == "favorite_first":
                 items.sort(key=lambda item: 0 if item.is_favorite else 1)
+            elif sort == "favorite_last":
+                items.sort(key=lambda item: 1 if item.is_favorite else 0)
         if limit is not None:
             return items[offset : offset + limit]
         return items[offset:]

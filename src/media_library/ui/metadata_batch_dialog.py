@@ -62,6 +62,7 @@ class MetadataBatchDialog(QDialog):
         self._errors: dict[int, str] = {}
         self._statuses: dict[int, str] = dict.fromkeys(range(len(self._items)), "pending")
         self._bound: set[int] = set()
+        self._binding_outcomes: dict[int, str] = {}
         self._running = False
         self._finished_count = 0
         self._pending_count = 0
@@ -500,6 +501,7 @@ class MetadataBatchDialog(QDialog):
         try:
             self._context.metadata.apply_candidate(item.id, candidate)
         except MetadataValidationError:
+            self._binding_outcomes[item.id] = "failed"
             QMessageBox.warning(
                 self,
                 self._t("metadata.apply.failed_title"),
@@ -508,6 +510,7 @@ class MetadataBatchDialog(QDialog):
             return
         except Exception:
             logger.exception("Could not bind candidate for item %s", item.id)
+            self._binding_outcomes[item.id] = "failed"
             QMessageBox.warning(
                 self,
                 self._t("metadata.apply.failed_title"),
@@ -521,6 +524,7 @@ class MetadataBatchDialog(QDialog):
             except Exception:
                 logger.exception("Could not cache cover for %s", candidate.provider_item_id)
         self._bound.add(index)
+        self._binding_outcomes[item.id] = "bound"
         self._statuses[index] = "bound"
         self._refresh_row(index)
         refreshed = self._context.library.list_items()
@@ -536,6 +540,23 @@ class MetadataBatchDialog(QDialog):
         self._update_bind_button()
 
     # ------------------------------------------------------------------ closing
+    @property
+    def bound_item_ids(self) -> list[int]:
+        return [item.id for item in self._items if self._binding_outcomes.get(item.id) == "bound"]
+
+    @property
+    def failed_item_ids(self) -> list[int]:
+        return [item.id for item in self._items if self._binding_outcomes.get(item.id) == "failed"]
+
+    @property
+    def unbound_item_ids(self) -> list[int]:
+        return [item.id for item in self._items if self._binding_outcomes.get(item.id) != "bound"]
+
+    @property
+    def failure_groups(self) -> dict[str, int]:
+        failed = len(self.failed_item_ids)
+        return {"metadata.apply.failed": failed} if failed else {}
+
     def reject(self) -> None:
         if self._running:
             self._stop_batch()

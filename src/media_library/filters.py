@@ -15,12 +15,19 @@ FILTER_TEXT_MAX_LENGTH = 100
 FILTER_SORTS: tuple[str, ...] = (
     "default",
     "title",
+    "title_desc",
     "recent",
     "modified",
+    "modified_asc",
     "size",
+    "size_asc",
     "favorite_first",
+    "favorite_last",
     "rating_desc",
     "rating_asc",
+    "category_desc",
+    "status_asc",
+    "status_desc",
 )
 FILTER_AVAILABILITY: tuple[str, ...] = ("all", "available", "offline", "missing")
 FILTER_COMPLETION: tuple[str, ...] = ("all", "finished", "unfinished")

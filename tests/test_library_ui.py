@@ -40,6 +40,17 @@ def _wait_for_background_fingerprints(qapp, window: MainWindow, timeout: float =
     assert not window._task_center.jobs.active_keys()
 
 
+def _wait_for_text_index_idle(qapp, window: MainWindow, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if not window.text_index_active():
+            break
+        time.sleep(0.01)
+    qapp.processEvents()
+    assert window.text_index_active() is False
+
+
 @pytest.fixture
 def populated(qapp, tmp_path: Path, wait_for_scan):
     home = tmp_path / "home"
@@ -344,7 +355,10 @@ def test_offline_scan_preserves_items_and_marks_them_in_ui(offline_window) -> No
     qapp.processEvents()
     assert wait_for_scan(win) is True
     _wait_for_background_fingerprints(qapp, win)
-    assert win._scan_status_label.text() == "扫描：已索引 0 个条目 / 5 个目录离线"
+    _wait_for_text_index_idle(qapp, win)
+    assert win._scan_status_label.text() == ""
+    # Steady-state recaps stay out of the single-line status; per-item
+    # availability is still visible in the detail dossier below.
     offline_items = win._model.items()
     assert [item.id for item in offline_items] == online_ids
     assert {item.availability for item in offline_items} == {"offline"}
@@ -365,8 +379,10 @@ def test_offline_scan_preserves_items_and_marks_them_in_ui(offline_window) -> No
     assert win._detail_status.text() == "可用"
     assert win._detail_status.property("state") == "available"
     assert all(item.availability == "available" for item in win._model.items())
-    assert "已索引 2 个条目" in win._scan_status_label.text()
+    _wait_for_background_fingerprints(qapp, win)
+    _wait_for_text_index_idle(qapp, win)
     assert "离线" not in win._scan_status_label.text()
+    assert win._scan_status_label.text() == ""
 
     shutil.rmtree(home / "游戏" / "Offline Game")
     win._scan_button.click()

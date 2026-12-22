@@ -6,7 +6,8 @@ import logging
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
-    QAbstractListModel,
+    QAbstractTableModel,
+    QEvent,
     QModelIndex,
     QPointF,
     QRectF,
@@ -16,12 +17,29 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QWheelEvent
-from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QHeaderView,
+    QListView,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTableView,
+)
 
 from ..library import LibraryItem
 from .cover_loader import CoverArtLoader
+from .formatting import format_local_time, format_modified_ns, format_size
 from .motion import ROW_MS, animations_enabled, make_animation, mech_curve
-from .paint_kit import cut_path, draw_corner_brackets, elide, widget_theme
+from .paint_kit import (
+    SPACE_SCALE,
+    cut_path,
+    draw_corner_brackets,
+    elide,
+    widget_theme,
+    widget_token,
+)
 from .paint_kit import text_width as measure_text
 from .paint_kit import ui_font as _font
 from .theme import card_palette
@@ -43,6 +61,73 @@ GRID_MIN_WIDTH = 214
 GRID_SCROLL_RESERVE = 18
 WHEEL_SCROLL_STEP = 56
 _NO_PARENT = QModelIndex()
+
+TABLE_COLUMNS: tuple[str, ...] = (
+    "title",
+    "category",
+    "status",
+    "rating",
+    "favorite",
+    "size",
+    "modified",
+)
+TABLE_HEADER_HEIGHT = 36
+TABLE_ROW_HEIGHT = 36
+TABLE_CELL_PAD = SPACE_SCALE["sm"]
+TABLE_TITLE_MIN_WIDTH = 160
+# column -> (ascending sort key, descending sort key, first-click direction)
+TABLE_SORT_SPECS: dict[int, tuple[str, str, bool]] = {
+    0: ("title", "title_desc", True),
+    1: ("default", "category_desc", True),
+    2: ("status_asc", "status_desc", True),
+    3: ("rating_asc", "rating_desc", False),
+    4: ("favorite_last", "favorite_first", False),
+    5: ("size_asc", "size", False),
+    6: ("modified_asc", "modified", False),
+}
+BOOKMARK_TABLE_SORT_COLUMNS: frozenset[int] = frozenset({0, 4, 6})
+_DEFAULT_HEADERS: tuple[str, ...] = (
+    "Title",
+    "Category",
+    "Status",
+    "Rating",
+    "Favorite",
+    "Size",
+    "Modified",
+)
+
+
+def column_alignment(column: int) -> Qt.AlignmentFlag:
+    """Alignment shared by the compact-table header and its cell text."""
+    if column in (3, 4):
+        return Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+    if column == 5:
+        return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+    return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+
+
+def table_sort_indicator(sort_key: str) -> tuple[int, bool] | None:
+    """Return ``(column, ascending)`` for a sort key shown in the compact table."""
+    for column, (ascending_key, descending_key, _first_ascending) in TABLE_SORT_SPECS.items():
+        if sort_key == ascending_key:
+            return column, True
+        if sort_key == descending_key:
+            return column, False
+    return None
+
+
+def next_table_sort_key(sort_key: str, column: int) -> str | None:
+    """Toggle the sort key when a compact-table header section is clicked."""
+    spec = TABLE_SORT_SPECS.get(column)
+    if spec is None:
+        return None
+    ascending_key, descending_key, first_ascending = spec
+    indicator = table_sort_indicator(sort_key)
+    if indicator is not None and indicator[0] == column:
+        next_ascending = not indicator[1]
+    else:
+        next_ascending = first_ascending
+    return ascending_key if next_ascending else descending_key
 
 
 def fit_grid_size(available_width: int, *, cell_height: int = CELL_HEIGHT) -> QSize:
@@ -193,15 +278,111 @@ class LibraryGridView(QListView):
             self.scheduleDelayedItemsLayout()
 
 
-class LibraryListModel(QAbstractListModel):
-    """Holds the currently filtered library items for the grid view."""
+class LibraryListModel(QAbstractTableModel):
+    """Items for both the card grid and the seven-column compact table.
+
+    The grid reads column 0 (title); the table reads all seven columns. Data
+    access only touches the already loaded :class:`LibraryItem` fields — no
+    per-row database lookups are issued.
+    """
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._items: list[LibraryItem] = []
+        self._headers: tuple[str, ...] = _DEFAULT_HEADERS
+        self._category_labels: dict[str, str] = {}
+        self._status_labels: dict[str, str] = {
+            "available": "Available",
+            "offline": "Offline",
+            "missing": "Missing",
+        }
+        self._favorite_accessible_yes = "Yes"
+        self._favorite_accessible_no = "No"
+        self._unrated_accessible = "Unrated"
+        self._sort_tooltip = ""
 
     def rowCount(self, parent: QModelIndex = _NO_PARENT) -> int:  # noqa: N802
         return 0 if parent.isValid() else len(self._items)
+
+    def columnCount(self, parent: QModelIndex = _NO_PARENT) -> int:  # noqa: N802
+        return 0 if parent.isValid() else len(TABLE_COLUMNS)
+
+    def set_texts(
+        self,
+        *,
+        headers: tuple[str, ...] | list[str] | None = None,
+        category_labels: dict[str, str] | None = None,
+        status_labels: dict[str, str] | None = None,
+        favorite_accessible_yes: str | None = None,
+        favorite_accessible_no: str | None = None,
+        unrated_accessible: str | None = None,
+        sort_tooltip: str | None = None,
+    ) -> None:
+        """Update localized labels without rebuilding the item list."""
+        if headers is not None and len(headers) == len(TABLE_COLUMNS):
+            self._headers = tuple(str(item) for item in headers)
+        if category_labels is not None:
+            self._category_labels = dict(category_labels)
+        if status_labels is not None:
+            self._status_labels = {
+                **self._status_labels,
+                **{key: str(value) for key, value in status_labels.items()},
+            }
+        if favorite_accessible_yes is not None:
+            self._favorite_accessible_yes = favorite_accessible_yes
+        if favorite_accessible_no is not None:
+            self._favorite_accessible_no = favorite_accessible_no
+        if unrated_accessible is not None:
+            self._unrated_accessible = unrated_accessible
+        if sort_tooltip is not None:
+            self._sort_tooltip = sort_tooltip
+        if self._items:
+            top_left = self.index(0, 0)
+            bottom_right = self.index(len(self._items) - 1, len(TABLE_COLUMNS) - 1)
+            self.dataChanged.emit(top_left, bottom_right)
+        self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(TABLE_COLUMNS) - 1)
+
+    def headerData(  # noqa: N802 - Qt override
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> object:
+        if orientation != Qt.Orientation.Horizontal or not 0 <= section < len(self._headers):
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
+            return self._headers[section]
+        if role == Qt.ItemDataRole.ToolTipRole and self._sort_tooltip:
+            return f"{self._headers[section]}\n{self._sort_tooltip}"
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            return int(column_alignment(section))
+        return None
+
+    def _display_text(self, item: LibraryItem, column: int) -> str:
+        if column == 0:
+            return item.effective_title
+        if column == 1:
+            return self._category_labels.get(item.category, item.category)
+        if column == 2:
+            return self._status_labels.get(item.availability, item.availability)
+        if column == 3:
+            return f"{item.rating}/5" if item.rating > 0 else "—"
+        if column == 4:
+            return "★" if item.is_favorite else "—"
+        if column == 5:
+            return format_size(item.size_bytes) or "—"
+        if column == 6:
+            return format_modified_ns(item.modified_ns)
+        return ""
+
+    def _accessible_text(self, item: LibraryItem, column: int) -> str:
+        if column == 3 and item.rating <= 0:
+            return self._unrated_accessible
+        if column == 4:
+            return (
+                self._favorite_accessible_yes if item.is_favorite else self._favorite_accessible_no
+            )
+        return self._display_text(item, column)
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):  # noqa: ANN201
         if not index.isValid() or not 0 <= index.row() < len(self._items):
@@ -209,11 +390,49 @@ class LibraryListModel(QAbstractListModel):
         item = self._items[index.row()]
         if role == ITEM_ROLE:
             return item
+        column = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
-            return item.effective_title
+            return self._display_text(item, column)
         if role == Qt.ItemDataRole.ToolTipRole:
-            return f"{item.name}\n{item.full_path}"
+            if column == 0:
+                return f"{item.effective_title}\n{item.full_path}"
+            return self._display_text(item, column)
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            return self._accessible_text(item, column)
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            return int(column_alignment(column))
         return None
+
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
+        return Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
+
+    def column_widths(self) -> list[int]:
+        """Minimum widths that keep headers, arrows and cell text unclipped."""
+        header_font = _font(13, 600)
+        body_font = _font(13, 400)
+        arrow_width = measure_text("↑", header_font) + SPACE_SCALE["xs"]
+        content_hints = [
+            TABLE_TITLE_MIN_WIDTH,
+            max(
+                [measure_text(label, body_font) for label in self._category_labels.values()]
+                or [measure_text("Category", body_font)]
+            ),
+            max(measure_text(label, body_font) for label in self._status_labels.values()),
+            measure_text("5/5", body_font),
+            measure_text("★", body_font),
+            measure_text("9999.9 TB", body_font),
+            max(
+                measure_text("2099.12.31 23:59", body_font),
+                measure_text(format_local_time("2099-12-31T23:59:00"), body_font),
+            ),
+        ]
+        widths: list[int] = []
+        for column, hint in enumerate(content_hints):
+            header_width = measure_text(self._headers[column], header_font) + arrow_width
+            widths.append(int(max(header_width, hint) + 2 * TABLE_CELL_PAD))
+        return widths
 
     def set_items(self, items: list[LibraryItem] | tuple[LibraryItem, ...]) -> None:
         self.beginResetModel()
@@ -241,8 +460,10 @@ class LibraryListModel(QAbstractListModel):
         """Swap one row in place and repaint it without resetting the model."""
         if 0 <= row < len(self._items):
             self._items[row] = item
-            index = self.index(row, 0)
-            self.dataChanged.emit(index, index)
+            self.dataChanged.emit(
+                self.index(row, 0),
+                self.index(row, len(TABLE_COLUMNS) - 1),
+            )
 
     def items(self) -> tuple[LibraryItem, ...]:
         return tuple(self._items)
@@ -606,3 +827,233 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.setPen(text_color)
         painter.drawText(pill, int(Qt.AlignmentFlag.AlignCenter), status_text)
         painter.restore()
+
+
+class LibraryTableHeader(QHeaderView):
+    """Painted compact-table header: clickable, sorted column is signal-filled."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self._sort_column = -1
+        self._sort_ascending = True
+        self.setSectionsClickable(True)
+        self.setHighlightSections(False)
+        self.setSortIndicatorShown(False)
+        self.setFixedHeight(TABLE_HEADER_HEIGHT)
+        self.setMouseTracking(True)
+        self.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    def sort_indicator(self) -> tuple[int, bool]:
+        return self._sort_column, self._sort_ascending
+
+    def set_sort_indicator(self, column: int, ascending: bool) -> None:
+        column = int(column) if column is not None else -1
+        ascending = bool(ascending)
+        if column == self._sort_column and ascending == self._sort_ascending:
+            return
+        previous = self._sort_column
+        self._sort_column = column
+        self._sort_ascending = ascending
+        self.viewport().update()
+        del previous
+
+    def clear_sort_indicator(self) -> None:
+        self.set_sort_indicator(-1, True)
+
+    def paintSection(  # noqa: N802 - Qt override
+        self, painter: QPainter, rect, logicalIndex: int
+    ) -> None:
+        painter.save()
+        active = logicalIndex == self._sort_column
+        background = widget_token(self, "signal" if active else "panel")
+        foreground = widget_token(self, "on_signal" if active else "ink")
+        painter.fillRect(rect, background)
+        painter.fillRect(
+            rect.left(),
+            rect.bottom(),
+            rect.width(),
+            1,
+            widget_token(self, "rule"),
+        )
+        model = self.model()
+        label = ""
+        if model is not None:
+            label = str(
+                model.headerData(
+                    logicalIndex,
+                    Qt.Orientation.Horizontal,
+                    Qt.ItemDataRole.DisplayRole,
+                )
+                or ""
+            )
+        arrow_reserve = measure_text("↑", _font(13, 600)) + SPACE_SCALE["xs"]
+        text_rect = QRectF(rect).adjusted(
+            TABLE_CELL_PAD,
+            0,
+            -(TABLE_CELL_PAD + arrow_reserve),
+            0,
+        )
+        font = _font(13, 600)
+        painter.setFont(font)
+        painter.setPen(foreground)
+        ellipsized = elide(label, font, text_rect.width())
+        if ellipsized:
+            painter.drawText(text_rect, int(column_alignment(logicalIndex)), ellipsized)
+        if active:
+            arrow = "↑" if self._sort_ascending else "↓"
+            arrow_rect = QRectF(rect).adjusted(
+                rect.width() - TABLE_CELL_PAD - arrow_reserve,
+                0,
+                -TABLE_CELL_PAD,
+                0,
+            )
+            painter.drawText(arrow_rect, int(Qt.AlignmentFlag.AlignCenter), arrow)
+        painter.restore()
+
+
+class LibraryRowDelegate(QStyledItemDelegate):
+    """Paints one compact-table cell: title hierarchy, signal-filled selection."""
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex,
+    ) -> None:
+        item = index.data(ITEM_ROLE)
+        if not isinstance(item, LibraryItem):
+            return
+        column = index.column()
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
+        rect = QRectF(option.rect)
+        if selected:
+            background = widget_token(option.widget, "signal")
+            foreground = widget_token(option.widget, "on_signal")
+        else:
+            background = widget_token(option.widget, "chip" if hovered else "paper")
+            foreground = widget_token(option.widget, "ink" if column == 0 else "ink2")
+        painter.save()
+        painter.fillRect(option.rect, background)
+        if not selected:
+            painter.fillRect(
+                rect.left(),
+                rect.bottom(),
+                rect.width(),
+                1,
+                widget_token(option.widget, "rule"),
+            )
+        display = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        font = _font(13, 600 if column == 0 else 400)
+        text_rect = rect.adjusted(TABLE_CELL_PAD, 0, -TABLE_CELL_PAD, 0)
+        painter.setFont(font)
+        painter.setPen(foreground)
+        ellipsized = elide(display, font, text_rect.width())
+        if ellipsized:
+            painter.drawText(text_rect, int(column_alignment(column)), ellipsized)
+        if focused:
+            draw_corner_brackets(painter, rect.adjusted(2, 2, -2, -2), color=foreground)
+        painter.restore()
+
+
+class LibraryTableView(QTableView):
+    """Virtualized seven-column compact list sharing the catalog model.
+
+    Sorting stays with the catalog query (header clicks emit ``sort_requested``)
+    so a 50k library never gets sorted or fully loaded in the GUI thread.
+    """
+
+    sort_requested = Signal(int)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._header = LibraryTableHeader(self)
+        self.setHorizontalHeader(self._header)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(TABLE_ROW_HEIGHT)
+        self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.setShowGrid(False)
+        self.setAlternatingRowColors(False)
+        self.setWordWrap(False)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSortingEnabled(False)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setMouseTracking(True)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setCornerButtonEnabled(False)
+        self.setItemDelegate(LibraryRowDelegate(self))
+        self._header.sectionClicked.connect(self.sort_requested.emit)
+        self._last_fit_width = -1
+        self._bound_model = None
+        self.viewport().installEventFilter(self)
+
+    def setModel(self, model) -> None:  # noqa: N802 - Qt override
+        previous = self._bound_model
+        if previous is not None:
+            try:
+                previous.headerDataChanged.disconnect(self._on_header_data_changed)
+            except (RuntimeError, TypeError):
+                pass
+        super().setModel(model)
+        self._bound_model = model
+        if model is not None:
+            model.headerDataChanged.connect(self._on_header_data_changed)
+        self._last_fit_width = -1
+        self.fit_columns()
+
+    def _on_header_data_changed(self, *_args) -> None:
+        self._last_fit_width = -1
+        self.fit_columns(force=True)
+        self._header.viewport().update()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+        if watched is self.viewport() and event.type() == QEvent.Type.Resize:
+            self.fit_columns()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self.fit_columns()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self.fit_columns(force=True)
+
+    def refresh_columns(self) -> None:
+        self._last_fit_width = -1
+        self.fit_columns(force=True)
+
+    def sync_sort_indicator(self, sort_key: str) -> None:
+        """Mirror the active catalog sort key on the compact header."""
+        indicator = table_sort_indicator(sort_key)
+        if indicator is None:
+            self._header.clear_sort_indicator()
+        else:
+            self._header.set_sort_indicator(indicator[0], indicator[1])
+
+    def fit_columns(self, *, force: bool = False) -> None:
+        """Size columns from localized header/cell hints; extra width feeds title."""
+        model = self.model()
+        if model is None or not hasattr(model, "column_widths"):
+            return
+        available = self.viewport().width()
+        if available < 80:
+            return
+        if not force and available == self._last_fit_width:
+            return
+        self._last_fit_width = available
+        widths = list(model.column_widths())
+        if len(widths) != len(TABLE_COLUMNS):
+            return
+        extra = max(0, available - sum(widths))
+        widths[0] += extra
+        for column, width in enumerate(widths):
+            if self._header.sectionSize(column) != width:
+                self._header.resizeSection(column, width)

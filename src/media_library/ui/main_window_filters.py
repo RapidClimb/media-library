@@ -20,7 +20,14 @@ from ..bookmarks import Bookmark, BookmarkError
 from ..filters import FilterError, LibraryFilterState
 from ..inbox import INBOX_CATEGORY
 from ..library import FOLDER_CATEGORIES, LibraryError, LibraryItem
+from ..media_files import TRACKED_CATEGORIES
+from ..undo import (
+    record_collection_change,
+    record_completion_change,
+    record_tag_change,
+)
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
+from .collection_picker_dialog import AddToCollectionDialog
 from .dialog_utils import exec_and_release
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
@@ -216,6 +223,14 @@ class FilterMixin(MainWindowMixinBase):
             return
         self._reload_items(preserve_selection=False)
 
+    def _on_search_submitted(self) -> None:
+        """Enter confirms the in-view filter; full-text search has its own button."""
+        self._ensure_catalog_query_state()
+        if self._should_query_async():
+            self._request_catalog_query(preserve_selection=False, debounce=0)
+            return
+        self._reload_items(preserve_selection=False)
+
     def _is_library_view(self) -> bool:
         return self._current_category in (ALL_VIEW, *FOLDER_CATEGORIES)
 
@@ -225,9 +240,10 @@ class FilterMixin(MainWindowMixinBase):
     def _selected_items(self) -> list[LibraryItem]:
         if not hasattr(self, "_list_view"):
             return []
+        active = self._active_catalog_view()
         items: list[LibraryItem] = []
         seen: set[int] = set()
-        for index in self._list_view.selectionModel().selectedIndexes():
+        for index in active.selectionModel().selectedIndexes():
             item = self._model.item(index.row())
             if item is not None and item.id not in seen:
                 seen.add(item.id)
@@ -235,17 +251,111 @@ class FilterMixin(MainWindowMixinBase):
         return items
 
     def _update_bulk_tags_button(self) -> None:
-        if not hasattr(self, "_bulk_tags_button"):
+        """Legacy alias kept for callers; refreshes the selection action bar."""
+        self._update_selection_bar()
+
+    def _update_selection_bar(self) -> None:
+        if not hasattr(self, "_selection_bar"):
             return
-        count = len(self._selected_items()) if self._is_library_view() else 0
-        self._bulk_tags_button.setText(
-            self._t("tag.bulk.button_active", count=count) if count else self._t("tag.bulk.button")
-        )
-        self._bulk_tags_button.setEnabled(self._is_library_view() and count > 0)
+        t = self._t
+        items = self._selected_items()
+        count = len(items)
+        filter_view = self._is_filter_view()
+        library_view = self._is_library_view()
         if hasattr(self, "_delete_bookmark_button"):
             self._delete_bookmark_button.setEnabled(
-                self._current_category == BOOKMARKS and bool(self._selected_items())
+                self._current_category == BOOKMARKS and bool(items)
             )
+        if count <= 0 or not filter_view or not library_view:
+            self._selection_bar.hide()
+            return
+        tags_enabled = library_view
+        collections_enabled = library_view and any(item.id >= 0 for item in items)
+        metadata_enabled = library_view and 0 < count <= 30 and all(item.id >= 0 for item in items)
+        tags_reason = "" if tags_enabled else t("selection.disabled.tags")
+        collections_reason = "" if collections_enabled else t("selection.disabled.collections")
+        metadata_reason = "" if metadata_enabled else t("selection.disabled.metadata")
+        eligible = (
+            [item for item in items if item.category in TRACKED_CATEGORIES and item.id >= 0]
+            if library_view
+            else []
+        )
+        complete_uncomplete = False
+        if eligible:
+            try:
+                completed_ids = self._context.playback_completion.completed_item_ids(
+                    [item.id for item in eligible]
+                )
+            except Exception:
+                logger.exception("Could not read playback completion for the selection")
+                completed_ids = set()
+            complete_uncomplete = len(completed_ids) == len(eligible)
+        self._selection_bar.set_state(
+            count=count,
+            tags_enabled=tags_enabled,
+            tags_reason=tags_reason,
+            collections_enabled=collections_enabled,
+            collections_reason=collections_reason,
+            metadata_enabled=metadata_enabled,
+            metadata_reason=metadata_reason,
+            complete_visible=bool(eligible),
+            complete_enabled=bool(eligible),
+            complete_reason="" if eligible else t("selection.disabled.complete"),
+            complete_uncomplete=complete_uncomplete,
+        )
+        self._selection_bar.show()
+        self._selection_bar.raise_()
+        self._position_selection_bar()
+
+    def _clear_selection(self) -> None:
+        if not hasattr(self, "_list_view"):
+            return
+        self._active_catalog_view().selectionModel().clearSelection()
+        self._update_selection_bar()
+
+    def _toggle_selected_completion(self) -> None:
+        """Batch mark (or unmark) the selected tracked items as finished."""
+        if not self._is_library_view():
+            return
+        items = [
+            item
+            for item in self._selected_items()
+            if item.category in TRACKED_CATEGORIES and item.id >= 0
+        ]
+        if not items:
+            return
+        completion = self._context.playback_completion
+        item_ids = [item.id for item in items]
+        try:
+            completed_ids = completion.completed_item_ids(item_ids)
+            unmark = len(completed_ids) == len(items)
+            result = completion.set_completed_bulk(item_ids, completed=not unmark)
+        except Exception:
+            logger.exception("Could not change playback completion for the selection")
+            return
+        receipt = record_completion_change(completion, self._context.undo, result)
+        self._show_receipt(receipt)
+        self._reload_items(preserve_selection=True)
+
+    def _open_add_to_collection_dialog(self) -> None:
+        if not self._is_library_view():
+            return
+        items = [item for item in self._selected_items() if item.id >= 0]
+        if not items:
+            return
+        dialog = AddToCollectionDialog(self._context, items, self)
+        accepted = bool(exec_and_release(dialog))
+        if dialog.mutation is not None:
+            receipt = record_collection_change(
+                self._context.collections, self._context.undo, dialog.mutation
+            )
+            self._show_receipt(receipt)
+        if accepted and dialog.added_count:
+            if self._current_item is not None:
+                self._populate_detail_membership(
+                    self._current_item, self._current_category == BOOKMARKS
+                )
+            self._reload_items(preserve_selection=True)
 
     def _advanced_filter_values(self) -> dict[str, object]:
         return {
@@ -292,6 +402,52 @@ class FilterMixin(MainWindowMixinBase):
             )
         return " / ".join(parts)
 
+    def _advanced_filter_chips(self) -> list[tuple[str, str]]:
+        """One chip per active advanced filter; keys match ``_remove_filter_chip``."""
+        t = self._t
+        chips: list[tuple[str, str]] = []
+        if self._rating_min > 0:
+            chips.append(("adv:rating", t("filter.summary.rating", value=self._rating_min)))
+        if self._year_from is not None and self._year_to is not None:
+            label = t("filter.summary.year_range", start=self._year_from, end=self._year_to)
+            chips.append(("adv:year", label))
+        elif self._year_from is not None:
+            chips.append(("adv:year", t("filter.summary.year_from", year=self._year_from)))
+        elif self._year_to is not None:
+            chips.append(("adv:year", t("filter.summary.year_to", year=self._year_to)))
+        if self._creator_query:
+            chips.append(("adv:creator", t("filter.summary.creator", value=self._creator_query)))
+        if self._artists_query:
+            chips.append(("adv:artists", t("filter.summary.artists", value=self._artists_query)))
+        if self._voice_actors_query:
+            chips.append(
+                (
+                    "adv:voice_actors",
+                    t("filter.summary.voice_actors", value=self._voice_actors_query),
+                )
+            )
+        if self._availability_filter != "all":
+            chips.append(
+                (
+                    "adv:availability",
+                    t(
+                        "filter.summary.availability",
+                        value=t(f"filter.availability.{self._availability_filter}"),
+                    ),
+                )
+            )
+        if self._completion_filter != "all":
+            chips.append(
+                (
+                    "adv:completion",
+                    t(
+                        "filter.summary.completion",
+                        value=t(f"filter.completion.{self._completion_filter}"),
+                    ),
+                )
+            )
+        return chips
+
     def _update_tag_filter_ui(self) -> None:
         t = self._t
         tags = self._tags.list_tags()
@@ -304,46 +460,68 @@ class FilterMixin(MainWindowMixinBase):
         self._favorites_only_button.setChecked(self._favorites_only)
         tag_filter_active = filter_view and bool(self._selected_tag_ids)
         advanced_active = library_view and self._advanced_filter_active()
-        active = tag_filter_active or advanced_active
-        self._active_tag_filter_bar.setVisible(active)
         tag_count = len(self._selected_tag_ids) if filter_view else 0
+        condition_count = tag_count + (self._advanced_filter_count() if advanced_active else 0)
+        self._tag_filter_button.setText(
+            t("filter.button_active", count=condition_count)
+            if condition_count
+            else t("filter.button")
+        )
+        self._tag_filter_button.setAccessibleName(t("filter.button_accessible"))
+        tooltip = t("filter.button_tooltip")
+        if tag_filter_active:
+            tooltip = f"{tooltip}\n" + t(
+                "tag.filter.active_summary",
+                mode=t(f"tag.filter.match_{self._tag_match_mode}"),
+                tags=", ".join(
+                    valid[tag_id].name for tag_id in self._selected_tag_ids if tag_id in valid
+                ),
+            )
         if advanced_active:
-            self._tag_filter_button.setText(
-                t("filter.button_active", count=tag_count + self._advanced_filter_count())
+            tooltip = f"{tooltip}\n" + t(
+                "filter.active_summary_advanced", summary=self._advanced_summary()
             )
-        else:
-            self._tag_filter_button.setText(
-                t("tag.filter.button_active", count=tag_count)
-                if tag_count
-                else t("tag.filter.button")
-            )
-        if active:
-            parts: list[str] = []
-            if tag_filter_active:
-                parts.append(
-                    t(
-                        "tag.filter.active_summary",
-                        mode=t(f"tag.filter.match_{self._tag_match_mode}"),
-                        tags=", ".join(valid[tag_id].name for tag_id in self._selected_tag_ids),
-                    )
-                )
-            if advanced_active:
-                parts.append(t("filter.active_summary_advanced", summary=self._advanced_summary()))
-            summary = " / ".join(parts)
-            self._tag_filter_summary_label.setText(summary)
-            self._tag_filter_summary_label.setToolTip(summary)
+        self._tag_filter_button.setToolTip(tooltip)
+
+        chips: list[tuple[str, str]] = []
+        if tag_filter_active:
+            for tag_id in self._selected_tag_ids:
+                tag = valid.get(tag_id)
+                if tag is not None:
+                    chips.append((f"tag:{tag_id}", t("filter.chip.tag", name=tag.name)))
+        if advanced_active:
+            chips.extend(self._advanced_filter_chips())
+        self._filter_chips_bar.set_translator(t)
+        self._filter_chips_bar.set_chips(chips)
+
         options = (
-            ("default", "title", "recent", "modified", "favorite_first")
+            (
+                "default",
+                "title",
+                "title_desc",
+                "recent",
+                "modified",
+                "modified_asc",
+                "favorite_first",
+                "favorite_last",
+            )
             if bookmark_view
             else (
                 "default",
                 "title",
+                "title_desc",
                 "recent",
                 "modified",
+                "modified_asc",
                 "size",
+                "size_asc",
                 "favorite_first",
+                "favorite_last",
                 "rating_desc",
                 "rating_asc",
+                "category_desc",
+                "status_asc",
+                "status_desc",
             )
         )
         if self._sort_key not in options:
@@ -358,8 +536,41 @@ class FilterMixin(MainWindowMixinBase):
         self._saved_filters_button.setToolTip(
             t("filter.saved.tooltip", count=len(self._saved_filters))
         )
-        self._update_bulk_tags_button()
         self._update_metadata_action_buttons()
+        self._update_table_sort_indicator()
+
+    def _remove_filter_chip(self, key: str) -> None:
+        """Remove exactly one active filter condition from the current view."""
+        if key.startswith("tag:"):
+            try:
+                tag_id = int(key[4:])
+            except ValueError:
+                return
+            if tag_id not in self._selected_tag_ids:
+                return
+            self._selected_tag_ids = [
+                selected for selected in self._selected_tag_ids if selected != tag_id
+            ]
+            self._after_tag_change()
+            return
+        if key == "adv:rating":
+            self._rating_min = 0
+        elif key == "adv:year":
+            self._year_from = None
+            self._year_to = None
+        elif key == "adv:creator":
+            self._creator_query = ""
+        elif key == "adv:artists":
+            self._artists_query = ""
+        elif key == "adv:voice_actors":
+            self._voice_actors_query = ""
+        elif key == "adv:availability":
+            self._availability_filter = "all"
+        elif key == "adv:completion":
+            self._completion_filter = "all"
+        else:
+            return
+        self._after_tag_change()
 
     def _on_favorites_only_toggled(self, checked: bool) -> None:
         self._favorites_only = bool(checked)
@@ -370,6 +581,7 @@ class FilterMixin(MainWindowMixinBase):
         key = self._sort_combo.currentData()
         if isinstance(key, str) and key != self._sort_key:
             self._sort_key = key
+            self._update_table_sort_indicator()
             self._reload_items(preserve_selection=True)
             self._persist_view_state()
 
@@ -380,9 +592,12 @@ class FilterMixin(MainWindowMixinBase):
             in (
                 "default",
                 "title",
+                "title_desc",
                 "recent",
                 "modified",
+                "modified_asc",
                 "favorite_first",
+                "favorite_last",
             )
             else "default"
         )
@@ -445,6 +660,7 @@ class FilterMixin(MainWindowMixinBase):
             return
         dialog = TagAssignmentDialog(self._context, items, self)
         if exec_and_release(dialog):
+            self._record_tag_mutation(dialog)
             self._after_tag_change()
 
     def _open_item_tags_dialog(self) -> None:
@@ -452,7 +668,15 @@ class FilterMixin(MainWindowMixinBase):
             return
         dialog = TagAssignmentDialog(self._context, [self._current_item], self)
         if exec_and_release(dialog):
+            self._record_tag_mutation(dialog)
             self._after_tag_change()
+
+    def _record_tag_mutation(self, dialog: TagAssignmentDialog) -> None:
+        mutation = dialog.mutation
+        if mutation is None or (mutation.success_count == 0 and mutation.skipped_count == 0):
+            return
+        receipt = record_tag_change(self._context.tags, self._context.undo, mutation)
+        self._show_receipt(receipt)
 
     def _bookmark_to_item(self, bookmark: Bookmark) -> LibraryItem:
         icon = self._bookmarks.icon_path(bookmark.icon_filename)

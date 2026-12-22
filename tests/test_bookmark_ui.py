@@ -97,8 +97,8 @@ def test_bookmark_view_detail_search_favorite_and_controls(
         -ids["alpha"],
     ]
     assert win._tag_filter_button.isHidden() is False
-    assert win._tag_manager_button.isHidden() is True
-    assert win._bulk_tags_button.isHidden() is True
+    assert "tag_manager" in win._tool_actions_by_key
+    assert win._selection_bar.isHidden() is True
     assert win._new_bookmark_button.isHidden() is False
     assert win._delete_bookmark_button.isHidden() is False
     assert win._favorites_only_button.isHidden() is False
@@ -217,8 +217,9 @@ def test_bookmark_view_sort_and_tag_filter_combine_with_search(
     qapp.processEvents()
     assert win._results_label.text() == "找到 2 个条目"
     assert [item.name for item in win._model.items()] == ["Beta Site", "Alpha Site"]
-    assert win._active_tag_filter_bar.isHidden() is False
-    assert "ASMR" in win._tag_filter_summary_label.text()
+    assert win._filter_chips_bar.isHidden() is False
+    chip_texts = [button.text() for _key, button in win._filter_chips_bar._chips]
+    assert any("ASMR" in text for text in chip_texts)
 
     win._search_input.setText("alpha")
     qapp.processEvents()
@@ -232,20 +233,23 @@ def test_bookmark_view_sort_and_tag_filter_combine_with_search(
         "exec",
         auto_filter_exec({tags["asmr"].id, tags["ear"].id}, "all"),
     )
-    win._tag_filter_change_button.click()
+    win._tag_filter_button.click()
     qapp.processEvents()
     assert win._results_label.text() == "找到 1 个条目"
     assert [item.name for item in win._model.items()] == ["Alpha Site"]
-    win._tag_filter_clear_button.click()
+    win._filter_chips_bar.clear_button.click()
     qapp.processEvents()
     assert win._results_label.text() == "共 3 个条目"
-    assert win._active_tag_filter_bar.isHidden() is True
+    assert win._filter_chips_bar.isHidden() is True
 
     # Switching between library and bookmark views preserves the sort option set.
     win._nav_buttons["games"].click()
     qapp.processEvents()
     assert win._sort_combo.findData("size") >= 0
-    assert win._tag_manager_button.isHidden() is False
+    assert "tag_manager" in win._tool_actions_by_key
+    # Switching back to the library auto-selects the first row, so the
+    # library-only selection bar is available again.
+    assert win._selection_bar.isHidden() is False
     _set_sort(win, qapp, "size")
     win._nav_buttons["bookmarks"].click()
     qapp.processEvents()

@@ -27,7 +27,16 @@ BOOKMARK_DESCRIPTION_MAX_LENGTH = 4000
 BOOKMARK_URL_MAX_LENGTH = 2000
 BOOKMARK_ICON_MAX_SOURCE_BYTES = 4 * 1024 * 1024
 BOOKMARK_ICON_SIZE = 96
-BOOKMARK_SORTS = ("default", "title", "recent", "modified", "favorite_first")
+BOOKMARK_SORTS = (
+    "default",
+    "title",
+    "title_desc",
+    "recent",
+    "modified",
+    "modified_asc",
+    "favorite_first",
+    "favorite_last",
+)
 _DANGEROUS_SCHEME_RE = re.compile(
     r"^(?:javascript|data|file|mailto|ftp|about|vbscript|blob):", re.IGNORECASE
 )
@@ -474,8 +483,22 @@ class BookmarkService:
             bookmarks.sort(key=lambda bookmark: (bookmark.created_at, bookmark.id), reverse=True)
         elif sort == "modified":
             bookmarks.sort(key=lambda bookmark: (bookmark.updated_at, bookmark.id), reverse=True)
+        elif sort == "modified_asc":
+            bookmarks.sort(key=lambda bookmark: (bookmark.updated_at, bookmark.id))
         elif sort == "title":
             bookmarks.sort(key=lambda bookmark: (bookmark.title.casefold(), bookmark.id))
+        elif sort == "title_desc":
+            bookmarks.sort(
+                key=lambda bookmark: (bookmark.title.casefold(), bookmark.id), reverse=True
+            )
+        elif sort == "favorite_last":
+            bookmarks.sort(
+                key=lambda bookmark: (
+                    1 if bookmark.favorite else 0,
+                    bookmark.title.casefold(),
+                    bookmark.id,
+                )
+            )
         else:  # favorite_first
             bookmarks.sort(
                 key=lambda bookmark: (

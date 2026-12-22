@@ -62,10 +62,11 @@ def test_tag_filter_combines_any_all_category_search_and_clear(
 ) -> None:
     win, context, _home, tags = tag_window
     assert win._tag_filter_button.isHidden() is False
-    assert win._tag_manager_button.isHidden() is False
-    assert win._bulk_tags_button.isEnabled() is True
-    assert "批量标签（1）" in win._bulk_tags_button.text()
-    assert win._active_tag_filter_bar.isHidden() is True
+    assert "tag_manager" in win._tool_actions_by_key
+    assert win._selection_bar.isHidden() is False
+    assert win._selection_bar.count_label.text() == "已选 1 项"
+    assert win._selection_bar.tags_button.isEnabled() is True
+    assert win._filter_chips_bar.isHidden() is True
     assert win._results_label.text() == "共 4 个条目"
 
     def auto_filter_exec(selected_ids, mode):
@@ -88,11 +89,14 @@ def test_tag_filter_combines_any_all_category_search_and_clear(
     qapp.processEvents()
     assert win._selected_tag_ids == [tags["asmr"].id, tags["ear"].id]
     assert win._tag_match_mode == "any"
-    assert win._active_tag_filter_bar.isHidden() is False
-    assert win._tag_filter_button.text() == "标签筛选（2）…"
-    summary = win._tag_filter_summary_label.text()
-    assert "标签筛选（任一满足）" in summary
-    assert "ASMR" in summary and "耳かき" in summary
+    assert win._filter_chips_bar.isHidden() is False
+    assert win._tag_filter_button.text() == "筛选（2）▾"
+    chip_texts = [button.text() for _key, button in win._filter_chips_bar._chips]
+    assert any("标签：ASMR" in text for text in chip_texts)
+    assert any("标签：耳かき" in text for text in chip_texts)
+    tooltip = win._tag_filter_button.toolTip()
+    assert "标签筛选（任一满足）" in tooltip
+    assert "ASMR" in tooltip and "耳かき" in tooltip
     assert win._results_label.text() == "找到 3 个条目"
     assert [item.name for item in win._model.items()] == [
         "Alpha",
@@ -111,7 +115,7 @@ def test_tag_filter_combines_any_all_category_search_and_clear(
     qapp.processEvents()
     assert win._results_label.text() == "找到 1 个条目"
     assert [item.name for item in win._model.items()] == ["Clip.mp4"]
-    assert win._active_tag_filter_bar.isHidden() is False
+    assert win._filter_chips_bar.isHidden() is False
 
     monkeypatch.setattr(
         TagFilterDialog, "exec", auto_filter_exec({tags["asmr"].id, tags["ear"].id}, "all")
@@ -119,27 +123,27 @@ def test_tag_filter_combines_any_all_category_search_and_clear(
     win._tag_filter_button.click()
     qapp.processEvents()
     assert win._tag_match_mode == "all"
-    assert "全部满足" in win._tag_filter_summary_label.text()
+    assert "全部满足" in win._tag_filter_button.toolTip()
     assert win._results_label.text() == "找到 0 个条目"
     assert win._model.rowCount() == 0
     assert win._stack.currentWidget() is win._empty_state
     assert win._empty_title.text() == "没有符合当前标签筛选的条目"
     assert win._empty_roots.isHidden() is True
 
-    win._tag_filter_clear_button.click()
+    win._filter_chips_bar.clear_button.click()
     qapp.processEvents()
     assert win._selected_tag_ids == []
-    assert win._active_tag_filter_bar.isHidden() is True
-    assert win._tag_filter_button.text() == "标签筛选…"
+    assert win._filter_chips_bar.isHidden() is True
+    assert win._tag_filter_button.text() == "筛选 ▾"
     assert win._results_label.text() == "共 2 个条目"
     assert [item.name for item in win._model.items()] == ["Clip.mp4", "Holiday 2026.mp4"]
 
     win._nav_buttons[MIXED_VIEW].click()
     qapp.processEvents()
     assert win._tag_filter_button.isHidden() is True
-    assert win._tag_manager_button.isHidden() is True
-    assert win._bulk_tags_button.isHidden() is True
-    assert win._active_tag_filter_bar.isHidden() is True
+    assert "tag_manager" in win._tool_actions_by_key
+    assert win._selection_bar.isHidden() is True
+    assert win._filter_chips_bar.isHidden() is True
 
 
 def test_tag_manager_create_edit_merge_delete_flow(qapp, tag_window, monkeypatch) -> None:
@@ -312,8 +316,9 @@ def test_main_window_bulk_tags_detail_summary_and_single_editor(
     )
     qapp.processEvents()
     assert [item.name for item in win._selected_items()] == ["Alpha", "Beta"]
-    assert "批量标签（2）" in win._bulk_tags_button.text()
-    assert win._bulk_tags_button.isEnabled() is True
+    assert win._selection_bar.count_label.text() == "已选 2 项"
+    assert win._selection_bar.tags_button.isEnabled() is True
+    assert win._selection_bar.tags_button.text() == "标签…"
 
     captured: list[list[str]] = []
 
@@ -325,7 +330,7 @@ def test_main_window_bulk_tags_detail_summary_and_single_editor(
         return dialog.result()
 
     monkeypatch.setattr(TagAssignmentDialog, "exec", fake_bulk_exec)
-    win._bulk_tags_button.click()
+    win._selection_bar.tags_button.click()
     qapp.processEvents()
     assert captured == [["Alpha", "Beta"]]
     for name in ("Alpha", "Beta"):
@@ -353,9 +358,9 @@ def test_main_window_bulk_tags_detail_summary_and_single_editor(
 
     win._nav_buttons[MIXED_VIEW].click()
     qapp.processEvents()
-    assert win._tag_manager_button.isHidden() is True
+    assert "tag_manager" in win._tool_actions_by_key
     assert win._tag_filter_button.isHidden() is True
-    assert win._bulk_tags_button.isHidden() is True
+    assert win._selection_bar.isHidden() is True
 
 
 def test_tag_editor_validation_and_english_dialog_texts(qapp, tag_window) -> None:

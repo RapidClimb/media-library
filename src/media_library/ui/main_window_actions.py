@@ -312,6 +312,9 @@ class ActionsMixin(MainWindowMixinBase):
                 self._context, self, initial_collection_id=initial_collection_id
             )
         exec_and_release(dialog)
+        last_receipt = getattr(dialog, "last_receipt", None)
+        if last_receipt is not None:
+            self._show_receipt(last_receipt)
         self._stats_dirty = True
         self._reload_items(preserve_selection=True)
         self._sync_library_watcher(force=True)

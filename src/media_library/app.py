@@ -54,6 +54,7 @@ from .text_index import FullTextIndex
 from .thumbnails import ThumbnailCache
 from .ui.main_window import MainWindow
 from .ui.theme import apply_app_style
+from .undo import UndoService
 from .update_check import UpdateChecker
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ class AppContext:
     fingerprints: FingerprintIndex
     mixed: MixedCollectionService
     text_index: FullTextIndex
+    undo: UndoService = field(default_factory=UndoService)
     dlsite_sync: DlsiteMetadataSync | None = None
     online_cache: OnlineSearchCache | None = None
     pre_migration_backup: Path | None = None

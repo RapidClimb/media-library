@@ -228,10 +228,13 @@ def test_advanced_filter_dialog_state_saved_filters_and_restart(
         assert window._creator_query == "valve"
         assert window._artists_query == "ellen"
         assert window._availability_filter == "available"
-        assert window._tag_filter_button.text() == "筛选（5）…"
-        assert window._active_tag_filter_bar.isHidden() is False
-        assert "评分 ≥ 4 星" in window._tag_filter_summary_label.text()
-        assert "2024 年及以后" in window._tag_filter_summary_label.text()
+        assert window._tag_filter_button.text() == "筛选（5）▾"
+        assert window._filter_chips_bar.isHidden() is False
+        chip_texts = [button.text() for _key, button in window._filter_chips_bar._chips]
+        assert any("评分 ≥ 4 星" in text for text in chip_texts)
+        assert any("2024 年及以后" in text for text in chip_texts)
+        assert window._filter_chips_bar.chip_for("adv:rating") is not None
+        assert window._filter_chips_bar.chip_for("adv:creator") is not None
         assert [item.name for item in window._model.items()] == ["Alpha.exe"]
         assert window._results_label.text() == "找到 1 个条目"
 
@@ -272,7 +275,8 @@ def test_advanced_filter_dialog_state_saved_filters_and_restart(
             assert restarted._creator_query == "valve"
             assert restarted._artists_query == "ellen"
             assert restarted._sort_key == "rating_desc"
-            assert restarted._active_tag_filter_bar.isHidden() is False
+            assert restarted._filter_chips_bar.isHidden() is False
+            assert restarted._tag_filter_button.text() == "筛选（5）▾"
             assert [item.name for item in restarted._model.items()] == ["Alpha.exe"]
         finally:
             restarted.close()

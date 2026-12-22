@@ -37,79 +37,46 @@ class ScanMixin(MainWindowMixinBase):
             action.setEnabled(not self._scanning)
 
     def _scan_status_text(self) -> str:
+        """Single-line running / error status only; steady state stays silent.
+
+        Completed recaps are gone on purpose: the grid header must not carry a
+        permanent log line. Running tasks keep a visible line (and the activity
+        panel keeps cancel / retry / log), failures keep their sanitized text.
+        """
         t = self._t
         ctl = self._metadata_ctl
+        parts: list[str] = []
         if self._scanning:
-            return t("library.scan.scanning")
-        if self._scan_error is not None:
-            return t("library.scan.failed", detail=self._scan_error)
-        report = self._last_scan_report
-        if report is None:
-            if self._mixed_scanning:
-                return t("library.scan.mixed_scanning")
-            if self._mixed_scan_error is not None:
-                return t("library.scan.mixed_failed", detail=self._mixed_scan_error)
-            return ""
-        if not report.roots:
-            return t("library.scan.no_roots")
-        parts = [t("library.scan.items", count=report.indexed_count)]
-        if report.offline_count:
-            parts.append(t("library.scan.offline", count=report.offline_count))
-        if report.error_count:
-            parts.append(t("library.scan.errors", count=report.error_count))
+            parts.append(t("library.scan.scanning"))
+        elif self._scan_error is not None:
+            parts.append(t("library.scan.failed", detail=self._scan_error))
+        if self._mixed_scanning:
+            parts.append(t("library.scan.mixed_scanning"))
+        elif self._mixed_scan_error is not None:
+            parts.append(t("library.scan.mixed_failed", detail=self._mixed_scan_error))
         if ctl.active:
-            parts.append(
-                t(
-                    "library.scan.metadata_progress",
-                    done=ctl.done,
-                    total=ctl.total,
-                )
-            )
-        elif ctl.summary_visible:
-            summary_key = (
-                "library.scan.metadata_stopped"
-                if ctl.stop_reason in {"rate_limited", "blocked"}
-                else "library.scan.metadata_done"
-            )
-            parts.append(
-                t(
-                    summary_key,
-                    updated=ctl.updated,
-                    failed=ctl.failed,
-                )
-            )
+            parts.append(t("library.scan.metadata_progress", done=ctl.done, total=ctl.total))
         if self._task_center.fingerprint_active:
             done, total = self._fingerprint_progress or (0, 0)
             parts.append(t("library.scan.fingerprints_progress", done=done, total=total))
         elif self._fingerprint_error is not None:
             parts.append(t("library.scan.fingerprints_failed"))
-        elif self._last_fingerprint_report is not None and (
-            self._last_fingerprint_report.succeeded or self._last_fingerprint_report.failed
-        ):
-            parts.append(
-                t(
-                    "library.scan.fingerprints_done",
-                    succeeded=self._last_fingerprint_report.succeeded,
-                    failed=self._last_fingerprint_report.failed,
-                )
-            )
         text_part = self._text_index_status_part()
         if text_part:
             parts.append(text_part)
-        if self._mixed_scanning:
-            parts.append(t("library.scan.mixed_scanning"))
-        elif self._mixed_scan_error is not None:
-            parts.append(t("library.scan.mixed_failed", detail=self._mixed_scan_error))
-        if self._last_mixed_report is not None and self._last_mixed_report.changed:
-            parts.append(
-                t(
-                    "library.scan.mixed_done",
-                    created=self._last_mixed_report.created,
-                    updated=self._last_mixed_report.updated,
-                    removed=self._last_mixed_report.removed,
-                )
-            )
+        if not parts:
+            return ""
         return t("library.scan.prefix") + " / ".join(parts)
+
+    def _set_scan_status_text(self, text: str) -> None:
+        if not hasattr(self, "_scan_status_label"):
+            return
+        self._scan_status_label.setText(text)
+        self._scan_status_label.setToolTip(text)
+        self._scan_status_label.setVisible(bool(text) and not self._is_empty_state_showing())
+
+    def _update_scan_status_label(self) -> None:
+        self._set_scan_status_text(self._scan_status_text())
 
     def _sync_library_watcher(self, *, force: bool = False) -> None:
         if not hasattr(self, "_watcher"):
@@ -133,13 +100,13 @@ class ScanMixin(MainWindowMixinBase):
         if not self._metadata_ctl.active:
             self._metadata_ctl.clear_summary()
         self._update_scan_button()
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
         if self._current_item is None:
             self._reload_items(preserve_selection=True)
         if not self._task_center.start_scan(self._library):
             self._scanning = False
             self._update_scan_button()
-            self._scan_status_label.setText(self._scan_status_text())
+            self._update_scan_status_label()
         self._start_mixed_scan()
 
     def _start_mixed_scan(self) -> None:
@@ -147,7 +114,7 @@ class ScanMixin(MainWindowMixinBase):
             return
         self._mixed_scanning = True
         self._mixed_scan_error = None
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
 
         def runner(ctx) -> object:
             return self._context.mixed.scan(is_cancelled=ctx.is_cancelled)
@@ -156,7 +123,7 @@ class ScanMixin(MainWindowMixinBase):
             JobSpec("scan:mixed", "mixed_scan", runner, group="heavy_disk", priority=25)
         ):
             self._mixed_scanning = False
-            self._scan_status_label.setText(self._scan_status_text())
+            self._update_scan_status_label()
 
     def _on_background_job_event(self, event: object) -> None:
         if not isinstance(event, JobEvent):
@@ -170,7 +137,7 @@ class ScanMixin(MainWindowMixinBase):
             self._mixed_scanning = False
             self._last_mixed_report = event.result
             self._mixed_scan_error = None
-            self._scan_status_label.setText(self._scan_status_text())
+            self._update_scan_status_label()
             # Mixed membership does not change whole-library media stats; only
             # refresh the mixed collection count instead of probing all roots.
             if self._category_counts is not None:
@@ -190,7 +157,7 @@ class ScanMixin(MainWindowMixinBase):
             self._mixed_scan_error = (
                 event.error if event.event == "failed" else self._t("library.scan.mixed_cancelled")
             )
-            self._scan_status_label.setText(self._scan_status_text())
+            self._update_scan_status_label()
 
     def _on_scan_cancelled(self) -> None:
         self._scanning = False
@@ -198,7 +165,7 @@ class ScanMixin(MainWindowMixinBase):
         self._scan_error = None
         self._stats_dirty = True
         self._update_scan_button()
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
         if self._current_item is None:
             self._reload_items(preserve_selection=True)
 
@@ -211,7 +178,7 @@ class ScanMixin(MainWindowMixinBase):
         self._scan_error = None
         self._stats_dirty = True
         self._update_scan_button()
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
         self._reload_items(preserve_selection=True)
         self._update_metadata_action_buttons()
         self._sync_library_watcher(force=True)
@@ -231,7 +198,7 @@ class ScanMixin(MainWindowMixinBase):
         self._text_index_pending_force = False
         self._stats_dirty = True
         self._update_scan_button()
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
         if self._current_item is None:
             self._reload_items(preserve_selection=True)
         if self._pending_rescan:
@@ -253,11 +220,11 @@ class ScanMixin(MainWindowMixinBase):
         self._fingerprint_progress = (0, 0)
         self._fingerprint_error = None
         self._last_fingerprint_report = None
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
 
     def _on_fingerprints_progress(self, done: int, total: int) -> None:
         self._fingerprint_progress = (int(done), int(total))
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
 
     def _on_fingerprints_finished(self, report: object) -> None:
         self._fingerprint_progress = None
@@ -268,7 +235,7 @@ class ScanMixin(MainWindowMixinBase):
             self._last_fingerprint_report = None
             self._fingerprint_error = "Unexpected fingerprint result"
             logger.warning("Unexpected automatic fingerprint refresh result: %r", report)
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
         if self._auto_fingerprint_rerun and self._settings.auto_build_fingerprints:
             self._auto_fingerprint_rerun = False
             self._maybe_start_auto_fingerprints()
@@ -278,14 +245,14 @@ class ScanMixin(MainWindowMixinBase):
         self._fingerprint_error = None
         self._last_fingerprint_report = None
         self._auto_fingerprint_rerun = False
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
 
     def _on_fingerprints_failed(self, message: str) -> None:
         self._fingerprint_progress = None
         self._fingerprint_error = message or "Fingerprint refresh failed"
         self._last_fingerprint_report = None
         logger.warning("Automatic fingerprint refresh failed: %s", message)
-        self._scan_status_label.setText(self._scan_status_text())
+        self._update_scan_status_label()
         if self._auto_fingerprint_rerun and self._settings.auto_build_fingerprints:
             self._auto_fingerprint_rerun = False
             self._maybe_start_auto_fingerprints()

@@ -34,11 +34,11 @@ from ..collections import (
     CollectionError,
     CollectionMember,
     CollectionRecord,
-    CollectionService,
     CollectionStats,
 )
 from ..i18n import Translator
 from ..library import FOLDER_CATEGORIES, LibraryError
+from ..undo import OperationReceipt, record_collection_change
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState
 from .dialog_utils import exec_and_release
@@ -332,10 +332,11 @@ class CollectionsDialog(CenteredDialog):
         self._context = context
         self._t = context.translator.tr
         self._library = context.library
-        self._service = CollectionService(context.database)
+        self._service = context.collections
         self._collections: list[CollectionRecord] = []
         self._members: list[CollectionMember] = []
         self._current_id: int | None = None
+        self.last_receipt: OperationReceipt | None = None
 
         self.setObjectName("collectionsDialog")
         self.setWindowTitle(self._t("collections.title"))
@@ -885,11 +886,13 @@ class CollectionsDialog(CenteredDialog):
         if not accepted or not chosen:
             return
         try:
-            added = self._service.add_items(record.id, chosen)
+            result = self._service.add_items_with_snapshot(record.id, chosen)
         except _ERRORS as exc:
             logger.info("Could not add items to collection %s: %s", record.id, exc)
             self._show_status(t("collections.error.add", detail=str(exc)), error=True)
             return
+        added = result.success_count
+        self.last_receipt = record_collection_change(self._service, self._context.undo, result)
         if self._refresh_collections(select_id=record.id):
             if added:
                 self._show_status(t("collections.added", count=added))
@@ -905,19 +908,23 @@ class CollectionsDialog(CenteredDialog):
         chosen = [item_id for item_id in self._selected_member_ids() if item_id in known]
         if not chosen:
             return
-        cover_removed = record.cover_item_id in chosen
         try:
-            removed = self._service.remove_items(record.id, chosen)
-            if cover_removed:
-                self._service.update_collection(record.id, cover_item_id=None)
+            result = self._service.remove_items_with_snapshot(
+                record.id, chosen, clear_cover_if_removed=True
+            )
         except _ERRORS as exc:
             logger.info("Could not remove items from collection %s: %s", record.id, exc)
             self._refresh_collections(select_id=record.id)
             self._show_status(t("collections.error.remove", detail=str(exc)), error=True)
             return
+        removed = result.success_count
+        cover_cleared = (
+            result.before_cover_item_id is not None and result.after_cover_item_id is None
+        )
+        self.last_receipt = record_collection_change(self._service, self._context.undo, result)
         if self._refresh_collections(select_id=record.id):
             message = t("collections.removed", count=removed)
-            if cover_removed:
+            if cover_cleared:
                 message = message + " " + t("collections.removed.cover_cleared")
             self._show_status(message)
 
