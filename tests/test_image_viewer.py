@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -54,11 +55,23 @@ def _prepare(
     return context, item, files
 
 
+def _wait_decoded(dialog, qapp, timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if dialog._decode_inflight == 0:
+            qapp.processEvents()
+            return
+        time.sleep(0.002)
+    raise AssertionError("image decode did not finish in time")
+
+
 def _show_dialog(context, item, files, qapp, *, width: int = 1000, height: int = 720):
     dialog = ImageViewerDialog(context, item, files)
     dialog.resize(width, height)
     dialog.show()
     qapp.processEvents()
+    _wait_decoded(dialog, qapp)
     return dialog
 
 
@@ -427,6 +440,7 @@ def test_preloads_neighbours_and_reuses_cached_images(qapp, tmp_path: Path, monk
 
         dialog._go(1)
         qapp.processEvents()
+        _wait_decoded(dialog, qapp)
         assert calls == [files[0].path, files[1].path, files[2].path]
         assert dialog.current_index == 1
         assert dialog._counter_label.text() == "2 / 3"
@@ -434,6 +448,7 @@ def test_preloads_neighbours_and_reuses_cached_images(qapp, tmp_path: Path, monk
 
         dialog._go(-1)
         qapp.processEvents()
+        _wait_decoded(dialog, qapp)
         assert calls == [files[0].path, files[1].path, files[2].path]
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 3"
@@ -442,6 +457,7 @@ def test_preloads_neighbours_and_reuses_cached_images(qapp, tmp_path: Path, monk
         dialog._go(1)
         dialog._go(1)
         qapp.processEvents()
+        _wait_decoded(dialog, qapp)
         assert calls == [files[0].path, files[1].path, files[2].path]
         assert dialog.current_index == 2
         assert dialog._counter_label.text() == "3 / 3"
@@ -465,6 +481,7 @@ def test_cache_is_bounded_while_browsing_a_long_folder(qapp, tmp_path: Path, mon
         for _ in range(len(files) - 1):
             dialog._go(1)
             qapp.processEvents()
+            _wait_decoded(dialog, qapp)
             assert len(dialog._image_cache) <= dialog.CACHE_LIMIT
             assert dialog._canvas.has_image is True
             assert dialog._last_error is None
@@ -493,6 +510,7 @@ def test_bad_neighbour_preload_is_safe_and_error_is_cached(
 
         dialog._go(1)
         qapp.processEvents()
+        _wait_decoded(dialog, qapp)
         assert dialog.current_index == 1
         assert dialog._counter_label.text() == "2 / 3"
         assert dialog._last_error is not None
@@ -510,6 +528,7 @@ def test_bad_neighbour_preload_is_safe_and_error_is_cached(
 
         dialog._go(1)
         qapp.processEvents()
+        _wait_decoded(dialog, qapp)
         assert dialog.current_index == 2
         assert dialog._last_error is None
         assert dialog._canvas.has_image is True
@@ -519,6 +538,7 @@ def test_bad_neighbour_preload_is_safe_and_error_is_cached(
 
         dialog._go(-1)
         qapp.processEvents()
+        _wait_decoded(dialog, qapp)
         assert dialog.current_index == 1
         assert dialog._last_error is not None
         assert "无法显示这张图片" in dialog._canvas.text()
@@ -548,6 +568,7 @@ def test_bad_current_image_shows_error_and_zoom_controls_recover(
 
         dialog._go(1)
         qapp.processEvents()
+        _wait_decoded(dialog, qapp)
         assert dialog.current_index == 1
         assert dialog._last_error is None
         assert dialog._canvas._source is not None
@@ -629,6 +650,171 @@ def test_keyboard_and_buttons_navigate_with_correct_index_and_counter(qapp, tmp_
         assert stats.total_seconds == 0.0
     finally:
         _dispose(dialog, qapp)
+
+
+def test_decode_runs_off_gui_thread_shows_placeholder_and_discards_stale(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+
+    real_load = image_viewer.load_qimage
+    main_thread = threading.current_thread()
+    threads: list[bool] = []
+    entered = threading.Event()
+    gate = threading.Event()
+
+    def slow_load(path: Path) -> QImage:
+        threads.append(threading.current_thread() is main_thread)
+        if Path(path).name == "art 1.png" and not gate.is_set():
+            entered.set()
+            gate.wait(2.0)
+        return real_load(path)
+
+    monkeypatch.setattr(image_viewer, "load_qimage", slow_load)
+    context, item, files = _prepare(tmp_path, ["art 1.png", "art 2.png"])
+    dialog = ImageViewerDialog(context, item, files)
+    dialog.resize(1000, 720)
+    dialog.show()
+    qapp.processEvents()
+    try:
+        assert entered.wait(2.0)
+        assert threads and threads[0] is False
+        assert dialog._canvas.has_image is False
+        assert dialog._canvas.text() == "正在载入图片…"
+        dialog._go(1)
+        qapp.processEvents()
+        assert dialog.current_index == 1
+        gate.set()
+        _wait_decoded(dialog, qapp)
+        assert dialog.current_index == 1
+        assert dialog._canvas.has_image is True
+        assert dialog._last_error is None
+        center = dialog._canvas._source.toImage().pixelColor(20, 20)
+        # The current page (art 2, red channel 60) is shown, not stale art 1 (40).
+        assert center.red() >= 55 and center.blue() >= 130
+    finally:
+        gate.set()
+        _dispose(dialog, qapp)
+
+
+def test_cache_has_explicit_byte_limit_and_evicts_oldest(qapp, tmp_path: Path, monkeypatch) -> None:
+    context, item, files = _prepare(tmp_path, ["art 1.png"])
+    dialog = _show_dialog(context, item, files, qapp)
+    try:
+        dialog._image_cache.clear()
+        dialog._cache_bytes = 0
+        dialog.CACHE_LIMIT = 5
+        monkeypatch.setattr(dialog, "CACHE_BYTE_LIMIT", 80_000)
+        first = QImage(100, 100, QImage.Format.Format_RGBA8888)
+        first.fill(QColor(10, 10, 10))
+        second = QImage(100, 100, QImage.Format.Format_RGBA8888)
+        second.fill(QColor(20, 20, 20))
+        third = QImage(100, 100, QImage.Format.Format_RGBA8888)
+        third.fill(QColor(30, 30, 30))
+        oversized = QImage(200, 200, QImage.Format.Format_RGBA8888)
+        oversized.fill(QColor(40, 40, 40))
+        size = int(first.sizeInBytes())
+        assert size == 40_000
+        dialog._store_image(Path("first.png"), first)
+        dialog._store_image(Path("second.png"), second)
+        assert dialog._cache_bytes == 2 * size
+        dialog._store_image(Path("third.png"), third)
+        assert list(dialog._image_cache) == [Path("second.png"), Path("third.png")]
+        assert dialog._cache_bytes == 2 * size <= dialog.CACHE_BYTE_LIMIT
+        dialog._store_image(Path("oversized.png"), oversized)
+        assert Path("oversized.png") not in dialog._image_cache
+        assert dialog._cache_bytes == 2 * size
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_large_image_shows_preview_then_full_decode(qapp, tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+
+    context, item, files = _prepare(tmp_path, ["big.png"], size=(2000, 1000))
+    preview_calls: list[Path] = []
+    real_preview = image_viewer.load_qimage_preview
+    real_load = image_viewer.load_qimage
+    full_entered = threading.Event()
+    full_gate = threading.Event()
+
+    def tracked_preview(path: Path) -> QImage:
+        preview_calls.append(Path(path))
+        return real_preview(path)
+
+    def blocking_full(path: Path) -> QImage:
+        full_entered.set()
+        full_gate.wait(2.0)
+        return real_load(path)
+
+    monkeypatch.setattr(image_viewer, "load_qimage_preview", tracked_preview)
+    monkeypatch.setattr(image_viewer, "load_qimage", blocking_full)
+    monkeypatch.setattr(ImageViewerDialog, "PREVIEW_THRESHOLD_BYTES", 0)
+    dialog = ImageViewerDialog(context, item, files)
+    dialog.resize(1000, 720)
+    dialog.show()
+    qapp.processEvents()
+    try:
+        assert full_entered.wait(2.0)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            qapp.processEvents()
+            if dialog._canvas.has_image:
+                break
+            time.sleep(0.005)
+        assert preview_calls == [files[0].path]
+        assert dialog._canvas.has_image is True
+        assert dialog._canvas._image_size.width() == 1600
+        full_gate.set()
+        _wait_decoded(dialog, qapp)
+        assert dialog._canvas._image_size.width() == 2000
+        assert files[0].path in dialog._image_cache
+        assert dialog._last_error is None
+    finally:
+        full_gate.set()
+        _dispose(dialog, qapp)
+
+
+def test_close_cancels_pending_decode_and_drops_late_result(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    import time
+
+    real_load = image_viewer.load_qimage
+    entered = threading.Event()
+    gate = threading.Event()
+
+    def blocked_load(path: Path) -> QImage:
+        entered.set()
+        gate.wait(2.0)
+        return real_load(path)
+
+    monkeypatch.setattr(image_viewer, "load_qimage", blocked_load)
+    context, item, files = _prepare(tmp_path, ["art 1.png"])
+    dialog = ImageViewerDialog(context, item, files)
+    dialog.resize(1000, 720)
+    dialog.show()
+    qapp.processEvents()
+    try:
+        assert entered.wait(2.0)
+        dialog.close()
+        qapp.processEvents()
+        assert dialog._shut_down is True
+        gate.set()
+        deadline = time.monotonic() + 1.0
+        while dialog._decode_inflight and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        qapp.processEvents()
+        assert dialog._image_cache == {}
+        assert dialog._cache_bytes == 0
+        assert dialog._canvas.has_image is False
+    finally:
+        gate.set()
+        dialog.deleteLater()
+        qapp.processEvents()
 
 
 def test_hint_and_zoom_label_are_localized(qapp, tmp_path: Path) -> None:

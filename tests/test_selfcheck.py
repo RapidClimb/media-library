@@ -55,4 +55,11 @@ def test_selfcheck_reports_schema_translations_and_libmpv(monkeypatch, tmp_path:
     assert checks["libmpv_found"] is True
     assert checks["libmpv_loaded"] is True
     assert checks["mpv_version"]
+    assert checks["pdf_available"] is True
+    assert checks["qtpdf_version"]
+    spec_text = (
+        Path(__file__).resolve().parent.parent / "packaging" / "media_library.spec"
+    ).read_text(encoding="utf-8")
+    assert "PySide6.QtPdf" in spec_text
+    assert "PySide6.QtPdfWidgets" in spec_text
     assert (home / "data" / "library.db").is_file()

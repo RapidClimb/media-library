@@ -539,6 +539,17 @@ def test_player_playlist_toggle_and_fullscreen_restore(qapp, tmp_path: Path, fak
         dialog.close()
 
 
+def _wait_image_decoded(dialog: ImageViewerDialog, qapp, timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if dialog._decode_inflight == 0:
+            qapp.processEvents()
+            return
+        time.sleep(0.002)
+    raise AssertionError("image decode did not finish in time")
+
+
 def _make_image(path: Path, color: tuple[int, int, int], fmt: str | None = None) -> None:
     image = Image.new("RGB", (900, 600), color)
     draw = ImageDraw.Draw(image)
@@ -565,6 +576,7 @@ def test_image_viewer_scales_navigates_and_does_not_record_time(qapp, tmp_path: 
         dialog.resize(1000, 720)
         dialog.show()
         qapp.processEvents()
+        _wait_image_decoded(dialog, qapp)
         assert dialog.image_count == 3
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 3"
@@ -576,6 +588,7 @@ def test_image_viewer_scales_navigates_and_does_not_record_time(qapp, tmp_path: 
 
         dialog._go(1)
         qapp.processEvents()
+        _wait_image_decoded(dialog, qapp)
         assert dialog.current_index == 1
         assert dialog._counter_label.text() == "2 / 3"
         assert dialog._name_label.text() == "art 2.jpg"
@@ -584,6 +597,7 @@ def test_image_viewer_scales_navigates_and_does_not_record_time(qapp, tmp_path: 
 
         dialog._go(1)
         qapp.processEvents()
+        _wait_image_decoded(dialog, qapp)
         assert dialog.current_index == 2
         assert dialog._counter_label.text() == "3 / 3"
         assert dialog._name_label.text() == "art 10.webp"
@@ -611,12 +625,16 @@ def test_image_viewer_handles_corrupt_image(qapp, tmp_path: Path) -> None:
     files = discover_media_files(item)
     dialog = ImageViewerDialog(context, item, files)
     try:
+        qapp.processEvents()
+        _wait_image_decoded(dialog, qapp)
         assert dialog.current_index == 0
         assert dialog._last_error is not None
         assert dialog._canvas._source is None
         assert "无法显示这张图片" in dialog._canvas.text()
         assert dialog._next_button.isEnabled() is True
         dialog._go(1)
+        qapp.processEvents()
+        _wait_image_decoded(dialog, qapp)
         assert dialog.current_index == 1
         assert dialog._last_error is None
         assert dialog._canvas._source is not None

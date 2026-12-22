@@ -349,6 +349,135 @@ def test_load_book_rejects_unsupported_extensions(tmp_path: Path) -> None:
         load_book(tmp_path / "noextension")
 
 
+# --------------------------------------------------------------------- DOCX
+
+
+_DOCX_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def _write_docx(path: Path, body: str, *, extra_entries: dict[str, bytes] | None = None) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<w:document xmlns:w="{_DOCX_NS}"><w:body>{body}</w:body></w:document>'
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", xml)
+        for name, data in (extra_entries or {}).items():
+            archive.writestr(name, data)
+    return path
+
+
+def test_load_docx_headings_paragraphs_lists_tables_and_chinese(tmp_path: Path) -> None:
+    path = _write_docx(
+        tmp_path / "示例文档.docx",
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章 起点</w:t></w:r></w:p>'
+        "<w:p><w:r><w:t>你好，世界。</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>追加</w:t></w:r>"
+        "<w:r><w:br/></w:r><w:r><w:t>第二行</w:t></w:r></w:p>"
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr>'
+        "<w:r><w:t>第一项</w:t></w:r></w:p>"
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>名称</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>值</w:t></w:r></w:p></w:tc></w:tr>"
+        "<w:tr><w:tc><w:p><w:r><w:t>数量</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>三</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+        '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>第二节</w:t></w:r></w:p>'
+        "<w:p><w:r><w:t>结尾内容。</w:t></w:r></w:p>",
+    )
+    content = load_book(path)
+    assert content.kind == "docx"
+    assert content.title == "示例文档"
+    assert [chapter.title for chapter in content.chapters] == ["第一章 起点", "第二节"]
+    first = content.chapters[0].text
+    assert "你好，世界。 追加" in first
+    assert "第二行" in first
+    assert "- 第一项" in first
+    assert "名称 | 值" in first
+    assert "数量 | 三" in first
+    assert content.chapters[1].text == "结尾内容。"
+    assert content.toc == (
+        TocEntry(title="第一章 起点", chapter=0, level=0),
+        TocEntry(title="第二节", chapter=1, level=1),
+    )
+
+
+def test_load_docx_without_headings_and_list_uses_single_chapter(tmp_path: Path) -> None:
+    path = _write_docx(
+        tmp_path / "无标题.docx",
+        "<w:p><w:r><w:t>第一段</w:t></w:r></w:p>"
+        "<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>列表项</w:t></w:r></w:p>",
+    )
+    content = load_book(path)
+    assert content.kind == "docx"
+    assert len(content.chapters) == 1
+    assert content.chapters[0].title == ""
+    assert "第一段" in content.chapters[0].text
+    assert "- 列表项" in content.chapters[0].text
+    assert content.toc == ()
+
+
+def test_load_docx_missing_main_document_and_bad_archives(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.docx"
+    with zipfile.ZipFile(missing, "w") as archive:
+        archive.writestr("word/other.xml", "<x/>")
+    with pytest.raises(ReaderError, match=r"word/document\.xml"):
+        load_book(missing)
+
+    broken = tmp_path / "broken.docx"
+    broken.write_bytes(b"not a zip at all")
+    with pytest.raises(ReaderError, match="DOCX"):
+        load_book(broken)
+
+    malformed = tmp_path / "malformed.docx"
+    with zipfile.ZipFile(malformed, "w") as archive:
+        archive.writestr("word/document.xml", "<w:document><w:body><w:p>")
+    with pytest.raises(ReaderError, match="DOCX 主文档"):
+        load_book(malformed)
+
+    doctype = tmp_path / "doctype.docx"
+    with zipfile.ZipFile(doctype, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<!DOCTYPE foo [<!ENTITY x "boom">]><w:document><w:body/></w:document>',
+        )
+    with pytest.raises(ReaderError, match="不支持的声明"):
+        load_book(doctype)
+
+
+def test_load_docx_rejects_archive_size_entry_count_and_text_limits(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from media_library import reader as reader_module
+
+    path = _write_docx(tmp_path / "bomb.docx", "<w:p><w:r><w:t>内容</w:t></w:r></w:p>")
+    monkeypatch.setattr(reader_module, "_MAX_DOCX_TOTAL_UNCOMPRESSED", 64)
+    with pytest.raises(ReaderError, match="解压后大小"):
+        load_book(path)
+
+    monkeypatch.setattr(reader_module, "_MAX_DOCX_TOTAL_UNCOMPRESSED", 1024 * 1024)
+    monkeypatch.setattr(reader_module, "_MAX_DOCX_ENTRIES", 1)
+    with pytest.raises(ReaderError, match="条目过多"):
+        load_book(path)
+
+    monkeypatch.setattr(reader_module, "_MAX_DOCX_ENTRIES", 2048)
+    monkeypatch.setattr(reader_module, "_MAX_DOCX_TEXT_CHARS", 1)
+    with pytest.raises(ReaderError, match="文本超过了安全读取上限"):
+        load_book(path)
+
+
+def test_docx_is_discoverable_as_a_readable_book(tmp_path: Path) -> None:
+    from media_library.reader import READER_EXTENSIONS
+
+    assert "docx" in READER_EXTENSIONS
+    home = tmp_path / "docx-home"
+    book = _write_docx(home / "音声" / "小说.docx", "<w:p><w:r><w:t>正文</w:t></w:r></w:p>")
+    context = bootstrap(home, console_log=False)
+    context.library.scan(["voice"])
+    item = context.library.list_items("voice")[0]
+    assert item.kind == "docx"
+    assert discover_readable_files(item) == [ReadableFile(path=book, relative_path="小说.docx")]
+
+
 # --------------------------------------------------------------------- CBZ / ZIP
 
 

@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPointF,
+    QRectF,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QCloseEvent,
     QImage,
@@ -62,6 +74,102 @@ def load_qimage(path: Path) -> QImage:
             width * 4,
             QImage.Format.Format_RGBA8888,
         ).copy()
+
+
+def load_qimage_preview(path: Path, max_side: int = 1600) -> QImage:
+    """Decode a fast bounded preview for very large images (worker thread)."""
+    register_image_plugins()
+    with Image.open(path) as source_image:
+        image = ImageOps.exif_transpose(source_image)
+        image.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
+        rgba = image.convert("RGBA")
+        width, height = rgba.size
+        data = rgba.tobytes("raw", "RGBA")
+        return QImage(
+            data,
+            width,
+            height,
+            width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+
+
+class _DecodeToken:
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._event.is_set()
+
+
+class _ImageDecodeBridge(QObject):
+    finished = Signal(object)
+
+
+class _ImageDecodeTask(QRunnable):
+    """Load / preview-decode one image outside the GUI thread."""
+
+    def __init__(
+        self,
+        *,
+        generation: int,
+        purpose: str,
+        path: Path,
+        bridge: _ImageDecodeBridge,
+        token: _DecodeToken,
+        preview: bool = False,
+    ) -> None:
+        super().__init__()
+        self._generation = generation
+        self._purpose = purpose
+        self._path = Path(path)
+        self._bridge = bridge
+        self._token = token
+        self._preview = preview
+
+    def _emit(self, kind: str, image: QImage | None, error: str, final: bool) -> None:
+        self._bridge.finished.emit(
+            (
+                kind,
+                self._generation,
+                self._purpose,
+                self._path,
+                image,
+                error,
+                final,
+            )
+        )
+
+    def run(self) -> None:  # noqa: D401 - QRunnable override
+        if self._token.cancelled:
+            self._emit(self._purpose, None, "", True)
+            return
+        if self._preview:
+            try:
+                preview_image = load_qimage_preview(self._path)
+            except Exception:
+                preview_image = None
+            if self._token.cancelled:
+                self._emit(self._purpose, None, "", True)
+                return
+            if preview_image is not None and not preview_image.isNull():
+                self._emit("preview", preview_image, "", False)
+        try:
+            image = load_qimage(self._path)
+            if image is None or image.isNull():
+                raise ValueError("decoded image is empty")
+        except Exception as exc:  # noqa: BLE001 - reported to the viewer UI
+            error = str(exc)
+            self._emit(self._purpose, None, error, True)
+            return
+        if self._token.cancelled:
+            self._emit(self._purpose, None, "", True)
+            return
+        self._emit(self._purpose, image, "", True)
 
 
 class _ImageCanvas(QLabel):
@@ -346,6 +454,8 @@ class ImageViewerDialog(CenteredDialog):
     """View images in-app; this dialog never records playback time."""
 
     CACHE_LIMIT = 5
+    CACHE_BYTE_LIMIT = 192 * 1024 * 1024
+    PREVIEW_THRESHOLD_BYTES = 4 * 1024 * 1024
 
     def __init__(
         self,
@@ -367,6 +477,15 @@ class ImageViewerDialog(CenteredDialog):
         self._shut_down = False
         self._image_cache: dict[Path, QImage] = {}
         self._image_errors: dict[Path, str] = {}
+        self._cache_bytes = 0
+        self._decode_generation = 0
+        self._decode_token: _DecodeToken | None = None
+        self._decode_inflight = 0
+        self._decode_pool = QThreadPool(self)
+        self._decode_pool.setMaxThreadCount(1)
+        self._decode_bridge = _ImageDecodeBridge(self)
+        self._decode_bridge.finished.connect(self._on_decode_finished)
+        self._prefetch_scheduled_for: Path | None = None
         self._fullscreen = False
         self._state_before_fullscreen = Qt.WindowState.WindowNoState
         self._shortcuts: list[QShortcut] = []
@@ -546,57 +665,133 @@ class ImageViewerDialog(CenteredDialog):
 
     # ------------------------------------------------------------------ cache / loading
     def _store_image(self, path: Path, image: QImage) -> None:
-        self._image_cache.pop(path, None)
+        old = self._image_cache.pop(path, None)
+        if old is not None:
+            self._cache_bytes = max(0, self._cache_bytes - int(old.sizeInBytes()))
+        size_bytes = int(image.sizeInBytes())
+        if size_bytes > self.CACHE_BYTE_LIMIT:
+            return
         self._image_cache[path] = image
-        while len(self._image_cache) > self.CACHE_LIMIT:
-            oldest = next(iter(self._image_cache))
+        self._cache_bytes += size_bytes
+        while self._image_cache and (
+            len(self._image_cache) > self.CACHE_LIMIT or self._cache_bytes > self.CACHE_BYTE_LIMIT
+        ):
+            oldest, oldest_image = next(iter(self._image_cache.items()))
             del self._image_cache[oldest]
+            self._cache_bytes = max(0, self._cache_bytes - int(oldest_image.sizeInBytes()))
 
-    def _prefetch(self, path: Path) -> None:
-        if path in self._image_cache or path in self._image_errors:
-            return
-        try:
-            image = load_qimage(path)
-            if image is None or image.isNull():
-                raise ValueError("decoded image is empty")
-        except Exception as exc:
-            logger.warning("Could not preload image %s: %s", path, exc)
-            self._image_errors[path] = str(exc)
-            return
-        self._store_image(path, image)
+    def _cancel_decode(self) -> None:
+        self._decode_generation += 1
+        if self._decode_token is not None:
+            self._decode_token.cancel()
+            self._decode_token = None
+        self._decode_pool.clear()
+        self._prefetch_scheduled_for = None
 
-    def _prefetch_neighbours(self) -> None:
-        for delta in (-1, 1):
-            index = self._index + delta
-            if 0 <= index < len(self._files):
-                self._prefetch(self._files[index].path)
+    def _start_decode(
+        self,
+        path: Path,
+        *,
+        purpose: str,
+        generation: int,
+        token: _DecodeToken,
+        preview: bool = False,
+    ) -> None:
+        self._decode_inflight += 1
+        self._decode_pool.start(
+            _ImageDecodeTask(
+                generation=generation,
+                purpose=purpose,
+                path=path,
+                bridge=self._decode_bridge,
+                token=token,
+                preview=preview,
+            )
+        )
+
+    def _prefetch_one(self) -> None:
+        if len(self._files) <= 1:
+            return
+        forward = self._index + 1
+        backward = self._index - 1
+        if 0 <= forward < len(self._files):
+            neighbour_index = forward
+        elif 0 <= backward < len(self._files):
+            neighbour_index = backward
+        else:
+            return
+        path = self._files[neighbour_index].path
+        if (
+            path in self._image_cache
+            or path in self._image_errors
+            or path in (self._prefetch_scheduled_for, self._files[self._index].path)
+        ):
+            return
+        token = self._decode_token
+        if token is None or token.cancelled:
+            return
+        self._prefetch_scheduled_for = path
+        self._start_decode(
+            path,
+            purpose="prefetch",
+            generation=self._decode_generation,
+            token=token,
+        )
 
     def _set_load_error(self, media: MediaFile, detail: str) -> None:
         self._last_error = detail
         self._canvas.set_message(self._t("image.load_error", name=Path(media.relative_path).name))
 
-    def _load_current(self) -> None:
-        media = self._files[self._index]
-        path = media.path
-        if path in self._image_errors:
-            self._set_load_error(media, self._image_errors[path])
-        else:
-            try:
-                image = self._image_cache.get(path)
-                if image is not None:
-                    # Re-insert so the current (and its neighbours) stay recent.
-                    self._store_image(path, image)
-                else:
-                    image = load_qimage(path)
-                    if image is None or image.isNull():
-                        raise ValueError("decoded image is empty")
-                    self._store_image(path, image)
+    def _on_decode_finished(self, payload: object) -> None:
+        if self._shut_down or not isinstance(payload, tuple) or len(payload) != 7:
+            return
+        kind, generation, purpose, path, image, error, final = payload
+        if final:
+            self._decode_inflight = max(0, self._decode_inflight - 1)
+        if purpose == "prefetch":
+            if self._prefetch_scheduled_for == path:
+                self._prefetch_scheduled_for = None
+        if generation != self._decode_generation:
+            return
+        token = self._decode_token
+        if token is None or token.cancelled:
+            return
+        if not isinstance(path, Path) or not (0 <= self._index < len(self._files)):
+            return
+        current_media = self._files[self._index]
+        if kind == "preview":
+            if path == current_media.path and isinstance(image, QImage) and not image.isNull():
                 self._canvas.set_image(image)
                 self._last_error = None
-            except Exception as exc:
-                logger.exception("Could not display image %s", path)
-                self._image_errors[path] = str(exc)
-                self._set_load_error(media, str(exc))
+            return
+        if error:
+            self._image_errors[path] = str(error)
+            if purpose == "current":
+                logger.warning("Could not display image %s: %s", path, error)
+                self._set_load_error(current_media, str(error))
+                self._prefetch_one()
+            return
+        if not isinstance(image, QImage) or image.isNull():
+            return
+        if purpose == "prefetch" and path != current_media.path:
+            self._store_image(path, image)
+            return
+        if purpose == "current" and path == current_media.path:
+            self._store_image(path, image)
+            self._canvas.set_image(image)
+            self._last_error = None
+            self._prefetch_one()
+
+    def _load_current(self) -> None:
+        if self._shut_down:
+            return
+        media = self._files[self._index]
+        path = media.path
+        self._cancel_decode()
+        self._decode_generation += 1
+        generation = self._decode_generation
+        token = _DecodeToken()
+        self._decode_token = token
         # CJK-aware middle elision: Qt's elidedText under-reports CJK widths
         # with the Saira-first font stack and would overflow the footer.
         elided = elide_middle(media.relative_path, self._name_label.font(), 440)
@@ -606,7 +801,29 @@ class ImageViewerDialog(CenteredDialog):
         self._counter_label.setText(counter_text)
         self._header_counter_label.setText(counter_text)
         self._update_navigation()
-        self._prefetch_neighbours()
+        if path in self._image_errors:
+            self._set_load_error(media, self._image_errors[path])
+            self._prefetch_one()
+            return
+        image = self._image_cache.get(path)
+        if image is not None:
+            self._store_image(path, image)
+            self._canvas.set_image(image)
+            self._last_error = None
+            self._prefetch_one()
+            return
+        self._canvas.set_message(self._t("image.loading"))
+        try:
+            file_size = path.stat().st_size
+        except OSError:
+            file_size = 0
+        self._start_decode(
+            path,
+            purpose="current",
+            generation=generation,
+            token=token,
+            preview=file_size >= self.PREVIEW_THRESHOLD_BYTES,
+        )
 
     # ------------------------------------------------------------------ navigation
     def _go(self, delta: int) -> None:
@@ -767,8 +984,12 @@ class ImageViewerDialog(CenteredDialog):
         if self._shut_down:
             return
         self._shut_down = True
+        self._cancel_decode()
+        self._decode_pool.waitForDone(50)
+        self._decode_inflight = 0
         self._image_cache.clear()
         self._image_errors.clear()
+        self._cache_bytes = 0
         self._canvas.set_message("")
 
     def done(self, result: int) -> None:

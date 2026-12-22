@@ -36,6 +36,146 @@ def _context(tmp_path: Path, name: str = "home"):
     return bootstrap(tmp_path / name, console_log=False)
 
 
+def _write_pdf(path: Path, pages: int = 3) -> Path:
+    from PySide6.QtGui import QPageSize, QPainter, QPdfWriter
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = QPdfWriter(str(path))
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setResolution(72)
+    painter = QPainter(writer)
+    for index in range(pages):
+        if index:
+            writer.newPage()
+        painter.drawText(40, 60, f"PDF page {index + 1}")
+    painter.end()
+    return path
+
+
+def _wait_pdf_ready(dialog: ReaderDialog, qapp, *, timeout: float = 5.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if dialog._pdf_ready or dialog._message_kind == "error":
+            break
+        time.sleep(0.01)
+    for _ in range(5):
+        qapp.processEvents()
+
+
+def test_pdf_dialog_navigation_zoom_and_position_roundtrip(qapp, tmp_path: Path) -> None:
+    from PySide6.QtPdfWidgets import QPdfView
+
+    from media_library.ui.pdf_reader_view import PDF_ZOOM_PRESETS
+
+    context = _context(tmp_path, "pdf-dialog-home")
+    path = _write_pdf(tmp_path / "manual.pdf", pages=3)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    _wait_pdf_ready(dialog, qapp)
+    try:
+        assert dialog.is_pdf is True
+        assert dialog.is_comic is False
+        assert dialog._stack.currentWidget() is dialog._pdf_view
+        assert dialog._text_settings.isVisible() is False
+        assert dialog._font_preset_combo.isVisible() is False
+        assert dialog._comic_controls.isVisible() is False
+        pdf_view = dialog._pdf_view
+        assert pdf_view is not None
+        assert pdf_view.page_count == 3
+        assert pdf_view.current_page == 0
+        assert pdf_view._page_label.text() == "1 / 3"
+        assert pdf_view.zoom_key == "fit_page"
+        assert pdf_view.view.zoomMode() == QPdfView.ZoomMode.FitInView
+        assert [
+            pdf_view._zoom_combo.itemData(i) for i in range(pdf_view._zoom_combo.count())
+        ] == list(PDF_ZOOM_PRESETS)
+        assert pdf_view._zoom_combo.itemText(0) == "适合整页"
+        assert pdf_view._prev_button.isEnabled() is False
+        assert pdf_view._next_button.isEnabled() is True
+
+        pdf_view._next_button.click()
+        qapp.processEvents()
+        assert pdf_view.current_page == 1
+        assert pdf_view._page_label.text() == "2 / 3"
+        assert round(dialog.progress_percent) == 67
+
+        QTest.keyClick(dialog, Qt.Key.Key_End)
+        qapp.processEvents()
+        assert pdf_view.current_page == 2
+        assert pdf_view._next_button.isEnabled() is False
+        QTest.keyClick(dialog, Qt.Key.Key_Home)
+        qapp.processEvents()
+        assert pdf_view.current_page == 0
+
+        index = pdf_view._zoom_combo.findData("125")
+        pdf_view._zoom_combo.setCurrentIndex(index)
+        qapp.processEvents()
+        assert pdf_view.zoom_key == "125"
+        assert pdf_view.view.zoomMode() == QPdfView.ZoomMode.Custom
+        assert abs(pdf_view.view.zoomFactor() - 1.25) < 0.01
+        pdf_view.set_zoom_preset("fit_width")
+        qapp.processEvents()
+        assert pdf_view.view.zoomMode() == QPdfView.ZoomMode.FitToWidth
+
+        pdf_view.go_to_page(1)
+        qapp.processEvents()
+        scrollbar = pdf_view.view.verticalScrollBar()
+        if scrollbar.maximum() > 0:
+            scrollbar.setValue(scrollbar.maximum() // 2)
+            qapp.processEvents()
+        saved_page = pdf_view.current_page
+        saved_ratio = pdf_view.scroll_ratio
+    finally:
+        _dispose(dialog, qapp)
+
+    locator = _saved_locator(context, path)
+    assert locator["kind"] == "pdf"
+    assert locator["page"] == saved_page
+    assert locator["ratio"] == saved_ratio
+
+    reopened = _show(ReaderDialog(context, path), qapp)
+    _wait_pdf_ready(reopened, qapp)
+    try:
+        assert reopened._pdf_ready is True
+        assert reopened._pdf_view is not None
+        assert reopened._pdf_view.current_page == saved_page
+        if saved_ratio > 0:
+            assert abs(reopened._pdf_view.scroll_ratio - saved_ratio) < 0.15
+    finally:
+        _dispose(reopened, qapp)
+
+
+def test_pdf_dialog_corrupt_and_encrypted_error_states(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "pdf-error-home")
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.4 this is not a real document")
+    dialog = _show(ReaderDialog(context, broken), qapp)
+    _wait_pdf_ready(dialog, qapp)
+    try:
+        assert dialog._message_kind == "error"
+        assert dialog._stack.currentWidget() is dialog._message_label
+        assert "损坏" in dialog._message_label.text()
+        assert _saved(context, broken) is None
+    finally:
+        _dispose(dialog, qapp)
+
+    valid = _write_pdf(tmp_path / "encrypted-sim.pdf", pages=2)
+    dialog = _show(ReaderDialog(context, valid), qapp)
+    _wait_pdf_ready(dialog, qapp)
+    try:
+        pdf_view = dialog._pdf_view
+        assert pdf_view is not None
+        pdf_view._on_password_required()
+        qapp.processEvents()
+        assert dialog._message_kind == "error"
+        assert "已加密" in dialog._message_label.text()
+        assert pdf_view.error_text == "PDF 已加密，无法打开"
+    finally:
+        _dispose(dialog, qapp)
+
+
 def _write_txt(path: Path, lines: int = 300, *, encoding: str = "utf-8-sig") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = "\n".join(f"第 {index:03d} 行：这是一段用于滚动测试的正文。" for index in range(lines))
@@ -71,6 +211,55 @@ _CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
   </rootfiles>
 </container>
 """
+
+
+def _write_docx(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = (
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>'
+        "<w:p><w:r><w:t>第一段正文。</w:t></w:r></w:p>"
+        '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>第二章</w:t></w:r></w:p>'
+        "<w:p><w:r><w:t>第二段正文。</w:t></w:r></w:p>"
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{body}</w:body></w:document>"
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", xml)
+    return path
+
+
+def test_docx_dialog_shows_chapters_toc_and_restores_position(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "docx-dialog-home")
+    path = _write_docx(tmp_path / "docx-book.docx")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog.windowTitle() == "docx-book / 阅读器"
+        assert dialog._stack.currentWidget() is dialog._text_page
+        assert dialog._text_settings.isVisible() is True
+        assert dialog._font_preset_combo.isVisible() is True
+        assert dialog._chapter_counter_label.text() == "第 1 / 2 章"
+        assert dialog._chapter_title_label.text() == "第一章"
+        assert "第一段正文。" in dialog._text_edit.toPlainText()
+        assert dialog._toc_button.isVisible() is True
+        dialog._chapter_next_button.click()
+        qapp.processEvents()
+        assert dialog.chapter_index == 1
+        assert dialog._chapter_title_label.text() == "第二章"
+        assert "第二段正文。" in dialog._text_edit.toPlainText()
+    finally:
+        _dispose(dialog, qapp)
+    assert _saved_locator(context, path) == {"kind": "text", "chapter": 1, "char": 0}
+
+    reopened = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert reopened.chapter_index == 1
+        assert reopened._chapter_title_label.text() == "第二章"
+    finally:
+        _dispose(reopened, qapp)
 
 
 def _write_epub(path: Path, *, title: str = "合成之书") -> Path:
@@ -161,6 +350,42 @@ def _dispose(dialog: ReaderDialog, qapp) -> None:
     dialog.close()
     dialog.deleteLater()
     qapp.processEvents()
+
+
+def _wait_comic_loaded(dialog: ReaderDialog, qapp, *, timeout: float = 5.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    last_size: tuple[int, int] | None = None
+    stable = 0
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        ready = (
+            dialog._comic_page_token is None
+            and dialog._comic_scale_token is None
+            and dialog._comic_scale_target is None
+            and (
+                dialog._page_pixmap is not None
+                or dialog._page_load_error is not None
+                or dialog._message_kind == "error"
+            )
+        )
+        if ready and dialog.is_comic:
+            size = (dialog._page_label.width(), dialog._page_label.height())
+            if size == last_size:
+                stable += 1
+                if stable >= 3:
+                    return
+            else:
+                last_size = size
+                stable = 0
+        elif ready:
+            for _ in range(4):
+                qapp.processEvents()
+            if dialog._comic_page_token is None and dialog._comic_scale_token is None:
+                return
+        time.sleep(0.004)
+    raise AssertionError("comic page did not finish decoding")
 
 
 def _saved(context, path: Path):
@@ -302,6 +527,108 @@ def test_font_size_buttons_change_font_and_clamp(qapp, tmp_path: Path) -> None:
 # --------------------------------------------------------------------- EPUB
 
 
+def test_font_size_preset_combo_syncs_with_buttons_and_persists(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "font-preset-home")
+    path = _write_txt(tmp_path / "font-preset.txt", lines=180)
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        combo = dialog._font_preset_combo
+        assert dialog._text_settings.isVisible() is True
+        assert combo.isVisible() is True
+        assert [combo.itemData(i) for i in range(combo.count())] == list(ReaderDialog.FONT_PRESETS)
+        assert combo.currentData() == ReaderDialog.DEFAULT_FONT_SIZE == 17
+        assert combo.itemText(combo.currentIndex()) == "17 px"
+        assert combo.accessibleName() == "正文字号 17 px"
+
+        scrollbar = dialog._text_edit.verticalScrollBar()
+        scrollbar.setValue(min(20, scrollbar.maximum()))
+        qapp.processEvents()
+        character_before = dialog._current_text_char()
+
+        combo.setCurrentIndex(combo.findData(24))
+        qapp.processEvents()
+        assert dialog.font_size == 24
+        assert dialog._text_edit.font().pixelSize() == 24
+        assert context.settings.reader_font_size == 24
+        assert dialog.line_height_percent == 185
+        assert dialog.measure_width == 640
+        assert dialog._current_text_char() == character_before
+        expected_measure = round(ReaderDialog.MEASURE_WIDTH * 24 / ReaderDialog.DEFAULT_FONT_SIZE)
+        assert (
+            dialog._text_column.maximumWidth()
+            == expected_measure + 2 * ReaderDialog.MEASURE_PADDING
+        )
+
+        dialog._font_larger_button.click()
+        qapp.processEvents()
+        assert dialog.font_size == 26
+        assert combo.currentData() == 26
+        assert combo.itemText(combo.currentIndex()) == "26 px"
+        assert combo.accessibleName() == "正文字号 26 px"
+        assert 26 not in ReaderDialog.FONT_PRESETS
+
+        for _ in range(10):
+            if not dialog._font_larger_button.isEnabled():
+                break
+            dialog._font_larger_button.click()
+            qapp.processEvents()
+        assert dialog.font_size == ReaderDialog.MAX_FONT_SIZE == 36
+        assert dialog._font_larger_button.isEnabled() is False
+        assert combo.currentData() == 36
+        for _ in range(20):
+            if not dialog._font_smaller_button.isEnabled():
+                break
+            dialog._font_smaller_button.click()
+            qapp.processEvents()
+        assert dialog.font_size == ReaderDialog.MIN_FONT_SIZE == 11
+        assert dialog._font_smaller_button.isEnabled() is False
+        assert combo.currentData() == 11
+
+        combo.setCurrentIndex(combo.findData(20))
+        qapp.processEvents()
+        assert dialog.font_size == 20
+        assert context.settings.reader_font_size == 20
+    finally:
+        _dispose(dialog, qapp)
+
+    reopened = _show(ReaderDialog(context, path), qapp)
+    try:
+        combo = reopened._font_preset_combo
+        assert reopened.font_size == 20
+        assert combo.currentData() == 20
+        assert combo.accessibleName() == "正文字号 20 px"
+    finally:
+        _dispose(reopened, qapp)
+
+
+def test_font_preset_header_fits_at_minimum_size_in_three_languages(qapp, tmp_path: Path) -> None:
+    from ui_layout_audit import audit_layout, format_findings
+
+    for language in ("zh_CN", "en", "ja"):
+        context = _context(tmp_path, f"font-preset-audit-{language}")
+        context.translator.set_language(language)
+        path = _write_txt(tmp_path / f"font-preset-{language}.txt", lines=20)
+        dialog = _show(ReaderDialog(context, path), qapp, width=880, height=620)
+        try:
+            findings = audit_layout(dialog)
+            assert findings == [], format_findings(f"Reader header [{language}]", findings)
+            assert dialog._font_preset_combo.isVisible() is True
+            assert dialog._font_preset_combo.currentData() == 17
+        finally:
+            _dispose(dialog, qapp)
+
+
+def test_font_preset_combo_is_hidden_for_comics(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "font-preset-comic-home")
+    path = _write_cbz(tmp_path / "comic.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert dialog._text_settings.isVisible() is False
+        assert dialog._font_preset_combo.isVisible() is False
+    finally:
+        _dispose(dialog, qapp)
+
+
 def test_epub_dialog_shows_chapters_switches_and_remembers_position(qapp, tmp_path: Path) -> None:
     context = _context(tmp_path)
     path = _write_epub(tmp_path / "合成之书.epub")
@@ -412,6 +739,7 @@ def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) 
     path = _write_cbz(tmp_path / "漫画.cbz")
     dialog = _show(ReaderDialog(context, path), qapp)
     try:
+        _wait_comic_loaded(dialog, qapp)
         assert dialog._title_label.text() == "漫画"
         assert dialog.windowTitle() == "漫画 / 阅读器"
         assert dialog._stack.currentWidget() is dialog._comic_page
@@ -436,6 +764,7 @@ def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) 
         # Right arrow / PageDown go forward and persist after each turn.
         QTest.keyClick(dialog, Qt.Key.Key_Right)
         qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
         assert dialog.page_index == 1
         assert dialog._page_counter_label.text() == "2 / 3"
         assert dialog._prev_page_button.isEnabled() is True
@@ -444,6 +773,7 @@ def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) 
 
         dialog._next_page_button.click()
         qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
         assert dialog.page_index == 2
         assert dialog._page_counter_label.text() == "3 / 3"
         assert dialog._next_page_button.isEnabled() is False
@@ -476,6 +806,7 @@ def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) 
         before = dialog._page_label.pixmap().size()
         dialog.resize(1280, 960)
         qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
         after = dialog._page_label.pixmap().size()
         assert after.width() >= before.width()
         assert after.width() <= dialog._page_label.width()
@@ -483,6 +814,7 @@ def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) 
 
         dialog._go_page_to(1)
         qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
         dialog.close()
         qapp.processEvents()
         assert _saved_locator(context, path) == {"kind": "comic", "index": 1}
@@ -492,6 +824,7 @@ def test_comic_dialog_navigation_keyboard_fit_and_restore(qapp, tmp_path: Path) 
 
     restored = _show(ReaderDialog(context, path), qapp)
     try:
+        _wait_comic_loaded(restored, qapp)
         assert restored.page_index == 1
         assert restored._page_counter_label.text() == "2 / 3"
         assert restored._page_label.pixmap() is not None
@@ -512,10 +845,12 @@ def test_comic_bad_page_shows_error_state_but_navigation_continues(qapp, tmp_pat
     )
     dialog = _show(ReaderDialog(context, path), qapp)
     try:
+        _wait_comic_loaded(dialog, qapp)
         assert dialog.page_index == 0
         assert dialog._page_load_error is None
         QTest.keyClick(dialog, Qt.Key.Key_Right)
         qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
         assert dialog.page_index == 1
         assert dialog._page_load_error is not None
         assert dialog._page_pixmap is None
@@ -527,6 +862,7 @@ def test_comic_bad_page_shows_error_state_but_navigation_continues(qapp, tmp_pat
 
         dialog._next_page_button.click()
         qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
         assert dialog.page_index == 2
         assert dialog._page_load_error is None
         assert dialog._page_label.text() == ""
@@ -534,10 +870,318 @@ def test_comic_bad_page_shows_error_state_but_navigation_continues(qapp, tmp_pat
 
         dialog._prev_page_button.click()
         qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
         assert dialog.page_index == 1
         assert dialog._page_label.text() == "无法显示这一页：2.png"
     finally:
         _dispose(dialog, qapp)
+
+
+# --------------------------------------------------------------------- G4 comic immersive
+
+
+def test_comic_immersive_and_standard_layout_ratios_toggle_and_persist(
+    qapp, tmp_path: Path
+) -> None:
+    context = _context(tmp_path, "comic-immersive-home")
+    path = _write_cbz(tmp_path / "沉浸漫画.cbz")
+    dialog = ReaderDialog(context, path)
+    dialog.resize(1100, 800)
+    dialog.show()
+    qapp.processEvents()
+    _wait_comic_loaded(dialog, qapp)
+    try:
+        assert dialog.is_comic is True
+        assert dialog._comic_immersive is True
+        assert dialog._immersive_button.isChecked() is True
+        assert dialog._comic_controls.isVisible() is True
+        assert dialog._header_widget.isVisible() is True
+        assert dialog._header_widget.overlay is True
+        assert dialog._comic_controls.overlay is True
+        assert dialog._root_layout.contentsMargins().left() == 8
+        assert dialog._root_layout.indexOf(dialog._header_widget) == -1
+        assert dialog._root_layout.indexOf(dialog._comic_controls) == -1
+        immersive_ratio = dialog._page_label.height() / dialog.height()
+        assert immersive_ratio >= 0.95
+        pixmap = dialog._page_label.pixmap()
+        assert pixmap.width() <= dialog._page_label.width()
+        assert pixmap.height() <= dialog._page_label.height()
+        assert pixmap.width() / pixmap.height() == pytest.approx(800 / 1200, abs=0.01)
+
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog.page_index == 1
+        progress_before = dialog._comic_progress_label.text()
+
+        dialog._immersive_button.click()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_immersive is False
+        assert dialog._immersive_button.isChecked() is False
+        assert dialog._root_layout.indexOf(dialog._header_widget) != -1
+        assert dialog._root_layout.indexOf(dialog._comic_controls) != -1
+        assert dialog._header_widget.overlay is False
+        assert dialog._comic_hint_label.isVisible() is True
+        assert dialog.page_index == 1
+        assert dialog._comic_progress_label.text() == progress_before
+        standard_ratio = dialog._page_label.height() / dialog.height()
+        assert standard_ratio >= 0.85
+        assert standard_ratio < immersive_ratio
+        pixmap = dialog._page_label.pixmap()
+        assert pixmap.width() <= dialog._page_label.width()
+        assert pixmap.height() <= dialog._page_label.height()
+        assert pixmap.width() / pixmap.height() == pytest.approx(800 / 1200, abs=0.01)
+        assert context.settings_store.load().reader_comic_immersive is False
+    finally:
+        _dispose(dialog, qapp)
+
+    reopened = ReaderDialog(context, path)
+    reopened.resize(1100, 800)
+    reopened.show()
+    qapp.processEvents()
+    _wait_comic_loaded(reopened, qapp)
+    try:
+        assert reopened._comic_immersive is False
+        assert reopened._immersive_button.isChecked() is False
+        assert reopened._root_layout.indexOf(reopened._header_widget) != -1
+        assert reopened.page_index == 1
+        reopened._immersive_button.click()
+        qapp.processEvents()
+        _wait_comic_loaded(reopened, qapp)
+        assert reopened._comic_immersive is True
+        assert context.settings_store.load().reader_comic_immersive is True
+    finally:
+        _dispose(reopened, qapp)
+
+
+def test_comic_immersive_overlays_autohide_reshow_and_controls_focus(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-overlay-home")
+    path = _write_cbz(tmp_path / "覆盖层漫画.cbz")
+    dialog = ReaderDialog(context, path)
+    dialog.resize(1100, 800)
+    dialog.show()
+    qapp.processEvents()
+    _wait_comic_loaded(dialog, qapp)
+    try:
+        assert dialog._header_widget.isVisible() is True
+        assert dialog._comic_controls.isVisible() is True
+        pixmap_before = dialog._page_label.pixmap().size()
+        dialog._comic_overlay_timer.setInterval(25)
+        dialog._show_comic_overlays()
+        QTest.qWait(70)
+        qapp.processEvents()
+        assert dialog._header_widget.isVisible() is False
+        assert dialog._comic_controls.isVisible() is False
+        assert dialog._page_label.isVisible() is True
+        assert dialog._page_label.pixmap().size() == pixmap_before
+
+        # Hidden overlays do not block clicks on the canvas; a click re-shows them.
+        QTest.mouseClick(
+            dialog._page_label,
+            Qt.MouseButton.LeftButton,
+            pos=dialog._page_label.rect().center(),
+        )
+        qapp.processEvents()
+        assert dialog._header_widget.isVisible() is True
+        assert dialog._comic_controls.isVisible() is True
+        assert dialog.page_index == 0
+        assert dialog._page_label.pixmap().size() == pixmap_before
+
+        dialog._comic_overlay_timer.setInterval(5000)
+        dialog._show_comic_overlays()
+        dialog._immersive_button.setFocus()
+        qapp.processEvents()
+        assert dialog.focusWidget() is dialog._immersive_button
+        assert dialog._immersive_button.isEnabled() is True
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog.page_index == 1
+        assert dialog._header_widget.isVisible() is True
+        assert dialog._comic_controls.isVisible() is True
+
+        dialog._next_page_button.click()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog.page_index == 2
+
+        dialog._hide_comic_overlays()
+        qapp.processEvents()
+        assert dialog._comic_controls.isVisible() is False
+        QTest.mouseClick(
+            dialog._page_label,
+            Qt.MouseButton.LeftButton,
+            pos=dialog._page_label.rect().center(),
+        )
+        qapp.processEvents()
+        assert dialog.page_index == 2
+        assert dialog._comic_controls.isVisible() is True
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_comic_modes_fit_minimum_size_and_localize_without_overflow(qapp, tmp_path: Path) -> None:
+    from ui_layout_audit import audit_layout, format_findings
+
+    for language in ("zh_CN", "en", "ja"):
+        context = _context(tmp_path, f"comic-layout-audit-{language}")
+        context.translator.set_language(language)
+        path = _write_cbz(tmp_path / f"漫画-{language}.cbz")
+        dialog = ReaderDialog(context, path)
+        dialog.resize(880, 620)
+        dialog.show()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        try:
+            for immersive in (True, False):
+                dialog._immersive_button.setChecked(immersive)
+                qapp.processEvents()
+                _wait_comic_loaded(dialog, qapp)
+                ratio = dialog._page_label.height() / dialog.height()
+                assert ratio >= (0.95 if immersive else 0.85), (language, immersive, ratio)
+                pixmap = dialog._page_label.pixmap()
+                assert pixmap.width() <= dialog._page_label.width()
+                assert pixmap.height() <= dialog._page_label.height()
+                root = dialog._root
+                for bar in (dialog._header_widget, dialog._comic_controls):
+                    assert bar.isVisible() is True
+                    geom = bar.geometry()
+                    assert geom.left() >= 0 and geom.top() >= 0
+                    assert geom.right() <= root.width()
+                    assert geom.bottom() <= root.height()
+                    layout = bar.layout()
+                    required = 0
+                    spacing = layout.spacing() if layout is not None else 0
+                    visible_children = []
+                    if layout is not None:
+                        for index in range(layout.count()):
+                            item = layout.itemAt(index)
+                            widget = item.widget() if item is not None else None
+                            if widget is not None and widget.isVisible():
+                                visible_children.append(widget)
+                                child_geom = widget.geometry()
+                                assert child_geom.left() >= 0
+                                assert child_geom.right() <= bar.width()
+                                assert child_geom.top() >= 0
+                                assert child_geom.bottom() <= bar.height()
+                                required += widget.minimumSizeHint().width()
+                        required += max(0, len(visible_children) - 1) * spacing
+                    assert required <= bar.width() + 1, (
+                        language,
+                        immersive,
+                        bar.objectName(),
+                        required,
+                        bar.width(),
+                    )
+                if not immersive:
+                    findings = audit_layout(dialog)
+                    assert findings == [], format_findings(f"Comic reader [{language}]", findings)
+        finally:
+            _dispose(dialog, qapp)
+
+
+def test_comic_decode_is_async_threaded_and_discards_stale_pages(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    import time
+
+    import media_library.ui.reader_dialog as reader_dialog_module
+
+    gate = threading.Event()
+    calls: list[tuple[str, bool]] = []
+    main_thread = threading.current_thread()
+    real_read = reader_dialog_module.read_comic_page
+
+    def slow_read(path: Path, name: str) -> bytes:
+        calls.append((name, threading.current_thread() is main_thread))
+        if name == "page1.png" and not gate.is_set():
+            gate.wait(2.0)
+        return real_read(path, name)
+
+    monkeypatch.setattr(reader_dialog_module, "read_comic_page", slow_read)
+    context = _context(tmp_path, "comic-async-home")
+    path = _write_cbz(
+        tmp_path / "异步.cbz",
+        {
+            "page1.png": _image_bytes((200, 30, 30)),
+            "page2.png": _image_bytes((30, 30, 200)),
+        },
+    )
+    dialog = ReaderDialog(context, path)
+    dialog.resize(1100, 800)
+    started = time.monotonic()
+    dialog.show()
+    qapp.processEvents()
+    try:
+        assert time.monotonic() - started < 1.0
+        deadline = time.monotonic() + 2.0
+        while not calls and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert calls and calls[0][0] == "page1.png"
+        assert calls[0][1] is False
+        assert dialog._page_label.text() == "正在载入页面…"
+
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        deadline = time.monotonic() + 3.0
+        while (
+            dialog._page_pixmap is None or dialog._comic_page_token is not None
+        ) and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert dialog.page_index == 1
+        assert dialog._page_pixmap is not None
+        gate.set()
+        for _ in range(30):
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert dialog.page_index == 1
+        current = dialog._page_label.pixmap().toImage()
+        color = current.pixelColor(current.width() // 2, current.height() // 2)
+        assert color.blue() > 140 and color.red() < 90
+    finally:
+        gate.set()
+        _dispose(dialog, qapp)
+
+
+def test_comic_close_cancels_pending_decode(qapp, tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+
+    import media_library.ui.reader_dialog as reader_dialog_module
+
+    gate = threading.Event()
+    entered = threading.Event()
+    real_read = reader_dialog_module.read_comic_page
+
+    def blocked_read(path: Path, name: str) -> bytes:
+        entered.set()
+        gate.wait(2.0)
+        return real_read(path, name)
+
+    monkeypatch.setattr(reader_dialog_module, "read_comic_page", blocked_read)
+    context = _context(tmp_path, "comic-cancel-home")
+    path = _write_cbz(tmp_path / "取消.cbz")
+    dialog = ReaderDialog(context, path)
+    dialog.resize(1100, 800)
+    dialog.show()
+    qapp.processEvents()
+    assert entered.wait(2.0)
+    dialog.close()
+    qapp.processEvents()
+    assert dialog._shut_down is True
+    gate.set()
+    deadline = time.monotonic() + 1.0
+    while dialog._comic_pool.activeThreadCount() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    qapp.processEvents()
+    assert dialog._page_pixmap is None
+    dialog.deleteLater()
+    qapp.processEvents()
 
 
 # --------------------------------------------------------------------- errors / empty
@@ -1196,7 +1840,7 @@ def test_main_window_reader_button_picks_file_and_opens_reader_dialog(
     assert args[0] is window
     assert args[1] == "打开电子书或漫画"
     assert args[2] == str(context.paths.home)
-    assert args[3] == "电子书与漫画 (*.txt *.epub *.cbz *.zip);;所有文件 (*)"
+    assert args[3] == "电子书与漫画 (*.txt *.epub *.docx *.pdf *.cbz *.zip);;所有文件 (*)"
     assert window._reader_last_dir == str(book.parent)
 
     # Cancelling the file dialog must not construct a reader dialog.
@@ -1240,12 +1884,14 @@ def test_main_window_reader_button_retranslates_with_language(
     assert window.set_language("en") is True
     qapp.processEvents()
     assert window._reader_action.text() == "Reader…"
-    assert window._reader_action.toolTip().startswith("Open TXT, EPUB, or CBZ/ZIP comics")
+    assert window._reader_action.toolTip().startswith(
+        "Open TXT, EPUB, DOCX, PDF, or CBZ/ZIP comics"
+    )
 
     window._reader_action.trigger()
     qapp.processEvents()
     assert picks[-1][1] == "Open a book or comic"
-    assert picks[-1][3] == "Books & comics (*.txt *.epub *.cbz *.zip);;All files (*)"
+    assert picks[-1][3] == ("Books & comics (*.txt *.epub *.docx *.pdf *.cbz *.zip);;All files (*)")
 
     assert window.set_language("zh_CN") is True
     qapp.processEvents()

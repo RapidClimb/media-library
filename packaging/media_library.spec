@@ -49,6 +49,9 @@ heif_binaries: list[tuple[str, str]] = [
 for pattern in heif_dll_patterns:
     heif_binaries.extend((str(path), ".") for path in sorted(heif_site.glob(pattern)))
 plugin_binaries = heif_binaries
+# QtPdf / QtPdfWidgets ship inside PySide6; list them explicitly so the
+# frozen app always carries the PDF view and its Qt6Pdf DLLs.
+pdf_hiddenimports = ["PySide6.QtPdf", "PySide6.QtPdfWidgets"]
 plugin_hiddenimports = sorted(
     {
         *collect_submodules("pillow_avif"),
@@ -65,7 +68,7 @@ a = Analysis(
     pathex=[str(src_dir)],
     binaries=plugin_binaries,
     datas=datas,
-    hiddenimports=["mpv", *plugin_hiddenimports],
+    hiddenimports=["mpv", *plugin_hiddenimports, *pdf_hiddenimports],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

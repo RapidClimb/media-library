@@ -119,6 +119,16 @@ def run_self_check() -> int:
         libmpv_dir = runtime.find_libmpv_dir()
         checks["libmpv_found"] = libmpv_dir is not None
         checks["libmpv_dir"] = str(libmpv_dir) if libmpv_dir is not None else None
+        try:
+            from PySide6 import __version__ as pyside_version
+            from PySide6.QtPdf import QPdfDocument
+            from PySide6.QtPdfWidgets import QPdfView
+        except Exception:
+            checks["pdf_available"] = False
+            checks["qtpdf_version"] = ""
+        else:
+            checks["pdf_available"] = bool(QPdfDocument is not None and QPdfView is not None)
+            checks["qtpdf_version"] = str(pyside_version)
         if libmpv_dir is not None:
             mpv_module = runtime.load_mpv_module()
             checks["mpv_version"] = str(getattr(mpv_module, "__version__", ""))
@@ -138,6 +148,7 @@ def run_self_check() -> int:
             "image_heif",
             "libmpv_found",
             "libmpv_loaded",
+            "pdf_available",
             "data_writable",
             "thumbs_dir_ready",
             "pending_tasks_readable",

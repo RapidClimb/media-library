@@ -22,16 +22,30 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPoint,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
+    QImage,
     QKeyEvent,
     QKeySequence,
+    QPainter,
+    QPen,
     QPixmap,
     QResizeEvent,
     QShortcut,
@@ -42,6 +56,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -49,6 +64,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPlainTextEdit,
     QSizePolicy,
+    QSpacerItem,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
@@ -64,6 +80,7 @@ from ..reader import (
     comic_locator,
     load_book,
     locate_in_book,
+    pdf_locator,
     read_comic_page,
     text_locator,
 )
@@ -73,6 +90,7 @@ from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .endfield_widgets import ThemedFrame
 from .paint_kit import ui_font
+from .pdf_reader_view import PDF_AVAILABLE, PdfReaderView
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -96,6 +114,130 @@ def _coerce_index(value: object, default: int = 0) -> int:
     return default
 
 
+class _DecodeToken:
+    """Cancellation flag shared between the GUI and a decode worker."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._event.is_set()
+
+
+class _ComicDecodeBridge(QObject):
+    """Queues worker results back onto the GUI thread."""
+
+    finished = Signal(object)
+
+
+class _ComicDecodeTask(QRunnable):
+    """Decode / scale a comic page or rescale a cached page off the GUI thread."""
+
+    def __init__(
+        self,
+        *,
+        kind: str,
+        generation: int,
+        page_index: int,
+        target: QSize,
+        token: _DecodeToken,
+        bridge: _ComicDecodeBridge,
+        path: Path | None = None,
+        page_name: str = "",
+        source_image: QImage | None = None,
+    ) -> None:
+        super().__init__()
+        self._kind = kind
+        self._generation = generation
+        self._page_index = page_index
+        self._target = QSize(target)
+        self._token = token
+        self._bridge = bridge
+        self._path = path
+        self._page_name = page_name
+        self._source_image = source_image
+
+    def run(self) -> None:  # noqa: D401 - QRunnable override
+        original: QImage | None = None
+        try:
+            if self._token.cancelled:
+                return
+            if self._kind == "load":
+                if self._path is None:
+                    raise ReaderError("missing comic path")
+                data = read_comic_page(self._path, self._page_name)
+                if self._token.cancelled:
+                    return
+                image = QImage.fromData(data)
+                if image.isNull():
+                    raise ReaderError(f"invalid image data for {self._page_name}")
+                original = image
+            else:
+                image = self._source_image
+                if image is None or image.isNull():
+                    raise ReaderError("no decoded comic page to scale")
+            if self._token.cancelled:
+                return
+            target = self._target
+            if target.width() > 1 and target.height() > 1:
+                scaled = image.scaled(
+                    target,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            else:
+                scaled = image
+            if self._token.cancelled:
+                return
+            payload = (
+                self._kind,
+                self._generation,
+                self._page_index,
+                target,
+                scaled,
+                original,
+                "",
+            )
+        except Exception as exc:  # noqa: BLE001 - reported to the page UI
+            if self._token.cancelled:
+                return
+            payload = (
+                self._kind,
+                self._generation,
+                self._page_index,
+                self._target,
+                None,
+                original,
+                str(exc),
+            )
+        self._bridge.finished.emit(payload)
+
+
+class _OverlayBar(QWidget):
+    """Header / control strip that paints a command surface while floating."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.overlay = False
+
+    def set_overlay(self, overlay: bool) -> None:
+        self.overlay = bool(overlay)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self.overlay:
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), QColor(token_color("panel")))
+            painter.setPen(QPen(QColor(token_color("rule")), 1.0))
+            painter.drawLine(0, 0, self.width(), 0)
+            painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
+        super().paintEvent(event)
+
+
 class ReaderDialog(CenteredDialog):
     """Show a book or comic page by page and remember where reading stopped.
 
@@ -109,6 +251,7 @@ class ReaderDialog(CenteredDialog):
     MAX_FONT_SIZE = 36
     DEFAULT_FONT_SIZE = 17
     FONT_STEP = 2
+    FONT_PRESETS = (14, 17, 20, 24, 28, 32)
     # Reading measure: the text column stays at 40rem (640 px at the default
     # 17 px body, about 38 CJK glyphs per line) on wide windows and shrinks
     # fluidly on narrower ones.  The measure widens with the font so A+ keeps
@@ -124,6 +267,10 @@ class ReaderDialog(CenteredDialog):
     DEFAULT_LINE_SPACING_INDEX = 1
     TOC_WIDTH = 240
     TOC_MAX_LEVEL = 3
+    OVERLAY_AUTO_HIDE_MS = 2500
+    COMIC_EDGE_MARGIN = 8
+    COMIC_HEADER_GAP = 4
+    COMIC_STACK_GAP = 4
 
     def __init__(
         self,
@@ -174,13 +321,26 @@ class ReaderDialog(CenteredDialog):
             if stored_measure in self.MEASURE_WIDTHS:
                 self._measure_index = self.MEASURE_WIDTHS.index(stored_measure)
                 self._measure_width = stored_measure
+        stored_immersive = getattr(settings, "reader_comic_immersive", True)
+        self._comic_immersive = stored_immersive if isinstance(stored_immersive, bool) else True
+        self._shut_down = False
         self._progress_percent = 0.0
         self._toc_entries: tuple[TocEntry, ...] = ()
         self._toc_items: list[QListWidgetItem] = []
         self._toc_visible = False
         self._page_pixmap: QPixmap | None = None
+        self._page_image: QImage | None = None
         self._page_load_error: str | None = None
         self._scaled_target: QSize | None = None
+        self._comic_generation = 0
+        self._comic_scale_generation = 0
+        self._comic_page_token: _DecodeToken | None = None
+        self._comic_scale_token: _DecodeToken | None = None
+        self._comic_scale_target: QSize | None = None
+        self._comic_pool = QThreadPool(self)
+        self._comic_pool.setMaxThreadCount(2)
+        self._comic_bridge = _ComicDecodeBridge(self)
+        self._comic_bridge.finished.connect(self._on_comic_decode_finished)
         self._pending_text_char: int | None = None
         self._restore_scheduled = False
         self._jump_query = jump_query.strip() if isinstance(jump_query, str) else ""
@@ -192,10 +352,16 @@ class ReaderDialog(CenteredDialog):
         self._highlight_active = False
         self._jump_chapter_index: int | None = None
         self._jump_anchor_char = 0
+        self._is_pdf = self._path.suffix.lower() == ".pdf"
+        self._pdf_view: PdfReaderView | None = None
+        self._pdf_ready = False
+        self._pdf_pending_page = 0
+        self._pdf_pending_ratio = 0.0
 
         self.setObjectName("readerDialog")
         self.setWindowTitle(self._t("reader.window_title", title=self._path.stem))
         self.setModal(True)
+        self.setMouseTracking(True)
         self.setMinimumSize(880, 620)
         self.resize(1100, 800)
         self._build_ui()
@@ -227,6 +393,10 @@ class ReaderDialog(CenteredDialog):
     @property
     def is_comic(self) -> bool:
         return self._content is not None and self._content.is_comic
+
+    @property
+    def is_pdf(self) -> bool:
+        return self._is_pdf
 
     @property
     def chapter_index(self) -> int:
@@ -276,17 +446,21 @@ class ReaderDialog(CenteredDialog):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(0)
+        self._root = root
+        self._root_layout = layout
 
-        header = QHBoxLayout()
+        self._header_widget = _OverlayBar(root)
+        header = QHBoxLayout(self._header_widget)
+        header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(16)
         heading = QVBoxLayout()
         heading.setSpacing(4)
-        badge = QLabel(t("reader.badge"), root)
-        badge.setObjectName("eyebrow")
-        self._title_label = QLabel(self._path.stem, root)
+        self._badge_label = QLabel(t("reader.badge"), self._header_widget)
+        self._badge_label.setObjectName("eyebrow")
+        self._title_label = QLabel(self._path.stem, self._header_widget)
         self._title_label.setObjectName("dialogTitle")
         self._title_label.setWordWrap(True)
-        heading.addWidget(badge)
+        heading.addWidget(self._badge_label)
         heading.addWidget(self._title_label)
         header.addLayout(heading, 1)
 
@@ -304,6 +478,11 @@ class ReaderDialog(CenteredDialog):
         self._font_larger_button.setToolTip(t("reader.font_larger"))
         self._font_larger_button.setAccessibleName(t("reader.font_larger"))
         self._font_larger_button.clicked.connect(lambda: self._change_font(self.FONT_STEP))
+        self._font_preset_combo = QComboBox(self._text_settings)
+        self._font_preset_combo.setAccessibleName(t("reader.font_preset_accessible"))
+        self._font_preset_combo.setToolTip(t("reader.font_preset_tooltip"))
+        self._font_preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self._font_preset_combo.currentIndexChanged.connect(self._on_font_preset_selected)
         self._line_spacing_button = self._button("", self._text_settings)
         self._line_spacing_button.setToolTip(t("reader.line_spacing_tooltip"))
         self._line_spacing_button.setAccessibleName(t("reader.line_spacing_tooltip"))
@@ -313,16 +492,20 @@ class ReaderDialog(CenteredDialog):
         self._measure_button.setAccessibleName(t("reader.measure_tooltip"))
         self._measure_button.clicked.connect(self._cycle_measure)
         settings_bar.addWidget(self._font_smaller_button)
+        settings_bar.addWidget(self._font_preset_combo)
         settings_bar.addWidget(self._font_larger_button)
         settings_bar.addWidget(self._line_spacing_button)
         settings_bar.addWidget(self._measure_button)
         header.addWidget(self._text_settings, 0, Qt.AlignmentFlag.AlignTop)
 
-        self._close_button = self._button(t("reader.close"), root)
+        self._close_button = self._button(t("reader.close"), self._header_widget)
         self._close_button.clicked.connect(self.close)
         header.addWidget(self._close_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(header)
-        layout.addSpacing(12)
+        layout.addWidget(self._header_widget)
+        self._header_spacer = QSpacerItem(
+            1, 12, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
+        )
+        layout.addItem(self._header_spacer)
 
         # Text controls: contents toggle, chapter navigation and progress.
         self._text_controls = QWidget(root)
@@ -351,8 +534,8 @@ class ReaderDialog(CenteredDialog):
         text_bar.addWidget(self._text_progress_label)
         layout.addWidget(self._text_controls)
 
-        # Comic controls: page navigation, hint and progress.
-        self._comic_controls = QWidget(root)
+        # Comic controls: page navigation, hint, progress and mode toggle.
+        self._comic_controls = _OverlayBar(root)
         comic_bar = QHBoxLayout(self._comic_controls)
         comic_bar.setContentsMargins(0, 0, 0, 0)
         comic_bar.setSpacing(8)
@@ -366,18 +549,32 @@ class ReaderDialog(CenteredDialog):
         self._comic_hint_label = QLabel(t("reader.hint"), self._comic_controls)
         self._comic_hint_label.setObjectName("metadataHint")
         self._comic_progress_label = self._make_progress_label(self._comic_controls)
+        self._immersive_button = self._button(t("reader.comic.immersive"), self._comic_controls)
+        self._immersive_button.setCheckable(True)
+        self._immersive_button.setChecked(self._comic_immersive)
+        self._immersive_button.setToolTip(t("reader.comic.immersive_tooltip"))
+        self._immersive_button.setAccessibleName(t("reader.comic.immersive"))
+        self._immersive_button.toggled.connect(self._on_comic_immersive_toggled)
         comic_bar.addWidget(self._prev_page_button)
         comic_bar.addWidget(self._page_counter_label)
         comic_bar.addWidget(self._next_page_button)
         comic_bar.addStretch(1)
         comic_bar.addWidget(self._comic_hint_label)
         comic_bar.addWidget(self._comic_progress_label)
+        comic_bar.addWidget(self._immersive_button)
         layout.addWidget(self._comic_controls)
-        layout.addSpacing(8)
+        self._stack_spacer = QSpacerItem(1, 8, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        layout.addItem(self._stack_spacer)
 
         self._stack = QStackedWidget(root)
         self._build_text_page()
         self._build_comic_page()
+        self._pdf_view = PdfReaderView(self._t, self._stack)
+        self._pdf_view.ready.connect(self._on_pdf_ready)
+        self._pdf_view.error.connect(self._on_pdf_error)
+        self._pdf_view.page_changed.connect(self._on_pdf_page_changed)
+        self._pdf_view.view_changed.connect(self._update_progress)
+        self._stack.addWidget(self._pdf_view)
         self._message_label = QLabel(self._stack)
         self._message_label.setObjectName("readerMessage")
         self._message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -391,6 +588,10 @@ class ReaderDialog(CenteredDialog):
         self._comic_controls.hide()
         self._install_comic_shortcuts()
         self._stack.setCurrentWidget(self._message_label)
+        self._comic_overlay_timer = QTimer(self)
+        self._comic_overlay_timer.setSingleShot(True)
+        self._comic_overlay_timer.setInterval(self.OVERLAY_AUTO_HIDE_MS)
+        self._comic_overlay_timer.timeout.connect(self._hide_comic_overlays)
 
     def _make_progress_label(self, parent: QWidget) -> QLabel:
         label = QLabel(parent)
@@ -474,12 +675,15 @@ class ReaderDialog(CenteredDialog):
     def _build_comic_page(self) -> None:
         t = self._t
         self._comic_page = QWidget(self._stack)
+        self._comic_page.setMouseTracking(True)
+        self._comic_page.installEventFilter(self)
         comic_layout = QVBoxLayout(self._comic_page)
         comic_layout.setContentsMargins(0, 0, 0, 0)
         self._page_label = QLabel(self._comic_page)
         self._page_label.setObjectName("readerPage")
         self._page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._page_label.setWordWrap(True)
+        self._page_label.setMouseTracking(True)
         self._page_label.setMinimumSize(420, 320)
         self._page_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._page_label.setAccessibleName(t("reader.page_accessible"))
@@ -493,6 +697,13 @@ class ReaderDialog(CenteredDialog):
         page_label = getattr(self, "_page_label", None)
         if watched is page_label and event.type() == QEvent.Type.Resize:
             self._rescale_page()
+        comic_page = getattr(self, "_comic_page", None)
+        if watched in (page_label, comic_page) and event.type() in (
+            QEvent.Type.MouseMove,
+            QEvent.Type.MouseButtonPress,
+        ):
+            if self.is_comic and self._message_kind is None and self._comic_immersive:
+                self._show_comic_overlays()
         edit = getattr(self, "_text_edit", None)
         if edit is not None and watched in (edit, edit.viewport()):
             if event.type() == QEvent.Type.ShortcutOverride and self._is_text_nav_key(event):
@@ -525,6 +736,9 @@ class ReaderDialog(CenteredDialog):
 
     # ------------------------------------------------------------------ loading
     def _load(self) -> None:
+        if self._is_pdf:
+            self._setup_pdf()
+            return
         try:
             content = load_book(self._path)
         except ReaderError as exc:
@@ -571,6 +785,8 @@ class ReaderDialog(CenteredDialog):
 
     def _show_message(self, text: str, *, kind: str) -> None:
         self._message_kind = kind
+        self._cancel_comic_decode()
+        self._comic_overlay_timer.stop()
         self._message_label.setText(text)
         self._stack.setCurrentWidget(self._message_label)
         self._text_controls.hide()
@@ -652,6 +868,45 @@ class ReaderDialog(CenteredDialog):
         self._chapter_prev_button.setEnabled(self._chapter_index > 0)
         self._chapter_next_button.setEnabled(self._chapter_index < total - 1)
 
+    def _setup_pdf(self) -> None:
+        if not PDF_AVAILABLE or self._pdf_view is None:
+            self._show_error(self._t("reader.pdf.error_corrupt"))
+            return
+        saved = self._parse_saved_position()
+        page = 0
+        ratio = 0.0
+        if saved is not None and saved.get("kind") == "pdf":
+            page = _coerce_index(saved.get("page"))
+            raw_ratio = saved.get("ratio")
+            if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool):
+                ratio = max(0.0, min(1.0, float(raw_ratio)))
+        self._pdf_pending_page = page
+        self._pdf_pending_ratio = ratio
+        self._message_kind = None
+        self._text_settings.hide()
+        self._text_controls.hide()
+        self._comic_controls.hide()
+        self._toc_button.hide()
+        self._set_toc_visible(False)
+        self._enable_comic_shortcuts(False)
+        self._stack.setCurrentWidget(self._pdf_view)
+        self._pdf_view.open_path(self._path)
+
+    def _on_pdf_ready(self) -> None:
+        if self._pdf_view is None:
+            return
+        self._pdf_ready = True
+        self._message_kind = None
+        self._pdf_view.restore_position(self._pdf_pending_page, self._pdf_pending_ratio)
+        self._update_progress()
+
+    def _on_pdf_error(self, detail: str) -> None:
+        self._pdf_ready = False
+        self._show_error(detail)
+
+    def _on_pdf_page_changed(self, _page: int, _total: int) -> None:
+        self._update_progress()
+
     def _setup_comic(self, saved: dict[str, object] | None) -> None:
         content = self._content
         if content is None or not content.pages:
@@ -662,14 +917,134 @@ class ReaderDialog(CenteredDialog):
             page_index = min(_coerce_index(saved.get("index")), len(content.pages) - 1)
         self._page_index = page_index
         self._message_kind = None
+        self._title_label.setObjectName("readerComicTitle")
+        self._title_label.setFont(ui_font(18, 800))
         self._stack.setCurrentWidget(self._comic_page)
         self._text_settings.hide()
         self._text_controls.hide()
         self._toc_button.hide()
         self._set_toc_visible(False)
-        self._comic_controls.show()
+        self._immersive_button.blockSignals(True)
+        self._immersive_button.setChecked(self._comic_immersive)
+        self._immersive_button.blockSignals(False)
+        self._apply_comic_layout_mode()
         self._enable_comic_shortcuts(True)
         self._load_comic_page()
+
+    # ------------------------------------------------------------------ comic layout / overlays
+    def _apply_comic_layout_mode(self, immersive: bool | None = None) -> None:
+        if not self.is_comic or self._message_kind is not None:
+            return
+        mode = self._comic_immersive if immersive is None else bool(immersive)
+        layout = self._root_layout
+        margin = self.COMIC_EDGE_MARGIN
+        layout.setContentsMargins(margin, margin, margin, margin)
+        self._badge_label.hide()
+        self._text_settings.hide()
+        self._text_controls.hide()
+        self._toc_panel.hide()
+        if mode:
+            if layout.indexOf(self._header_widget) != -1:
+                layout.removeWidget(self._header_widget)
+            if layout.indexOf(self._comic_controls) != -1:
+                layout.removeWidget(self._comic_controls)
+            self._header_widget.setParent(self._root)
+            self._comic_controls.setParent(self._root)
+            self._header_widget.set_overlay(True)
+            self._comic_controls.set_overlay(True)
+            self._comic_hint_label.hide()
+            self._header_spacer.changeSize(
+                1, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
+            )
+            self._stack_spacer.changeSize(
+                1, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
+            )
+            self._show_comic_overlays()
+        else:
+            self._comic_overlay_timer.stop()
+            self._header_widget.set_overlay(False)
+            self._comic_controls.set_overlay(False)
+            self._comic_hint_label.show()
+            self._header_spacer.changeSize(
+                1,
+                self.COMIC_HEADER_GAP,
+                QSizePolicy.Policy.Minimum,
+                QSizePolicy.Policy.Fixed,
+            )
+            self._stack_spacer.changeSize(
+                1,
+                self.COMIC_STACK_GAP,
+                QSizePolicy.Policy.Minimum,
+                QSizePolicy.Policy.Fixed,
+            )
+            if layout.indexOf(self._header_widget) == -1:
+                layout.insertWidget(0, self._header_widget)
+            if layout.indexOf(self._comic_controls) == -1:
+                insert_at = layout.count()
+                for index in range(layout.count()):
+                    if layout.itemAt(index) is self._stack_spacer:
+                        insert_at = index
+                        break
+                layout.insertWidget(insert_at, self._comic_controls)
+            self._header_widget.show()
+            self._comic_controls.show()
+        layout.invalidate()
+        layout.activate()
+        self._position_comic_overlays()
+        QTimer.singleShot(0, self._after_comic_layout_changed)
+
+    def _after_comic_layout_changed(self) -> None:
+        if self.is_comic and self._message_kind is None:
+            self._root_layout.invalidate()
+            self._root_layout.activate()
+            self._position_comic_overlays()
+            self._rescale_page()
+
+    def _position_comic_overlays(self) -> None:
+        if not self.is_comic or not self._comic_immersive:
+            return
+        root = getattr(self, "_root", None)
+        if root is None or root.width() <= 0 or root.height() <= 0:
+            return
+        margin = self.COMIC_EDGE_MARGIN
+        width = max(1, root.width() - 2 * margin)
+        header_height = max(32, self._header_widget.sizeHint().height())
+        controls_height = max(32, self._comic_controls.sizeHint().height())
+        self._header_widget.setGeometry(margin, margin, width, header_height)
+        self._comic_controls.setGeometry(
+            margin,
+            max(margin, root.height() - margin - controls_height),
+            width,
+            controls_height,
+        )
+        self._header_widget.raise_()
+        self._comic_controls.raise_()
+
+    def _show_comic_overlays(self) -> None:
+        if not self.is_comic or self._message_kind is not None:
+            return
+        if not self._comic_immersive:
+            self._header_widget.show()
+            self._comic_controls.show()
+            self._comic_overlay_timer.stop()
+            return
+        self._header_widget.show()
+        self._comic_controls.show()
+        self._position_comic_overlays()
+        self._comic_overlay_timer.start()
+
+    def _hide_comic_overlays(self) -> None:
+        if not self._comic_immersive:
+            return
+        self._comic_overlay_timer.stop()
+        self._header_widget.hide()
+        self._comic_controls.hide()
+
+    def _on_comic_immersive_toggled(self, checked: bool) -> None:
+        self._comic_immersive = bool(checked)
+        if self.is_comic and self._message_kind is None:
+            self._apply_comic_layout_mode()
+        self._persist_reader_preferences()
 
     # ------------------------------------------------------------------ contents (EPUB TOC)
     def _setup_toc(self) -> None:
@@ -748,7 +1123,18 @@ class ReaderDialog(CenteredDialog):
             return
         self._font_size = target
         self._apply_font()
-        self._update_font_buttons()
+        self._persist_reader_preferences()
+
+    def _on_font_preset_selected(self, index: int) -> None:
+        if index < 0:
+            return
+        value = self._font_preset_combo.itemData(index)
+        if not isinstance(value, int) or isinstance(value, bool):
+            return
+        if value == self._font_size:
+            return
+        self._font_size = max(self.MIN_FONT_SIZE, min(self.MAX_FONT_SIZE, value))
+        self._apply_font()
         self._persist_reader_preferences()
 
     def _cycle_line_spacing(self) -> None:
@@ -784,6 +1170,7 @@ class ReaderDialog(CenteredDialog):
                 reader_font_size=self._font_size,
                 reader_line_height=self._line_height_percent,
                 reader_measure=self._measure_width,
+                reader_comic_immersive=self._comic_immersive,
             )
             if candidate == settings:
                 return
@@ -855,6 +1242,24 @@ class ReaderDialog(CenteredDialog):
     def _update_font_buttons(self) -> None:
         self._font_smaller_button.setEnabled(self._font_size > self.MIN_FONT_SIZE)
         self._font_larger_button.setEnabled(self._font_size < self.MAX_FONT_SIZE)
+        self._sync_font_preset_combo()
+
+    def _sync_font_preset_combo(self) -> None:
+        combo = getattr(self, "_font_preset_combo", None)
+        if combo is None:
+            return
+        combo.blockSignals(True)
+        combo.clear()
+        values = sorted({*self.FONT_PRESETS, self._font_size})
+        for value in values:
+            combo.addItem(self._t("reader.font_preset_item", size=value), value)
+        index = combo.findData(self._font_size)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+        combo.setAccessibleName(
+            self._t("reader.font_preset_accessible_value", size=self._font_size)
+        )
+        combo.blockSignals(False)
 
     def _update_setting_buttons(self) -> None:
         t = self._t
@@ -876,6 +1281,15 @@ class ReaderDialog(CenteredDialog):
         return max(0, int(position))
 
     def _update_progress(self) -> None:
+        if self._is_pdf:
+            if not self._pdf_ready or self._pdf_view is None or self._message_kind is not None:
+                return
+            percent = self._pdf_view.progress_percent
+            self._progress_percent = percent
+            text = self._t("reader.progress", percent=f"{percent:.0f}")
+            self._text_progress_label.setText(text)
+            self._comic_progress_label.setText(text)
+            return
         content = self._content
         if content is None or self._message_kind is not None:
             return
@@ -1014,6 +1428,20 @@ class ReaderDialog(CenteredDialog):
         self._save_position()
 
     # ------------------------------------------------------------------ comic helpers
+    def _cancel_comic_decode(self) -> None:
+        self._comic_generation += 1
+        if self._comic_page_token is not None:
+            self._comic_page_token.cancel()
+            self._comic_page_token = None
+        self._comic_scale_generation += 1
+        if self._comic_scale_token is not None:
+            self._comic_scale_token.cancel()
+            self._comic_scale_token = None
+        self._comic_scale_target = None
+        pool = getattr(self, "_comic_pool", None)
+        if pool is not None:
+            pool.clear()
+
     def _load_comic_page(self) -> None:
         content = self._content
         if content is None or not content.pages:
@@ -1021,41 +1449,123 @@ class ReaderDialog(CenteredDialog):
         index = max(0, min(self._page_index, len(content.pages) - 1))
         self._page_index = index
         name = content.pages[index]
-        try:
-            data = read_comic_page(self._path, name)
-            pixmap = QPixmap()
-            if not pixmap.loadFromData(data):
-                raise ReaderError(f"invalid image data for {name}")
-        except Exception as exc:
-            logger.warning("Could not display comic page %s in %s: %s", name, self._path, exc)
-            self._page_pixmap = None
-            self._page_load_error = str(exc)
-            self._scaled_target = None
-            self._page_label.setPixmap(QPixmap())
-            self._page_label.setText(self._t("reader.page_error", name=Path(name).name))
-        else:
-            self._page_pixmap = pixmap
-            self._page_load_error = None
-            self._scaled_target = None
-            self._rescale_page()
+        self._comic_generation += 1
+        generation = self._comic_generation
+        if self._comic_page_token is not None:
+            self._comic_page_token.cancel()
+        if self._comic_scale_token is not None:
+            self._comic_scale_token.cancel()
+        self._comic_scale_generation += 1
+        self._comic_scale_token = None
+        self._comic_scale_target = None
+        self._page_pixmap = None
+        self._page_image = None
+        self._page_load_error = None
+        self._scaled_target = None
+        self._page_label.setPixmap(QPixmap())
+        self._page_label.setText(self._t("reader.page_loading"))
         self._update_comic_controls()
         self._update_progress()
+        token = _DecodeToken()
+        self._comic_page_token = token
+        self._comic_pool.start(
+            _ComicDecodeTask(
+                kind="load",
+                generation=generation,
+                page_index=index,
+                target=self._page_label.size(),
+                token=token,
+                bridge=self._comic_bridge,
+                path=self._path,
+                page_name=name,
+            )
+        )
+
+    def _on_comic_decode_finished(self, payload: object) -> None:
+        if self._shut_down or not isinstance(payload, tuple) or len(payload) != 7:
+            return
+        kind, generation, page_index, target, scaled, original, error = payload
+        if not isinstance(kind, str) or not isinstance(page_index, int):
+            return
+        if not isinstance(target, QSize):
+            return
+        if kind == "load":
+            if generation != self._comic_generation or page_index != self._page_index:
+                return
+            self._comic_page_token = None
+            if error or scaled is None or not isinstance(scaled, QImage) or scaled.isNull():
+                self._page_pixmap = None
+                self._page_image = None
+                self._page_load_error = str(error) if error else "invalid image data"
+                self._scaled_target = None
+                content = self._content
+                name = (
+                    content.pages[page_index]
+                    if content is not None and 0 <= page_index < len(content.pages)
+                    else ""
+                )
+                logger.warning(
+                    "Could not display comic page %s in %s: %s",
+                    name,
+                    self._path,
+                    self._page_load_error,
+                )
+                self._page_label.setPixmap(QPixmap())
+                self._page_label.setText(self._t("reader.page_error", name=Path(name).name))
+                return
+            if isinstance(original, QImage) and not original.isNull():
+                self._page_image = original
+                self._page_pixmap = QPixmap.fromImage(original)
+            self._page_load_error = None
+            self._scaled_target = target
+            self._page_label.setText("")
+            self._page_label.setPixmap(QPixmap.fromImage(scaled))
+            current = self._page_label.size()
+            if current.width() > 1 and current.height() > 1 and current != target:
+                self._rescale_page()
+        elif kind == "scale":
+            if generation != self._comic_scale_generation or page_index != self._page_index:
+                return
+            self._comic_scale_token = None
+            self._comic_scale_target = None
+            if error or scaled is None or not isinstance(scaled, QImage) or scaled.isNull():
+                return
+            self._scaled_target = target
+            self._page_label.setText("")
+            self._page_label.setPixmap(QPixmap.fromImage(scaled))
 
     def _rescale_page(self) -> None:
-        if self._page_pixmap is None or self._page_pixmap.isNull():
+        if self._page_image is None or self._page_image.isNull():
             return
         target = self._page_label.size()
         if target.width() <= 1 or target.height() <= 1:
             return
         if target == self._scaled_target:
             return
-        scaled = self._page_pixmap.scaled(
-            target,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
+        if (
+            target == self._comic_scale_target
+            and self._comic_scale_token is not None
+            and not self._comic_scale_token.cancelled
+        ):
+            return
+        if self._comic_scale_token is not None:
+            self._comic_scale_token.cancel()
+        self._comic_scale_generation += 1
+        generation = self._comic_scale_generation
+        token = _DecodeToken()
+        self._comic_scale_token = token
+        self._comic_scale_target = target
+        self._comic_pool.start(
+            _ComicDecodeTask(
+                kind="scale",
+                generation=generation,
+                page_index=self._page_index,
+                target=target,
+                token=token,
+                bridge=self._comic_bridge,
+                source_image=self._page_image,
+            )
         )
-        self._scaled_target = target
-        self._page_label.setPixmap(scaled)
 
     def _update_comic_controls(self) -> None:
         content = self._content
@@ -1096,6 +1606,7 @@ class ReaderDialog(CenteredDialog):
         content = self._content
         if content is None or not content.is_comic or not content.pages:
             return
+        self._show_comic_overlays()
         target = max(0, min(int(index), len(content.pages) - 1))
         if target == self._page_index:
             return
@@ -1115,7 +1626,20 @@ class ReaderDialog(CenteredDialog):
         except Exception:
             logger.exception("Could not save reading position for %s", self._path)
 
+    def _save_pdf_position(self) -> None:
+        if self._pdf_view is None or not self._pdf_ready:
+            return
+        page = self._pdf_view.current_page
+        ratio = self._pdf_view.scroll_ratio
+        percent = self._pdf_view.progress_percent
+        self._progress_percent = percent
+        self._persist(pdf_locator(page, ratio), percent)
+
     def _save_position(self) -> None:
+        if self._is_pdf:
+            if self._message_kind is None:
+                self._save_pdf_position()
+            return
         if self._content is None or self._message_kind is not None:
             return
         if self._content.is_comic:
@@ -1130,19 +1654,56 @@ class ReaderDialog(CenteredDialog):
             self._restore_scheduled = True
             QTimer.singleShot(0, self._restore_text_position)
         if self.is_comic and self._message_kind is None:
+            self._position_comic_overlays()
+            if self._comic_immersive:
+                self._show_comic_overlays()
             QTimer.singleShot(0, self._rescale_page)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         if self.is_comic and self._message_kind is None:
+            self._position_comic_overlays()
             self._rescale_page()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self.is_comic and self._message_kind is None and self._comic_immersive:
+            self._show_comic_overlays()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self.is_comic and self._message_kind is None and self._comic_immersive:
+            self._show_comic_overlays()
+        super().mouseMoveEvent(event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
         if self._message_kind is None:
-            if self.is_comic:
+            if self._is_pdf:
                 if self._has_blocking_modifier(event):
                     super().keyPressEvent(event)
                     return
+                if self._pdf_ready and self._pdf_view is not None:
+                    key = event.key()
+                    go = False
+                    if key in (Qt.Key.Key_Left, Qt.Key.Key_PageUp):
+                        self._pdf_view.go_to_page(self._pdf_view.current_page - 1)
+                        go = True
+                    elif key in (Qt.Key.Key_Right, Qt.Key.Key_PageDown):
+                        self._pdf_view.go_to_page(self._pdf_view.current_page + 1)
+                        go = True
+                    elif key == Qt.Key.Key_Home:
+                        self._pdf_view.go_to_page(0)
+                        go = True
+                    elif key == Qt.Key.Key_End:
+                        self._pdf_view.go_to_page(self._pdf_view.page_count - 1)
+                        go = True
+                    if go:
+                        event.accept()
+                        return
+            elif self.is_comic:
+                if self._has_blocking_modifier(event):
+                    super().keyPressEvent(event)
+                    return
+                self._show_comic_overlays()
                 key = event.key()
                 if key in (Qt.Key.Key_Left, Qt.Key.Key_PageUp):
                     self._go_page(-1)
@@ -1164,10 +1725,24 @@ class ReaderDialog(CenteredDialog):
                 return
         super().keyPressEvent(event)
 
+    def _shutdown(self) -> None:
+        if self._shut_down:
+            return
+        self._shut_down = True
+        overlay_timer = getattr(self, "_comic_overlay_timer", None)
+        if overlay_timer is not None:
+            overlay_timer.stop()
+        self._cancel_comic_decode()
+        pool = getattr(self, "_comic_pool", None)
+        if pool is not None:
+            pool.waitForDone(50)
+
     def done(self, result: int) -> None:
         self._save_position()
+        self._shutdown()
         super().done(result)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         self._save_position()
+        self._shutdown()
         super().closeEvent(event)
