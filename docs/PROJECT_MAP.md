@@ -6,8 +6,8 @@
 
 | 路径 | 内容 |
 |---|---|
-| `src/media_library/` | 应用源码：167 个 Python 文件（其中 `ui/` 85 个）+ 三语 locale + 字体 / Logo 资源 |
-| `tests/` | pytest 测试：115 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1126 passed / 4 skipped（阶段 4 + 阶段 5 待提交） |
+| `src/media_library/` | 应用源码：173 个 Python 文件（其中 `ui/` 91 个）+ 三语 locale + 字体 / Logo 资源 |
+| `tests/` | pytest 测试：116 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；当前工作树基线 1134 passed / 4 skipped（阶段 6 待提交） |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
@@ -53,7 +53,8 @@
 
 **界面 `ui/`**
 
-- 外壳：`main_window.py` 门面 + `main_window_{chrome,actions,catalog,detail,filters,fulltext,games,metadata,scan,base,session,drop,activity}.py`；`controllers/catalog_controller.py`、`settings_controller.py`、`metadata_controller.py`。
+- 外壳：`main_window.py` 门面 + `main_window_{chrome,actions,catalog,detail,filters,fulltext,games,metadata,scan,base,session,drop,activity,commands}.py`；`controllers/catalog_controller.py`、`settings_controller.py`、`metadata_controller.py`。
+- 命令与菜单（阶段 6）：`command_registry.py`（`CommandContext` / `CommandSpec` / `CommandResolution` / `CommandRegistry`）、`endfield_menu.py`（QPainter / QProxyStyle 菜单）、`command_palette.py`（`Ctrl+K` 命令面板）、`shortcut_help_dialog.py`（`F1` 快捷键帮助）、`collections_workspace.py`（“合集”工作区与虚拟 / 混合二级页签）。
 - 设计系统：`theme.py`、`endfield.py`、`endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py`、`motion.py`、`list_rows.py`、`status_feedback.py`、`dialog_scaffold.py`、`dialog_base.py`、`dialog_utils.py`、`formatting.py`、`branding.py`。
 - 页面与渲染：`library_view.py`（七列 `LibraryListModel` + 卡片 delegate + 紧凑表头 / 行代理 / `LibraryTableView`）、`cover_loader.py`（异步封面 / 图标加载与内存缓存）、`features/common/card_page.py`、`features/images/image_page.py`、`features/mixed/{mixed_page,mixed_manager_dialog}.py`、`features/storage/{disk_usage_panel,duplicates_dialog,similar_images_dialog}.py`。
 - 对话框：`settings_dialog.py`、`metadata_dialog.py`、`metadata_batch_dialog.py`、`metadata_health_dialog.py`、`local_metadata_dialog.py`、`metadata_derivation_dialog.py`、`fulltext_search_dialog.py`、`fulltext_index_dialog.py`、`fulltext_hit_dialog.py`、`update_check_dialog.py`、`reader_dialog.py`、`pdf_reader_view.py`（QtPdf 只读 PDF 视图）、`continue_reading_dialog.py`、`book_picker_dialog.py`、`player_dialog.py`、`player_widgets.py`、`image_viewer.py`（有界异步解码与字节缓存）、`maintenance_dialog.py`、`import_preview_dialog.py`、`collections_dialog.py`、`collection_picker_dialog.py`、`continue_watching_dialog.py`、`move_dialog.py`、`move_history_dialog.py`、`tag_manager_dialog.py`、`tag_picker_dialog.py`、`game_actions_dialog.py`、`game_history_dialog.py`、`bookmark_dialog.py`、`guide_dialog.py`、`roots_dialog.py`、`scan_rules_dialog.py`。
@@ -62,7 +63,7 @@
 
 - `assets/branding/` — `catgirl_icon_rounded_dark.ico`、`catgirl_icon_transparent.png`、来源说明 `README.md`。
 - `assets/fonts/` — `Saira.ttf` + `Saira-OFL.txt`。
-- `locales/{zh_CN,en,ja}.json` — 各 1,913 keys，键集合与占位符一致。
+- `locales/{zh_CN,en,ja}.json` — 各 1,989 keys，键集合与占位符一致。
 
 ## 测试地图 `tests/`
 
@@ -70,7 +71,7 @@
 - 馆藏 / 维护：`test_library.py`、`test_root_removal.py`、`test_incremental_indexing.py`、`test_identity.py`、`test_maintenance.py`、`test_fingerprint_index.py`、`test_import_preview.py`、`test_scan_rules_dialog.py`、`test_moving.py`、`test_collections.py`、`test_mixed_collections.py`、`test_image_catalog.py`、`test_storage_inventory.py`、`test_similar_images.py`。
 - 元数据：`test_metadata.py`、`test_metadata_providers.py`、`test_online_metadata.py`、`test_online_sources_dlsite.py`、`test_dlsite_online.py`、`test_dlsite_sync.py`、`test_local_metadata.py`、`test_local_metadata_ui.py`。
 - 播放 / 阅读 / 搜索：`test_playback*.py`、`test_reader.py`、`test_reader_dialog.py`（含 G1 字号、G2 DOCX、G3 PDF、G4 漫画双模式与异步解码）、`test_image_viewer.py`（含 PF-5 异步 / 预览 / 字节缓存 / 关闭取消）、`test_media_dialogs.py`、`test_fulltext_stage6.py`、`test_continue_reading_dialog.py`、`test_book_picker_dialog.py`、`test_playback_volumes.py`。
-- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_stage4_ui2.py`、`test_undo_receipts.py`、`test_compact_view.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_window_chrome.py`、`test_ui_entry_tightening.py`、`test_import_drop.py`、`test_stage3_activity.py`、`test_library_view_polish.py`、`test_catalog_async.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
+- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_stage4_ui2.py`、`test_ui_stage6_commands.py`、`test_undo_receipts.py`、`test_compact_view.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_window_chrome.py`、`test_ui_entry_tightening.py`、`test_import_drop.py`、`test_stage3_activity.py`、`test_library_view_polish.py`、`test_catalog_async.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
 - 打包：`test_packaging_installer.py`。
 
 ## 打包、脚本与文档
@@ -91,4 +92,5 @@
 - `.local/v1.17.0/` 最终证据：`final_build.log`、`final_full_pytest.log`、`final_frozen_selfcheck.json`、`final_source_selfcheck.json/.log`、`final_install_verify.log`、`final_variant_compile.log`、`final_winget_validate.log`、`final_shots_dark_rerun.log`、`layout_smoke_win_all.log`、`bench_large_{10000,30000,50000,all}.json` 与 `ui_audit/` 六套纯 PNG 截图；`final-verify-variant/` 与 `make_verify_variant_final.py` 保留用于复现隔离安装验证。
 - `.local/libmpv/`：libmpv 运行库与许可；`.local/validation-media/`：合成测试媒体。
 - `.local/stage5/`：阶段 5 证据（onedir 冻结构建 `dist/MediaLibrary` 与 `build_verify.log`、冻结自检 home、`capture_comic.py` 与 `comic_shots_1` / `comic_shots_1_5` 共 48 张截图、全量测试日志）；`.local/ui_bench/benchmark_ui_quick_stage5.json`；`.local/pdf_probe/`（QtPdf PyInstaller 探针）。
+- `.local/stage6/`：阶段 6 证据（`shots/<lang>_<theme>_<tag>/` 12 组截图、`layout_audit.jsonl` 与临时 `audit_stage6.py`、全量测试日志 `full_pytest_pass.txt`）。
 - 已清理：旧 `final-dist-prev`、阶段报告 / 设计简报、旧日志、一次性脚本、历史构建副本与审计 `home/_work` 目录。

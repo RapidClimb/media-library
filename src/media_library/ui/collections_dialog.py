@@ -14,7 +14,7 @@ import sqlite3
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -319,7 +320,14 @@ class CollectionItemPickerDialog(CenteredDialog):
 
 
 class CollectionsDialog(CenteredDialog):
-    """Bilingual virtual collection manager: membership, cover, rating, CRUD."""
+    """Bilingual virtual collection manager: membership, cover, rating, CRUD.
+
+    ``embedded=True`` builds the same manager as a plain child widget for the
+    collections workspace tab.  The toolbar header and dialog sizing are
+    skipped in that mode; all editing, member and cover operations are shared.
+    """
+
+    receiptRecorded = Signal(object)
 
     def __init__(
         self,
@@ -327,6 +335,7 @@ class CollectionsDialog(CenteredDialog):
         parent: QWidget | None = None,
         *,
         initial_collection_id: int | None = None,
+        embedded: bool = False,
     ) -> None:
         super().__init__(parent)
         self._context = context
@@ -337,13 +346,25 @@ class CollectionsDialog(CenteredDialog):
         self._members: list[CollectionMember] = []
         self._current_id: int | None = None
         self.last_receipt: OperationReceipt | None = None
+        self._embedded = embedded
+
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+            self.setModal(False)
+            self.setObjectName("collectionsWorkspacePanel")
+            self.setMinimumSize(0, 0)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self._build_ui(embedded=True)
+            polish_endfield(self)
+            self._refresh_collections(select_id=initial_collection_id)
+            return
 
         self.setObjectName("collectionsDialog")
         self.setWindowTitle(self._t("collections.title"))
         self.setModal(True)
         self.setMinimumSize(1080, 760)
         self.resize(1260, 860)
-        self._build_ui()
+        self._build_ui(embedded=False)
         polish_endfield(self)
         self._refresh_collections(select_id=initial_collection_id)
         self._center_on_parent(parent)
@@ -369,37 +390,60 @@ class CollectionsDialog(CenteredDialog):
         view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         return view
 
-    def _build_ui(self) -> None:
+    def _build_ui(self, *, embedded: bool = False) -> None:
         t = self._t
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(0)
+        root = QVBoxLayout(self)
+        if embedded:
+            root.setContentsMargins(0, 4, 0, 0)
+        else:
+            root.setContentsMargins(24, 24, 24, 24)
+        root.setSpacing(0)
 
         self._refresh_button = self._make_button("secondaryButton", self._on_refresh_clicked)
         self._close_button = self._make_button("secondaryButton", self.close)
-        side = QWidget(self)
-        side_layout = QHBoxLayout(side)
-        side_layout.setContentsMargins(0, 0, 0, 0)
-        side_layout.setSpacing(8)
-        side_layout.addWidget(self._refresh_button)
-        side_layout.addWidget(self._close_button)
-        self._header = DialogHeader(
-            self,
-            eyebrow=t("collections.badge"),
-            title=t("collections.title"),
-            description=t("collections.description"),
-            trailing=side,
-        )
-        self._header.add_to(layout)
-        layout.addSpacing(16)
+        if embedded:
+            self._header = None
+            self._close_button.hide()
+            description_row = QHBoxLayout()
+            description_row.setSpacing(8)
+            self._workspace_description_label = QLabel(t("collections.description"), self)
+            self._workspace_description_label.setObjectName("collectionsWorkspaceDescription")
+            self._workspace_description_label.setWordWrap(True)
+            set_text_tone(self._workspace_description_label, "muted")
+            description_row.addWidget(self._workspace_description_label, 1)
+            description_row.addWidget(self._refresh_button, 0, Qt.AlignmentFlag.AlignTop)
+            root.addLayout(description_row)
+            root.addSpacing(4)
+        else:
+            side = QWidget(self)
+            side_layout = QHBoxLayout(side)
+            side_layout.setContentsMargins(0, 0, 0, 0)
+            side_layout.setSpacing(8)
+            side_layout.addWidget(self._refresh_button)
+            side_layout.addWidget(self._close_button)
+            self._header = DialogHeader(
+                self,
+                eyebrow=t("collections.badge"),
+                title=t("collections.title"),
+                description=t("collections.description"),
+                trailing=side,
+            )
+            self._header.add_to(root)
+            root.addSpacing(16)
+
+        # The embedded workspace keeps the same controls as the modal dialog
+        # but in a compact, non-scrolling two-column form so every operation
+        # stays visible at 1120x680.
+        layout = root
 
         body = QHBoxLayout()
-        body.setSpacing(24)
+        body.setSpacing(12 if embedded else 24)
 
         # Left column: create + collection list + delete.
         left = QVBoxLayout()
-        left.setSpacing(8)
-        left.addWidget(self._new_section_heading(t("collections.new.heading")))
+        left.setSpacing(4 if embedded else 8)
+        self._new_heading_label = self._new_section_heading(t("collections.new.heading"))
+        left.addWidget(self._new_heading_label)
         create_row = QHBoxLayout()
         create_row.setSpacing(8)
         self._new_name_edit = QLineEdit(self)
@@ -415,8 +459,8 @@ class CollectionsDialog(CenteredDialog):
         left.addSpacing(8)
         self._collections_heading_label = self._new_section_heading("")
         left.addWidget(self._collections_heading_label)
-        self._collections_list = self._new_list("collectionsList", 240)
-        self._collections_list.setMinimumWidth(320)
+        self._collections_list = self._new_list("collectionsList", 72 if embedded else 240)
+        self._collections_list.setMinimumWidth(220 if embedded else 320)
         self._collections_list.setAccessibleName(t("collections.list.accessible"))
         self._collections_list.currentRowChanged.connect(self._on_collection_selected)
         left.addWidget(self._collections_list, 1)
@@ -425,11 +469,16 @@ class CollectionsDialog(CenteredDialog):
         self._empty_label.setWordWrap(True)
         set_text_tone(self._empty_label, "muted")
         left.addWidget(self._empty_label)
-        list_hint = QLabel(t("collections.list.hint"), self)
-        list_hint.setObjectName("collectionsListHint")
-        list_hint.setWordWrap(True)
-        set_text_tone(list_hint, "muted")
-        left.addWidget(list_hint)
+        self._list_hint_label = QLabel(t("collections.list.hint"), self)
+        self._list_hint_label.setObjectName("collectionsListHint")
+        self._list_hint_label.setWordWrap(True)
+        set_text_tone(self._list_hint_label, "muted")
+        if embedded:
+            # The workspace description already explains multi-collection
+            # membership; keep the hint as tooltip to save vertical room.
+            self._collections_list.setToolTip(t("collections.list.hint"))
+            self._list_hint_label.hide()
+        left.addWidget(self._list_hint_label)
         delete_row = QHBoxLayout()
         delete_row.setSpacing(8)
         delete_row.addStretch(1)
@@ -442,7 +491,7 @@ class CollectionsDialog(CenteredDialog):
         # collection is selected the whole edit form is hidden and replaced
         # by an empty-state block instead of a greyed-out disabled form.
         right_outer = QVBoxLayout()
-        right_outer.setSpacing(8)
+        right_outer.setSpacing(4 if embedded else 8)
         self._detail_heading_label = self._new_section_heading(t("collections.detail.none"))
         right_outer.addWidget(self._detail_heading_label)
         self._detail_empty = EmptyState(parent=self)
@@ -451,7 +500,7 @@ class CollectionsDialog(CenteredDialog):
         self._detail_panel = QWidget(self)
         right = QVBoxLayout(self._detail_panel)
         right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(8)
+        right.setSpacing(4 if embedded else 8)
         self._stats_label = QLabel(self)
         self._stats_label.setObjectName("collectionsStats")
         self._stats_label.setWordWrap(True)
@@ -479,25 +528,36 @@ class CollectionsDialog(CenteredDialog):
         self._rating_spin.setAccessibleName(t("collections.rating.accessible"))
         self._rating_label.setBuddy(self._rating_spin)
         form_row.addWidget(self._rating_spin)
+        if embedded:
+            self._save_button = self._make_button("primaryButton", self._on_save)
+            form_row.addWidget(self._save_button)
         right.addLayout(form_row)
         self._description_label = QLabel(t("collections.description.label"), self)
         self._description_label.setObjectName("fieldLabel")
-        right.addWidget(self._description_label)
         self._description_edit = QPlainTextEdit(self)
         self._description_edit.setObjectName("collectionDescriptionEdit")
         self._description_edit.setPlaceholderText(t("collections.description.placeholder"))
         self._description_edit.setAccessibleName(t("collections.description.accessible"))
         self._description_edit.setTabChangesFocus(True)
-        self._description_edit.setMaximumHeight(84)
         self._description_label.setBuddy(self._description_edit)
-        right.addWidget(self._description_edit)
-        save_row = QHBoxLayout()
-        save_row.setSpacing(8)
-        save_row.addStretch(1)
-        self._save_button = self._make_button("primaryButton", self._on_save)
-        save_row.addWidget(self._save_button)
-        right.addLayout(save_row)
-        right.addSpacing(8)
+        if embedded:
+            description_row = QHBoxLayout()
+            description_row.setSpacing(8)
+            description_row.addWidget(self._description_label, 0, Qt.AlignmentFlag.AlignTop)
+            self._description_edit.setFixedHeight(40)
+            description_row.addWidget(self._description_edit, 1)
+            right.addLayout(description_row)
+        else:
+            right.addWidget(self._description_label)
+            self._description_edit.setMaximumHeight(84)
+            right.addWidget(self._description_edit)
+            save_row = QHBoxLayout()
+            save_row.setSpacing(8)
+            save_row.addStretch(1)
+            self._save_button = self._make_button("primaryButton", self._on_save)
+            save_row.addWidget(self._save_button)
+            right.addLayout(save_row)
+            right.addSpacing(8)
 
         self._members_heading_label = self._new_section_heading("")
         right.addWidget(self._members_heading_label)
@@ -505,8 +565,12 @@ class CollectionsDialog(CenteredDialog):
         self._members_hint_label.setObjectName("collectionsMembersHint")
         self._members_hint_label.setWordWrap(True)
         set_text_tone(self._members_hint_label, "muted")
-        right.addWidget(self._members_hint_label)
-        self._members_list = self._new_list("collectionsMembersList", 120, multi_select=True)
+        if embedded:
+            self._members_list = self._new_list("collectionsMembersList", 48, multi_select=True)
+            self._members_hint_label.hide()
+        else:
+            right.addWidget(self._members_hint_label)
+            self._members_list = self._new_list("collectionsMembersList", 120, multi_select=True)
         self._members_list.setAccessibleName(t("collections.members.list_accessible"))
         self._members_list.itemSelectionChanged.connect(self._update_action_state)
         right.addWidget(self._members_list, 1)
@@ -529,20 +593,31 @@ class CollectionsDialog(CenteredDialog):
         right_outer.addWidget(self._detail_panel, 1)
         body.addLayout(right_outer, 1)
         layout.addLayout(body, 1)
-        layout.addSpacing(8)
+        root.addSpacing(4 if embedded else 8)
 
         self._status_label = QLabel(self)
         self._status_label.setObjectName("collectionsStatus")
         self._status_label.setWordWrap(True)
         self._status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         set_text_tone(self._status_label, "muted")
-        layout.addWidget(self._status_label)
-        layout.addSpacing(4)
-        hint = QLabel(t("collections.hint"), self)
-        hint.setObjectName("dialogHint")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        root.addWidget(self._status_label)
+        root.addSpacing(4 if embedded else 4)
+        self._hint_label = QLabel(t("collections.hint"), self)
+        self._hint_label.setObjectName("dialogHint")
+        self._hint_label.setWordWrap(True)
+        if embedded:
+            # Description above already states the virtual-collection rule;
+            # keep the full hint available as a tooltip instead of a third
+            # wrapped paragraph.
+            self._hint_label.hide()
+        root.addWidget(self._hint_label)
 
+        self._apply_texts(t)
+
+    def _apply_texts(self, t) -> None:
+        """Apply localized labels to static widgets (also used on language switch)."""
+        if self._embedded and hasattr(self, "_workspace_description_label"):
+            self._workspace_description_label.setText(t("collections.description"))
         self._refresh_button.setText(t("collections.refresh"))
         self._close_button.setText(t("collections.close"))
         self._create_button.setText(t("collections.create"))
@@ -553,12 +628,43 @@ class CollectionsDialog(CenteredDialog):
         self._set_cover_button.setText(t("collections.set_cover"))
         self._clear_cover_button.setText(t("collections.clear_cover"))
         self._members_hint_label.setText(t("collections.members.hint"))
+        self._new_heading_label.setText(t("collections.new.heading"))
+        self._new_name_edit.setPlaceholderText(t("collections.new_name.placeholder"))
+        self._new_name_edit.setAccessibleName(t("collections.new_name.accessible"))
+        self._collections_list.setAccessibleName(t("collections.list.accessible"))
+        self._empty_label.setText(t("collections.empty"))
+        self._list_hint_label.setText(t("collections.list.hint"))
+        self._name_label.setText(t("collections.name.label"))
+        self._name_edit.setPlaceholderText(t("collections.name.placeholder"))
+        self._name_edit.setAccessibleName(t("collections.name.accessible"))
+        self._rating_label.setText(t("collections.rating.label"))
+        self._rating_spin.setToolTip(t("collections.rating.tooltip"))
+        self._rating_spin.setAccessibleName(t("collections.rating.accessible"))
+        self._description_label.setText(t("collections.description.label"))
+        self._description_edit.setPlaceholderText(t("collections.description.placeholder"))
+        self._description_edit.setAccessibleName(t("collections.description.accessible"))
+        self._members_list.setAccessibleName(t("collections.members.list_accessible"))
+        self._stats_label.setAccessibleName(t("collections.stats.accessible"))
+        self._hint_label.setText(t("collections.hint"))
+        if self._embedded:
+            self._collections_list.setToolTip(t("collections.list.hint"))
+            self._members_list.setToolTip(t("collections.members.hint"))
+            self._hint_label.setToolTip(t("collections.hint"))
+
+    def retranslate(self) -> None:
+        """Refresh every label and row after a live language switch."""
+        self._apply_texts(self._t)
+        self._refresh_collections(select_id=self._current_id)
 
     # ------------------------------------------------------------------ state and refresh
     @property
     def current_collection_id(self) -> int | None:
         """Id of the collection currently shown on the right, if any."""
         return self._current_id
+
+    @property
+    def collection_count(self) -> int:
+        return len(self._collections)
 
     def _selected_collection(self) -> CollectionRecord | None:
         if self._current_id is None:
@@ -892,7 +998,7 @@ class CollectionsDialog(CenteredDialog):
             self._show_status(t("collections.error.add", detail=str(exc)), error=True)
             return
         added = result.success_count
-        self.last_receipt = record_collection_change(self._service, self._context.undo, result)
+        self._record_receipt(result)
         if self._refresh_collections(select_id=record.id):
             if added:
                 self._show_status(t("collections.added", count=added))
@@ -921,7 +1027,7 @@ class CollectionsDialog(CenteredDialog):
         cover_cleared = (
             result.before_cover_item_id is not None and result.after_cover_item_id is None
         )
-        self.last_receipt = record_collection_change(self._service, self._context.undo, result)
+        self._record_receipt(result)
         if self._refresh_collections(select_id=record.id):
             message = t("collections.removed", count=removed)
             if cover_cleared:
@@ -961,6 +1067,11 @@ class CollectionsDialog(CenteredDialog):
             self._show_status(t("collections.cover.cleared"))
 
     # ------------------------------------------------------------------ messages
+    def _record_receipt(self, result) -> None:
+        receipt = record_collection_change(self._service, self._context.undo, result)
+        self.last_receipt = receipt
+        self.receiptRecorded.emit(receipt)
+
     def _show_status(self, text: str, *, error: bool = False) -> None:
         announce_status(self._status_label, text, transient=not error)
         set_text_tone(self._status_label, "attention" if error else "ink")

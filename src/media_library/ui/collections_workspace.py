@@ -1,0 +1,187 @@
+"""The first-level collections workspace with virtual / mixed secondary tabs."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QHBoxLayout,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .collections_dialog import CollectionsDialog
+from .endfield_widgets import ChamferButton
+from .features.mixed import MixedCollectionsPage
+from .paint_kit import SPACE_SCALE as S
+
+TAB_VIRTUAL = "virtual"
+TAB_MIXED = "mixed"
+WORKSPACE_TABS: tuple[str, ...] = (TAB_VIRTUAL, TAB_MIXED)
+
+
+class CollectionsWorkspacePage(QWidget):
+    """Single workspace that hosts both collection systems behind two tabs.
+
+    The two collection models and their membership rules remain untouched:
+    the virtual tab embeds :class:`CollectionsDialog` as a plain panel, while
+    the mixed tab embeds :class:`MixedCollectionsPage`.
+    """
+
+    openLibraryItem = Signal(object)
+    scanRequested = Signal()
+    contentChanged = Signal()
+    tabChanged = Signal(str)
+    receiptRecorded = Signal(object)
+
+    def __init__(self, context, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._context = context
+        self._t = context.translator.tr
+        self._current_tab = TAB_VIRTUAL
+        self._query = ""
+        self._mixed_loaded = False
+        self._tab_buttons: dict[str, ChamferButton] = {}
+        self._build_ui()
+        self.set_tab(TAB_VIRTUAL)
+        self.retranslate()
+
+    # ------------------------------------------------------------------ construction
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(S["sm"])
+
+        tab_row = QHBoxLayout()
+        tab_row.setContentsMargins(0, 0, 0, 0)
+        tab_row.setSpacing(S["sm"])
+        self._tab_group = QButtonGroup(self)
+        self._tab_group.setExclusive(True)
+        self._virtual_tab_button = ChamferButton(self)
+        self._virtual_tab_button.setObjectName("secondaryButton")
+        self._virtual_tab_button.setCheckable(True)
+        self._virtual_tab_button.setAutoDefault(False)
+        self._mixed_tab_button = ChamferButton(self)
+        self._mixed_tab_button.setObjectName("secondaryButton")
+        self._mixed_tab_button.setCheckable(True)
+        self._mixed_tab_button.setAutoDefault(False)
+        self._tab_buttons = {
+            TAB_VIRTUAL: self._virtual_tab_button,
+            TAB_MIXED: self._mixed_tab_button,
+        }
+        for tab, button in self._tab_buttons.items():
+            self._tab_group.addButton(button)
+            button.clicked.connect(lambda _checked=False, target=tab: self.set_tab(target))
+            tab_row.addWidget(button)
+        tab_row.addStretch(1)
+        layout.addLayout(tab_row)
+
+        self._stack = QStackedWidget(self)
+        self._stack.setObjectName("collectionsWorkspaceStack")
+        self._virtual_panel = CollectionsDialog(context=self._context, parent=self, embedded=True)
+        self._virtual_panel.receiptRecorded.connect(self.receiptRecorded)
+        model = self._virtual_panel._collections_list.model()
+        if model is not None:
+            model.rowsInserted.connect(self._emit_content_changed)
+            model.rowsRemoved.connect(self._emit_content_changed)
+            model.modelReset.connect(self._emit_content_changed)
+        self._mixed_page = MixedCollectionsPage(self._context, self, defer_load=True)
+        self._mixed_page.openLibraryItem.connect(self.openLibraryItem)
+        self._mixed_page.scanRequested.connect(self.scanRequested)
+        self._mixed_page.contentChanged.connect(self._emit_content_changed)
+        self._stack.addWidget(self._virtual_panel)
+        self._stack.addWidget(self._mixed_page)
+        layout.addWidget(self._stack, 1)
+
+    def _emit_content_changed(self, *_args) -> None:
+        self.contentChanged.emit()
+
+    # ------------------------------------------------------------------ public API
+    @property
+    def current_tab(self) -> str:
+        return self._current_tab
+
+    @property
+    def virtual_panel(self) -> CollectionsDialog:
+        return self._virtual_panel
+
+    @property
+    def mixed_page(self) -> MixedCollectionsPage:
+        return self._mixed_page
+
+    @property
+    def result_count(self) -> int:
+        if self._current_tab == TAB_VIRTUAL:
+            return self._virtual_panel.collection_count
+        return self._mixed_page.card_count
+
+    def set_tab(self, tab: str, *, force: bool = False) -> None:
+        if tab not in WORKSPACE_TABS:
+            return
+        changed = tab != self._current_tab or force
+        self._current_tab = tab
+        for name, button in self._tab_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(name == tab)
+            button.blockSignals(False)
+        if tab == TAB_MIXED:
+            self._stack.setCurrentWidget(self._mixed_page)
+            if not self._mixed_loaded or self._query.strip() != getattr(
+                self._mixed_page, "_query", ""
+            ):
+                self._mixed_page.refresh(self._query)
+                self._mixed_loaded = True
+        else:
+            self._stack.setCurrentWidget(self._virtual_panel)
+            if changed:
+                self._virtual_panel._refresh_collections(
+                    select_id=self._virtual_panel.current_collection_id
+                )
+        if changed:
+            self.tabChanged.emit(tab)
+            self.contentChanged.emit()
+
+    def refresh(self, query: str = "") -> None:
+        """Apply the window search query to the mixed tab when active."""
+        self._query = query
+        if self._current_tab == TAB_MIXED:
+            self._mixed_page.refresh(query)
+            self._mixed_loaded = True
+        else:
+            self._virtual_panel._refresh_collections(
+                select_id=self._virtual_panel.current_collection_id
+            )
+
+    def open_virtual(self, initial_collection_id: int | None = None) -> None:
+        self.set_tab(TAB_VIRTUAL)
+        self._virtual_panel._refresh_collections(select_id=initial_collection_id)
+        self.contentChanged.emit()
+
+    def open_mixed(self, collection_id: int | None = None) -> None:
+        self.set_tab(TAB_MIXED)
+        if collection_id is not None:
+            self._mixed_page.open_collection(collection_id)
+        elif not self._mixed_loaded:
+            self._mixed_page.refresh(self._query)
+            self._mixed_loaded = True
+        self.contentChanged.emit()
+
+    def retranslate(self) -> None:
+        t = self._t
+        labels = {
+            TAB_VIRTUAL: t("collections.tab.virtual"),
+            TAB_MIXED: t("collections.tab.mixed"),
+        }
+        tooltips = {
+            TAB_VIRTUAL: t("collections.description"),
+            TAB_MIXED: t("mixed.manager.description"),
+        }
+        for tab, button in self._tab_buttons.items():
+            label = labels[tab]
+            button.setText(label)
+            button.setAccessibleName(label)
+            button.setToolTip(tooltips[tab])
+        self._virtual_panel.retranslate()
+        self._mixed_page.retranslate()
+        self.contentChanged.emit()

@@ -724,46 +724,44 @@ def test_collection_errors_are_shown_in_the_status_label(
 
 
 # ------------------------------------------------------------------ main window entry
-def test_main_window_collections_button_opens_dialog_and_refreshes_after_close(
-    qapp, tmp_path, wait_for_scan, monkeypatch
+def test_main_window_collections_nav_opens_workspace_and_refreshes(
+    qapp, tmp_path, wait_for_scan
 ) -> None:
-    import media_library.ui.main_window_actions as main_window_module
+    from media_library.ui.main_window import MIXED_VIEW
 
     context = bootstrap(tmp_path / "home", console_log=False)
     window = MainWindow(context)
     window.show()
     qapp.processEvents()
     assert wait_for_scan(window) is True
-
-    calls: list[object] = []
-
-    class FakeCollectionsDialog:
-        def __init__(self, context_arg, parent) -> None:
-            calls.append((context_arg is context, parent is window))
-            self._context = context_arg
-
-        def exec(self) -> int:
-            calls.append("exec")
-            # A library change made while the dialog is open must be visible afterwards.
-            folder = self._context.paths.home / "collection-games"
-            game = folder / "New Game"
-            game.mkdir(parents=True)
-            (game / "Game.exe").write_bytes(b"x")
-            root = self._context.library.add_root("games", folder)
-            self._context.library.scan(root_ids=[root.id])
-            return 0
-
-    monkeypatch.setattr(main_window_module, "CollectionsDialog", FakeCollectionsDialog)
     try:
-        assert window._collections_action.text() == "合集…"
-        assert window._collections_action.isEnabled() is True
-        window._collections_action.trigger()
+        assert not hasattr(window, "_collections_action")
+        window._nav_buttons[MIXED_VIEW].click()
         qapp.processEvents()
 
-        assert calls == [(True, True), "exec"]
+        workspace = window._collections_workspace
+        assert window._stack.currentWidget() is workspace
+        assert workspace.current_tab == "virtual"
+        assert workspace.virtual_panel.objectName() == "collectionsWorkspacePanel"
+        assert window._page_title.text() == "合集"
+        assert workspace.virtual_panel.collection_count == 0
+        assert window._results_label.text() == "共 0 个合集"
+
+        # A library change made while the workspace is open must be visible
+        # after the next refresh.
+        folder = context.paths.home / "collection-games"
+        game = folder / "New Game"
+        game.mkdir(parents=True)
+        (game / "Game.exe").write_bytes(b"x")
+        root = context.library.add_root("games", folder)
+        context.library.scan(root_ids=[root.id])
+        window._nav_buttons["all"].click()
+        qapp.processEvents()
+
         names = [window._model.item(row).name for row in range(window._model.rowCount())]
         assert "New Game" in names
-        assert window._results_label.text() == "共 1 个条目"
+        window._reload_items(preserve_selection=False)
+        qapp.processEvents()
     finally:
         window.close()
         window.deleteLater()

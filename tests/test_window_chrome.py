@@ -288,12 +288,13 @@ def test_cjk_middle_elision_keeps_both_ends_within_width(qapp):
     assert elide_middle(text, font, 0) == ""
 
 
-def test_menu_and_combo_popup_items_use_base_style_size(qapp):
-    """Unhandled CT_MenuItem sizes must come from Fusion, not the 640x480 hint.
+def test_menu_and_combo_popup_items_use_endfield_menu_metrics(qapp):
+    """EndfieldMenu rows have explicit compact metrics; combo popups stay compact.
 
-    QComboBox popups (sort / language / format combos) and QMenus size their
-    rows through CT_MenuItem. Returning the caller's placeholder size made
-    every row 640x480, so dropdown options were huge and impossible to pick.
+    Stage 6 paints and sizes QMenu rows through EndfieldStyle (34 px rows,
+    reserved shortcut width, 30 px group headings), while QComboBox popups
+    still size their rows through the base style and must not receive the
+    caller's 640x480 placeholder hint.
     """
     style = EndfieldStyle()
     option = QStyleOptionMenuItem()
@@ -301,11 +302,27 @@ def test_menu_and_combo_popup_items_use_base_style_size(qapp):
     item_size = style.sizeFromContents(
         QStyle.ContentsType.CT_MenuItem, option, QSize(640, 480), None
     )
-    base_size = style.baseStyle().sizeFromContents(
-        QStyle.ContentsType.CT_MenuItem, option, QSize(640, 480), None
-    )
-    assert item_size == base_size
+    assert item_size == QSize(196, 34)
+    assert item_size.width() < 640
     assert item_size.height() < 100
+
+    with_shortcut = QStyleOptionMenuItem()
+    with_shortcut.text = "打开所在文件夹\tCtrl+Shift+O"
+    shortcut_size = style.sizeFromContents(
+        QStyle.ContentsType.CT_MenuItem, with_shortcut, QSize(640, 480), None
+    )
+    assert shortcut_size.height() == 34
+    assert shortcut_size.width() > item_size.width()
+    assert shortcut_size.width() < 400
+
+    heading = QStyleOptionMenuItem()
+    heading.menuItemType = QStyleOptionMenuItem.MenuItemType.Separator
+    heading.text = "馆藏操作"
+    heading_size = style.sizeFromContents(
+        QStyle.ContentsType.CT_MenuItem, heading, QSize(640, 480), None
+    )
+    assert heading_size.height() == 30
+    assert heading_size.width() < 640
 
     combo = QComboBox()
     combo.addItems(["默认", "最近加入", "评分最高", "标题"])

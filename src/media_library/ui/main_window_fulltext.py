@@ -270,7 +270,7 @@ class FullTextMixin(MainWindowMixinBase):
                     return
             self.open_item_by_id(entity_id)
         elif kind == "collection":
-            self._open_collections_dialog(initial_collection_id=entity_id)
+            self._open_collections_workspace_tab("virtual", initial_collection_id=entity_id)
         elif kind == "filter":
             self._load_saved_filter(entity_id)
 

@@ -117,7 +117,6 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
         "管理目录…",
         "导入预览…",
         "资料与维护",
-        "合集…",
         "文件与目录体检…",
         "标签管理…",
         "元数据完整度…",
@@ -174,6 +173,7 @@ def test_tools_menu_actions_trigger_the_existing_handlers(
             del args, kwargs
             calls.append("open")
             self.roots_changed = False
+            self.rules_changed = False
 
         def exec(self) -> int:
             calls.append("exec")
@@ -183,7 +183,6 @@ def test_tools_menu_actions_trigger_the_existing_handlers(
         "RootsDialog",
         "MaintenanceDialog",
         "ImportPreviewDialog",
-        "CollectionsDialog",
         "ReaderDialog",
         "DuplicatesDialog",
     ):
@@ -201,7 +200,6 @@ def test_tools_menu_actions_trigger_the_existing_handlers(
         window._manage_action,
         window._maintenance_action,
         window._import_preview_action,
-        window._collections_action,
         window._reader_action,
     ):
         before = len(calls)

@@ -19,6 +19,7 @@ import sys
 import time
 import traceback
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -296,9 +297,29 @@ def _capture(app: QApplication, argv: list[str]) -> int:
 
     apply_app_style(app, args.theme, args.lang)
     context = bootstrap(home, console_log=False)
+    # Construct the window in the requested language/theme, matching a real
+    # startup with those settings.  Runtime language switches keep already
+    # cached Qt labels on the previous font stack in the offscreen backend.
+    if context.settings.language != args.lang or context.settings.theme != args.theme:
+        context.settings = replace(
+            context.settings, language=args.lang, theme=args.theme
+        )
+    if context.translator.language != args.lang:
+        context.translator.set_language(args.lang)
     _seed(home, work)
     context.library.scan()
     items = _seed_metadata(context)
+    # Stage 6 needs representative virtual and mixed collections in the
+    # unified workspace screenshots.
+    try:
+        seed_items = list(context.library.list_items("all"))
+        if seed_items:
+            virtual = context.collections.create_collection("周末清单", "留到周末慢慢看的作品")
+            context.collections.add_items(virtual.id, [it.id for it in seed_items[:2]])
+            mixed = context.mixed.create_collection("夜航主题")
+            context.mixed.add_library_items(mixed.id, [it.id for it in seed_items[:3]])
+    except Exception:
+        traceback.print_exc()
     try:
         context.text_index.refresh()
     except Exception:
@@ -344,11 +365,8 @@ def _capture(app: QApplication, argv: list[str]) -> int:
             settle(4)
 
     window = MainWindow(context)
-    if args.theme != "default":
-        # MainWindow restores the persisted setting (default) during init;
-        # switch before the first capture so dark runs do not save light shots.
-        window.set_theme(args.theme)
-        settle(20)
+    window.set_theme(args.theme)
+    settle(20)
     window.resize(1280, 800)
     window.show()
     _wait_scan(app, window)
@@ -377,6 +395,51 @@ def _capture(app: QApplication, argv: list[str]) -> int:
         except Exception:
             traceback.print_exc()
     window._nav_buttons["all"].click()
+    settle(30)
+
+    # Stage 6: unified collections workspace, command palette, shortcut help
+    # and the shared card command menu at the minimum window size.
+    from media_library.ui.command_palette import CommandPaletteDialog
+    from media_library.ui.command_registry import SURFACE_CARD, CommandContext
+    from media_library.ui.shortcut_help_dialog import ShortcutHelpDialog
+
+    window.resize(1120, 680)
+    settle(30)
+    window._nav_buttons["mixed"].click()
+    settle(40)
+    shot("collections_virtual", window)
+    workspace = window._collections_workspace
+    workspace.set_tab("mixed")
+    settle(40)
+    shot("collections_mixed", window)
+    workspace.set_tab("virtual")
+    settle(20)
+    palette_context = CommandContext(item=items[0] if items else None, source="palette")
+    guard(
+        "command_palette",
+        lambda: CommandPaletteDialog(
+            window._commands,
+            window._t,
+            context=palette_context,
+            parent=window,
+        ),
+    )
+    guard(
+        "shortcut_help",
+        lambda: ShortcutHelpDialog(window._commands, window._t, window, parent=window),
+    )
+
+    def capture_card_menu():
+        if not items:
+            return None
+        menu = window._build_item_command_menu(SURFACE_CARD, items[0])
+        menu.show()
+        settle(20)
+        return menu
+
+    guard("card_command_menu", capture_card_menu)
+    window._nav_buttons["all"].click()
+    window.resize(1280, 800)
     settle(30)
 
     book = home / "阅读" / "夜航船.txt"

@@ -35,6 +35,8 @@ from ..settings import DLSITE_SOURCE_ID, LIBRARY_VIEW_MODES
 from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from ..undo import OperationReceipt
 from .branding import make_app_icon
+from .collections_workspace import CollectionsWorkspacePage
+from .command_registry import SURFACE_NAV, CommandContext
 from .controllers import CatalogController
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
@@ -53,8 +55,10 @@ from .main_window_chrome import (
     COVER_KEYS,
     MIXED_VIEW,
     NAV_ENTRIES,
+    NAV_LABEL_KEYS,
     MainWindowChromeMixin,
 )
+from .main_window_commands import CommandMixin
 from .main_window_detail import DetailMixin
 from .main_window_drop import DropImportMixin
 from .main_window_filters import FilterMixin
@@ -87,6 +91,7 @@ __all__ = [
 
 class MainWindow(
     MainWindowChromeMixin,
+    CommandMixin,
     DetailMixin,
     MetadataSyncMixin,
     ScanMixin,
@@ -192,6 +197,8 @@ class MainWindow(
         self.resize(1380, 860)
         self._image_page_instance: ImageBrowserWidget | None = None
         self._mixed_page_instance: MixedCollectionsPage | None = None
+        self._collections_workspace_instance: CollectionsWorkspacePage | None = None
+        self._install_commands()
         self._init_session_state()
         self._build_ui()
         self._init_drop_import()
@@ -247,17 +254,26 @@ class MainWindow(
         return page
 
     @property
-    def _mixed_page(self) -> MixedCollectionsPage:
-        """Build the mixed-collection workspace only when it is first opened."""
-        page = self._mixed_page_instance
+    def _collections_workspace(self) -> CollectionsWorkspacePage:
+        """Build the unified collections workspace only when first opened."""
+        page = self._collections_workspace_instance
         if page is None:
-            page = MixedCollectionsPage(self._context, self, defer_load=True)
+            page = CollectionsWorkspacePage(self._context, self)
             page.openLibraryItem.connect(self._open_item_action)
             page.scanRequested.connect(self._start_mixed_scan)
+            page.receiptRecorded.connect(self._show_receipt)
+            page.contentChanged.connect(self._update_workspace_chrome)
+            page.tabChanged.connect(lambda _tab: self._update_workspace_chrome())
+            self._mixed_page_instance = page.mixed_page
             self._stack.addWidget(page)
             polish_endfield(page)
-            self._mixed_page_instance = page
+            self._collections_workspace_instance = page
         return page
+
+    @property
+    def _mixed_page(self) -> MixedCollectionsPage:
+        """The mixed-collections tab inside the unified collections workspace."""
+        return self._collections_workspace.mixed_page
 
     @property
     def _settings(self):
@@ -276,23 +292,21 @@ class MainWindow(
         return self._task_center.metadata_worker
 
     def _install_shortcuts(self) -> None:
-        """Register window-local keyboard shortcuts for the main view."""
+        """Register window-local shortcuts from the shared command registry."""
         self._shortcuts: list[QShortcut] = []
-
-        def add(sequence: str, handler) -> None:
-            shortcut = QShortcut(QKeySequence(sequence), self)
+        seen: set[str] = set()
+        for spec in self._commands.specs(SURFACE_NAV):
+            if not spec.shortcut or spec.shortcut in seen:
+                continue
+            seen.add(spec.shortcut)
+            shortcut = QShortcut(QKeySequence(spec.shortcut), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-            shortcut.activated.connect(lambda _sequence=None, callback=handler: callback())
-            self._shortcuts.append(shortcut)
-
-        add("Ctrl+F", self._focus_search)
-        add("F5", self._start_scan)
-        add("Ctrl+,", self._open_settings)
-        for index, category in enumerate(NAV_ENTRIES, start=1):
-            add(
-                f"Ctrl+{index}",
-                lambda _checked=False, value=category: self._on_category_clicked(value),
+            shortcut.activated.connect(
+                lambda _sequence=None, command_spec=spec: self._execute_command(
+                    command_spec, CommandContext(source="shortcut")
+                )
             )
+            self._shortcuts.append(shortcut)
 
     def _focus_search(self) -> None:
         self._search_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
@@ -457,9 +471,7 @@ class MainWindow(
         self._section_label.setText(t("nav.browse"))
         self._sidebar_group_labels["organize"].setText(t("nav.organize"))
         for index, category in enumerate(NAV_ENTRIES, start=1):
-            label_key = {
-                MIXED_VIEW: "nav.collections",
-            }.get(category, f"nav.{category}")
+            label_key = NAV_LABEL_KEYS.get(category, f"nav.{category}")
             label = t(label_key)
             button = self._nav_buttons[category]
             visible_label = label.replace("&", "&&")
@@ -473,7 +485,9 @@ class MainWindow(
         self._note_body.setText(t("sidebar.note.body"))
         self._sidebar_stage.setText(t("sidebar.stage", version=__version__))
         self._eyebrow.setText(t("stage.badge", version=__version__))
-        self._page_title.setText(t(f"nav.{self._current_category}"))
+        self._page_title.setText(
+            t(NAV_LABEL_KEYS.get(self._current_category, f"nav.{self._current_category}"))
+        )
         self._settings_button.setText(t("settings.open_button"))
         self._settings_button.setAccessibleName(t("settings.open_button"))
         self._settings_button.setToolTip(t("settings.open_tooltip"))
@@ -489,28 +503,13 @@ class MainWindow(
         tools_label = t("tools.label")
         self._tools_button.setText(f"{tools_label} ▾")
         self._tools_button.setAccessibleName(tools_label)
-        self._tools_button.setToolTip(tools_label)
+        self._tools_button.setToolTip(f"{tools_label}\n{t('tools.button_tooltip')}")
         for group_key, section_action in self._tools_section_actions.items():
             section_action.setText(t(f"tools.group.{group_key}"))
-        self._manage_action.setText(t("library.roots.button"))
-        self._maintenance_action.setText(t("maintenance.button"))
-        self._maintenance_action.setToolTip(t("maintenance.button_tooltip"))
-        self._import_preview_action.setText(t("import_preview.button"))
-        self._import_preview_action.setToolTip(t("import_preview.button_tooltip"))
-        self._collections_action.setText(t("collections.button"))
-        self._collections_action.setToolTip(t("collections.button_tooltip"))
-        self._tag_manager_action.setText(t("tag.manage.button"))
-        self._tag_manager_action.setToolTip(t("tag.manage.button"))
-        self._metadata_health_action.setText(t("health.button"))
-        self._metadata_health_action.setToolTip(t("health.button_tooltip"))
-        self._reader_action.setText(t("reader.button"))
-        self._reader_action.setToolTip(t("reader.button_tooltip"))
-        self._fulltext_search_action.setText(t("fulltext.tool"))
-        self._fulltext_search_action.setToolTip(t("fulltext.tool_tooltip"))
-        self._duplicates_action.setText(t("tools.duplicates"))
-        self._duplicates_action.setToolTip(t("tools.duplicates_tooltip"))
-        self._similar_images_action.setText(t("tools.similar_images"))
-        self._similar_images_action.setToolTip(t("tools.similar_images_tooltip"))
+        self._retranslate_tool_actions(t)
+        self._more_button.setText(t("command.more"))
+        self._more_button.setToolTip(t("command.more.accessible"))
+        self._more_button.setAccessibleName(t("command.more.accessible"))
         self._update_continue_controls()
         self._read_button.setText(t("reader.open_button"))
         self._read_button.setToolTip(t("reader.open_tooltip"))
@@ -591,6 +590,8 @@ class MainWindow(
         if self._last_receipt is not None and hasattr(self, "_receipt_bar"):
             self._receipt_bar.set_receipt(self._last_receipt, t)
             self._position_receipt_bar()
+        if self._collections_workspace_instance is not None:
+            self._collections_workspace_instance.retranslate()
         if font_changed:
             from .endfield_polish import polish_endfield
 

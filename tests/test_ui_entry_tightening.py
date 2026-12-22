@@ -70,7 +70,7 @@ def test_tools_menu_has_three_groups_and_dialog_ellipses(
     try:
         assert TOOLS_GROUPS == (
             ("ingest", ("manage", "import_preview")),
-            ("maintain", ("collections", "maintenance", "tag_manager", "metadata_health")),
+            ("maintain", ("maintenance", "tag_manager", "metadata_health")),
             ("find", ("reader", "fulltext_search", "duplicates", "similar_images")),
         )
         assert [a.text() for a in window._tools_section_actions.values()] == [
@@ -86,8 +86,9 @@ def test_tools_menu_has_three_groups_and_dialog_ellipses(
         assert "封面" in window._metadata_health_action.toolTip()
         assert "文件与目录体检" in window._metadata_health_action.toolTip()
         assert window._tag_manager_action.text() == "标签管理…"
-        assert "虚拟合集" in window._collections_action.toolTip()
-        assert "混合合集" in window._collections_action.toolTip()
+        assert "虚拟合集" in window._nav_buttons["mixed"].toolTip()
+        assert "混合合集" in window._nav_buttons["mixed"].toolTip()
+        assert not hasattr(window, "_collections_action")
         assert window._saved_filters_button.text() == "筛选方案 ▾"
         assert window._tag_filter_button.text() == "筛选 ▾"
         assert window._fulltext_search_button.text() == "全文搜索…"

@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMenu,
     QProgressBar,
     QScrollArea,
     QSizePolicy,
@@ -31,6 +30,7 @@ from PySide6.QtWidgets import (
 from ..inbox import INBOX_CATEGORY
 from ..library import FOLDER_CATEGORIES
 from .branding import BrandMark
+from .endfield_menu import EndfieldMenu
 from .endfield_widgets import (
     AccentTitle,
     BadgeLabel,
@@ -71,12 +71,12 @@ NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("organize", NAV_ORGANIZE),
 )
 NAV_ENTRIES: tuple[str, ...] = NAV_BROWSE + NAV_ORGANIZE
-# Transitional label: the collection workspace still opens the existing mixed
-# collections page until UI-3 adds the virtual / mixed tabs.
+# Collections now own a workspace with virtual / mixed tabs; its label stays
+# in the navigation registry while legacy category keys remain unchanged.
 NAV_LABEL_KEYS: dict[str, str] = {MIXED_VIEW: "nav.collections"}
 TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ingest", ("manage", "import_preview")),
-    ("maintain", ("collections", "maintenance", "tag_manager", "metadata_health")),
+    ("maintain", ("maintenance", "tag_manager", "metadata_health")),
     ("find", ("reader", "fulltext_search", "duplicates", "similar_images")),
 )
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
@@ -179,6 +179,9 @@ class MainWindowChromeMixin:
         def _open_current_item_folder(self) -> None: ...
         def _on_membership_link_activated(self, link: str) -> None: ...
         def _show_detail_path_menu(self, position) -> None: ...
+        def _build_tools_menu_from_registry(self, parent: QWidget) -> Any: ...
+        def _show_card_context_menu(self, view: Any, position: Any) -> None: ...
+        def _show_detail_more_menu(self) -> None: ...
         def _show_hidden_mixed_items(self) -> None: ...
         def _open_move_history(self) -> None: ...
 
@@ -391,7 +394,7 @@ class MainWindowChromeMixin:
         toolbar.addWidget(self._fulltext_search_button)
         self._continue_button = self._new_button(content, handler=self._show_continue_menu)
         toolbar.addWidget(self._continue_button)
-        self._continue_menu = QMenu(content)
+        self._continue_menu = EndfieldMenu(content)
         self._continue_menu.setObjectName("continueMenu")
         self._continue_menu.setToolTipsVisible(True)
         self._continue_watching_action = self._new_tool_action(
@@ -549,47 +552,8 @@ class MainWindowChromeMixin:
         return content
 
     def _build_tools_menu(self, parent: QWidget) -> None:
-        """One menu for the secondary tools, grouped by task."""
-        menu = QMenu(parent)
-        menu.setObjectName("toolsMenu")
-        menu.setToolTipsVisible(True)
-        self._manage_action = self._new_tool_action(parent, self._open_roots_dialog)
-        self._maintenance_action = self._new_tool_action(parent, self._open_maintenance_dialog)
-        self._import_preview_action = self._new_tool_action(
-            parent, self._open_import_preview_dialog
-        )
-        self._collections_action = self._new_tool_action(parent, self._open_collections_dialog)
-        self._tag_manager_action = self._new_tool_action(parent, self._open_tag_manager)
-        self._metadata_health_action = self._new_tool_action(
-            parent, self._open_metadata_health_dialog
-        )
-        self._reader_action = self._new_tool_action(parent, self._open_reader_dialog)
-        self._fulltext_search_action = self._new_tool_action(parent, self._open_fulltext_search)
-        self._duplicates_action = self._new_tool_action(parent, self._open_duplicates)
-        self._similar_images_action = self._new_tool_action(parent, self._open_similar_images)
-        actions_by_key = {
-            "manage": self._manage_action,
-            "maintenance": self._maintenance_action,
-            "import_preview": self._import_preview_action,
-            "collections": self._collections_action,
-            "tag_manager": self._tag_manager_action,
-            "metadata_health": self._metadata_health_action,
-            "reader": self._reader_action,
-            "fulltext_search": self._fulltext_search_action,
-            "duplicates": self._duplicates_action,
-            "similar_images": self._similar_images_action,
-        }
-        self._tool_actions_by_key: dict[str, QAction] = actions_by_key
-        self._tools_section_actions: dict[str, QAction] = {}
-        ordered: list[QAction] = []
-        for group_key, action_keys in TOOLS_GROUPS:
-            section = menu.addSection("")
-            self._tools_section_actions[group_key] = section
-            for action_key in action_keys:
-                action = actions_by_key[action_key]
-                menu.addAction(action)
-                ordered.append(action)
-        self._tool_actions: tuple[QAction, ...] = tuple(ordered)
+        """One Endfield menu for the secondary tools, grouped by task."""
+        menu = self._build_tools_menu_from_registry(parent)
         self._tools_menu = menu
 
     # ------------------------------------------------------------------ toolbar / controls
@@ -659,6 +623,10 @@ class MainWindowChromeMixin:
         self._list_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list_view.setMouseTracking(True)
         self._list_view.setFrameShape(QFrame.Shape.NoFrame)
+        self._list_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._list_view.customContextMenuRequested.connect(
+            lambda position: self._show_card_context_menu(self._list_view, position)
+        )
         self._list_view.selectionModel().currentChanged.connect(self._on_current_changed)
         self._list_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self._list_view.doubleClicked.connect(self._on_item_double_clicked)
@@ -667,6 +635,10 @@ class MainWindowChromeMixin:
         self._table_view = LibraryTableView(self._stack)
         self._table_view.setObjectName("libraryTableView")
         self._table_view.setModel(self._model)
+        self._table_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._table_view.customContextMenuRequested.connect(
+            lambda position: self._show_card_context_menu(self._table_view, position)
+        )
         self._table_view.selectionModel().currentChanged.connect(self._on_current_changed)
         self._table_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self._table_view.doubleClicked.connect(self._on_item_double_clicked)
@@ -838,9 +810,14 @@ class MainWindowChromeMixin:
             detail_page, "miniButton", handler=self._refetch_current_metadata
         )
         self._refetch_metadata_button.hide()
+        self._more_button = self._new_button(
+            detail_page, "miniButton", handler=self._show_detail_more_menu
+        )
+        self._more_button.setObjectName("miniButton")
         tool_row.addWidget(self._item_tags_button)
         tool_row.addWidget(self._metadata_button)
         tool_row.addWidget(self._refetch_metadata_button)
+        tool_row.addWidget(self._more_button)
         tool_row.addStretch(1)
         detail_layout.addLayout(tool_row)
         detail_layout.addSpacing(12)

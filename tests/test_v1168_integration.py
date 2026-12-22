@@ -129,8 +129,8 @@ def test_mainwindow_images_mixed_nav_badges_and_hidden_count(
 
         window._nav_buttons[MIXED_VIEW].click()
         qapp.processEvents()
-        assert window._stack.currentWidget() is window._mixed_page
-        assert window._page_title.text() == "混合合集"
+        assert window._stack.currentWidget() is window._collections_workspace
+        assert window._page_title.text() == "合集"
         assert not hasattr(window, "_disk_usage_action")
         context.disk_usage = _FakeDiskService()  # type: ignore[assignment]
         settings = SettingsDialog(context, window)

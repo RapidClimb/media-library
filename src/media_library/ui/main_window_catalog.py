@@ -247,7 +247,15 @@ class CatalogMixin(MainWindowMixinBase):
             self._sync_view_toggle()
         self._new_bookmark_button.setVisible(bookmark_view and not empty_state)
         self._results_label.setVisible(not empty_state)
-        self._detail_toggle_button.setVisible(not empty_state)
+        # The collections workspace is a full-width management surface: a
+        # detail dossier beside it would squeeze the virtual-collection form
+        # below its usable width at 1120x680.
+        collections_workspace = self._current_category == MIXED_VIEW
+        self._detail_toggle_button.setVisible(not empty_state and not collections_workspace)
+        if collections_workspace:
+            self._detail_panel.hide()
+        else:
+            self._detail_panel.setVisible(not self._detail_collapsed)
         if not self._is_library_view() and hasattr(self, "_selection_bar"):
             self._selection_bar.hide()
         stats = self._catalog_stats
@@ -317,12 +325,11 @@ class CatalogMixin(MainWindowMixinBase):
             self._current_item = None
             self._model.set_items([])
             self._bookmark_map = {}
-            self._mixed_page.refresh(query_text)
-            self._stack.setCurrentWidget(self._mixed_page)
+            workspace = self._collections_workspace
+            workspace.refresh(query_text)
+            self._stack.setCurrentWidget(workspace)
             self._apply_catalog_stats()
-            self._results_label.setText(
-                t("library.results.total", count=self._mixed_page.card_count)
-            )
+            self._update_workspace_chrome()
             self._hidden_mixed_button.hide()
             self._search_input.setEnabled(True)
             self._show_no_detail()

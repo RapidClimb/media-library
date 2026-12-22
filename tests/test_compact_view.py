@@ -388,7 +388,7 @@ def test_bookmark_compact_view_and_unsupported_pages(qapp, compact_window) -> No
     _settle(qapp, window)
     assert window._current_category == "mixed"
     assert window._view_compact_button.isHidden() is True
-    assert window._stack.currentWidget() is window._mixed_page
+    assert window._stack.currentWidget() is window._collections_workspace
 
     window._nav_buttons["all"].click()
     _settle(qapp, window)

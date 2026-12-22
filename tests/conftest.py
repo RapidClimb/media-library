@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import os
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE", "1")
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
 from media_library import credentials
@@ -32,6 +34,31 @@ def memory_credential_store(monkeypatch):
     store = credentials.MemoryCredentialStore()
     monkeypatch.setattr(credentials, "default_credential_store", lambda: store)
     return store
+
+
+@pytest.fixture(autouse=True)
+def _flush_deferred_deletes():
+    """Complete deleteLater() after each test.
+
+    ``processEvents()`` alone does not dispatch DeferredDelete events posted
+    from the same event-loop level, so closed test windows otherwise stay
+    alive for the whole session; after ~950 UI tests the accumulated widgets
+    exhaust Qt's offscreen font database (Latin glyphs fall back to tofu).
+    """
+    yield
+    app = QApplication.instance()
+    if app is not None:
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+        # Tests that forget deleteLater() leave hidden top-level windows
+        # behind.  Reap them so they cannot hold fonts and pixmaps for the
+        # rest of the session; visible module-scoped windows are preserved.
+        for widget in app.topLevelWidgets():
+            if not widget.isVisible():
+                widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+    gc.collect()
 
 
 class FakeVolumeResolver:

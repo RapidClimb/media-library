@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QStyleOption,
     QStyleOptionButton,
     QStyleOptionComboBox,
+    QStyleOptionMenuItem,
     QStyleOptionProgressBar,
     QStyleOptionSlider,
     QStyleOptionToolButton,
@@ -92,6 +93,23 @@ class EndfieldStyle(QProxyStyle):
         return bool(option is not None and option.state & flag)
 
     # ------------------------------------------------------------------ metrics
+    def pixelMetric(  # noqa: N802 - Qt override
+        self,
+        metric: QStyle.PixelMetric,
+        option: QStyleOption | None = None,
+        widget: QWidget | None = None,
+    ) -> int:
+        pm = QStyle.PixelMetric
+        if metric == pm.PM_MenuPanelWidth:
+            return 1
+        if metric == pm.PM_MenuHMargin:
+            return 0
+        if metric == pm.PM_MenuVMargin:
+            return 4
+        if metric in (pm.PM_MenuDesktopFrameWidth, pm.PM_MenuHMargin):
+            return 0
+        return super().pixelMetric(metric, option, widget)
+
     def sizeFromContents(  # noqa: N802 - Qt override
         self,
         contents_type: QStyle.ContentsType,
@@ -143,11 +161,34 @@ class EndfieldStyle(QProxyStyle):
             label_width = self._button_label_width(button_text(opt.text), font)
             icon_width = (opt.iconSize.width() + 4) if not opt.icon.isNull() else 0
             size.setWidth(max(18, 16 + 6 + icon_width + label_width + 6))
+        elif contents_type == ct.CT_MenuItem:
+            opt = QStyleOptionMenuItem(option)
+            if opt.menuItemType == QStyleOptionMenuItem.MenuItemType.Separator:
+                heading = button_text(opt.text)
+                if heading:
+                    heading_font = _font(11, 700, width=125)
+                    size.setWidth(max(0, text_width(heading, heading_font) + 28))
+                    size.setHeight(30)
+                else:
+                    size.setWidth(max(1, size.width()))
+                    size.setHeight(11)
+                return size
+            text = button_text(opt.text)
+            label, _, shortcut = text.partition("\t")
+            label_font = _font(13, 500)
+            shortcut_font = _font(11, 500, width=125)
+            left = 40 + (max(16, opt.maxIconWidth) if opt.maxIconWidth > 0 else 0)
+            shortcut_width = text_width(shortcut, shortcut_font) if shortcut else 0
+            right = 28 + (shortcut_width + 16 if shortcut_width else 0)
+            if opt.menuItemType == QStyleOptionMenuItem.MenuItemType.SubMenu:
+                right += 16
+            width = max(196, left + text_width(label, label_font) + right)
+            size.setWidth(width)
+            size.setHeight(34)
         else:
             # Unhandled contents types MUST be delegated to the base style.
-            # QComboBox popups (and QMenu) size their items via CT_MenuItem;
-            # returning the caller's placeholder QSize (e.g. 640x480) makes
-            # every popup item enormous and the dropdown unusable.
+            # QComboBox popups size their rows through CT_ItemViewItem; QMenu
+            # rows are fully painted and sized above without Fusion defaults.
             return self.baseStyle().sizeFromContents(contents_type, option, size, widget)
         return size
 
@@ -212,6 +253,13 @@ class EndfieldStyle(QProxyStyle):
             return
         if element == pe.PE_PanelButtonTool:
             self._draw_tool_panel(option, painter, widget)
+            return
+        if element == pe.PE_PanelMenu:
+            self._draw_menu_panel(option, painter, widget)
+            return
+        if element == pe.PE_FrameMenu:
+            # Fusion draws a focus frame around menus; our panel primitive
+            # already paints the border, so never let the base style add one.
             return
         if element == pe.PE_IndicatorArrowDown:
             self._draw_chevron(painter, QRectF(option.rect), widget)
@@ -351,6 +399,146 @@ class EndfieldStyle(QProxyStyle):
             painter.drawLine(cx, cy + 2, cx + 4, cy - 2)
         painter.restore()
 
+    # ------------------------------------------------------------------ menus
+    def _draw_menu_panel(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        """Paint the rectangular overlay panel: panel fill + 1px rule border."""
+        rect = QRectF(option.rect)
+        if widget is not None and widget.rect().isValid():
+            rect = QRectF(widget.rect())
+        if not rect.isValid() or rect.isEmpty():
+            return
+        rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.fillRect(rect, QColor(_tok(widget, "panel")))
+        painter.setPen(QPen(QColor(_tok(widget, "rule")), 1.0))
+        painter.drawRect(rect)
+        painter.restore()
+
+    def _draw_menu_item(
+        self, option: QStyleOption, painter: QPainter, widget: QWidget | None
+    ) -> None:
+        """Paint section labels, separators and command rows without Fusion."""
+        opt = QStyleOptionMenuItem(option)
+        state = QStyle.StateFlag
+        rect = QRectF(opt.rect)
+        enabled = self._state(option, state.State_Enabled)
+        active = enabled and (
+            self._state(option, state.State_Selected)
+            or self._state(option, state.State_MouseOver)
+            or self._state(option, state.State_Sunken)
+        )
+        text = button_text(opt.text)
+        item_type = opt.menuItemType
+
+        if item_type == QStyleOptionMenuItem.MenuItemType.Separator:
+            painter.save()
+            if text:
+                font = _font(11, 700, width=125)
+                painter.setFont(font)
+                painter.setPen(QColor(_tok(widget, "ink2")))
+                text_rect = rect.adjusted(14, 0, -14, 0)
+                painter.drawText(
+                    text_rect,
+                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                    elide(text, font, text_rect.width()),
+                )
+            else:
+                painter.setPen(QPen(QColor(_tok(widget, "rule")), 1.0))
+                y = rect.center().y() + 0.5
+                painter.drawLine(QPointF(rect.left() + 12, y), QPointF(rect.right() - 12, y))
+            painter.restore()
+            return
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if active:
+            row = rect.adjusted(4.0, 1.0, -4.0, -1.0)
+            painter.fillRect(row, QColor(_tok(widget, "signal")))
+
+        foreground = _tok(widget, "on_signal" if active else ("ink" if enabled else "ink2"))
+        muted = _tok(widget, "on_signal" if active else "ink2")
+        label, _, shortcut = text.partition("\t")
+        label_font = _font(13, 500)
+        shortcut_font = _font(11, 500, width=125)
+        shortcut_width = text_width(shortcut, shortcut_font) if shortcut else 0
+        has_submenu = item_type == QStyleOptionMenuItem.MenuItemType.SubMenu
+        submenu_space = 16.0 if has_submenu else 0.0
+
+        # Fixed check column keeps toggleable and plain rows aligned.  A check
+        # mark is always drawn for the checked state so state never relies on
+        # colour alone.
+        check_center_x = rect.left() + 18.0
+        check_center_y = rect.center().y()
+        checkable = opt.checkType != QStyleOptionMenuItem.CheckType.NotCheckable
+        if opt.checked or checkable:
+            box = QRectF(check_center_x - 7.0, check_center_y - 7.0, 14.0, 14.0)
+            if opt.checked:
+                fill = _tok(widget, "signal")
+                border = _tok(widget, "on_signal" if active else "signal")
+                painter.fillPath(_cut_path(box, 3.0), QColor(fill))
+                painter.setPen(QPen(QColor(border), 1.0))
+                painter.drawPath(_cut_path(box, 3.0))
+                painter.setPen(QPen(QColor(_tok(widget, "on_signal")), 1.8))
+                painter.drawLine(
+                    box.left() + 3.0, box.center().y(), box.center().x() - 0.5, box.bottom() - 4.0
+                )
+                painter.drawLine(
+                    box.center().x() - 0.5,
+                    box.bottom() - 4.0,
+                    box.right() - 3.0,
+                    box.top() + 4.0,
+                )
+            else:
+                painter.setPen(QPen(QColor(_tok(widget, "on_signal" if active else "ink2")), 1.0))
+                painter.drawPath(_cut_path(box, 3.0))
+
+        x = rect.left() + 40.0
+        if opt.maxIconWidth > 0 and not opt.icon.isNull():
+            icon_size = 16
+            pixmap = opt.icon.pixmap(
+                QSize(icon_size, icon_size),
+                QIcon.Mode.Normal if enabled else QIcon.Mode.Disabled,
+            )
+            if not pixmap.isNull():
+                painter.drawPixmap(int(x), int(rect.center().y() - pixmap.height() / 2), pixmap)
+            x += max(16, opt.maxIconWidth)
+
+        right_space = 14.0 + (shortcut_width + 16.0 if shortcut_width else 0.0) + submenu_space
+        text_width_available = max(0.0, rect.right() - right_space - x)
+        painter.setFont(label_font)
+        painter.setPen(QColor(foreground))
+        painter.drawText(
+            QRectF(x, rect.top(), text_width_available, rect.height()),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            elide(label, label_font, text_width_available),
+        )
+
+        if shortcut_width:
+            sx = rect.right() - 14.0 - submenu_space - shortcut_width
+            painter.setFont(shortcut_font)
+            painter.setPen(QColor(muted))
+            painter.drawText(
+                QRectF(sx, rect.top(), shortcut_width, rect.height()),
+                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                shortcut,
+            )
+        if has_submenu:
+            chevron_rect = QRectF(rect.right() - 20.0, rect.center().y() - 7.0, 12.0, 14.0)
+            self._draw_chevron(painter, chevron_rect, widget, right=True)
+
+        if active:
+            # Keyboard / current row: fill plus a registration-bracket keyline
+            # so the current command is readable beyond colour alone.
+            draw_corner_brackets(
+                painter,
+                rect.adjusted(5.0, 2.0, -5.0, -2.0),
+                color=QColor(_tok(widget, "on_signal")),
+            )
+        painter.restore()
+
     # ------------------------------------------------------------------ controls
     @staticmethod
     def _button_label_width(text: str, font) -> int:
@@ -405,6 +593,9 @@ class EndfieldStyle(QProxyStyle):
         widget: QWidget | None = None,
     ) -> None:
         ce = QStyle.ControlElement
+        if element == ce.CE_MenuItem:
+            self._draw_menu_item(option, painter, widget)
+            return
         if element == ce.CE_CheckBox:
             self._draw_check_label(option, painter, widget, radio=False)
             return

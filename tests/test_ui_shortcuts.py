@@ -32,8 +32,18 @@ def _shortcut(window: MainWindow, sequence: str):
 
 
 def test_main_window_registers_search_scan_and_category_shortcuts(qapp, window: MainWindow) -> None:
-    assert len(window._shortcuts) == 12
-    for sequence in ("Ctrl+F", "F5", "Ctrl+,", "Ctrl+1", "Ctrl+2", "Ctrl+8", "Ctrl+9"):
+    assert len(window._shortcuts) == 14
+    for sequence in (
+        "Ctrl+F",
+        "F5",
+        "Ctrl+,",
+        "Ctrl+K",
+        "F1",
+        "Ctrl+1",
+        "Ctrl+2",
+        "Ctrl+8",
+        "Ctrl+9",
+    ):
         _shortcut(window, sequence)
 
 

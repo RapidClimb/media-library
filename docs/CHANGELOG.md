@@ -4,7 +4,16 @@
 
 ## 最新发布
 
-### 阶段 5：阅读器与异步解码（2026-12-22，工作树待提交，未发布）
+### 阶段 6：统一命令、合集工作区与命令面板（2026-12-22，工作树待提交，未发布）
+
+- **UI-3 统一命令模型**：新增 `ui/command_registry.py`（`CommandContext` / `CommandSpec` / `CommandResolution` / `CommandRegistry`：id、标题键、分组、快捷键、关键词、surface、启用 / 禁用原因、勾选状态），搜索按当前语言标题 + 关键词 + id 多 token AND 匹配并排除破坏性命令。
+- **Endfield 菜单组件**：新增 `ui/endfield_menu.py`（QPainter / QProxyStyle，无 QSS）：分组标题 + 细线、右侧真实快捷键、勾选方框、禁用原因 tooltip、当前 / 悬浮 `signal` 填充与四角括号；工具菜单、筛选方案菜单、卡片右键、详情“更多”与详情路径标签右键全部改用同一组件与 `item.*` 命令定义，不再保留第三层菜单。
+- **卡片右键与详情“更多”同源**：共用 7 个条目命令（播放 / 打开 / 阅读、在文件夹中显示、复制完整路径、收藏、加入合集、标签、标记已看完），动态标题、勾选与可用性一致；删除类动作不进入卡片右键。
+- **合集工作区**：新增 `ui/collections_workspace.py`，左侧“合集”成为独立工作区，页内二级页签“虚拟合集 / 混合合集”切换嵌入的 `CollectionsDialog(embedded=True)` 与 `MixedCollectionsPage`；虚拟合集保留创建 / 重命名 / 描述 / 评分 / 成员增删 / 封面 / 删除全部操作，采用 1120×680 紧凑双栏布局，成员与全文搜索结果跳转不再弹模态合集对话框；进入合集工作区时临时隐藏详情栏与折叠按钮以保持全宽，离开恢复偏好。
+- **F 命令面板与快捷键帮助**：新增 `Ctrl+K` 命令面板（当前语言搜索、分组、禁用原因、方向键跨组、Enter 执行、Esc 关闭，仅非破坏性命令）与 `F1` 快捷键帮助（直接读取同一注册表分组，不维护第二份列表）；窗口级快捷键共 14 个（Ctrl+1–9、Ctrl+F、Ctrl+,、Ctrl+K、F1、F5），工具按钮 tooltip 补齐 Ctrl+K / F1 提示。
+- **三语与验证**：三语 locale 各 1,989 keys；新增 `tests/test_ui_stage6_commands.py`（8 项），全量 pytest **1134 passed / 4 skipped**（354.66s）；Ruff check / format（293 files）、mypy（173 source files）、`git diff --check` 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage6.json`，`budgets_ok=true`）；三语 × 双主题 × 100% / 125% / 150% 阶段 6 布局审计 18 组 × 5 surface = 90 个审计 0 finding（`.local/stage6/layout_audit.jsonl`）；阶段 6 截图见 `.local/stage6/shots/`，主窗口 150% 浅 / 深色截图重拍为 `docs/screenshots/default-light.png` 与 `dark.png`。`scripts/ui_audit_shots.py` 修复 `--lang` 实际建窗语言并新增阶段 6 截图入口；`tests/conftest.py` 新增逐测试清理夹具（分发 `DeferredDelete`、回收隐藏顶层窗口并 GC），避免长会话离屏字体数据库退化。本轮未提升版本号、未提交、未 push、未打 tag。
+
+### 阶段 5：阅读器与异步解码（2026-12-22，已提交 `b373f8d`，未发布）
 
 - **G1 字号预设**：可重排文本（TXT / EPUB / DOCX）新增 14 / 17 / 20 / 24 / 28 / 32 px 字号下拉，当前字号始终可见并随 A− / A+ 微调同步；11–36 边界禁用正确，继续写入全局 `reader_font_size`，PDF / 漫画隐藏字号控件。
 - **G2 DOCX 阅读**：标准库解析 ZIP 与 `word/document.xml`，支持标题 / 段落 / 换行 / tab / 列表 / 表格文本、中文与目录章节；条目数、解压体积、单成员与文本总长上限保护，坏包 / 加密 / 缺失主文档返回可读错误；文件选择器、继续阅读与 `.docx` 发现接入，未新增运行时依赖；第一版不保留字体 / 图片 / 批注 / 修订 / 宏，暂未纳入全文索引。
@@ -13,7 +22,7 @@
 - **PF-5 解码异步化**：图片查看器将 Pillow 解码与单邻图预读移入有界 worker，大图先出预览再完成全尺寸，缓存同时限制 5 项 / 192 MiB，请求代次丢弃过期结果；漫画读取 / 解码 / 缩放移入 2 线程有界 worker 并显示载入占位，失败仅影响当前页；PDF 使用 QtPdf 异步就绪状态与载入占位；关闭查看器 / 阅读器取消队列与在途结果。
 - **验证**：三语各 1,913 keys；全量 pytest **1126 passed / 4 skipped**（478.67s）；Ruff check / format（296 files）、mypy（167 source files）、`check_release.py` 1.17.0、`git diff --check` 通过；quick UI 预算门禁 `budgets_ok=true`（`.local/ui_bench/benchmark_ui_quick_stage5.json`）；onedir 冻结构建 `.local/stage5/dist/MediaLibrary` 含 `Qt6Pdf.dll` / `Qt6PdfWidgets.dll`，冻结自检 `ok=true`、`pdf_available=true`、`qtpdf_version=6.11.0`。未重跑 5 万条完整基准、Inno 安装器 / 便携 zip 与隔离安装验证（详见 `HANDOFF.md`）。本轮未提升版本号、未提交、未 push、未打 tag，未改动已发布 v1.17.0 资产。
 
-### 阶段 4：操作与数据量（2026-12-22，工作树待提交，未发布）
+### 阶段 4：操作与数据量（2026-12-22，已提交 `5c0d339`，未发布）
 
 - **情境操作（UI-2）**：主窗口顶部收敛为搜索 / 全文搜索 / 继续 / 工具 / 扫描与筛选 / 只看收藏 / 排序 / 视图切换；筛选条件以可逐条移除的 chips 呈现并支持清除全部；选中态操作条仅在选中后出现，按适用性启用标签、加入合集、匹配元数据与标记已看完并说明禁用原因；结果计数并入网格标题行，状态与进度只在需要时出现。
 - **统一活动中心（B 完整）**：活动面板显示真实耗时、进度、结束摘要与脱敏失败原因；全文索引对话框与元数据完整度对话框（托管 DLsite 同步）成为对应操作入口，扫描 / 元数据 / 指纹 / 全文任务统一可查看、取消与重试。

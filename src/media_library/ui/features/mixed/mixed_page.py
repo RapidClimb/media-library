@@ -58,6 +58,7 @@ class MixedCollectionsPage(LibraryCardsPage):
 
     openLibraryItem = Signal(object)
     scanRequested = Signal()
+    contentChanged = Signal()
 
     def __init__(
         self,
@@ -118,6 +119,23 @@ class MixedCollectionsPage(LibraryCardsPage):
     def tr(self, key: str, **kwargs) -> str:
         return self._context.translator.tr(key, **kwargs)
 
+    def retranslate(self) -> None:
+        """Refresh static chrome and filter labels after a language switch."""
+        t = self._t
+        self.back_button.setText(t("mixed.page.back"))
+        self.manage_button.setText(t("mixed.page.manage"))
+        if self._collection is None:
+            self.breadcrumb_label.setText(t("mixed.page.root_title"))
+        current = self.filter_combo.currentData()
+        self.filter_combo.blockSignals(True)
+        for index, key in enumerate(("all", "images", "voice", "videos", "games")):
+            if index < self.filter_combo.count():
+                self.filter_combo.setItemText(index, t(f"mixed.filter.{key}"))
+        self.filter_combo.blockSignals(False)
+        if current is not None:
+            self.filter_combo.setCurrentIndex(max(0, self.filter_combo.findData(current)))
+        self.refresh(self._query)
+
     # ------------------------------------------------------------------ state
     def refresh(self, query: str = "") -> None:
         self._query = query.strip()
@@ -132,11 +150,13 @@ class MixedCollectionsPage(LibraryCardsPage):
             self._render_collections()
         else:
             self._render_members()
+        self.contentChanged.emit()
 
     def go_back(self) -> None:
         if self._node_stack:
             self._node_stack.pop()
             self._render_members()
+            self.contentChanged.emit()
         elif self._collection is not None:
             self._collection = None
             self._node_stack.clear()
@@ -145,6 +165,7 @@ class MixedCollectionsPage(LibraryCardsPage):
             self.filter_combo.setCurrentIndex(0)
             self.filter_combo.blockSignals(False)
             self._render_collections()
+            self.contentChanged.emit()
         else:
             self.scanRequested.emit()
 
@@ -152,6 +173,7 @@ class MixedCollectionsPage(LibraryCardsPage):
         self._collection = self._service.get_collection(collection_id)
         self._node_stack.clear()
         self._render_members()
+        self.contentChanged.emit()
 
     @property
     def current_collection_id(self) -> int | None:

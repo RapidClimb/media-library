@@ -118,7 +118,6 @@ def test_stage4_chrome_converges_top_controls_and_tools_menu(qapp, ui2_window) -
     # Secondary tools live in the grouped menu, including the two new entries.
     groups = dict(_tools_groups())
     assert groups["maintain"] == (
-        "collections",
         "maintenance",
         "tag_manager",
         "metadata_health",

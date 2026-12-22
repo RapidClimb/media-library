@@ -33,8 +33,7 @@ class ScanMixin(MainWindowMixinBase):
         )
         self._scan_button.setEnabled(not self._scanning)
         self._tools_button.setEnabled(not self._scanning)
-        for action in self._tool_actions:
-            action.setEnabled(not self._scanning)
+        self._refresh_tool_action_states()
 
     def _scan_status_text(self) -> str:
         """Single-line running / error status only; steady state stays silent.

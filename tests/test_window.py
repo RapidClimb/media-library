@@ -65,15 +65,13 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
     assert window._maintenance_action.isEnabled()
     assert window._import_preview_action.text() == "导入预览…"
     assert window._import_preview_action.isEnabled()
-    assert window._collections_action.text() == "合集…"
-    assert window._collections_action.isEnabled()
+    assert not hasattr(window, "_collections_action")
     assert window._reader_action.text() == "阅读器…"
     assert [action.text() for action in window._tools_menu.actions()] == [
         "入库",
         "管理目录…",
         "导入预览…",
         "资料与维护",
-        "合集…",
         "文件与目录体检…",
         "标签管理…",
         "元数据完整度…",
@@ -129,6 +127,8 @@ def test_secondary_workspaces_are_built_only_when_opened(window: MainWindow, qap
     qapp.processEvents()
     assert window._mixed_page_instance is not None
     mixed_page = window._mixed_page
+    assert window._stack.currentWidget() is window._collections_workspace
+    assert window._collections_workspace.current_tab == "virtual"
     assert window._image_page is image_page
     assert mixed_page.summary_label.font().pixelSize() == 13
     assert mixed_page.summary_label.font().weight() == 400
@@ -168,7 +168,8 @@ def test_language_switch_retranslates_and_persists(
     assert window._import_preview_action.toolTip().startswith(
         "Preview how a source folder would be imported"
     )
-    assert window._collections_action.text() == "Collections…"
+    assert "Ctrl+," in window._settings_button.toolTip()
+    assert not hasattr(window, "_collections_action")
     assert window._reader_action.text() == "Reader…"
     assert window._fulltext_search_action.text() == "Full-text search…"
     assert window._duplicates_action.text() == "Duplicate files…"

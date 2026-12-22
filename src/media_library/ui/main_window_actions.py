@@ -101,7 +101,12 @@ class ActionsMixin(MainWindowMixinBase):
     def _toggle_completion(self) -> None:
         """Manually mark the selected playback item finished or unfinished."""
         item = self._current_item
-        if item is None or item.category not in TRACKED_CATEGORIES:
+        if item is None:
+            return
+        self._toggle_completion_for_item(item)
+
+    def _toggle_completion_for_item(self, item: LibraryItem) -> None:
+        if item.category not in TRACKED_CATEGORIES or item.id < 0:
             return
         completion = self._context.playback_completion
         try:

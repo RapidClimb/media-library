@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import (
+    QAction,
     QDesktopServices,
 )
 from PySide6.QtWidgets import (
     QInputDialog,
-    QMenu,
     QMessageBox,
 )
 
@@ -28,7 +28,9 @@ from ..undo import (
 )
 from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .collection_picker_dialog import AddToCollectionDialog
+from .command_registry import SURFACE_FILTERS, CommandContext
 from .dialog_utils import exec_and_release
+from .endfield_menu import EndfieldMenu
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
     ALL_VIEW,
@@ -177,30 +179,51 @@ class FilterMixin(MainWindowMixinBase):
 
     def _show_saved_filters_menu(self) -> None:
         self._reload_saved_filters()
-        menu = QMenu(self)
+        t = self._t
+        menu = EndfieldMenu(self)
+        menu.setObjectName("savedFiltersMenu")
+        current_state = self._current_filter_state().to_dict()
+        menu.add_header(t("filter.saved.menu.saved"))
         if not self._saved_filters:
-            action = menu.addAction(self._t("filter.saved.empty"))
-            action.setEnabled(False)
+            menu.add_disabled_note(t("filter.saved.empty"))
         else:
             for saved in self._saved_filters:
-                action = menu.addAction(saved.name)
+                action = QAction(saved.name, menu)
+                action.setCheckable(True)
+                action.setChecked(saved.state.to_dict() == current_state)
                 action.triggered.connect(
-                    lambda checked=False, filter_id=saved.id: self._load_saved_filter(filter_id)
+                    lambda _checked=False, filter_id=saved.id: self._load_saved_filter(filter_id)
                 )
-        menu.addSeparator()
-        save_action = menu.addAction(self._t("filter.saved.save_current"))
-        save_action.setEnabled(self._is_filter_view())
-        save_action.triggered.connect(self._save_current_filter)
+                menu.addAction(action)
+        menu.add_header(t("filter.saved.menu.actions"))
+        save_spec = self._commands.require("filters.save_current")
+        menu.add_command(
+            self._commands,
+            save_spec,
+            context=CommandContext(source=SURFACE_FILTERS),
+        )
         if self._saved_filters:
-            delete_menu = menu.addMenu(self._t("filter.saved.delete"))
+            delete_menu = EndfieldMenu(menu)
+            delete_menu.setObjectName("savedFilterDeleteMenu")
+            delete_menu.setTitle(t("filter.saved.delete"))
             for saved in self._saved_filters:
-                action = delete_menu.addAction(saved.name)
+                action = QAction(saved.name, delete_menu)
                 action.triggered.connect(
-                    lambda checked=False, filter_id=saved.id: self._delete_saved_filter(filter_id)
+                    lambda _checked=False, filter_id=saved.id: self._delete_saved_filter(filter_id)
                 )
+                delete_menu.addAction(action)
+            menu.addMenu(delete_menu)
         menu.exec(
             self._saved_filters_button.mapToGlobal(self._saved_filters_button.rect().bottomLeft())
         )
+
+    def _open_tags_for_item(self, item: LibraryItem | None) -> None:
+        if item is None or item.category not in FOLDER_CATEGORIES or item.id < 0:
+            return
+        dialog = TagAssignmentDialog(self._context, [item], self)
+        if exec_and_release(dialog):
+            self._record_tag_mutation(dialog)
+            self._after_tag_change()
 
     def _on_category_clicked(self, category: str) -> None:
         if category not in NAV_ENTRIES:
@@ -340,7 +363,10 @@ class FilterMixin(MainWindowMixinBase):
     def _open_add_to_collection_dialog(self) -> None:
         if not self._is_library_view():
             return
-        items = [item for item in self._selected_items() if item.id >= 0]
+        self._open_add_to_collection_for_items(self._selected_items())
+
+    def _open_add_to_collection_for_items(self, items: list[LibraryItem]) -> None:
+        items = [item for item in items if item.id >= 0]
         if not items:
             return
         dialog = AddToCollectionDialog(self._context, items, self)
@@ -666,10 +692,7 @@ class FilterMixin(MainWindowMixinBase):
     def _open_item_tags_dialog(self) -> None:
         if self._current_item is None or not self._is_library_view():
             return
-        dialog = TagAssignmentDialog(self._context, [self._current_item], self)
-        if exec_and_release(dialog):
-            self._record_tag_mutation(dialog)
-            self._after_tag_change()
+        self._open_tags_for_item(self._current_item)
 
     def _record_tag_mutation(self, dialog: TagAssignmentDialog) -> None:
         mutation = dialog.mutation
@@ -756,8 +779,13 @@ class FilterMixin(MainWindowMixinBase):
         item = self._current_item
         if item is None or self._current_category == INBOX_CATEGORY:
             return
+        self._toggle_favorite_for_item(item)
+
+    def _toggle_favorite_for_item(self, item: LibraryItem) -> None:
+        if item.category == INBOX_CATEGORY:
+            return
         try:
-            if self._current_category == BOOKMARKS:
+            if item.category == BOOKMARKS:
                 bookmark = self._bookmark_map.get(item.id)
                 if bookmark is None:
                     return

@@ -7,16 +7,12 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
-    QDesktopServices,
-    QGuiApplication,
     QPixmap,
 )
 from PySide6.QtWidgets import (
-    QMenu,
     QMessageBox,
-    QWidget,
 )
 
 from ..bookmarks import Bookmark
@@ -36,7 +32,7 @@ from ..metadata import (
 from ..reader import READER_EXTENSIONS, ReadableFile, discover_readable_files
 from ..tagging import TAG_KINDS, ItemTag
 from ..undo import OperationReceipt
-from .collections_dialog import CollectionsDialog
+from .command_registry import CommandContext
 from .dialog_utils import exec_and_release
 from .formatting import format_clock, format_local_time, format_size
 from .main_window_base import MainWindowMixinBase
@@ -119,7 +115,9 @@ class DetailMixin(MainWindowMixinBase):
 
     def _set_detail_collapsed(self, collapsed: bool, *, persist: bool = True) -> None:
         self._detail_collapsed = bool(collapsed)
-        self._detail_panel.setVisible(not self._detail_collapsed)
+        self._detail_panel.setVisible(
+            not self._detail_collapsed and getattr(self, "_current_category", "") != MIXED_VIEW
+        )
         self._update_detail_toggle_text()
         if persist:
             self._save_session_state_now()
@@ -143,6 +141,7 @@ class DetailMixin(MainWindowMixinBase):
             self._read_button,
             self._metadata_button,
             self._item_tags_button,
+            self._more_button,
             self._bookmark_edit_button,
             self._rating_row_widget,
             self._refetch_metadata_button,
@@ -166,6 +165,7 @@ class DetailMixin(MainWindowMixinBase):
         bookmark = self._bookmark_map.get(item.id) if is_bookmark else None
 
         self._populate_detail_cover(item, is_inbox, is_bookmark, bookmark)
+        self._more_button.show()
         self._detail_title.setText(item.effective_title)
         status_state = "staged" if is_inbox else ("bookmark" if is_bookmark else item.availability)
         status_key = (
@@ -527,12 +527,9 @@ class DetailMixin(MainWindowMixinBase):
             kind, _, raw_id = link.partition(":")
             target_id = int(raw_id)
             if kind == "collection":
-                dialog = CollectionsDialog(self._context, self, initial_collection_id=target_id)
-                exec_and_release(dialog)
+                self._open_collections_workspace_tab("virtual", initial_collection_id=target_id)
             elif kind == "mixed":
-                if self._current_category != MIXED_VIEW:
-                    self._on_category_clicked(MIXED_VIEW)
-                self._mixed_page.open_collection(target_id)
+                self._open_collections_workspace_tab("mixed", collection_id=target_id)
         except Exception:
             logger.exception("Could not follow membership link %s", link)
 
@@ -540,24 +537,10 @@ class DetailMixin(MainWindowMixinBase):
         item = self._current_item
         if item is None:
             return
-        path = Path(item.full_path)
-        target = path if path.is_dir() else path.parent
-        if not target.exists():
-            return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        self._command_open_folder(CommandContext(item=item, source="detail"))
 
-    def _show_detail_path_menu(self, position) -> None:
-        item = self._current_item
-        if item is None:
-            return
-        menu = QMenu(self)
-        copy_action = menu.addAction(self._t("library.detail.copy_path"))
-        copy_action.triggered.connect(lambda: QGuiApplication.clipboard().setText(item.full_path))
-        open_action = menu.addAction(self._t("library.detail.open_folder"))
-        open_action.triggered.connect(self._open_current_item_folder)
-        label = self.sender()
-        if isinstance(label, QWidget):
-            menu.exec(label.mapToGlobal(position))
+    def _open_item_folder(self, item: LibraryItem) -> None:
+        self._command_open_folder(CommandContext(item=item, source="detail"))
 
     def _populate_detail_rating(self, item: LibraryItem) -> None:
         show = item.category in FOLDER_CATEGORIES
