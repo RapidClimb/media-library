@@ -453,10 +453,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._fulltext_progress)
         actions = QHBoxLayout()
         actions.setSpacing(12)
-        # RV-11: one primary per settings page; 来源 keeps 保存来源 as the
-        # page's primary and starts / rebuilds the index as secondary.
         self._fulltext_start_button = self._new_button(
-            card, "secondaryButton", self._on_fulltext_start_clicked
+            card, "primaryButton", self._on_fulltext_start_clicked
         )
         self._fulltext_cancel_button = self._new_button(
             card, "secondaryButton", self._on_fulltext_cancel_clicked

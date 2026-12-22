@@ -432,11 +432,7 @@ class MainWindowChromeMixin:
         self._tools_button = self._new_button(content, handler=self._show_tools_menu)
         toolbar.addWidget(self._tools_button)
         self._build_tools_menu(content)
-        # RV-11: the permanent toolbar scan is a secondary action.  When the
-        # library has nothing to show, the empty-state button carries the one
-        # primary emphasis (scan or add folders), so "扫描媒体库" is never
-        # printed twice as a primary button on the same screen.
-        self._scan_button = self._new_button(content, "secondaryButton", handler=self._start_scan)
+        self._scan_button = self._new_button(content, "primaryButton", handler=self._start_scan)
         toolbar.addWidget(self._scan_button)
         layout.addLayout(toolbar)
         layout.addSpacing(S["sm"])

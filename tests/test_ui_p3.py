@@ -104,8 +104,7 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
     assert window._continue_watching_action.isVisible() is False
     assert window._tools_button.isVisible()
     assert window._scan_button.isVisible()
-    # RV-11: the permanent scan is secondary; empty states own the primary.
-    assert window._scan_button.objectName() == "secondaryButton"
+    assert window._scan_button.objectName() == "primaryButton"
     assert window._tools_button.objectName() == "secondaryButton"
     for removed in _REMOVED_BUTTONS:
         assert not hasattr(window, removed), removed
@@ -399,9 +398,8 @@ def test_main_window_tool_strips_are_neutral_except_metadata_progress(
     assert window._selection_bar.is_alert() is False
     assert window._signal_bar.height() == 3
     assert window._page_title.indent() <= 0
-    # RV-11: the toolbar row carries no primary button any more; the single
-    # primary lives with the content (detail play / read or empty state).
-    assert window._scan_button.objectName() != "primaryButton"
+    # Only one accent-filled primary action lives in the toolbar row.
+    assert window._scan_button.objectName() == "primaryButton"
     for button in (
         window._tools_button,
         window._continue_button,

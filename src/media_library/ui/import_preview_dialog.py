@@ -47,7 +47,6 @@ from ..library import FOLDER_CATEGORIES
 from .dialog_base import ToolDialog
 from .dialog_scaffold import EmptyState, WrappedLabel
 from .endfield_polish import polish_endfield, set_text_tone
-from .endfield_widgets import set_button_role
 from .paint_kit import text_width
 from .widgets import LanguageComboBox
 
@@ -442,7 +441,7 @@ class ImportPreviewDialog(ToolDialog):
         footer = QHBoxLayout()
         footer.setSpacing(8)
         footer.addStretch(1)
-        self._confirm_button = self._new_button("secondaryButton", self._on_confirm_import)
+        self._confirm_button = self._new_button("primaryButton", self._on_confirm_import)
         footer.addWidget(self._confirm_button)
         layout.addLayout(footer)
 
@@ -960,10 +959,6 @@ class ImportPreviewDialog(ToolDialog):
         self._select_all_button.setEnabled(not busy and has_preview)
         self._select_none_button.setEnabled(not busy and has_preview)
         self._confirm_button.setEnabled(not busy and has_preview)
-        # RV-11: one primary per dialog.  分析预览 owns it until a preview
-        # exists; 确认导入 then becomes the single primary action.
-        set_button_role(self._analyze_button, "secondaryButton" if has_preview else "primaryButton")
-        set_button_role(self._confirm_button, "primaryButton" if has_preview else "secondaryButton")
         # Closing stays possible during analysis (it cancels the worker).  While
         # a confirmed import is being written it is refused until ``applied``;
         # afterwards it only cancels the read-only refresh.

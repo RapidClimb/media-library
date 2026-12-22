@@ -191,10 +191,8 @@ class MetadataBatchDialog(QDialog):
         right.addWidget(self._candidate_list, 1)
         bind_row = QHBoxLayout()
         bind_row.setSpacing(8)
-        # RV-11: 开始查询 owns the primary emphasis; per-candidate binding
-        # is a secondary action.
         self._bind_button = QPushButton(t("metadata.batch.bind"), self)
-        self._bind_button.setObjectName("secondaryButton")
+        self._bind_button.setObjectName("primaryButton")
         self._bind_button.setEnabled(False)
         self._bind_button.clicked.connect(self._bind_selected_candidate)
         bind_row.addWidget(self._bind_button)

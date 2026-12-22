@@ -47,10 +47,7 @@ class SelectionActionBar(ToneFrame):
         self.count_label = QLabel(self)
         self.count_label.setObjectName("selectionCount")
         self.count_label.setMinimumWidth(0)
-        # RV-11: the selection bar is contextual; 标签… is its most frequent
-        # batch action but stays secondary so the screen keeps a single
-        # primary emphasis (the detail play / read action).
-        self.tags_button = self._button("secondaryButton", self.tags_requested)
+        self.tags_button = self._button("primaryButton", self.tags_requested)
         self.collections_button = self._button("secondaryButton", self.collections_requested)
         self.metadata_button = self._button("secondaryButton", self.metadata_requested)
         self.complete_button = self._button("secondaryButton", self.complete_requested)

@@ -72,7 +72,7 @@
 - 每次版本变化必须同步 `CHANGELOG.md` 的 `### ...（vX.Y.Z）` 小节、`docs/releases/vX.Y.Z.md` 与 `PACKAGING.md` 摘要；`tests/test_version.py` / `check_release.py` 校验。
 - 发布脚本 `scripts/release.ps1` 默认只做本地校验 / 测试 / 构建 / 校验和；`-Publish` 才推送缺失 tag、创建 draft Release 并上传；绝不 force / 移动已有 tag 或替换 Release 资产。
 - 未获维护者明确授权，不 commit / tag / push / 创建 Release；不触碰 `dist/` 既有发布资产与真实安装目录。
-- 代码签名：当前未签名，仅评估；SHA-256 校验不替代签名。
+- 代码签名：v1.17.1 决定**不签名**（2026-12-22 维护者决定），不修改构建 / 发布脚本的签名流程，也不使用自签名；已发布版本与后续候选继续未签名，需在 Release / README 明示并继续提供 SHA-256 校验（校验不能替代签名）。
 - 公开仓库不得包含内部交接文档（`docs/HANDOFF*.md`）、凭据、真实媒体、数据库、日志或个人路径。
 - 大型基准仅用合成数据在服务层衡量趋势（v1.17 提供 10k / 30k / 50k），不表述为真实馆藏或 Qt 桌面性能。
 

@@ -289,10 +289,8 @@ class MetadataDialog(CenteredDialog):
 
         bind_row = QHBoxLayout()
         bind_row.setSpacing(8)
-        # RV-11: 保存手动元数据 is the dialog's primary; binding a candidate
-        # is secondary.
         self._bind_button = QPushButton(t("metadata.bind.button"), panel)
-        self._bind_button.setObjectName("secondaryButton")
+        self._bind_button.setObjectName("primaryButton")
         self._bind_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._bind_button.setEnabled(False)
         self._bind_button.clicked.connect(self._bind_selected_candidate)

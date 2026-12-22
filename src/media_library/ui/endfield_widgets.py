@@ -73,27 +73,7 @@ __all__ = [
     "ThemedFrame",
     "ToneFrame",
     "VideoSurface",
-    "set_button_role",
 ]
-
-
-def set_button_role(button: QWidget, role: str) -> None:
-    """Switch a button between ``primaryButton`` and ``secondaryButton`` live.
-
-    RV-11: multi-step dialogs keep one primary emphasis by moving it to the
-    next step as soon as that step becomes available (analyse → confirm,
-    find candidates → relink).  The role is the objectName, so the button is
-    re-polished to pick up the primary font metrics and size hint again.
-    """
-    if button.objectName() == role:
-        return
-    button.setObjectName(role)
-    style = button.style()
-    if style is not None:
-        style.unpolish(button)
-        style.polish(button)
-    button.updateGeometry()
-    button.update()
 
 
 class ChamferButton(QPushButton):

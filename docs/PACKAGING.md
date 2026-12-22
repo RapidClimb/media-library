@@ -1,6 +1,6 @@
 # 打包、安装、自检与发布
 
-本文是 Windows 发行版的当前操作说明（v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
+本文是 Windows 发行版的当前操作说明（v1.17.1 候选；最近正式发布 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
 
 ## 1. 安装布局
 
@@ -40,11 +40,11 @@
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
-  -DistDir .local\v1.17.0\final-dist-rebuild `
+  -DistDir .local\v1.17.1\final-dist-rebuild `
   -InnoCompiler "$env:LOCALAPPDATA\Programs\Inno\ISCC.exe"
 ```
 
-`build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。
+`build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。`build.ps1` 不包含代码签名逻辑（v1.17.1 决定不签名）。
 
 参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用 `.venv\Scripts\python.exe`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`），以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
 
@@ -60,7 +60,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
 - 固定 AppId，`PrivilegesRequired=lowest`，`UsePreviousAppDir=yes`；开始菜单快捷方式（卸载移除），可选桌面图标默认勾选。
 - 只把 `MediaLibrary\*` 安装到 `{app}\app`；升级时仅当 `app\.media-library-install` 标记存在才替换 `app` 目录，若目录已有无关 `app` 且无标记则拒绝，避免误删用户目录。
 - `data\`、`待整理\`、五个分类与 `混合合集\` 带 `uninsneveruninstall`：升级保留、卸载不删除；不自动迁移原安装路径。
-- 安装器未签名，SmartScreen 可能提示未知发布者；这是分发限制，不绕过。
+- **安装器未签名**（v1.17.1 维护者决定继续不签名），SmartScreen 可能提示未知发布者；这是分发限制，不绕过、不使用自签名。
 - AppId 之外的安装器身份变体（`make_verify_variant_final.py` 生成的唯一 AppId / 名称）用于隔离验证，避免触碰真实安装与开始菜单。
 
 ## 5. 自检与验证
@@ -76,8 +76,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
 冻结程序注意：窗口化 exe 在部分 shell 下用 `&` 会先返回，建议 `Start-Process -Wait` 并等待报告写入：
 
 ```powershell
-$env:MEDIA_LIBRARY_HOME = 'D:\Projects\media-library\.local\v1.17.0\final-frozen-home'
-Start-Process -FilePath '.\.local\v1.17.0\final-dist\MediaLibrary\MediaLibrary.exe' -ArgumentList '--self-check' -Wait
+$env:MEDIA_LIBRARY_HOME = 'D:\Projects\media-library\.local\v1.17.1\frozen-home'
+Start-Process -FilePath '.\.local\v1.17.1\final-dist\MediaLibrary\MediaLibrary.exe' -ArgumentList '--self-check' -Wait
 Get-Content "$env:MEDIA_LIBRARY_HOME\data\self-check.json" -Raw
 ```
 
@@ -114,6 +114,7 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 1. 生成变体 `.iss`，用 `ISCC.exe` 编译到 `.local/v1.17.0/final-verify-variant/installer/`。
 2. 运行 `final-verify-variant\verify_final.ps1 -InstallerPath <变体安装器> -TestRoot .local\v1.17.0\final-install-verify`，覆盖静默安装 → 断言 → 自检 → 同根重装 / 升级保留 data → 静默卸载保留 data，输出 `INSTALL VERIFY: PASS`。
 3. 清理生成物（`installer/`、`final-install-verify/`、临时 home），保留日志与两个脚本。
+4. v1.17.1 候选验证使用同型唯一 AppId（`MediaLibrary 1171 Isolated Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.1/verify-variant/`，测试根 `.local/v1.17.1/install-verify/`，日志 `.local/v1.17.1/install_verify.log`（`INSTALL VERIFY: PASS`）。
 
 ## 6. 当前发布（v1.17.0，2026-12-21，已发布）
 
@@ -129,10 +130,15 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
   - UI 与基准：`layout_smoke_win_all.log`、`final_shots_dark_rerun.log`、`bench_large_{10000,30000,50000,all}.json`、`ui_audit/` 六套纯 PNG 截图。
 - 注意：本次发布直接使用经最终证据验证的 `final-dist` 原样字节，未重新构建、未改源码。**任何未来重新构建都会改变哈希**，必须重新生成 `SHA256SUMS.txt`、刷新清单并同步全部文档。
 
+### v1.17.1 候选（2026-12-22，未发布，未签名）
+
+- 源码版本已升至 **1.17.1**，候选工作树（未提交）完成本地验证：冻结构建 `.local/v1.17.1/final-dist/`（`MediaLibrary-Setup-1.17.1.exe` 94,701,537 B、`MediaLibrary-1.17.1-portable.zip` 137,038,182 B，仅本地候选）；`--self-check` `ok=true` / `frozen=true` / `app_version=1.17.1` / schema 24 / settings 13 / 2,009 keys；隔离安装验证 `INSTALL VERIFY: PASS`。
+- 候选安装器与 `app\MediaLibrary.exe` 均为未签名（v1.17.1 决定不签名，构建 / 发布脚本保持未签名行为）；正式发布前生成 `SHA256SUMS.txt` 并刷新 winget / Scoop 清单，并在 Release / README 明示未签名与 SmartScreen 提示。第二台干净机器验证按维护者决定暂缓。
+
 ## 7. 发布流程
 
 - `scripts\release.ps1` 默认（无 `-Publish`）：`check_release.py` 校验版本 / 动态 pyproject / CHANGELOG 小节 / 发布说明 → 要求干净工作树 → Ruff → pytest → `packaging\build.ps1` → 生成并回读校验 `dist\SHA256SUMS.txt`；不提交、不推送、不上传。
-- `-Publish`：要求 `main`、干净工作树、指向 HEAD 的 annotated tag `v<version>` 且与 `origin/main` 一致；绝不 force / 移动已有 tag；确认无同名 Release 后创建 draft Release（正文来自 `docs/releases/vX.Y.Z.md`），上传安装器、便携 zip、`SHA256SUMS.txt`，发布并回查资产名称 / 大小 / digest。
+- `-Publish`：要求 `main`、干净工作树、指向 HEAD 的 annotated tag `v<version>` 且与 `origin/main` 一致；绝不 force / 移动已有 tag；确认无同名 Release 后创建 draft Release（正文来自 `docs/releases/vX.Y.Z.md`），上传安装器、便携 zip、`SHA256SUMS.txt`，发布并回查资产名称 / 大小 / digest。v1.17.1 决定不签名，发布脚本不要求签名参数，发布产物与校验文件均为未签名状态。
 - `-AllowDirty` / `-SkipTests` / `-SkipBuild` 仅本地验证，不能与 `-Publish` 同用。
 - v1.17.0 实际发布沿用最终候选的原样字节，通过 GitHub API 上传并回查名称、大小与 SHA-256，未运行会触发重建的 `release.ps1 -Publish`；后续版本仍按上述完整发布流程执行。
 - 发布前必须由维护者明确授权；已发布 tag / Release / `dist\` 资产绝不覆盖，有问题升版本。
@@ -145,7 +151,7 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 
 ## 8. 已知限制
 
-- 未签名、无自动更新、仅每用户安装；未在第二台干净 Windows 机器 / 无 Python 环境验证。
+- 未签名、无自动更新、仅每用户安装；未在第二台干净 Windows 机器 / 无 Python 环境验证（v1.17.1 第二台机器验证按维护者决定暂缓）。v1.17.1 继续不签名（2026-12-22 决定），发布时需在说明中保持未签名声明。
 - 自检最低 schema 断言、打包数据文件与 hiddenimports 需随新功能 / 新依赖同步更新；新增迁移时更新 `selfcheck.py` 与测试。阶段 5 起自检包含 `pdf_available` 与 `qtpdf_version`（要求 PySide6 自带 QtPdf / QtPdfWidgets 可导入），并纳入 `required` 必过检查；spec 显式收集 `PySide6.QtPdf` / `PySide6.QtPdfWidgets`。
 - 第三方许可（libmpv、PySide6、Pillow 插件原生库、Saira 字体等）分发前按 [THIRD_PARTY.md](THIRD_PARTY.md) 复核；本说明不构成法律意见。
-- 签名接入评估见 [CODE_SIGNING.md](CODE_SIGNING.md)；签名必须在生成 `SHA256SUMS.txt` 之前完成。
+- 代码签名评估见 [CODE_SIGNING.md](CODE_SIGNING.md)；v1.17.1 决定不签名，`build.ps1` / `release.ps1` 不包含签名逻辑。若未来改变决定，签名必须发生在生成 `SHA256SUMS.txt` 之前。
