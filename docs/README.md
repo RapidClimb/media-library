@@ -1,0 +1,48 @@
+# 文档总索引与维护约定
+
+> 本页是 `docs/` 的入口：说明每份文档回答什么问题、以谁为准、什么时候必须更新。代码位置与测试地图见 [PROJECT_MAP.md](PROJECT_MAP.md)，产品边界见 [DECISIONS.md](DECISIONS.md)。
+
+## 1. 按任务选阅读顺序
+
+| 目的 | 建议顺序 |
+|---|---|
+| 第一次了解产品 | [../README.md](../README.md) → [ARCHITECTURE.md](ARCHITECTURE.md) → [DECISIONS.md](DECISIONS.md) → [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) |
+| 接手开发 / 改代码 | [../CONTRIBUTING.md](../CONTRIBUTING.md) → [PROJECT_MAP.md](PROJECT_MAP.md) → [ARCHITECTURE.md](ARCHITECTURE.md) → [ROADMAP.md](ROADMAP.md) 的「当前状态」与阶段进度 |
+| 改 UI / 文案 | [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) → [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
+| 接元数据 / 在线来源 | [METADATA.md](METADATA.md) → [DECISIONS.md](DECISIONS.md) §4 |
+| 打包 / 发布 / 签名 | [PACKAGING.md](PACKAGING.md) → [CODE_SIGNING.md](CODE_SIGNING.md) → [CHANGELOG.md](CHANGELOG.md) 当前小节 → [releases/](releases/) |
+| 性能 / 基准 | [BENCHMARK.md](BENCHMARK.md) |
+| 内部交接（本地忽略，不入库） | `docs/HANDOFF.md`（含当前事实速查、红线与接手步骤） |
+
+## 2. 文档分层与权威性
+
+| 层级 | 文档 | 定位 | 冲突时怎么办 |
+|---|---|---|---|
+| 入口 | [../README.md](../README.md)、[../README.en.md](../README.en.md) | 面向用户的已发布版本功能、下载与限制说明 | 以已发布版本为准；新功能验收后才更新 |
+| 规则 | [DECISIONS.md](DECISIONS.md)、[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | 已确认的产品 / 技术边界与界面约定 | 先改约定文档，再改代码 |
+| 现状 | [ARCHITECTURE.md](ARCHITECTURE.md) §7、[PROJECT_MAP.md](PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步 |
+| 专题指南 | [PACKAGING.md](PACKAGING.md)、[METADATA.md](METADATA.md)、[JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
+| 历史归档 | [BENCHMARK.md](BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、ROADMAP 已完成阶段的细节 | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
+| 内部交接 | `docs/HANDOFF.md`（`.git/info/exclude` 忽略） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
+
+## 3. 单一事实来源
+
+| 事实 | 唯一来源 | 需要同步的位置 |
+|---|---|---|
+| 版本号 | `src/media_library/__init__.py::__version__` | CHANGELOG 当前小节、`docs/releases/vX.Y.Z.md`、PACKAGING 摘要、ARCHITECTURE / ROADMAP / PROJECT_MAP / HANDOFF |
+| 数据库 / 设置 schema | `database.py` / `settings.py` | PROJECT_MAP、ARCHITECTURE、PACKAGING、HANDOFF |
+| 测试基线（passed / skipped / 覆盖率） | 最新 `.local/.../pytest_final.log` 与 `coverage_final.json` | CHANGELOG 候选验证、`releases/vX.Y.Z.md`、ROADMAP「当前状态」、ARCHITECTURE §7、HANDOFF、CONTRIBUTING |
+| 关键服务覆盖率基线 | [coverage_baseline.json](coverage_baseline.json) | `scripts/coverage_trend.py` 对照 |
+| 发布产物大小与哈希 | 正式 Release / `SHA256SUMS.txt` | PACKAGING、`releases/vX.Y.Z.md`、winget / Scoop 清单、`.local/v1.17.0/final-dist/` |
+| 翻译键数 | `src/media_library/locales/{zh_CN,en,ja}.json` | DESIGN_SYSTEM §5、PROJECT_MAP、CHANGELOG、HANDOFF |
+| 文件 / 测试计数 | `src/` 与 `tests/` 实际文件 | PROJECT_MAP、ARCHITECTURE、ROADMAP、CONTRIBUTING |
+
+## 4. 维护约定
+
+- **区分当前与历史**：当前事实写在各文档顶部或「当前状态」；已完成阶段保留当时的验证数字，不改写成新值；`docs/releases/vX.Y.Z.md` 发布后只补发布产物哈希，不改写正文结论。
+- **不留占位符**：`PENDING_*` / `TODO` 不进入提交；未完成就写实际状态。
+- **状态措辞统一**：`已本地提交 <hash>（未 push）`、`未发布`、`未签名`、`候选`，不使用含糊的“最新 / 已上线”。
+- **链接可点**：相对链接必须指向仓库内真实文件；`.local/` 证据只写路径，不提交文件。
+- **内部交接隔离**：`docs/HANDOFF*.md` 位于 `.git/info/exclude`，不得提交或 `git add -f`。
+- **改动文档后**：同步上表对应位置，并运行 `scripts/check_release.py`、`git diff --check`；发布前按 [PACKAGING.md](PACKAGING.md) 跑完整验证。
+- **新增 / 删除文档**：同步更新 [PROJECT_MAP.md](PROJECT_MAP.md)、本页与根 README 的「项目文档」区块。

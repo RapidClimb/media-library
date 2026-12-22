@@ -26,7 +26,7 @@
 | pillow-heif | 1.9.0 | BSD-3-Clause；wheel 附带 libheif 1.23.7（LGPLv3）、libde265 1.1.3（LGPLv3）、x265 4.3（GPLv2）与 MinGW DLL；许可复制到 `app\licenses\pillow-heif\` |
 | python-mpv | 1.0.8 | GPLv2+ 或 LGPLv2.1+ 双许可 |
 | imageio-ffmpeg | 0.8.2 | 仅开发 / 测试用，生成合成媒体；不用于播放用户媒体 |
-| Python | 3.14.6（开发机） | PSF；运行要求 3.12+ |
+| Python | 3.14.11（开发机当前解释器） | PSF；运行要求 3.12+ |
 
 构建工具 PyInstaller 6.22.3 与 Inno Setup 7.1.1 不属于运行时依赖。
 

@@ -78,6 +78,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 
 ## Documentation
 
+- [Documentation index](docs/README.md) — how the docs are layered, which one is authoritative, and when to update them.
 - [Architecture and design principles](docs/ARCHITECTURE.md) — product principles, domain model, layers, and key data flows.
 - [Project map](docs/PROJECT_MAP.md) — source, tests, scripts, and documentation index.
 - [Design system](docs/DESIGN_SYSTEM.md) · [Development and contributing guide](CONTRIBUTING.md)

@@ -23,7 +23,7 @@
 
 ## 2. 构建前提
 
-- Windows x64，项目 `.venv` 已就绪（本机 Python 3.14.6，复用已验证的 PySide6 6.11.0）。
+- Windows x64，项目 `.venv` 已就绪（本机当前解释器 Python 3.14.11，复用已验证的 PySide6 6.11.0）。
 - 安装依赖：
 
   ```powershell

@@ -4,6 +4,8 @@
 
 环境：Windows 11 AMD64（32 逻辑处理器）、项目 `.venv` Python 3.14.6。脚本：`scripts/benchmark_large_library.py`、`benchmark_v1168.py`、`benchmark_v1170.py`、`benchmark_v1170_large.py`、`benchmark_ui.py`。
 
+> 说明：下文各节的环境是**该次基准采集时**的记录（当时 `.venv` 解释器为 Python 3.14.6）；开发机 `.venv` 当前解释器为 3.14.11，历史记录不改写，新增基准另起小节注明环境。
+
 ## UI / 交互测量（PF-6，2026-12-21 基线）
 
 脚本：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output .local\ui_bench\benchmark_ui_50000.json`；原始 JSON 与日志保留在 `.local/ui_bench/`（不提交）。环境：Windows 11 AMD64（32 逻辑处理器）、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。
