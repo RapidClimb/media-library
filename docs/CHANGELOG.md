@@ -2,6 +2,12 @@
 
 > 当前源码版本为 **1.17.1**（2026-12-23 已发布，未签名；上一正式发布为 2026-12-21 的 **1.17.0**）。更早的逐版本实测记录已精简为里程碑摘要；当前发布产物哈希与验证证据见 [PACKAGING.md](PACKAGING.md) 与 [releases/v1.17.1.md](releases/v1.17.1.md)、[releases/v1.17.0.md](releases/v1.17.0.md)。
 
+## 未发布（v1.17.2 开发中）
+
+### 阶段 8：审阅修复（进行中）
+
+- **8B-1 · RV-18 三语详情面板溢出修复（2026-12-23，本地提交 `00f486b`）**：新增 `ui/flow_layout.py` 的 `FlowLayout` / `FlowRow`，让右侧详情面板的徽标行动作、工具按钮行、字段操作行与底部主操作行在 332 px 面板内按可用宽度折行；标题、字段容器与 value 标签设置横向收缩策略（`QSizePolicy.Ignored` + `setMinimumWidth(0)`），长路径继续中间省略，并在显隐 / 文案变化后刷新折行。修复前 en 详情页宽 331 px > 视口 286 px（溢出 45 px）、ja 288 px（溢出 2 px），并可复现 footer 与书签 / 工具行按钮裁切；修复后三语 × 1120×680 / 1280×800 下 `detail_page.width ≤ viewport.width`，key 列与行内 / footer 按钮完整可点。新增 `tests/test_flow_layout.py` 与 `tests/test_ui_layout_audit.py::test_detail_page_fits_scroll_viewport_across_languages_and_sizes`（游戏 / 可读视频 / 书签三场景，100% / 125% / 150% 缩放通过）。验证：全量 pytest **1171 passed / 4 skipped**（`-W error`，376.91s）、定向布局审计 35 passed、Ruff check / format（342 files）、mypy 182 files、`check_release.py` 1.17.1 通过。阶段 8 其余项与 v1.17.2 尚未开始。
+
 ## 最新发布
 
 ### v1.17.1：可读性、日语用字、短词搜索、完整备份与图片查看器（2026-12-23，已发布）

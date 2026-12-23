@@ -6,7 +6,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `src/media_library/` | 应用源码：181 个 Python 文件（其中 `ui/` 99 个）+ 三语 locale + 字体 / Logo 资源（含 N-01 新增 `ui/viewer_icons.py` / `ui/image_canvas.py`；2026-12-23 结构整理新增 6 个 ui 模块） |
+| `src/media_library/` | 应用源码：182 个 Python 文件（其中 `ui/` 100 个）+ 三语 locale + 字体 / Logo 资源（含 N-01 新增 `ui/viewer_icons.py` / `ui/image_canvas.py`；2026-12-23 结构整理新增 6 个 ui 模块；8B-1 新增 `ui/flow_layout.py`） |
 | `tests/` | pytest 测试：120 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；分支覆盖基线见 `docs/coverage_baseline.json` |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
@@ -53,7 +53,7 @@
 
 **界面 `ui/`**
 
-- 外壳：`main_window.py` 门面 + `main_window_{chrome,actions,catalog,detail,filters,fulltext,games,metadata,scan,base,session,drop,activity,commands}.py`；`detail_panel.py`（右侧详情面板构建，2026-12-23 从 `main_window_chrome.py` 抽出）；`controllers/catalog_controller.py`、`settings_controller.py`、`metadata_controller.py`。
+- 外壳：`main_window.py` 门面 + `main_window_{chrome,actions,catalog,detail,filters,fulltext,games,metadata,scan,base,session,drop,activity,commands}.py`；`detail_panel.py`（右侧详情面板构建，2026-12-23 从 `main_window_chrome.py` 抽出）；`flow_layout.py`（`FlowLayout` / `FlowRow` 折行布局，RV-18 用于详情面板按钮行）；`controllers/catalog_controller.py`、`settings_controller.py`、`metadata_controller.py`。
 - 命令与菜单（阶段 6）：`command_registry.py`（`CommandContext` / `CommandSpec` / `CommandResolution` / `CommandRegistry`）、`endfield_menu.py`（QPainter / QProxyStyle 菜单）、`command_palette.py`（`Ctrl+K` 命令面板）、`shortcut_help_dialog.py`（`F1` 快捷键帮助）、`collections_workspace.py`（“合集”工作区与虚拟 / 混合二级页签）。
 - 设计系统：`theme.py`、`endfield.py`、`endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py`、`motion.py`、`list_rows.py`、`status_feedback.py`、`dialog_scaffold.py`、`dialog_base.py`、`dialog_utils.py`、`formatting.py`、`branding.py`。
 - 页面与渲染：`library_view.py`（七列 `LibraryListModel` + 卡片 delegate + 紧凑表头 / 行代理 / `LibraryTableView`）、`cover_loader.py`（异步封面 / 图标加载与内存缓存）、`features/common/card_page.py`、`features/images/image_page.py`、`features/mixed/{mixed_page,mixed_manager_dialog}.py`、`features/storage/{disk_usage_panel,duplicates_dialog,similar_images_dialog}.py`。
@@ -71,7 +71,7 @@
 - 馆藏 / 维护：`test_library.py`、`test_root_removal.py`、`test_incremental_indexing.py`、`test_identity.py`、`test_maintenance.py`、`test_fingerprint_index.py`、`test_import_preview.py`、`test_scan_rules_dialog.py`、`test_moving.py`、`test_collections.py`、`test_mixed_collections.py`、`test_image_catalog.py`、`test_storage_inventory.py`、`test_similar_images.py`。
 - 元数据：`test_metadata.py`、`test_metadata_providers.py`、`test_online_metadata.py`、`test_online_sources_dlsite.py`、`test_dlsite_online.py`、`test_dlsite_sync.py`、`test_local_metadata.py`、`test_local_metadata_ui.py`。
 - 播放 / 阅读 / 搜索：`test_playback*.py`、`test_reader.py`、`test_reader_dialog.py`（含 G1 字号、G2 DOCX、G3 PDF、G4 漫画双模式与异步解码）、`test_image_viewer.py`（含 PF-5 异步 / 预览 / 字节缓存 / 关闭取消 / N-01 悬浮控件与两端停止）、`test_viewer_icons.py`（矢量图标绘制与按钮状态）、`test_media_dialogs.py`、`test_fulltext_stage6.py`、`test_short_search_index.py`（P2-2 二元组短词表与安全回退）、`test_continue_reading_dialog.py`、`test_book_picker_dialog.py`、`test_playback_volumes.py`。
-- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_stage4_ui2.py`、`test_ui_stage6_commands.py`、`test_undo_receipts.py`、`test_compact_view.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_window_chrome.py`、`test_ui_entry_tightening.py`、`test_import_drop.py`、`test_stage3_activity.py`、`test_library_view_polish.py`、`test_catalog_async.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
+- UI 与设计守卫：`test_ui_stage1_guards.py`、`test_ui_stage4_ui2.py`、`test_ui_stage6_commands.py`、`test_undo_receipts.py`、`test_compact_view.py`、`test_ui_typography.py`、`test_ui_layout_audit.py` + `ui_layout_audit.py`、`test_flow_layout.py`、`test_ui_list_rows.py`、`test_status_feedback.py`、`test_window.py`、`test_window_chrome.py`、`test_ui_entry_tightening.py`、`test_import_drop.py`、`test_stage3_activity.py`、`test_library_view_polish.py`、`test_catalog_async.py`、`test_cover_loader.py`、`test_benchmark_ui.py`、`test_empty_state_layout.py`、`test_phase3_ui.py`、`test_phase7_*.py`、`test_workflow_ui.py`。
 - 打包：`test_packaging_installer.py`。
 
 ## 打包、脚本与文档
