@@ -52,7 +52,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin（含会话恢复 `session`、拖放导入 `drop` 与活动入口 `activity`）；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL；大库目录查询经 `CatalogController.query_page` 投递到有界 `JobManager` 后台作业并用信号回主线程，其余后台任务通过 `TaskCenter` / `JobManager` + 信号回到主线程。活动入口只订阅 `TaskCenter.job_event` 并由 `ActivityService` 记录，不另建调度器。
+- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin（含会话恢复 `session`、拖放导入 `drop` 与活动入口 `activity`）；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL；大库目录查询经 `CatalogController.query_page` 投递到有界 `JobManager` 后台作业并用信号回主线程，其余后台任务通过 `TaskCenter` / `JobManager` + 信号回到主线程。活动入口只订阅 `TaskCenter.job_event` 并由 `ActivityService` 记录，不另建调度器。漫画阅读器把布局 / 适配纯逻辑放在 `comic_layout.py`，Webtoon 画布与 mixin 分别在 `ui/reader_comic_webtoon.py` / `ui/reader_comic_webtoon_view.py`，分页视图在 `ui/reader_comic_view.py`。
 - **应用服务层**：领域逻辑与文件访问集中于此；`media_files.py`、`identity.py`、`path_identity.py`、`filesystem.py` 统一路径身份、排序、目录项与链接判断。只读领域（`images/`、`mixed/`、`storage/`）不提供删除 / 清理能力。
 - **基础设施层**：`database.py` 负责迁移与连接；`paths.py` 决定运行根（冻结态为 exe 上两级，开发态为 `.dev-home/`，可由 `MEDIA_LIBRARY_HOME` 覆盖）；`backup.py` 在迁移前创建并校验快照。
 - **外部适配**：`playback/` 封装 libmpv；`games.py` 用 Windows Job Object 跟踪进程树；`image_plugins.py` 容错注册 AVIF / HEIF；`metadata/` 封装本地解析与在线来源。
@@ -63,7 +63,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 2. **元数据**：查询（手动 / 本地文件 / 在线来源）→ 生成候选 → 用户确认绑定 → 写入 `origin='provider'` 或 `local` 字段 → `MetadataService.effective()` 按优先级合并；封面按 `手动 > 来源 > 本地 > 占位` 缓存，不覆盖手动字段。
 3. **全文搜索**：`text_sources.py` 解析并归一文本 → `text_index.py` 按轻量投影发现变化、25 条一批写入 FTS5 并保存绝对偏移；解析在写事务外完成，单源失败用 SAVEPOINT 隔离，取消保留已提交批次并可在下次续接；写入时同步维护 2 字 CJK 二元组短词表 `library_text_search_short`，索引版本记录在 `app_meta`，缺表或版本失效时重建重试，查询异常安全回退 `LIKE` → 用户搜索（后台线程、可取消）→ 命中后：TXT / EPUB 打开阅读器定位高亮；字幕 / LRC / NFO 打开只读片段对话框；文件缺失给出提示。元数据搜索同理：`search_index.py` 的 trigram 表服务 ≥3 字查询，惰性 `library_search_short` 短词表服务 2 字 CJK 词（ASCII 2 字仍走慢扫描 / 提示），混合查询对两者结果取交集；`ensure()` 以 `app_meta` 版本号做 O(1) 校验而不在每次查询做全库计数。
 4. **整理与维护**：导入预览只读分析 → 用户确认后写入；馆藏体检基于指纹查找同分类候选 → 用户确认归位，可撤销；整理移动同盘重命名、跨盘复制校验后删除来源，全程写 `move_history`。
-5. **播放 / 阅读**：播放器成功载入后开始会话，结束 / 切换 / 退出时结算；游戏通过 Job Object 统计活动进程数归零时结束会话；阅读进度按“条目 + 相对路径”保存，版式偏好写入全局设置。
+5. **播放 / 阅读**：播放器成功载入后开始会话，结束 / 切换 / 退出时结算；游戏通过 Job Object 统计活动进程数归零时结束会话；阅读进度按“条目 + 相对路径”保存，全局版式偏好（含漫画方向 / 布局 / 适应 / Webtoon）写入全局设置；漫画 Webtoon 位置额外保存 `scroll_ratio`，分页 locator 保持 `{"kind":"comic","index":n}`。
 6. **备份与自检**：迁移前自动生成并校验 `library-pre-migration-*.db`；完整备份 `backup_full()` 通过 `VACUUM INTO` 生成临时库并打包 `manifest.json`（每文件 size / sha256）+ `library.db` + 已有设置 / 播放音量 + `covers/` 为 `.mlfull.zip`，原子落盘；`restore_full_backup()` 先完整校验版本、路径、文件与哈希，再生成 `full-pre-restore-*.mlfull.zip` 安全备份，最后用 SQLite backup API 恢复数据库并原子替换设置 / 音量 / 封面；元数据 JSON `preview_metadata_import()` / `import_metadata()` 先匹配条目与字段，手填 `manual` 字段冲突只预览不覆盖，事务内 upsert 后刷新搜索索引；`--self-check` 在隔离 home 中检查版本、schema、翻译完整性、libmpv、AVIF / HEIF 与数据库完整性，输出 `data/self-check.json`。
 7. **目录查询与绘制**：馆藏 ≤1000 条同步刷新以保持低延迟；超过阈值时输入防抖 160 ms，在后台按 SQL 排序 / 分页查询（`CatalogPageQuery`，每页 300），过期或取消的结果直接丢弃，结果在主线程应用并保留选中与滚动；根解析结果与合集 / 混合合集徽标集合按 revision 缓存，计数查询跳过投影专用 JOIN。`LibraryCardDelegate.paint()` 只读内存封面缓存，未命中按稳定 key 与设备像素比排入 `CoverArtLoader` 的 `JobManager`（最新请求优先、全局 `cover_art=2`）；缩略图生成按目标路径单飞，失败 / 取消不写 `(0,0)` 负缓存。
 8. **会话与活动**：开启“记住窗口状态”时，`UiStateStore` 读写 `data/ui_state.json`（schema 1，窗口几何 / 最大化 / 屏幕 / 详情栏开合）；位置与缩放 400 ms 防抖保存，关闭详情栏与退出时立即保存，屏幕越界或损坏文件安全回退，关闭开关清除该文件。`ActivityService` 观察 `TaskCenter.job_event`（含 `JobManager` 的 queued / started / progress / finished / failed / cancelled 事件），把活动与最近 50 条结束摘要写入脱敏的 `data/activity.json`，仅在主线程更新活动面板；取消 / 重试委托既有任务入口，启动时把遗留未完成任务标记为上次运行中断。
@@ -90,8 +90,8 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 |---|---|
 | 版本 / 状态 | 源码 `1.17.1`（2026-12-23 已发布，未签名；annotated tag `v1.17.1`，发布构建基于 `77810d6`）；上一正式发布 `1.17.0`（2026-12-21） |
 | 数据库 / 设置 schema | v25 / v13 |
-| 翻译 | `zh_CN` / `en` / `ja` 各 2,009 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
-| 源码 / 测试 | 182 个 Python 源文件（`ui/` 100 个；2026-12-23 结构整理 +6，8B-1 新增 `ui/flow_layout.py`）；121 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json`；1B 前置基线 **1221 passed / 4 skipped**（`-W error`，453.78s，本地提交 `16cb138`；Ruff 344 files、mypy 182 source files、`check_release.py` 1.17.1） |
+| 翻译 | `zh_CN` / `en` / `ja` 各 2,027 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
+| 源码 / 测试 | 185 个 Python 源文件（`ui/` 102 个；2026-12-23 结构整理 +6，8B-1 新增 `ui/flow_layout.py`，N-02 新增 `comic_layout.py` / `ui/reader_comic_webtoon.py` / `ui/reader_comic_webtoon_view.py`）；121 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json`；1B 前置基线 **1221 passed / 4 skipped**（`-W error`，453.78s，本地提交 `16cb138`）；N-02 基线 **1238 passed / 4 skipped**（`-W error`，437.22s，本地提交 `0e6e2b5`；Ruff 347 files、mypy 185 source files、`check_release.py` 1.17.1） |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。
