@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+from PySide6.QtCore import QRect, Qt
 
 from media_library.app import bootstrap
 from media_library.database import Database
@@ -297,6 +298,52 @@ def test_metadata_health_records_and_dialog(qapp, tmp_path: Path) -> None:
         qapp.processEvents()
         assert dialog._open_button.isEnabled() is True
         assert dialog._current_record().item.name == "Bare.mp3"
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize("language", ("zh_CN", "en", "ja"))
+@pytest.mark.parametrize(("width", "height"), ((720, 640), (820, 700)), ids=("720x640", "820x700"))
+def test_metadata_health_dialog_wraps_long_rows(
+    qapp, tmp_path: Path, language: str, width: int, height: int
+) -> None:
+    """RV-23: long health rows wrap fully instead of hard-clipping in the list."""
+    context = bootstrap(tmp_path / "home", console_log=False)
+    context.translator.set_language(language)
+    long_title = "超长语音作品标题用于验证完整度列表不会硬裁缺失项与路径信息"
+    path = context.paths.home / "音声" / long_title / (long_title + ".mp3")
+    _write(path, 16)
+    context.library.scan()
+    item = context.library.list_items("voice")[0]
+    context.metadata.set_manual_fields(item.id, {"title": long_title + " English Title"})
+    dialog = MetadataHealthDialog(context)
+    try:
+        dialog.resize(width, height)
+        dialog.show()
+        qapp.processEvents()
+        qapp.processEvents()
+        view = dialog._list
+        entry = view.item(0)
+        assert entry is not None
+        text = entry.text()
+        assert view.wordWrap() is True
+        assert view.textElideMode() == Qt.TextElideMode.ElideNone
+        assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert view.horizontalScrollBar().isVisible() is False
+        rect = view.visualItemRect(entry)
+        metrics = view.fontMetrics()
+        wrap_width = max(120, view.viewport().width() - 32)
+        bounds = metrics.boundingRect(
+            QRect(0, 0, wrap_width, 10000),
+            int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere),
+            text,
+        )
+        assert bounds.height() > metrics.lineSpacing()
+        assert rect.height() >= bounds.height() + 8
+        assert rect.width() <= view.viewport().width()
+        assert entry.toolTip() == f"{text}\n{item.full_path}"
     finally:
         dialog.close()
         dialog.deleteLater()

@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -243,6 +244,10 @@ class MetadataHealthDialog(QDialog):
         self._list = QListWidget(self)
         self._list.setObjectName("tagList")
         self._list.setAccessibleName(t("health.title"))
+        self._list.setWordWrap(True)
+        self._list.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setUniformItemSizes(False)
         self._list.currentItemChanged.connect(self._on_selection_changed)
         self._list.itemDoubleClicked.connect(lambda _item: self._open_selected())
         outer.addWidget(self._list, 1)
@@ -307,10 +312,37 @@ class MetadataHealthDialog(QDialog):
                     f"[{category_label}] {record.item.effective_title} — {issues}"
                 )
                 item.setData(Qt.ItemDataRole.UserRole, record.item.id)
-                item.setToolTip(record.item.full_path)
+                item.setToolTip(f"{item.text()}\n{record.item.full_path}")
                 self._list.addItem(item)
         self._list.blockSignals(False)
+        self._refresh_item_heights()
         self._open_button.setEnabled(False)
+
+    def _row_height(self, text: str) -> int:
+        metrics = self._list.fontMetrics()
+        width = max(120, self._list.viewport().width() - 32)
+        bounds = metrics.boundingRect(
+            QRect(0, 0, width, 10000),
+            int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere),
+            text,
+        )
+        return max(30, bounds.height() + 12)
+
+    def _refresh_item_heights(self) -> None:
+        if not hasattr(self, "_list"):
+            return
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            if item is not None:
+                item.setSizeHint(QSize(0, self._row_height(item.text())))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._refresh_item_heights()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._refresh_item_heights()
 
     def _current_record(self) -> MetadataHealthRecord | None:
         current = self._list.currentItem()
