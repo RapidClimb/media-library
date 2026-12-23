@@ -44,6 +44,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..comic_layout import (
+    COMIC_DIRECTIONS,
+    COMIC_FITS,
+    COMIC_LAYOUTS,
+    DEFAULT_COMIC_DIRECTION,
+    DEFAULT_COMIC_FIT,
+    DEFAULT_COMIC_LAYOUT,
+    normalize_comic_choice,
+)
 from ..reader import (
     BookContent,
     ReaderError,
@@ -156,6 +165,30 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
                 self._measure_width = stored_measure
         stored_immersive = getattr(settings, "reader_comic_immersive", True)
         self._comic_immersive = stored_immersive if isinstance(stored_immersive, bool) else True
+        self._comic_direction = normalize_comic_choice(
+            getattr(settings, "reader_comic_direction", DEFAULT_COMIC_DIRECTION),
+            COMIC_DIRECTIONS,
+            DEFAULT_COMIC_DIRECTION,
+        )
+        self._comic_layout = normalize_comic_choice(
+            getattr(settings, "reader_comic_layout", DEFAULT_COMIC_LAYOUT),
+            COMIC_LAYOUTS,
+            DEFAULT_COMIC_LAYOUT,
+        )
+        self._comic_fit = normalize_comic_choice(
+            getattr(settings, "reader_comic_fit", DEFAULT_COMIC_FIT),
+            COMIC_FITS,
+            DEFAULT_COMIC_FIT,
+        )
+        stored_webtoon = getattr(settings, "reader_comic_webtoon", False)
+        self._comic_webtoon = stored_webtoon if isinstance(stored_webtoon, bool) else False
+        self._comic_page_sizes: tuple[tuple[int, int] | None, ...] = ()
+        self._comic_spreads: tuple[tuple[int, ...], ...] = ()
+        self._comic_group: tuple[int, ...] = ()
+        self._comic_spread_index = 0
+        self._comic_webtoon_pending: dict[int, _DecodeToken] = {}
+        self._comic_webtoon_generation = 0
+        self._comic_webtoon_last_config: tuple[int, int, str] | None = None
         self._shut_down = False
         self._progress_percent = 0.0
         self._toc_entries: tuple[TocEntry, ...] = ()
@@ -376,9 +409,13 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._prev_page_button.clicked.connect(lambda: self._go_page(-1))
         self._page_counter_label = QLabel(self._comic_controls)
         self._page_counter_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._page_counter_label.setMinimumWidth(110)
+        self._page_counter_label.setMinimumWidth(96)
         self._next_page_button = self._button(t("reader.next_page"), self._comic_controls)
         self._next_page_button.clicked.connect(lambda: self._go_page(1))
+        self._comic_options_button = self._button(t("reader.comic.options"), self._comic_controls)
+        self._comic_options_button.setToolTip(t("reader.comic.options_tooltip"))
+        self._comic_options_button.setAccessibleName(t("reader.comic.options"))
+        self._comic_options_button.clicked.connect(self._show_comic_options_menu)
         self._comic_hint_label = QLabel(t("reader.hint"), self._comic_controls)
         self._comic_hint_label.setObjectName("metadataHint")
         self._comic_progress_label = self._make_progress_label(self._comic_controls)
@@ -391,6 +428,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         comic_bar.addWidget(self._prev_page_button)
         comic_bar.addWidget(self._page_counter_label)
         comic_bar.addWidget(self._next_page_button)
+        comic_bar.addWidget(self._comic_options_button)
         comic_bar.addStretch(1)
         comic_bar.addWidget(self._comic_hint_label)
         comic_bar.addWidget(self._comic_progress_label)
@@ -437,8 +475,23 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         page_label = getattr(self, "_page_label", None)
         if watched is page_label and event.type() == QEvent.Type.Resize:
             self._rescale_page()
+        scroll = getattr(self, "_comic_scroll", None)
+        if (
+            scroll is not None
+            and watched is scroll.viewport()
+            and event.type() == QEvent.Type.Resize
+            and self.is_comic
+            and self._message_kind is None
+            and not getattr(self, "_comic_webtoon", False)
+        ):
+            self._rescale_page()
         comic_page = getattr(self, "_comic_page", None)
-        if watched in (page_label, comic_page) and event.type() in (
+        webtoon_view = getattr(self, "_comic_webtoon_view", None)
+        webtoon_surface = webtoon_view is not None and watched in (
+            webtoon_view.viewport(),
+            webtoon_view.canvas,
+        )
+        if (watched in (page_label, comic_page) or webtoon_surface) and event.type() in (
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress,
         ):
@@ -541,6 +594,10 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
                 reader_line_height=self._line_height_percent,
                 reader_measure=self._measure_width,
                 reader_comic_immersive=self._comic_immersive,
+                reader_comic_direction=self._comic_direction,
+                reader_comic_layout=self._comic_layout,
+                reader_comic_fit=self._comic_fit,
+                reader_comic_webtoon=self._comic_webtoon,
             )
             if candidate == settings:
                 return
@@ -566,7 +623,11 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
             if not content.pages:
                 return
             index = max(0, min(self._page_index, len(content.pages) - 1))
-            percent = (index + 1) / len(content.pages) * 100.0
+            if getattr(self, "_comic_webtoon", False):
+                percent = (index + 1) / len(content.pages) * 100.0
+            else:
+                group = getattr(self, "_comic_group", ()) or (index,)
+                percent = (max(group) + 1) / len(content.pages) * 100.0
         else:
             if not content.chapters:
                 return
@@ -615,13 +676,21 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
             self._position_comic_overlays()
             if self._comic_immersive:
                 self._show_comic_overlays()
-            QTimer.singleShot(0, self._rescale_page)
+            if getattr(self, "_comic_webtoon", False):
+                QTimer.singleShot(0, self._initial_webtoon_layout)
+            else:
+                QTimer.singleShot(0, self._rescale_page)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         if self.is_comic and self._message_kind is None:
+            self._update_comic_hint_visibility()
             self._position_comic_overlays()
-            self._rescale_page()
+            if getattr(self, "_comic_webtoon", False):
+                if getattr(self, "_comic_webtoon_layout_ready", False):
+                    self._configure_webtoon_layout(preserve_ratio=True)
+            else:
+                self._rescale_page()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
         if self.is_comic and self._message_kind is None and self._comic_immersive:
@@ -663,11 +732,19 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
                     return
                 self._show_comic_overlays()
                 key = event.key()
-                if key in (Qt.Key.Key_Left, Qt.Key.Key_PageUp):
+                if key == Qt.Key.Key_Left:
+                    self._comic_arrow(-1)
+                    event.accept()
+                    return
+                if key == Qt.Key.Key_PageUp:
                     self._go_page(-1)
                     event.accept()
                     return
-                if key in (Qt.Key.Key_Right, Qt.Key.Key_PageDown):
+                if key == Qt.Key.Key_Right:
+                    self._comic_arrow(1)
+                    event.accept()
+                    return
+                if key == Qt.Key.Key_PageDown:
                     self._go_page(1)
                     event.accept()
                     return
@@ -690,6 +767,9 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         overlay_timer = getattr(self, "_comic_overlay_timer", None)
         if overlay_timer is not None:
             overlay_timer.stop()
+        webtoon_timer = getattr(self, "_comic_webtoon_save_timer", None)
+        if webtoon_timer is not None:
+            webtoon_timer.stop()
         self._cancel_comic_decode()
         pool = getattr(self, "_comic_pool", None)
         if pool is not None:

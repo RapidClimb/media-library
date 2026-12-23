@@ -8,8 +8,9 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from comic_fixtures import write_comic_fixture
 from PIL import Image
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QFileDialog
@@ -386,6 +387,38 @@ def _wait_comic_loaded(dialog: ReaderDialog, qapp, *, timeout: float = 5.0) -> N
                 return
         time.sleep(0.004)
     raise AssertionError("comic page did not finish decoding")
+
+
+def _wait_webtoon_page(dialog: ReaderDialog, qapp, index: int, *, timeout: float = 6.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if (
+            dialog._comic_webtoon_layout_ready
+            and index in dialog._comic_webtoon_view.loaded_indices()
+            and index not in dialog._comic_webtoon_pending
+        ):
+            for _ in range(3):
+                qapp.processEvents()
+            return
+        time.sleep(0.004)
+    raise AssertionError(f"webtoon page {index} did not finish decoding")
+
+
+def _wait_webtoon_ready(dialog: ReaderDialog, qapp, *, timeout: float = 6.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if dialog._comic_webtoon_layout_ready and dialog._comic_webtoon_page_sizes:
+            for _ in range(3):
+                qapp.processEvents()
+            return
+        time.sleep(0.004)
+    raise AssertionError("webtoon layout did not become ready")
 
 
 def _saved(context, path: Path):
@@ -1182,6 +1215,493 @@ def test_comic_close_cancels_pending_decode(qapp, tmp_path: Path, monkeypatch) -
     assert dialog._page_pixmap is None
     dialog.deleteLater()
     qapp.processEvents()
+
+
+# --------------------------------------------------------------------- N-02 comic modes
+
+
+def test_comic_spread_layouts_pair_cover_tail_and_wide_pages(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-spread-home")
+    cover = write_comic_fixture(tmp_path, "cover_offset")
+    dialog = _show(ReaderDialog(context, cover.path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_layout("manga_double")
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_spreads == ((0,), (1, 2), (3, 4))
+        assert dialog._page_index == 0
+        assert dialog._page_counter_label.text() == "1 / 5"
+        assert dialog._page_image is not None and dialog._page_image.size() == QSize(600, 800)
+
+        dialog._next_page_button.click()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_group == (1, 2)
+        assert dialog._page_index == 1
+        assert dialog._page_counter_label.text() == "2-3 / 5"
+        assert dialog._page_image is not None
+        assert dialog._page_image.size() == QSize(1200, 800)
+        left = dialog._page_image.pixelColor(300, 200)
+        right = dialog._page_image.pixelColor(900, 200)
+        assert left.green() > left.red() and right.red() > right.green()
+
+        dialog._next_page_button.click()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_group == (3, 4)
+        assert dialog._page_counter_label.text() == "4-5 / 5"
+        assert dialog._next_page_button.isEnabled() is False
+    finally:
+        _dispose(dialog, qapp)
+
+    odd = write_comic_fixture(tmp_path, "odd_tail")
+    odd_dialog = _show(ReaderDialog(context, odd.path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(odd_dialog, qapp)
+        odd_dialog._set_comic_layout("double")
+        qapp.processEvents()
+        _wait_comic_loaded(odd_dialog, qapp)
+        assert odd_dialog._comic_spreads == ((0, 1), (2, 3), (4,))
+        seen: list[int] = []
+        while True:
+            seen.extend(odd_dialog._comic_group)
+            if not odd_dialog._next_page_button.isEnabled():
+                break
+            odd_dialog._next_page_button.click()
+            qapp.processEvents()
+            _wait_comic_loaded(odd_dialog, qapp)
+        assert sorted(seen) == [0, 1, 2, 3, 4]
+        assert odd_dialog._page_counter_label.text() == "5 / 5"
+    finally:
+        _dispose(odd_dialog, qapp)
+
+    wide = write_comic_fixture(tmp_path, "wide_spread")
+    wide_dialog = _show(ReaderDialog(context, wide.path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(wide_dialog, qapp)
+        wide_dialog._set_comic_layout("double")
+        qapp.processEvents()
+        _wait_comic_loaded(wide_dialog, qapp)
+        assert wide_dialog._comic_spreads == ((0,), (1,), (2, 3))
+        wide_dialog._next_page_button.click()
+        qapp.processEvents()
+        _wait_comic_loaded(wide_dialog, qapp)
+        assert wide_dialog._page_index == 1
+        assert wide_dialog._page_counter_label.text() == "2 / 4"
+        assert wide_dialog._page_image is not None
+        assert wide_dialog._page_image.size() == QSize(1400, 800)
+        wide_dialog._next_page_button.click()
+        qapp.processEvents()
+        _wait_comic_loaded(wide_dialog, qapp)
+        assert wide_dialog._comic_group == (2, 3)
+        assert wide_dialog._page_counter_label.text() == "3-4 / 4"
+    finally:
+        _dispose(wide_dialog, qapp)
+
+
+def test_comic_rtl_reverses_spread_and_arrow_keys(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-rtl-home")
+    fixture = write_comic_fixture(tmp_path, "rtl")
+    dialog = _show(ReaderDialog(context, fixture.path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_layout("double")
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_direction("rtl")
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_direction == "rtl"
+        assert dialog._comic_hint_label.text() == "← / → 翻页（右 → 左）/ Esc 关闭"
+        assert dialog._comic_group == (0, 1)
+        assert dialog._page_counter_label.text() == "1-2 / 4"
+        assert dialog._page_image is not None
+        assert dialog._page_image.size() == QSize(1200, 800)
+        # RTL puts page 0 on the right and page 1 on the left.
+        left = dialog._page_image.pixelColor(300, 200)
+        right = dialog._page_image.pixelColor(900, 200)
+        assert left.blue() > left.red()
+        assert right.red() > right.blue()
+
+        # Right arrow goes back (stays on the first spread); left goes forward.
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert dialog._page_index == 0
+        assert dialog._comic_spread_index == 0
+        QTest.keyClick(dialog, Qt.Key.Key_Left)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_group == (2, 3)
+        assert dialog._page_index == 2
+        assert dialog._page_counter_label.text() == "3-4 / 4"
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_group == (0, 1)
+        # PageDown/PageUp keep their previous/next semantics in RTL.
+        QTest.keyClick(dialog, Qt.Key.Key_PageDown)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_group == (2, 3)
+        QTest.keyClick(dialog, Qt.Key.Key_PageUp)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_group == (0, 1)
+        assert context.settings_store.load().reader_comic_direction == "rtl"
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_comic_lr_rl_single_double_manga_double_visit_every_page(qapp, tmp_path: Path) -> None:
+    fixture = write_comic_fixture(tmp_path, "cover_offset")
+    for layout in ("single", "double", "manga_double"):
+        for direction in ("ltr", "rtl"):
+            context = _context(tmp_path, f"comic-pages-{layout}-{direction}")
+            dialog = _show(ReaderDialog(context, fixture.path), qapp, width=1000, height=760)
+            try:
+                _wait_comic_loaded(dialog, qapp)
+                dialog._set_comic_layout(layout)
+                qapp.processEvents()
+                _wait_comic_loaded(dialog, qapp)
+                dialog._set_comic_direction(direction)
+                qapp.processEvents()
+                _wait_comic_loaded(dialog, qapp)
+                seen: list[int] = []
+                while True:
+                    seen.extend(dialog._comic_group)
+                    if not dialog._next_page_button.isEnabled():
+                        break
+                    dialog._next_page_button.click()
+                    qapp.processEvents()
+                    _wait_comic_loaded(dialog, qapp)
+                assert sorted(seen) == [0, 1, 2, 3, 4], (layout, direction, seen)
+                assert len(seen) == len(set(seen))
+            finally:
+                _dispose(dialog, qapp)
+
+
+def test_comic_fit_width_original_and_wide_height_scroll(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-fit-home")
+    path = _write_cbz(tmp_path / "fit.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_fit("width")
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        scroll = dialog._comic_scroll
+        assert dialog._page_label.width() == scroll.viewport().width()
+        pixmap = dialog._page_label.pixmap()
+        assert pixmap.width() == dialog._page_label.width()
+        assert pixmap.height() == dialog._page_label.height()
+        assert pixmap.width() / pixmap.height() == pytest.approx(800 / 1200, abs=0.01)
+        assert scroll.verticalScrollBar().maximum() > 0
+        assert scroll.horizontalScrollBar().maximum() == 0
+
+        dialog._set_comic_fit("original")
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._page_image is not None and dialog._page_image.size() == QSize(800, 1200)
+        assert dialog._page_label.pixmap().size() == QSize(800, 1200)
+        assert dialog._page_label.size() == QSize(800, 1200)
+        assert context.settings_store.load().reader_comic_fit == "original"
+    finally:
+        _dispose(dialog, qapp)
+
+    wide_path = _write_cbz(
+        tmp_path / "wide-page.cbz", {"01.png": _image_bytes((120, 90, 200), size=(1400, 800))}
+    )
+    wide_dialog = _show(ReaderDialog(context, wide_path), qapp, width=1100, height=800)
+    try:
+        wide_dialog._set_comic_fit("height")
+        qapp.processEvents()
+        _wait_comic_loaded(wide_dialog, qapp)
+        scroll = wide_dialog._comic_scroll
+        assert wide_dialog._page_label.width() > scroll.viewport().width()
+        assert scroll.horizontalScrollBar().maximum() > 0
+        assert wide_dialog._page_label.height() == scroll.viewport().height()
+    finally:
+        _dispose(wide_dialog, qapp)
+
+
+def test_comic_options_menu_localizes_and_persists(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-options-home")
+    path = _write_cbz(tmp_path / "options.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        for language in ("zh_CN", "en", "ja"):
+            context.translator.set_language(language)
+            dialog._t = context.translator.tr
+            menu = dialog._build_comic_options_menu()
+            labels = [action.text() for action in menu.actions()]
+            assert context.translator.tr("reader.comic.section_direction") in labels
+            assert context.translator.tr("reader.comic.section_layout") in labels
+            assert context.translator.tr("reader.comic.section_fit") in labels
+            assert context.translator.tr("reader.comic.section_mode") in labels
+            data = [action.data() for action in menu.actions() if action.data() is not None]
+            assert ("direction", "ltr") in data and ("direction", "rtl") in data
+            assert ("layout", "single") in data and ("layout", "manga_double") in data
+            assert ("fit", "height") in data and ("fit", "original") in data
+            assert ("webtoon", False) in data
+            assert dialog._comic_options_button.text() == "选项"
+            menu.deleteLater()
+            qapp.processEvents()
+        context.translator.set_language("zh_CN")
+        dialog._t = context.translator.tr
+        menu = dialog._build_comic_options_menu()
+        actions = {action.data(): action for action in menu.actions() if action.data() is not None}
+        actions[("direction", "rtl")].trigger()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_direction == "rtl"
+        assert context.settings_store.load().reader_comic_direction == "rtl"
+        assert dialog._comic_hint_label.text() == "← / → 翻页（右 → 左）/ Esc 关闭"
+
+        menu = dialog._build_comic_options_menu()
+        actions = {action.data(): action for action in menu.actions() if action.data() is not None}
+        actions[("layout", "double")].trigger()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_layout == "double"
+        assert context.settings_store.load().reader_comic_layout == "double"
+        assert dialog._comic_spreads == ((0, 1), (2,))
+        assert dialog._page_counter_label.text() == "1-2 / 3"
+
+        menu = dialog._build_comic_options_menu()
+        actions = {action.data(): action for action in menu.actions() if action.data() is not None}
+        actions[("webtoon", False)].trigger()
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        assert dialog._comic_webtoon is True
+        assert dialog._stack.currentWidget() is dialog._comic_webtoon_view
+        assert context.settings_store.load().reader_comic_webtoon is True
+        assert dialog._comic_hint_label.text() == "滚轮上下滚动 / ← → 跳页 / Esc 关闭"
+
+        menu = dialog._build_comic_options_menu()
+        actions = {action.data(): action for action in menu.actions() if action.data() is not None}
+        actions[("webtoon", True)].trigger()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_webtoon is False
+        assert dialog._stack.currentWidget() is dialog._comic_page
+        assert context.settings_store.load().reader_comic_webtoon is False
+        assert dialog._page_counter_label.text() == "1-2 / 3"
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_comic_webtoon_broken_page_keeps_scrolling(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-webtoon-broken-home")
+    fixture = write_comic_fixture(tmp_path, "broken_page")
+    dialog = _show(ReaderDialog(context, fixture.path), qapp, width=1000, height=760)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_fit("width")
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        view = dialog._comic_webtoon_view
+        view.scroll_to_page(1)
+        qapp.processEvents()
+        import time
+
+        deadline = time.monotonic() + 5.0
+        while 1 not in view.error_indices() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.004)
+        assert 1 in view.error_indices()
+        assert dialog._comic_webtoon_failed == {1}
+        view.scroll_to_page(2)
+        qapp.processEvents()
+        _wait_webtoon_page(dialog, qapp, 2)
+        assert 2 in view.loaded_indices()
+        assert dialog._comic_webtoon_anchor == 2
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_comic_webtoon_lazy_scroll_cache_and_position_restore(qapp, tmp_path: Path) -> None:
+    context = _context(tmp_path, "comic-webtoon-home")
+    pages = {
+        f"{index:02d}.png": _image_bytes((40 + index * 15, 120, 200 - index * 8), size=(360, 1600))
+        for index in range(12)
+    }
+    path = _write_cbz(tmp_path / "long-strip.cbz", pages)
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_fit("width")
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        view = dialog._comic_webtoon_view
+        assert dialog._stack.currentWidget() is view
+        assert len(dialog._comic_webtoon_page_sizes) == 12
+        assert all(
+            size.width() == view.viewport().width() for size in dialog._comic_webtoon_page_sizes
+        )
+        assert len(view.loaded_indices()) < 12
+        assert 0 in view.loaded_indices()
+        assert len(dialog._comic_webtoon_cache) <= dialog.WEBTOON_CACHE_LIMIT
+        assert context.settings_store.load().reader_comic_webtoon is True
+        assert dialog._comic_hint_label.text() == "滚轮上下滚动 / ← → 跳页 / Esc 关闭"
+
+        for index in range(1, 12):
+            view.scroll_to_page(index)
+            qapp.processEvents()
+            _wait_webtoon_page(dialog, qapp, index)
+            assert len(dialog._comic_webtoon_cache) <= dialog.WEBTOON_CACHE_LIMIT
+            assert len(dialog._comic_webtoon_cache) == len(
+                dialog._comic_webtoon_view.loaded_indices()
+            )
+        assert 11 in view.loaded_indices()
+        assert 0 not in dialog._comic_webtoon_cache
+        assert dialog._page_index == 11
+        assert dialog._page_counter_label.text() == "12 / 12"
+        assert dialog._next_page_button.isEnabled() is False
+        assert len(dialog._comic_webtoon_cache) <= dialog.WEBTOON_CACHE_LIMIT
+
+        view.scroll_to_page(6)
+        qapp.processEvents()
+        _wait_webtoon_page(dialog, qapp, 6)
+        saved_ratio = view.scroll_ratio()
+        dialog.close()
+        qapp.processEvents()
+        saved = _saved_locator(context, path)
+        assert saved["kind"] == "comic"
+        assert saved["index"] == 6
+        assert saved["scroll_ratio"] == pytest.approx(saved_ratio, abs=0.01)
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    restored = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        _wait_webtoon_ready(restored, qapp)
+        assert restored._comic_webtoon is True
+        assert restored._stack.currentWidget() is restored._comic_webtoon_view
+        _wait_webtoon_page(restored, qapp, 6)
+        assert restored._comic_webtoon_view.scroll_ratio() == pytest.approx(saved_ratio, abs=0.05)
+        assert abs(restored._page_index - 6) <= 1
+    finally:
+        _dispose(restored, qapp)
+
+
+def test_comic_webtoon_close_cancels_pending_decode(qapp, tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+
+    import media_library.ui.reader_comic_view as reader_comic_module
+
+    context = _context(tmp_path, "comic-webtoon-cancel-home")
+    path = _write_cbz(tmp_path / "cancel-strip.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        gate = threading.Event()
+        entered = threading.Event()
+        real_read = reader_comic_module.read_comic_page
+
+        def blocked_read(read_path: Path, name: str) -> bytes:
+            entered.set()
+            gate.wait(2.0)
+            return real_read(read_path, name)
+
+        monkeypatch.setattr(reader_comic_module, "read_comic_page", blocked_read)
+        dialog._set_comic_webtoon(True)
+        deadline = time.monotonic() + 2.0
+        while not entered.is_set() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert entered.is_set()
+        assert dialog._comic_webtoon_pending
+        dialog.close()
+        qapp.processEvents()
+        assert dialog._shut_down is True
+        assert dialog._comic_webtoon_pending == {}
+        gate.set()
+        deadline = time.monotonic() + 1.5
+        while dialog._comic_pool.activeThreadCount() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        qapp.processEvents()
+        assert dialog._comic_webtoon_view.loaded_indices() == set()
+        assert dialog._comic_webtoon_cache == {}
+    finally:
+        gate.set()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_comic_menu_modes_fit_minimum_size_without_overflow(qapp, tmp_path: Path) -> None:
+    from ui_layout_audit import audit_layout, format_findings
+
+    for language in ("zh_CN", "en", "ja"):
+        context = _context(tmp_path, f"comic-options-layout-{language}")
+        context.translator.set_language(language)
+        path = _write_cbz(tmp_path / f"漫画选项-{language}.cbz")
+        dialog = _show(ReaderDialog(context, path), qapp, width=880, height=620)
+        try:
+            _wait_comic_loaded(dialog, qapp)
+            for mode in ("rtl", "webtoon"):
+                if mode == "rtl":
+                    dialog._set_comic_direction("rtl")
+                    qapp.processEvents()
+                    _wait_comic_loaded(dialog, qapp)
+                else:
+                    dialog._set_comic_webtoon(True)
+                    qapp.processEvents()
+                    _wait_webtoon_ready(dialog, qapp)
+                    _wait_webtoon_page(dialog, qapp, 0)
+                for immersive in (True, False):
+                    dialog._immersive_button.setChecked(immersive)
+                    qapp.processEvents()
+                    if mode == "webtoon":
+                        _wait_webtoon_ready(dialog, qapp)
+                    else:
+                        _wait_comic_loaded(dialog, qapp)
+                    root = dialog._root
+                    for bar in (dialog._header_widget, dialog._comic_controls):
+                        assert bar.isVisible() is True
+                        geom = bar.geometry()
+                        assert geom.left() >= 0 and geom.top() >= 0
+                        assert geom.right() <= root.width()
+                        assert geom.bottom() <= root.height()
+                        layout = bar.layout()
+                        required = 0
+                        spacing = layout.spacing() if layout is not None else 0
+                        visible_children = 0
+                        if layout is not None:
+                            for index in range(layout.count()):
+                                item = layout.itemAt(index)
+                                widget = item.widget() if item is not None else None
+                                if widget is not None and widget.isVisible():
+                                    visible_children += 1
+                                    required += widget.minimumSizeHint().width()
+                            required += max(0, visible_children - 1) * spacing
+                        assert required <= bar.width() + 1, (
+                            language,
+                            mode,
+                            immersive,
+                            required,
+                            bar.width(),
+                        )
+                    if not immersive:
+                        findings = audit_layout(dialog)
+                        assert findings == [], format_findings(
+                            f"Comic options reader [{language}/{mode}]", findings
+                        )
+        finally:
+            _dispose(dialog, qapp)
 
 
 # --------------------------------------------------------------------- errors / empty

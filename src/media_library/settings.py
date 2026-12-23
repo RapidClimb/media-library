@@ -11,6 +11,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import credentials
+from .comic_layout import (
+    COMIC_DIRECTIONS,
+    COMIC_FITS,
+    COMIC_LAYOUTS,
+    DEFAULT_COMIC_DIRECTION,
+    DEFAULT_COMIC_FIT,
+    DEFAULT_COMIC_LAYOUT,
+    normalize_comic_choice,
+)
 from .credentials import CredentialError, CredentialStore
 from .filters import LibraryFilterState
 from .i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
@@ -116,6 +125,10 @@ class AppSettings:
     remember_window_state: bool = True
     library_view_mode: str = DEFAULT_LIBRARY_VIEW_MODE
     reader_comic_immersive: bool = True
+    reader_comic_direction: str = DEFAULT_COMIC_DIRECTION
+    reader_comic_layout: str = DEFAULT_COMIC_LAYOUT
+    reader_comic_fit: str = DEFAULT_COMIC_FIT
+    reader_comic_webtoon: bool = False
 
 
 class SettingsStore:
@@ -337,6 +350,26 @@ class SettingsStore:
         if not isinstance(reader_comic_immersive, bool):
             logger.warning("Invalid reader_comic_immersive setting; using immersive by default")
             reader_comic_immersive = True
+        raw_direction = raw.get("reader_comic_direction", DEFAULT_COMIC_DIRECTION)
+        reader_comic_direction = normalize_comic_choice(
+            raw_direction, COMIC_DIRECTIONS, DEFAULT_COMIC_DIRECTION
+        )
+        if reader_comic_direction != raw_direction:
+            logger.warning("Invalid reader_comic_direction setting; using left-to-right")
+        raw_layout = raw.get("reader_comic_layout", DEFAULT_COMIC_LAYOUT)
+        reader_comic_layout = normalize_comic_choice(
+            raw_layout, COMIC_LAYOUTS, DEFAULT_COMIC_LAYOUT
+        )
+        if reader_comic_layout != raw_layout:
+            logger.warning("Invalid reader_comic_layout setting; using single page")
+        raw_fit = raw.get("reader_comic_fit", DEFAULT_COMIC_FIT)
+        reader_comic_fit = normalize_comic_choice(raw_fit, COMIC_FITS, DEFAULT_COMIC_FIT)
+        if reader_comic_fit != raw_fit:
+            logger.warning("Invalid reader_comic_fit setting; using fit height")
+        reader_comic_webtoon = raw.get("reader_comic_webtoon", False)
+        if not isinstance(reader_comic_webtoon, bool):
+            logger.warning("Invalid reader_comic_webtoon setting; using paged mode")
+            reader_comic_webtoon = False
         return AppSettings(
             language=language,
             theme=theme,
@@ -359,6 +392,10 @@ class SettingsStore:
             remember_window_state=remember_window_state,
             library_view_mode=library_view_mode,
             reader_comic_immersive=reader_comic_immersive,
+            reader_comic_direction=reader_comic_direction,
+            reader_comic_layout=reader_comic_layout,
+            reader_comic_fit=reader_comic_fit,
+            reader_comic_webtoon=reader_comic_webtoon,
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -431,6 +468,14 @@ class SettingsStore:
             raise ValueError(f"Unsupported library_view_mode: {settings.library_view_mode!r}")
         if not isinstance(settings.reader_comic_immersive, bool):
             raise ValueError("reader_comic_immersive must be a boolean")
+        if settings.reader_comic_direction not in COMIC_DIRECTIONS:
+            raise ValueError(f"reader_comic_direction must be one of {', '.join(COMIC_DIRECTIONS)}")
+        if settings.reader_comic_layout not in COMIC_LAYOUTS:
+            raise ValueError(f"reader_comic_layout must be one of {', '.join(COMIC_LAYOUTS)}")
+        if settings.reader_comic_fit not in COMIC_FITS:
+            raise ValueError(f"reader_comic_fit must be one of {', '.join(COMIC_FITS)}")
+        if not isinstance(settings.reader_comic_webtoon, bool):
+            raise ValueError("reader_comic_webtoon must be a boolean")
         online_sources = normalize_online_metadata_sources(settings.online_metadata_sources)
         tmdb_api_key = normalize_api_key(settings.tmdb_api_key)
         payload = {
@@ -453,6 +498,10 @@ class SettingsStore:
             "remember_window_state": settings.remember_window_state,
             "library_view_mode": settings.library_view_mode,
             "reader_comic_immersive": settings.reader_comic_immersive,
+            "reader_comic_direction": settings.reader_comic_direction,
+            "reader_comic_layout": settings.reader_comic_layout,
+            "reader_comic_fit": settings.reader_comic_fit,
+            "reader_comic_webtoon": settings.reader_comic_webtoon,
             "view_state": settings.view_state.to_dict(),
             "online_metadata_sources": list(online_sources),
         }

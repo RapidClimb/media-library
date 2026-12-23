@@ -65,6 +65,7 @@ class ReaderViewMixinBase(_MixinBase):
     COMIC_EDGE_MARGIN: int
     COMIC_HEADER_GAP: int
     COMIC_STACK_GAP: int
+    WEBTOON_CACHE_LIMIT: int
 
     # -- dialog state created in ReaderDialog.__init__
     _context: Any
@@ -84,6 +85,25 @@ class ReaderViewMixinBase(_MixinBase):
     _measure_index: Any
     _measure_width: Any
     _comic_immersive: Any
+    _comic_direction: Any
+    _comic_layout: Any
+    _comic_fit: Any
+    _comic_webtoon: Any
+    _comic_page_sizes: Any
+    _comic_spreads: Any
+    _comic_group: Any
+    _comic_spread_index: Any
+    _comic_webtoon_cache: Any
+    _comic_webtoon_pending: Any
+    _comic_webtoon_failed: Any
+    _comic_webtoon_generation: Any
+    _comic_webtoon_anchor: Any
+    _comic_webtoon_page_sizes: Any
+    _comic_webtoon_layout_ready: Any
+    _comic_webtoon_restore_anchor: Any
+    _comic_webtoon_restore_ratio: Any
+    _comic_pending_webtoon_ratio: Any
+    _comic_webtoon_last_config: Any
     _shut_down: Any
     _progress_percent: Any
     _toc_entries: Any
@@ -136,6 +156,7 @@ class ReaderViewMixinBase(_MixinBase):
     _prev_page_button: Any
     _page_counter_label: Any
     _next_page_button: Any
+    _comic_options_button: Any
     _comic_hint_label: Any
     _comic_progress_label: Any
     _immersive_button: Any
@@ -150,7 +171,10 @@ class ReaderViewMixinBase(_MixinBase):
     _chapter_title_label: Any
     _text_edit: Any
     _comic_page: Any
+    _comic_scroll: Any
     _page_label: Any
+    _comic_webtoon_view: Any
+    _comic_webtoon_save_timer: Any
     _message_label: Any
     _comic_overlay_timer: Any
     _comic_shortcuts: Any
@@ -194,4 +218,19 @@ class ReaderViewMixinBase(_MixinBase):
         raise NotImplementedError
 
     def _enable_comic_shortcuts(self, enabled: bool) -> None:
+        raise NotImplementedError
+
+    def _update_comic_hint(self) -> None:
+        raise NotImplementedError
+
+    def _cancel_comic_paged_decode(self) -> None:
+        raise NotImplementedError
+
+    def _rebuild_comic_spreads(self, *, preserve_page: int | None = None) -> None:
+        raise NotImplementedError
+
+    def _load_comic_page(self) -> None:
+        raise NotImplementedError
+
+    def _update_comic_controls(self) -> None:
         raise NotImplementedError

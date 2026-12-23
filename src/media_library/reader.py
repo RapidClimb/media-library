@@ -957,6 +957,61 @@ def read_comic_page(path: Path | str, page: str) -> bytes:
         raise ReaderError(f"无法读取漫画页面 {page}：{exc}") from exc
 
 
+_COMIC_HEADER_PROBE_BYTES = 262_144
+
+
+def _probe_image_size(data: bytes) -> tuple[int, int] | None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(data)) as image:
+            width, height = image.size
+    except Exception:  # noqa: BLE001 - corrupt/unsupported pages stay unknown
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return int(width), int(height)
+
+
+def probe_comic_page_sizes(
+    path: Path | str, pages: Sequence[str]
+) -> tuple[tuple[int, int] | None, ...]:
+    """Read image dimensions for spread planning without decoding every page.
+
+    The first 256 KiB of each zip member are enough for PNG/GIF/WebP and most
+    JPEG headers; unknown or corrupt members yield ``None`` and the reader
+    falls back to treating them as regular portrait pages.
+    """
+    target = Path(path)
+    result: list[tuple[int, int] | None] = []
+    try:
+        with zipfile.ZipFile(target) as archive:
+            for page in pages:
+                size: tuple[int, int] | None = None
+                try:
+                    info = archive.getinfo(page)
+                    if info.file_size <= _MAX_COMIC_PAGE_BYTES:
+                        with archive.open(info) as handle:
+                            prefix = handle.read(_COMIC_HEADER_PROBE_BYTES)
+                        size = _probe_image_size(prefix)
+                        if size is None:
+                            data = _read_archive_member(
+                                archive,
+                                page,
+                                limit=_MAX_COMIC_PAGE_BYTES,
+                                label=f"漫画页面 {page}",
+                            )
+                            size = _probe_image_size(data)
+                except (KeyError, zipfile.BadZipFile, OSError, RuntimeError, ReaderError):
+                    size = None
+                result.append(size)
+    except (zipfile.BadZipFile, OSError, RuntimeError):
+        return tuple(None for _ in pages)
+    return tuple(result)
+
+
 # --------------------------------------------------------------------- dispatch
 
 
@@ -1190,9 +1245,22 @@ def text_locator(chapter: int, char: int) -> str:
     )
 
 
-def comic_locator(index: int) -> str:
-    """Encode a zero-based comic page index as a locator string."""
-    return json.dumps({"kind": "comic", "index": max(0, int(index))}, separators=(",", ":"))
+def comic_locator(index: int, scroll_ratio: float | None = None) -> str:
+    """Encode a zero-based comic page index as a locator string.
+
+    Webtoon positions also store a clamped vertical scroll ratio; paged
+    positions keep the original two-key payload for compatibility.
+    """
+    payload: dict[str, object] = {"kind": "comic", "index": max(0, int(index))}
+    if scroll_ratio is not None:
+        try:
+            ratio = float(scroll_ratio)
+        except (TypeError, ValueError):
+            ratio = 0.0
+        if not math.isfinite(ratio):
+            ratio = 0.0
+        payload["scroll_ratio"] = max(0.0, min(1.0, ratio))
+    return json.dumps(payload, separators=(",", ":"))
 
 
 def pdf_locator(page: int, scroll_ratio: float = 0.0) -> str:

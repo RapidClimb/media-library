@@ -244,6 +244,10 @@ def test_settings_dialog_changes_language_and_theme_live(
             "remember_window_state": True,
             "library_view_mode": "cards",
             "reader_comic_immersive": True,
+            "reader_comic_direction": "ltr",
+            "reader_comic_layout": "single",
+            "reader_comic_fit": "height",
+            "reader_comic_webtoon": False,
             "online_metadata_sources": ["steam", "bangumi", "vndb", "tmdb", "dlsite"],
             "view_state": {
                 "category": "all",

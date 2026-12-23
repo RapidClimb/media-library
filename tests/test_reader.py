@@ -14,6 +14,13 @@ from comic_fixtures import COMIC_FIXTURE_SPECS, write_comic_fixture, write_inval
 from PIL import Image, UnidentifiedImageError
 
 from media_library.app import bootstrap
+from media_library.comic_layout import (
+    build_comic_spreads,
+    comic_spread_index,
+    fit_comic_size,
+    spread_natural_size,
+    visual_page_order,
+)
 from media_library.database import Database
 from media_library.reader import (
     BookChapter,
@@ -33,6 +40,7 @@ from media_library.reader import (
     load_txt,
     locate_in_book,
     normalize_reading_path,
+    probe_comic_page_sizes,
     read_comic_page,
     save_reading_position,
     text_locator,
@@ -1073,3 +1081,65 @@ def test_locate_in_book_maps_offsets_and_prefers_nearest_match() -> None:
         path=Path("e.epub"), kind="epub", title="E", chapters=(BookChapter("", "  "),)
     )
     assert locate_in_book(empty, "needle", 0) is None
+
+
+# --------------------------------------------------------------------- N-02 comic layout
+
+
+@pytest.mark.parametrize(
+    ("case", "layout", "expected"),
+    [
+        ("two_page", "double", ((0, 1),)),
+        ("cover_offset", "manga_double", ((0,), (1, 2), (3, 4))),
+        ("odd_tail", "double", ((0, 1), (2, 3), (4,))),
+        ("wide_spread", "double", ((0,), (1,), (2, 3))),
+        ("rtl", "double", ((0, 1), (2, 3))),
+        ("webtoon", "single", ((0,), (1,), (2,), (3,), (4,))),
+    ],
+)
+def test_comic_layout_pairs_fixture_pages(
+    tmp_path: Path, case: str, layout: str, expected: tuple[tuple[int, ...], ...]
+) -> None:
+    fixture = write_comic_fixture(tmp_path, case)
+    sizes = probe_comic_page_sizes(fixture.path, fixture.page_names)
+    assert len(sizes) == len(fixture.spec.pages)
+    assert all(size is not None for size in sizes)
+    for size, page in zip(sizes, fixture.spec.pages, strict=True):
+        assert size == (page.width, page.height)
+    spreads = build_comic_spreads(len(fixture.page_names), sizes, layout)
+    assert spreads == expected
+    if case in {"cover_offset", "odd_tail", "wide_spread", "rtl"}:
+        assert expected == fixture.spec.expected_spreads
+    assert comic_spread_index(spreads, len(fixture.page_names) - 1) == len(spreads) - 1
+
+
+def test_comic_layout_visual_order_fit_and_unknown_sizes(tmp_path: Path) -> None:
+    assert visual_page_order((0, 1), "ltr") == (0, 1)
+    assert visual_page_order((0, 1), "rtl") == (1, 0)
+    assert visual_page_order((2,), "rtl") == (2,)
+    assert fit_comic_size(800, 1200, 1000, 600, "height") == (400, 600)
+    assert fit_comic_size(800, 1200, 1000, 600, "width") == (1000, 1500)
+    assert fit_comic_size(800, 1200, 1000, 600, "original") == (800, 1200)
+    assert spread_natural_size([(600, 800), (600, 800)], (0, 1)) == (1200, 800)
+    assert spread_natural_size([(600, 800), None], (0, 1)) is None
+    assert build_comic_spreads(3, [None, None, None], "double") == ((0, 1), (2,))
+    assert build_comic_spreads(0, [], "double") == ()
+
+    broken = write_comic_fixture(tmp_path, "broken_page")
+    sizes = probe_comic_page_sizes(broken.path, broken.page_names)
+    assert sizes[0] == (600, 800)
+    assert sizes[1] is None
+    assert sizes[2] == (600, 800)
+    assert build_comic_spreads(3, sizes, "double") == ((0, 1), (2,))
+    assert build_comic_spreads(3, sizes, "manga_double") == ((0,), (1, 2))
+
+
+def test_comic_locator_keeps_paged_shape_and_round_trips_scroll_ratio() -> None:
+    import json
+
+    assert json.loads(comic_locator(2)) == {"kind": "comic", "index": 2}
+    payload = json.loads(comic_locator(3, 0.25))
+    assert payload == {"kind": "comic", "index": 3, "scroll_ratio": 0.25}
+    assert json.loads(comic_locator(1, 2.5))["scroll_ratio"] == 1.0
+    assert json.loads(comic_locator(1, -3))["scroll_ratio"] == 0.0
+    assert json.loads(comic_locator(1, float("nan")))["scroll_ratio"] == 0.0

@@ -1,24 +1,57 @@
 """Comic page view, overlays and async page decoding for the reader.
 
 Mixin plus the worker runtime classes extracted from
-:mod:`media_library.ui.reader_dialog`.  N-02 extends this module with reading
-direction, spreads and Webtoon scrolling.
+:mod:`media_library.ui.reader_dialog`.  N-02 adds RTL reading, single /
+double / manga spreads, fit height / width / original and a lazy Webtoon
+scroll view; spread pairing and fit arithmetic live in
+:mod:`media_library.comic_layout`.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from collections import OrderedDict
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QObject, QPoint, QRunnable, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QColor,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ..reader import ReaderError, comic_locator, read_comic_page
+from ..comic_layout import (
+    COMIC_DIRECTIONS,
+    COMIC_FITS,
+    COMIC_LAYOUTS,
+    build_comic_spreads,
+    comic_spread_index,
+    fit_comic_size,
+    normalize_comic_choice,
+    visual_page_order,
+)
+from ..reader import ReaderError, comic_locator, probe_comic_page_sizes, read_comic_page
 from .endfield import token_color
+from .endfield_menu import EndfieldMenu
 from .paint_kit import ui_font
-from .reader_view_base import ReaderViewMixinBase, coerce_index
+from .reader_comic_webtoon import ComicWebtoonView
+from .reader_comic_webtoon_view import ReaderComicWebtoonMixin
+from .reader_view_base import coerce_index
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +76,40 @@ class _ComicDecodeBridge(QObject):
     finished = Signal(object)
 
 
+def _compose_spread_images(images: list[QImage]) -> QImage:
+    """Compose page images left-to-right at a shared pixel height."""
+    if not images:
+        return QImage()
+    if len(images) == 1:
+        return images[0]
+    target_height = max(1, max(image.height() for image in images))
+    widths = [
+        max(1, round(image.width() * target_height / max(1, image.height()))) for image in images
+    ]
+    canvas = QImage(max(1, sum(widths)), target_height, QImage.Format.Format_ARGB32_Premultiplied)
+    canvas.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    x = 0
+    try:
+        for image, width in zip(images, widths, strict=True):
+            if (image.width(), image.height()) != (width, target_height):
+                scaled = image.scaled(
+                    QSize(width, target_height),
+                    Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            else:
+                scaled = image
+            painter.drawImage(x, 0, scaled)
+            x += width
+    finally:
+        painter.end()
+    return canvas
+
+
 class _ComicDecodeTask(QRunnable):
-    """Decode / scale a comic page or rescale a cached page off the GUI thread."""
+    """Decode / scale a comic page, a spread, or a Webtoon page off-thread."""
 
     def __init__(
         self,
@@ -57,6 +122,10 @@ class _ComicDecodeTask(QRunnable):
         bridge: _ComicDecodeBridge,
         path: Path | None = None,
         page_name: str = "",
+        page_names: tuple[str, ...] = (),
+        page_indices: tuple[int, ...] = (),
+        fit_mode: str = "exact",
+        viewport: QSize | None = None,
         source_image: QImage | None = None,
     ) -> None:
         super().__init__()
@@ -67,51 +136,91 @@ class _ComicDecodeTask(QRunnable):
         self._token = token
         self._bridge = bridge
         self._path = path
-        self._page_name = page_name
+        if page_names:
+            self._page_names = tuple(page_names)
+        elif page_name:
+            self._page_names = (page_name,)
+        else:
+            self._page_names = ()
+        self._page_indices = tuple(page_indices) or (page_index,)
+        self._fit_mode = fit_mode
+        self._viewport = QSize(viewport) if viewport is not None else QSize()
         self._source_image = source_image
 
     def run(self) -> None:  # noqa: D401 - QRunnable override
         original: QImage | None = None
-        payload: tuple[str, int, int, QSize, QImage | None, QImage | None, str]
+        image: QImage | None = None
+        failed_name = ""
+        payload: tuple[str, int, int, QSize, QImage | None, QImage | None, str, str]
         try:
             if self._token.cancelled:
                 return
-            if self._kind == "load":
+            if self._kind in ("load", "webtoon"):
                 if self._path is None:
                     raise ReaderError("missing comic path")
-                data = read_comic_page(self._path, self._page_name)
-                if self._token.cancelled:
-                    return
-                image = QImage.fromData(data)
-                if image.isNull():
-                    raise ReaderError(f"invalid image data for {self._page_name}")
-                original = image
+                decoded: list[QImage] = []
+                for name in self._page_names:
+                    failed_name = name
+                    data = read_comic_page(self._path, name)
+                    if self._token.cancelled:
+                        return
+                    page = QImage.fromData(data)
+                    if page.isNull():
+                        raise ReaderError(f"invalid image data for {name}")
+                    decoded.append(page)
+                if not decoded:
+                    raise ReaderError("no comic pages requested")
+                original = decoded[0] if len(decoded) == 1 else _compose_spread_images(decoded)
+                image = original
             else:
                 source_image = self._source_image
                 if source_image is None or source_image.isNull():
                     raise ReaderError("no decoded comic page to scale")
                 image = source_image
-            if self._token.cancelled:
+            if self._token.cancelled or image is None:
                 return
-            target = self._target
-            if target.width() > 1 and target.height() > 1:
-                scaled = image.scaled(
-                    target,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
+            if self._fit_mode == "exact":
+                target = self._target
+                if target.width() > 1 and target.height() > 1:
+                    scaled = image.scaled(
+                        target,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                else:
+                    scaled = image
+                payload_target = target
             else:
-                scaled = image
+                viewport = self._viewport
+                width, height = fit_comic_size(
+                    image.width(),
+                    image.height(),
+                    viewport.width(),
+                    viewport.height(),
+                    self._fit_mode,
+                )
+                payload_target = viewport
+                if (width, height) == (image.width(), image.height()):
+                    scaled = image
+                elif width > 1 and height > 1:
+                    scaled = image.scaled(
+                        QSize(width, height),
+                        Qt.AspectRatioMode.IgnoreAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                else:
+                    scaled = image
             if self._token.cancelled:
                 return
             payload = (
                 self._kind,
                 self._generation,
                 self._page_index,
-                target,
+                payload_target,
                 scaled,
                 original,
                 "",
+                failed_name,
             )
         except Exception as exc:  # noqa: BLE001 - reported to the page UI
             if self._token.cancelled:
@@ -124,6 +233,7 @@ class _ComicDecodeTask(QRunnable):
                 None,
                 original,
                 str(exc),
+                failed_name,
             )
         self._bridge.finished.emit(payload)
 
@@ -149,8 +259,10 @@ class _OverlayBar(QWidget):
         super().paintEvent(event)
 
 
-class ReaderComicViewMixin(ReaderViewMixinBase):
+class ReaderComicViewMixin(ReaderComicWebtoonMixin):
     """Comic page canvas, immersive overlays and page navigation."""
+
+    WEBTOON_CACHE_LIMIT = 8
 
     def _build_comic_page(self) -> None:
         t = self._t
@@ -159,25 +271,49 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         self._comic_page.installEventFilter(self)
         comic_layout = QVBoxLayout(self._comic_page)
         comic_layout.setContentsMargins(0, 0, 0, 0)
-        self._page_label = QLabel(self._comic_page)
+        self._comic_scroll = QScrollArea(self._comic_page)
+        self._comic_scroll.setObjectName("readerPageScroll")
+        self._comic_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._comic_scroll.setWidgetResizable(False)
+        self._comic_scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._comic_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._comic_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._page_label = QLabel(self._comic_scroll)
         self._page_label.setObjectName("readerPage")
         self._page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._page_label.setWordWrap(True)
         self._page_label.setMouseTracking(True)
-        self._page_label.setMinimumSize(420, 320)
-        self._page_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._page_label.setMinimumSize(1, 1)
+        self._page_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._page_label.setAccessibleName(t("reader.page_accessible"))
         # The label gets its final geometry only after the dialog is laid
-        # out / shown, so rescale whenever the label itself is resized.
+        # out / shown, so rescale whenever the label or viewport resizes.
         self._page_label.installEventFilter(self)
-        comic_layout.addWidget(self._page_label)
+        self._comic_scroll.setWidget(self._page_label)
+        self._comic_scroll.viewport().installEventFilter(self)
+        comic_layout.addWidget(self._comic_scroll)
         self._stack.addWidget(self._comic_page)
+
+        self._comic_webtoon_view = ComicWebtoonView(self._stack)
+        self._comic_webtoon_view.pageRequested.connect(self._on_webtoon_page_requested)
+        self._comic_webtoon_view.anchorChanged.connect(self._on_webtoon_anchor_changed)
+        self._comic_webtoon_view.userScrolled.connect(self._on_webtoon_user_scrolled)
+        self._comic_webtoon_view.viewWidthChanged.connect(self._on_webtoon_view_width_changed)
+        self._comic_webtoon_view.viewport().installEventFilter(self)
+        self._comic_webtoon_view.canvas.installEventFilter(self)
+        self._comic_webtoon_view.hide()
+        self._stack.addWidget(self._comic_webtoon_view)
+
+        self._comic_webtoon_save_timer = QTimer(self)
+        self._comic_webtoon_save_timer.setSingleShot(True)
+        self._comic_webtoon_save_timer.setInterval(400)
+        self._comic_webtoon_save_timer.timeout.connect(self._save_position)
 
     def _install_comic_shortcuts(self) -> None:
         bindings: list[tuple[str, object]] = [
-            ("Left", lambda: self._go_page(-1)),
+            ("Left", lambda: self._comic_arrow(-1)),
             ("PgUp", lambda: self._go_page(-1)),
-            ("Right", lambda: self._go_page(1)),
+            ("Right", lambda: self._comic_arrow(1)),
             ("PgDown", lambda: self._go_page(1)),
             ("Home", lambda: self._go_page_to(0)),
             ("End", lambda: self._go_page_to(len(self._content.pages) - 1 if self._content else 0)),
@@ -194,6 +330,9 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         for shortcut in self._comic_shortcuts:
             shortcut.setEnabled(enabled)
 
+    def _comic_arrow(self, base: int) -> None:
+        self._go_page(-base if self._comic_direction == "rtl" else base)
+
     # ------------------------------------------------------------------ loading
 
     def _setup_comic(self, saved: dict[str, object] | None) -> None:
@@ -205,10 +344,29 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         if saved is not None and saved.get("kind") == "comic":
             page_index = min(coerce_index(saved.get("index")), len(content.pages) - 1)
         self._page_index = page_index
+        self._comic_page_sizes = probe_comic_page_sizes(self._path, content.pages)
+        self._comic_webtoon_cache: OrderedDict[int, QImage] = OrderedDict()
+        self._comic_webtoon_pending: dict[int, _DecodeToken] = {}
+        self._comic_webtoon_failed: set[int] = set()
+        self._comic_webtoon_generation = 0
+        self._comic_webtoon_anchor = page_index
+        self._comic_webtoon_page_sizes: list[QSize] = []
+        self._comic_webtoon_layout_ready = False
+        self._comic_webtoon_restore_anchor: int | None = None
+        self._comic_webtoon_restore_ratio: float | None = None
+        self._comic_pending_webtoon_ratio: float | None = None
+        self._comic_webtoon_last_config: tuple[int, int, str] | None = None
+        if saved is not None and saved.get("kind") == "comic":
+            raw_ratio = saved.get("scroll_ratio")
+            if (
+                isinstance(raw_ratio, (int, float))
+                and not isinstance(raw_ratio, bool)
+                and raw_ratio == raw_ratio
+            ):
+                self._comic_pending_webtoon_ratio = max(0.0, min(1.0, float(raw_ratio)))
         self._message_kind = None
         self._title_label.setObjectName("readerComicTitle")
         self._title_label.setFont(ui_font(18, 800))
-        self._stack.setCurrentWidget(self._comic_page)
         self._text_settings.hide()
         self._text_controls.hide()
         self._toc_button.hide()
@@ -216,9 +374,36 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         self._immersive_button.blockSignals(True)
         self._immersive_button.setChecked(self._comic_immersive)
         self._immersive_button.blockSignals(False)
+        self._rebuild_comic_spreads(preserve_page=page_index)
+        self._update_comic_hint()
         self._apply_comic_layout_mode()
         self._enable_comic_shortcuts(True)
-        self._load_comic_page()
+        if self._comic_webtoon:
+            self._enter_webtoon(
+                restore_anchor=self._page_index,
+                ratio=self._comic_pending_webtoon_ratio,
+            )
+            self._comic_pending_webtoon_ratio = None
+        else:
+            self._stack.setCurrentWidget(self._comic_page)
+            self._load_comic_page()
+        QTimer.singleShot(0, self._after_comic_layout_changed)
+
+    def _rebuild_comic_spreads(self, *, preserve_page: int | None = None) -> None:
+        content = self._content
+        if content is None:
+            self._comic_spreads = ()
+            self._comic_group = ()
+            return
+        anchor = self._page_index if preserve_page is None else preserve_page
+        anchor = max(0, min(int(anchor), max(0, len(content.pages) - 1)))
+        self._comic_spreads = build_comic_spreads(
+            len(content.pages), self._comic_page_sizes, self._comic_layout
+        )
+        spread_index = comic_spread_index(self._comic_spreads, anchor)
+        self._comic_spread_index = spread_index
+        self._comic_group = self._comic_spreads[spread_index] if self._comic_spreads else (anchor,)
+        self._page_index = self._comic_group[0] if self._comic_group else anchor
 
     # ------------------------------------------------------------------ comic layout / overlays
 
@@ -226,6 +411,7 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         if not self.is_comic or self._message_kind is not None:
             return
         mode = self._comic_immersive if immersive is None else bool(immersive)
+        self._update_comic_hint()
         layout = self._root_layout
         margin = self.COMIC_EDGE_MARGIN
         layout.setContentsMargins(margin, margin, margin, margin)
@@ -254,7 +440,7 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
             self._comic_overlay_timer.stop()
             self._header_widget.set_overlay(False)
             self._comic_controls.set_overlay(False)
-            self._comic_hint_label.show()
+            self._update_comic_hint_visibility()
             self._header_spacer.changeSize(
                 1,
                 self.COMIC_HEADER_GAP,
@@ -284,11 +470,23 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         QTimer.singleShot(0, self._after_comic_layout_changed)
 
     def _after_comic_layout_changed(self) -> None:
-        if self.is_comic and self._message_kind is None:
-            self._root_layout.invalidate()
-            self._root_layout.activate()
-            self._position_comic_overlays()
+        if not self.is_comic or self._message_kind is None:
+            return
+        self._root_layout.invalidate()
+        self._root_layout.activate()
+        self._update_comic_hint_visibility()
+        self._position_comic_overlays()
+        if self._comic_webtoon:
+            self._configure_webtoon_layout(preserve_ratio=True)
+        else:
             self._rescale_page()
+
+    def _update_comic_hint_visibility(self) -> None:
+        if not self.is_comic:
+            return
+        root = getattr(self, "_root", None)
+        narrow = root is not None and 0 < root.width() < 960
+        self._comic_hint_label.setVisible(not self._comic_immersive and not narrow)
 
     def _position_comic_overlays(self) -> None:
         if not self.is_comic or not self._comic_immersive:
@@ -336,9 +534,137 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
             self._apply_comic_layout_mode()
         self._persist_reader_preferences()
 
-    # ------------------------------------------------------------------ contents (EPUB TOC)
+    # ------------------------------------------------------------------ options menu
 
-    def _cancel_comic_decode(self) -> None:
+    def _update_comic_hint(self) -> None:
+        if self._comic_webtoon:
+            key = "reader.hint_webtoon"
+        elif self._comic_direction == "rtl":
+            key = "reader.hint_rtl"
+        else:
+            key = "reader.hint"
+        self._comic_hint_label.setText(self._t(key))
+
+    def _build_comic_options_menu(self) -> EndfieldMenu:
+        menu = EndfieldMenu(self)
+        menu.setObjectName("comicOptionsMenu")
+        direction_group = QActionGroup(menu)
+        direction_group.setExclusive(True)
+        menu.add_header(self._t("reader.comic.section_direction"))
+        for value, key in (
+            ("ltr", "reader.comic.direction_ltr"),
+            ("rtl", "reader.comic.direction_rtl"),
+        ):
+            action = QAction(self._t(key), menu)
+            action.setCheckable(True)
+            action.setChecked(self._comic_direction == value)
+            action.setData(("direction", value))
+            action.triggered.connect(
+                lambda _checked=False, option=value: self._set_comic_direction(option)
+            )
+            direction_group.addAction(action)
+            menu.addAction(action)
+
+        layout_group = QActionGroup(menu)
+        layout_group.setExclusive(True)
+        menu.add_header(self._t("reader.comic.section_layout"))
+        for value, key in (
+            ("single", "reader.comic.layout_single"),
+            ("double", "reader.comic.layout_double"),
+            ("manga_double", "reader.comic.layout_manga_double"),
+        ):
+            action = QAction(self._t(key), menu)
+            action.setCheckable(True)
+            action.setChecked(self._comic_layout == value)
+            action.setData(("layout", value))
+            action.triggered.connect(
+                lambda _checked=False, option=value: self._set_comic_layout(option)
+            )
+            layout_group.addAction(action)
+            menu.addAction(action)
+
+        fit_group = QActionGroup(menu)
+        fit_group.setExclusive(True)
+        menu.add_header(self._t("reader.comic.section_fit"))
+        for value, key in (
+            ("height", "reader.comic.fit_height"),
+            ("width", "reader.comic.fit_width"),
+            ("original", "reader.comic.fit_original"),
+        ):
+            action = QAction(self._t(key), menu)
+            action.setCheckable(True)
+            action.setChecked(self._comic_fit == value)
+            action.setData(("fit", value))
+            action.triggered.connect(
+                lambda _checked=False, option=value: self._set_comic_fit(option)
+            )
+            fit_group.addAction(action)
+            menu.addAction(action)
+
+        menu.add_header(self._t("reader.comic.section_mode"))
+        webtoon_action = QAction(self._t("reader.comic.webtoon"), menu)
+        webtoon_action.setCheckable(True)
+        webtoon_action.setChecked(self._comic_webtoon)
+        webtoon_action.setData(("webtoon", self._comic_webtoon))
+        webtoon_action.triggered.connect(
+            lambda checked=False: self._set_comic_webtoon(bool(checked))
+        )
+        menu.addAction(webtoon_action)
+        return menu
+
+    def _show_comic_options_menu(self) -> None:
+        if not self.is_comic or self._message_kind is not None:
+            return
+        self._show_comic_overlays()
+        menu = self._build_comic_options_menu()
+        button = self._comic_options_button
+        menu.exec(button.mapToGlobal(QPoint(0, button.height())))
+
+    def _set_comic_direction(self, value: str) -> None:
+        choice = normalize_comic_choice(value, COMIC_DIRECTIONS, self._comic_direction)
+        if choice == self._comic_direction:
+            return
+        self._comic_direction = choice
+        self._update_comic_hint()
+        self._persist_reader_preferences()
+        if not self.is_comic or self._message_kind is not None or self._comic_webtoon:
+            return
+        self._load_comic_page()
+
+    def _set_comic_layout(self, value: str) -> None:
+        choice = normalize_comic_choice(value, COMIC_LAYOUTS, self._comic_layout)
+        if choice == self._comic_layout:
+            return
+        self._comic_layout = choice
+        self._persist_reader_preferences()
+        if not self.is_comic or self._message_kind is not None or self._comic_webtoon:
+            return
+        self._rebuild_comic_spreads(preserve_page=self._page_index)
+        self._load_comic_page()
+
+    def _set_comic_fit(self, value: str) -> None:
+        choice = normalize_comic_choice(value, COMIC_FITS, self._comic_fit)
+        if choice == self._comic_fit:
+            return
+        self._comic_fit = choice
+        self._persist_reader_preferences()
+        if not self.is_comic or self._message_kind is not None:
+            return
+        if self._comic_webtoon:
+            anchor = self._comic_webtoon_anchor
+            self._enter_webtoon(restore_anchor=anchor)
+            return
+        if self._comic_scale_token is not None:
+            self._comic_scale_token.cancel()
+            self._comic_scale_token = None
+        self._comic_scale_target = None
+        self._comic_scale_generation += 1
+        self._scaled_target = None
+        self._rescale_page()
+
+    # ------------------------------------------------------------------ decode lifecycle
+
+    def _cancel_comic_paged_decode(self) -> None:
         self._comic_generation += 1
         if self._comic_page_token is not None:
             self._comic_page_token.cancel()
@@ -348,9 +674,26 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
             self._comic_scale_token.cancel()
             self._comic_scale_token = None
         self._comic_scale_target = None
+
+    def _cancel_comic_decode(self) -> None:
+        self._cancel_comic_paged_decode()
+        self._cancel_comic_webtoon_decode()
         pool = getattr(self, "_comic_pool", None)
         if pool is not None:
             pool.clear()
+
+    def _paged_viewport_size(self) -> QSize:
+        scroll = getattr(self, "_comic_scroll", None)
+        if scroll is not None:
+            viewport = scroll.viewport().size()
+            if viewport.width() > 1 and viewport.height() > 1:
+                return QSize(viewport)
+        stack = getattr(self, "_stack", None)
+        if stack is not None:
+            size = stack.size()
+            if size.width() > 1 and size.height() > 1:
+                return QSize(size)
+        return QSize(640, 480)
 
     def _load_comic_page(self) -> None:
         content = self._content
@@ -358,7 +701,15 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
             return
         index = max(0, min(self._page_index, len(content.pages) - 1))
         self._page_index = index
-        name = content.pages[index]
+        if not self._comic_spreads:
+            self._rebuild_comic_spreads(preserve_page=index)
+        spread_index = comic_spread_index(self._comic_spreads, index)
+        self._comic_spread_index = spread_index
+        group = self._comic_spreads[spread_index] if self._comic_spreads else (index,)
+        self._comic_group = group
+        self._page_index = group[0]
+        visual = visual_page_order(group, self._comic_direction)
+        page_names = tuple(content.pages[position] for position in visual)
         self._comic_generation += 1
         generation = self._comic_generation
         if self._comic_page_token is not None:
@@ -372,8 +723,10 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         self._page_image = None
         self._page_load_error = None
         self._scaled_target = None
+        viewport = self._paged_viewport_size()
         self._page_label.setPixmap(QPixmap())
         self._page_label.setText(self._t("reader.page_loading"))
+        self._page_label.setFixedSize(viewport)
         self._update_comic_controls()
         self._update_progress()
         token = _DecodeToken()
@@ -382,22 +735,43 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
             _ComicDecodeTask(
                 kind="load",
                 generation=generation,
-                page_index=index,
-                target=self._page_label.size(),
+                page_index=self._page_index,
+                target=QSize(),
                 token=token,
                 bridge=self._comic_bridge,
                 path=self._path,
-                page_name=name,
+                page_names=page_names,
+                page_indices=visual,
+                fit_mode=self._comic_fit,
+                viewport=viewport,
             )
         )
 
     def _on_comic_decode_finished(self, payload: object) -> None:
-        if self._shut_down or not isinstance(payload, tuple) or len(payload) != 7:
+        if self._shut_down or not isinstance(payload, tuple) or len(payload) < 7:
             return
-        kind, generation, page_index, target, scaled, original, error = payload
+        if len(payload) == 7:
+            kind, generation, page_index, target, scaled, original, error = payload
+            failed_name = ""
+        else:
+            (
+                kind,
+                generation,
+                page_index,
+                target,
+                scaled,
+                original,
+                error,
+                failed_name,
+            ) = payload[:8]
         if not isinstance(kind, str) or not isinstance(page_index, int):
             return
         if not isinstance(target, QSize):
+            return
+        if kind == "webtoon":
+            self._handle_webtoon_decode_finished(
+                generation, page_index, scaled, original, error, failed_name
+            )
             return
         if kind == "load":
             if generation != self._comic_generation or page_index != self._page_index:
@@ -409,11 +783,12 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
                 self._page_load_error = str(error) if error else "invalid image data"
                 self._scaled_target = None
                 content = self._content
-                name = (
-                    content.pages[page_index]
-                    if content is not None and 0 <= page_index < len(content.pages)
-                    else ""
-                )
+                if failed_name:
+                    name = str(failed_name)
+                elif content is not None and 0 <= page_index < len(content.pages):
+                    name = content.pages[page_index]
+                else:
+                    name = ""
                 logger.warning(
                     "Could not display comic page %s in %s: %s",
                     name,
@@ -422,6 +797,7 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
                 )
                 self._page_label.setPixmap(QPixmap())
                 self._page_label.setText(self._t("reader.page_error", name=Path(name).name))
+                self._page_label.setFixedSize(self._paged_viewport_size())
                 return
             if isinstance(original, QImage) and not original.isNull():
                 self._page_image = original
@@ -429,9 +805,10 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
             self._page_load_error = None
             self._scaled_target = target
             self._page_label.setText("")
+            self._page_label.setFixedSize(scaled.size())
             self._page_label.setPixmap(QPixmap.fromImage(scaled))
-            current = self._page_label.size()
-            if current.width() > 1 and current.height() > 1 and current != target:
+            current = self._paged_viewport_size()
+            if current != target:
                 self._rescale_page()
         elif kind == "scale":
             if generation != self._comic_scale_generation or page_index != self._page_index:
@@ -442,12 +819,15 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
                 return
             self._scaled_target = target
             self._page_label.setText("")
+            self._page_label.setFixedSize(scaled.size())
             self._page_label.setPixmap(QPixmap.fromImage(scaled))
 
     def _rescale_page(self) -> None:
+        if getattr(self, "_comic_webtoon", False):
+            return
         if self._page_image is None or self._page_image.isNull():
             return
-        target = self._page_label.size()
+        target = self._paged_viewport_size()
         if target.width() <= 1 or target.height() <= 1:
             return
         if target == self._scaled_target:
@@ -473,6 +853,8 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
                 target=target,
                 token=token,
                 bridge=self._comic_bridge,
+                fit_mode=self._comic_fit,
+                viewport=target,
                 source_image=self._page_image,
             )
         )
@@ -482,18 +864,51 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         if content is None:
             return
         total = len(content.pages)
-        self._page_counter_label.setText(
-            self._t("reader.page_counter", index=self._page_index + 1, total=total)
-        )
-        self._prev_page_button.setEnabled(self._page_index > 0)
-        self._next_page_button.setEnabled(self._page_index < total - 1)
+        if self._comic_webtoon:
+            anchor = max(0, min(self._comic_webtoon_anchor, max(0, total - 1)))
+            self._page_counter_label.setText(
+                self._t("reader.page_counter", index=anchor + 1, total=total)
+            )
+            self._prev_page_button.setEnabled(anchor > 0)
+            self._next_page_button.setEnabled(anchor < total - 1)
+            return
+        if not self._comic_spreads:
+            self._rebuild_comic_spreads(preserve_page=self._page_index)
+        spreads = self._comic_spreads
+        spread_index = max(0, min(self._comic_spread_index, max(0, len(spreads) - 1)))
+        if spreads:
+            group = spreads[spread_index]
+        else:
+            group = (self._page_index,)
+        if len(group) > 1:
+            self._page_counter_label.setText(
+                self._t(
+                    "reader.page_counter_range",
+                    start=group[0] + 1,
+                    end=group[-1] + 1,
+                    total=total,
+                )
+            )
+        else:
+            self._page_counter_label.setText(
+                self._t("reader.page_counter", index=group[0] + 1, total=total)
+            )
+        self._prev_page_button.setEnabled(spread_index > 0)
+        self._next_page_button.setEnabled(spread_index < len(spreads) - 1)
 
     def _save_comic_position(self) -> None:
         content = self._content
         if content is None or not content.pages:
             return
-        index = max(0, min(self._page_index, len(content.pages) - 1))
-        percent = (index + 1) / len(content.pages) * 100.0
+        total = len(content.pages)
+        if self._comic_webtoon:
+            index = max(0, min(self._comic_webtoon_view.current_page_index(), total - 1))
+            percent = (index + 1) / total * 100.0
+            self._persist(comic_locator(index, self._comic_webtoon_view.scroll_ratio()), percent)
+            return
+        group = self._comic_group or (self._page_index,)
+        index = max(0, min(group[0], total - 1))
+        percent = (max(group) + 1) / total * 100.0
         self._persist(comic_locator(index), percent)
 
     # ------------------------------------------------------------------ navigation
@@ -502,18 +917,43 @@ class ReaderComicViewMixin(ReaderViewMixinBase):
         content = self._content
         if content is None or not content.is_comic or not content.pages:
             return
-        self._go_page_to(self._page_index + delta)
+        if self._comic_webtoon:
+            target = max(
+                0,
+                min(self._comic_webtoon_anchor + delta, len(content.pages) - 1),
+            )
+            self._comic_webtoon_view.scroll_to_page(target)
+            return
+        if not self._comic_spreads:
+            self._go_page_to(self._page_index + delta)
+            return
+        target_spread = max(0, min(self._comic_spread_index + delta, len(self._comic_spreads) - 1))
+        self._go_to_spread(target_spread)
 
     def _go_page_to(self, index: int) -> None:
         content = self._content
         if content is None or not content.is_comic or not content.pages:
             return
-        self._show_comic_overlays()
-        target = max(0, min(int(index), len(content.pages) - 1))
-        if target == self._page_index:
+        target_page = max(0, min(int(index), len(content.pages) - 1))
+        if self._comic_webtoon:
+            self._comic_webtoon_view.scroll_to_page(target_page)
             return
-        self._page_index = target
+        if not self._comic_spreads:
+            self._rebuild_comic_spreads(preserve_page=target_page)
+        target_spread = comic_spread_index(self._comic_spreads, target_page)
+        self._go_to_spread(target_spread)
+
+    def _go_to_spread(self, spread_index: int) -> None:
+        content = self._content
+        if content is None or not self._comic_spreads:
+            return
+        target_spread = max(0, min(spread_index, len(self._comic_spreads) - 1))
+        group = self._comic_spreads[target_spread]
+        if target_spread == self._comic_spread_index and group[0] == self._page_index:
+            return
+        self._show_comic_overlays()
+        self._comic_spread_index = target_spread
+        self._comic_group = group
+        self._page_index = group[0]
         self._load_comic_page()
         self._save_position()
-
-    # ------------------------------------------------------------------ persistence
