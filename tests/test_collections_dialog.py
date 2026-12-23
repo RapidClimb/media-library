@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QLabel, QListWidgetItem, QMessageBox
+from PySide6.QtWidgets import QDialog, QListWidgetItem, QMessageBox
 from ui_layout_audit import audit_layout
 
 from media_library.app import bootstrap
@@ -210,9 +210,60 @@ def test_dialog_opens_empty_with_safety_hints(qapp, env, open_dialog) -> None:
     ):
         assert widget.isEnabled() is False
 
-    texts = [label.text() for label in dialog.findChildren(QLabel)]
-    assert any("一个条目可以加入多个合集" in text for text in texts)
-    assert any("不会删除任何馆藏条目或磁盘文件" in text for text in texts)
+    assert dialog._header.description_label is not None
+    header_text = dialog._header.description_label.text()
+    assert "一个条目可以同时属于多个合集" in header_text
+    assert "不移动、改名或删除任何磁盘文件" in header_text
+    assert dialog._list_hint_label.isHidden() is True
+    assert dialog._hint_label.isHidden() is True
+    assert dialog._collections_list.toolTip() == "一个条目可以加入多个合集；各合集的成员独立维护。"
+    assert (
+        dialog._delete_button.toolTip()
+        == "合集只是数据库里的虚拟分组：删除合集只解除成员关系，不会删除任何馆藏条目或磁盘文件。"
+    )
+
+
+@pytest.mark.parametrize("language", ("zh_CN", "en", "ja"))
+@pytest.mark.parametrize(
+    ("width", "height"), ((1120, 680), (1260, 860)), ids=("1120x680", "1260x860")
+)
+def test_collections_dialog_keeps_only_two_explanations(
+    qapp, env, language: str, width: int, height: int
+) -> None:
+    """RV-25: modal keeps one general paragraph plus one members hint."""
+    ids = _prepare_library(env)
+    env.context.translator.set_language(language)
+    record = env.service.create_collection("周末清单")
+    env.service.add_items(record.id, [ids["Alpha"]])
+    dialog = CollectionsDialog(env.context)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        dialog.resize(width, height)
+        qapp.processEvents()
+        qapp.processEvents()
+        assert dialog._header.description_label is not None
+        assert dialog._header.description_label.isVisible() is True
+        assert dialog._members_hint_label.isVisible() is True
+        assert dialog._list_hint_label.isHidden() is True
+        assert dialog._list_hint_label.isVisible() is False
+        assert dialog._hint_label.isHidden() is True
+        assert dialog._hint_label.isVisible() is False
+        explanations = (
+            dialog._header.description_label,
+            dialog._list_hint_label,
+            dialog._members_hint_label,
+            dialog._hint_label,
+        )
+        assert sum(1 for label in explanations if label.isVisible()) == 2
+        assert dialog._collections_list.toolTip() == dialog._t("collections.list.hint")
+        assert dialog._delete_button.toolTip() == dialog._t("collections.hint")
+        assert dialog._members_list.toolTip() == dialog._t("collections.members.hint")
+        assert audit_layout(dialog) == []
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
 
 
 def test_dialog_uses_english_texts_when_translator_is_english(qapp, env, open_dialog) -> None:

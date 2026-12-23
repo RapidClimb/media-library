@@ -211,11 +211,9 @@ class CollectionsDialog(CenteredDialog):
         self._list_hint_label.setObjectName("collectionsListHint")
         self._list_hint_label.setWordWrap(True)
         set_text_tone(self._list_hint_label, "muted")
-        if embedded:
-            # The workspace description already explains multi-collection
-            # membership; keep the hint as tooltip to save vertical room.
-            self._collections_list.setToolTip(t("collections.list.hint"))
-            self._list_hint_label.hide()
+        # The header already explains the multi-collection rule; keep this
+        # detail on the list tooltip instead of adding a second paragraph.
+        self._list_hint_label.hide()
         left.addWidget(self._list_hint_label)
         delete_row = QHBoxLayout()
         delete_row.setSpacing(8)
@@ -343,11 +341,9 @@ class CollectionsDialog(CenteredDialog):
         self._hint_label = QLabel(t("collections.hint"), self)
         self._hint_label.setObjectName("dialogHint")
         self._hint_label.setWordWrap(True)
-        if embedded:
-            # Description above already states the virtual-collection rule;
-            # keep the full hint available as a tooltip instead of a third
-            # wrapped paragraph.
-            self._hint_label.hide()
+        # Delete-behaviour details stay available on the delete button tooltip;
+        # the header carries the single general explanation instead.
+        self._hint_label.hide()
         root.addWidget(self._hint_label)
 
         self._apply_texts(t)
@@ -384,10 +380,9 @@ class CollectionsDialog(CenteredDialog):
         self._members_list.setAccessibleName(t("collections.members.list_accessible"))
         self._stats_label.setAccessibleName(t("collections.stats.accessible"))
         self._hint_label.setText(t("collections.hint"))
-        if self._embedded:
-            self._collections_list.setToolTip(t("collections.list.hint"))
-            self._members_list.setToolTip(t("collections.members.hint"))
-            self._hint_label.setToolTip(t("collections.hint"))
+        self._collections_list.setToolTip(t("collections.list.hint"))
+        self._members_list.setToolTip(t("collections.members.hint"))
+        self._delete_button.setToolTip(t("collections.hint"))
 
     def retranslate(self) -> None:
         """Refresh every label and row after a live language switch."""
