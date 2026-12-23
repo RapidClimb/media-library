@@ -55,6 +55,7 @@ class MetadataSyncMixin(MainWindowMixinBase):
         if eligible:
             self._refetch_metadata_button.setText(self._t("metadata.refetch.button"))
             self._refetch_metadata_button.setToolTip(self._t("metadata.refetch.tooltip"))
+        self._detail_tool_row.refresh()
 
     def _fetch_new_metadata(self) -> None:
         ctl = self._metadata_ctl

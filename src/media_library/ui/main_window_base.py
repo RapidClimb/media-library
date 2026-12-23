@@ -70,17 +70,20 @@ class MainWindowMixinBase(_MixinBase):
     _delete_bookmark_button: Any
     _detail_action_buttons: Any
     _detail_action_widgets: Any
+    _detail_badge_row: Any
     _detail_collapsed: Any
     _detail_cover: Any
     _detail_empty_text: Any
     _detail_empty_title: Any
     _detail_field_widgets: Any
+    _detail_footer: Any
     _detail_key_column_width: Any
     _detail_key_labels: Any
     _detail_panel: Any
     _detail_signal_bar: Any
     _detail_stack: Any
     _detail_status: Any
+    _detail_tool_row: Any
     _detail_title: Any
     _detail_toggle_button: Any
     _detail_values: Any

@@ -158,6 +158,7 @@ class DetailMixin(MainWindowMixinBase):
             "membership",
         ):
             self._detail_field_widgets[field].hide()
+        self._refresh_detail_rows()
 
     def _populate_detail(self, item: LibraryItem) -> None:
         """Fill the dossier for one item; split into focused helper sections."""
@@ -190,6 +191,7 @@ class DetailMixin(MainWindowMixinBase):
         self._update_detail_key_column_width()
         self._sync_detail_action_rows()
         self._detail_stack.setCurrentIndex(1)
+        self._refresh_detail_rows()
 
     def _update_detail_key_column_width(self) -> None:
         """Size the detail key column from the active language's longest key.
@@ -214,6 +216,12 @@ class DetailMixin(MainWindowMixinBase):
         for field, widget in self._detail_action_widgets.items():
             buttons = self._detail_action_buttons[field]
             widget.setVisible(any(not button.isHidden() for button in buttons))
+            widget.refresh()
+
+    def _refresh_detail_rows(self) -> None:
+        """Rewrap button rows after visibility or text changes (RV-18)."""
+        for row in (self._detail_badge_row, self._detail_tool_row, self._detail_footer):
+            row.refresh()
 
     def _set_detail_value(self, field: str, text: str, visible: bool | None = None) -> None:
         self._detail_values[field].setText(text)

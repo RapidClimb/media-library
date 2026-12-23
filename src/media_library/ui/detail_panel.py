@@ -31,6 +31,7 @@ from .endfield_widgets import (
     SignalBar,
     StarRating,
 )
+from .flow_layout import FlowRow
 from .paint_kit import SPACE_SCALE as S
 
 # The detail key column grows with the active language's longest key label
@@ -99,6 +100,8 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
     window._detail_title.setObjectName("detailTitle")
     window._detail_title.setWordWrap(True)
     window._detail_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    window._detail_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    window._detail_title.setMinimumWidth(0)
     detail_layout.addWidget(window._detail_title)
     window._detail_signal_bar = SignalBar(detail_page)
     window._detail_signal_bar.setObjectName("detailSignalBar")
@@ -120,48 +123,46 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
     detail_layout.addWidget(window._rating_row_widget)
     detail_layout.addSpacing(12)
 
-    badge_row = QHBoxLayout()
-    badge_row.setSpacing(8)
-    window._detail_status = BadgeLabel(detail_page)
+    badge_row = FlowRow(detail_page, spacing=8)
+    window._detail_badge_row = badge_row
+    window._detail_status = BadgeLabel(badge_row)
     window._detail_status.setObjectName("availabilityBadge")
     window._detail_status.setProperty("state", "available")
     window._detail_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    badge_row.addWidget(window._detail_status)
-    badge_row.addStretch(1)
+    badge_row.add_widget(window._detail_status)
     window._bookmark_edit_button = window._new_button(
-        detail_page, "miniButton", handler=window._open_bookmark_edit_dialog
+        badge_row, "miniButton", handler=window._open_bookmark_edit_dialog
     )
-    badge_row.addWidget(window._bookmark_edit_button)
+    badge_row.add_widget(window._bookmark_edit_button)
     window._delete_bookmark_button = window._new_button(
-        detail_page, "dangerButton", handler=window._delete_selected_bookmarks
+        badge_row, "dangerButton", handler=window._delete_selected_bookmarks
     )
     window._delete_bookmark_button.hide()
-    badge_row.addWidget(window._delete_bookmark_button)
-    detail_layout.addLayout(badge_row)
+    badge_row.add_widget(window._delete_bookmark_button)
+    detail_layout.addWidget(badge_row)
     detail_layout.addSpacing(8)
 
-    tool_row = QHBoxLayout()
-    tool_row.setSpacing(8)
+    tool_row = FlowRow(detail_page, spacing=8)
+    window._detail_tool_row = tool_row
     window._item_tags_button = window._new_button(
-        detail_page, "miniButton", handler=window._open_item_tags_dialog
+        tool_row, "miniButton", handler=window._open_item_tags_dialog
     )
     window._metadata_button = window._new_button(
-        detail_page, "miniButton", handler=window._open_metadata_dialog
+        tool_row, "miniButton", handler=window._open_metadata_dialog
     )
     window._refetch_metadata_button = window._new_button(
-        detail_page, "miniButton", handler=window._refetch_current_metadata
+        tool_row, "miniButton", handler=window._refetch_current_metadata
     )
     window._refetch_metadata_button.hide()
     window._more_button = window._new_button(
-        detail_page, "miniButton", handler=window._show_detail_more_menu
+        tool_row, "miniButton", handler=window._show_detail_more_menu
     )
     window._more_button.setObjectName("miniButton")
-    tool_row.addWidget(window._item_tags_button)
-    tool_row.addWidget(window._metadata_button)
-    tool_row.addWidget(window._refetch_metadata_button)
-    tool_row.addWidget(window._more_button)
-    tool_row.addStretch(1)
-    detail_layout.addLayout(tool_row)
+    tool_row.add_widget(window._item_tags_button)
+    tool_row.add_widget(window._metadata_button)
+    tool_row.add_widget(window._refetch_metadata_button)
+    tool_row.add_widget(window._more_button)
+    detail_layout.addWidget(tool_row)
     detail_layout.addSpacing(12)
 
     detail_layout.addWidget(Hairline(detail_page))
@@ -187,10 +188,11 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
     # so long labels ("Open folder" / "フォルダーを開く") never squeeze
     # the value or get clipped (RV-9).
     action_fields = {"executable", "game_activity", "root"}
-    action_layouts: dict[str, QHBoxLayout] = {}
-    action_widgets: dict[str, QWidget] = {}
+    action_widgets: dict[str, FlowRow] = {}
     for index, (field, key) in enumerate(specs):
         field_widget = QWidget(detail_page)
+        field_widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        field_widget.setMinimumWidth(0)
         field_layout = QGridLayout(field_widget)
         field_layout.setContentsMargins(0, 0, 0, 0)
         field_layout.setHorizontalSpacing(S["md"])
@@ -203,6 +205,8 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
         is_path = field in {"root", "location"}
         value_label = ElidedLabel(field_widget) if is_path else QLabel(field_widget)
         value_label.setObjectName("detailValue")
+        value_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        value_label.setMinimumWidth(0)
         if is_path:
             value_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         else:
@@ -212,14 +216,10 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
         field_layout.addWidget(value_label, 0, 1)
         field_layout.setColumnStretch(1, 1)
         if field in action_fields:
-            action_widget = QWidget(field_widget)
-            action_row = QHBoxLayout(action_widget)
-            action_row.setContentsMargins(0, 0, 0, 0)
-            action_row.setSpacing(8)
+            action_widget = FlowRow(field_widget, spacing=8)
             action_widget.hide()
             field_layout.addWidget(action_widget, 1, 1)
             action_widgets[field] = action_widget
-            action_layouts[field] = action_row
         detail_layout.addWidget(field_widget)
         window._detail_field_widgets[field] = field_widget
         window._detail_key_labels[field] = key_label
@@ -266,10 +266,9 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
         "game_activity": [window._game_history_button],
         "root": [window._open_folder_button],
     }
-    for field, action_row in action_layouts.items():
+    for field, action_widget in action_widgets.items():
         for button in window._detail_action_buttons[field]:
-            action_row.addWidget(button)
-        action_row.addStretch(1)
+            action_widget.add_widget(button)
     membership_label = window._detail_values["membership"]
     membership_label.setTextFormat(Qt.TextFormat.RichText)
     membership_label.setOpenExternalLinks(False)
@@ -280,11 +279,8 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
     detail_layout.addStretch(1)
     detail_scroll.setWidget(detail_page)
 
-    detail_footer = QWidget(detail_view)
+    detail_footer = FlowRow(detail_view, spacing=8)
     detail_footer.setObjectName("detailFooter")
-    action_row = QHBoxLayout(detail_footer)
-    action_row.setContentsMargins(0, 0, 4, 0)
-    action_row.setSpacing(8)
     window._read_button = window._new_button(
         detail_footer, "primaryButton", handler=window._open_current_reader
     )
@@ -297,14 +293,14 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
         detail_footer, "favoriteButton", handler=window._toggle_favorite
     )
     window._favorite_button.setCheckable(True)
-    action_row.addWidget(window._read_button, 1)
-    action_row.addWidget(window._play_button, 1)
-    action_row.addWidget(window._favorite_button, 0)
+    detail_footer.add_widget(window._read_button)
+    detail_footer.add_widget(window._play_button)
+    detail_footer.add_widget(window._favorite_button)
     window._completion_button = window._new_button(
         detail_footer, "miniButton", handler=window._toggle_completion
     )
     window._completion_button.hide()
-    action_row.addWidget(window._completion_button, 0)
+    detail_footer.add_widget(window._completion_button)
     detail_view_layout.addWidget(Hairline(detail_view))
     detail_view_layout.addWidget(detail_footer)
     window._detail_footer = detail_footer

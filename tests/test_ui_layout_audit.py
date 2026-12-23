@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QVBoxLayout, QWidget
 from ui_layout_audit import (
     AUDIT_DIALOG_NAMES,
     AUDIT_DIALOG_SIZES,
@@ -30,7 +30,7 @@ from ui_layout_audit import (
 )
 
 from media_library.ui.dialog_scaffold import WrappedLabel
-from media_library.ui.paint_kit import set_ui_language, ui_font
+from media_library.ui.paint_kit import set_ui_language, text_width, ui_font
 from media_library.ui.settings_dialog import SettingsDialog
 
 
@@ -217,6 +217,86 @@ def test_main_window_layout_audit_across_themes_languages_and_sizes(
     finally:
         assert window.set_theme("default") is True
         assert window.set_language("zh_CN") is True
+        window.resize(1280, 800)
+        _settle(qapp)
+
+
+@pytest.mark.parametrize(
+    ("category", "item_attr"),
+    [
+        ("all", "game_item"),
+        ("all", "story_item"),
+        ("bookmarks", None),
+    ],
+)
+def test_detail_page_fits_scroll_viewport_across_languages_and_sizes(
+    qapp, audit_env, audit_window, category, item_attr
+) -> None:
+    """RV-18: en / ja detail content used to push the page past its viewport."""
+    window = audit_window
+    try:
+        for language in AUDIT_LANGUAGES:
+            assert window.set_language(language) is True
+            _settle(qapp)
+            for width, height in AUDIT_WINDOW_SIZES:
+                window.resize(width, height)
+                _settle(qapp, 30)
+                window._nav_buttons[category].click()
+                _settle(qapp, 30)
+                item = getattr(audit_env, item_attr) if item_attr else None
+                row = (
+                    0
+                    if item is None
+                    else next(
+                        index
+                        for index, candidate in enumerate(window._model.items())
+                        if candidate.id == item.id
+                    )
+                )
+                window._list_view.setCurrentIndex(window._model.index(row, 0))
+                _settle(qapp, 30)
+                scroll = window._detail_scroll
+                page = scroll.widget()
+                viewport = scroll.viewport()
+                assert page.width() <= viewport.width(), (
+                    f"[{language}] {category} at {width}x{height}: detail page "
+                    f"{page.width()}px > viewport {viewport.width()}px"
+                )
+                for field, label in window._detail_key_labels.items():
+                    if not window._detail_field_widgets[field].isVisible():
+                        continue
+                    needed = text_width(label.text(), label.font())
+                    assert needed <= label.width() + 1, (
+                        f"[{language}] key {field!r} needs {needed}px > column {label.width()}px"
+                    )
+                rows = (
+                    window._detail_badge_row,
+                    window._detail_tool_row,
+                    window._detail_footer,
+                    *window._detail_action_widgets.values(),
+                )
+                for row_widget in rows:
+                    if not row_widget.isVisible():
+                        continue
+                    for button in row_widget.findChildren(QAbstractButton):
+                        if not button.isVisible():
+                            continue
+                        assert button.width() >= button.sizeHint().width(), (
+                            f"[{language}] {category} button {button.text()!r} "
+                            f"clipped: {button.width()}px < {button.sizeHint().width()}px"
+                        )
+                        geometry = button.geometry()
+                        assert geometry.right() < row_widget.width(), (
+                            f"[{language}] {category} button {button.text()!r} "
+                            f"overflows row width {row_widget.width()}px"
+                        )
+                        assert geometry.bottom() < row_widget.height(), (
+                            f"[{language}] {category} button {button.text()!r} "
+                            f"overflows row height {row_widget.height()}px"
+                        )
+    finally:
+        assert window.set_language("zh_CN") is True
+        window._nav_buttons["all"].click()
         window.resize(1280, 800)
         _settle(qapp)
 
