@@ -7,7 +7,7 @@
 | 路径 | 内容 |
 |---|---|
 | `src/media_library/` | 应用源码：182 个 Python 文件（其中 `ui/` 100 个）+ 三语 locale + 字体 / Logo 资源（含 N-01 新增 `ui/viewer_icons.py` / `ui/image_canvas.py`；2026-12-23 结构整理新增 6 个 ui 模块；8B-1 新增 `ui/flow_layout.py`） |
-| `tests/` | pytest 测试：121 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；阶段 8 基线 **1179 passed / 4 skipped**（390.74s，RV-20 后）；分支覆盖基线见 `docs/coverage_baseline.json` |
+| `tests/` | pytest 测试：121 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；阶段 8 基线 **1186 passed / 4 skipped**（402.39s，RV-21 后）；分支覆盖基线见 `docs/coverage_baseline.json` |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
@@ -36,7 +36,7 @@
 - `collections.py` / `inbox.py` / `moving.py` / `tagging.py` / `media_files.py` / `metadata_health.py` / `thumbnails.py` / `online_cache.py` — 虚拟合集、未分类、整理移动与撤销、标签、媒体文件发现、体检、缩略图、持久候选缓存。
 - 只读领域：`mixed/`（混合合集）、`images/`（图片与相册）、`storage/`（`inventory.py`、`disk_usage.py`、`duplicates.py`、`similar_images.py`）。
 - `tasks/` — `center.py`（统一后台任务）、`jobs.py`（单飞 / 并发 / 进度 / 取消）、`pending.py`、`watcher.py`（目录监视）。
-- `ui/main_window_session.py` — 窗口状态加载 / 防抖保存 / 详情栏开合与开关关闭清理；`ui/main_window_drop.py` — 文件夹拖放校验与覆盖提示；`ui/main_window_activity.py` — 活动入口、取消 / 重试路由与完成闪烁；`ui/activity_panel.py` — 活动行耗时 / 摘要 / 脱敏原因、最近记录与日志对话框；`ui/filter_chips.py` / `ui/selection_bar.py` / `ui/receipt_bar.py` — 筛选 chips、选中态操作条与批量操作回执条。
+- `ui/main_window_session.py` — 窗口状态加载 / 防抖保存 / 详情栏开合与开关关闭清理；`ui/main_window_drop.py` — 文件夹拖放校验与覆盖提示；`ui/main_window_activity.py` — 活动入口、取消 / 重试路由与完成闪烁；`ui/activity_panel.py` — 活动行耗时 / 摘要 / 脱敏原因、最近记录与日志对话框；`ui/filter_chips.py` / `ui/selection_bar.py` / `ui/receipt_bar.py` — 筛选 chips、选中态操作条（默认宽单行 + 溢出菜单）与批量操作回执条。
 
 **元数据 `metadata/`**
 
