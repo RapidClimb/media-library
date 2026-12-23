@@ -28,6 +28,22 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+      - name: Install CJK fonts for layout audits
+        shell: pwsh
+        run: |
+          $caps = Get-WindowsCapability -Online |
+            Where-Object { $_.Name -like 'Language.Fonts.Hans~~~*' -or $_.Name -like 'Language.Fonts.Jpan~~~*' }
+          if (-not $caps) { throw 'No CJK font capabilities found on this runner' }
+          foreach ($cap in $caps) {
+            if ($cap.State -ne 'Installed') {
+              Write-Host "Installing $($cap.Name)"
+              Add-WindowsCapability -Online -Name $cap.Name | Out-Host
+            }
+          }
+          $fonts = Get-ChildItem C:\Windows\Fonts |
+            Where-Object { $_.Name -match 'simhei|Deng|meiryo|YuGoth|msyh' }
+          if (-not $fonts) { throw 'CJK fonts are still unavailable' }
+          $fonts | Select-Object -First 10 -ExpandProperty Name
       - name: Install project and test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Lint
