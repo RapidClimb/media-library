@@ -1,20 +1,20 @@
-# 项目文件地图（v1.17.0 已发布；1.17.1 候选）
+# 项目文件地图（v1.17.0 已发布；1.17.1 最终候选）
 
-> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前源码版本 **1.17.1**（候选，未发布；最近正式发布 **1.17.0**，2026-12-21，未签名；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v24**，设置 schema **v13**。
+> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前源码版本 **1.17.1**（最终候选，未发布；最近正式发布 **1.17.0**，2026-12-21，未签名；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v24**，设置 schema **v13**。
 
 ## 顶层结构
 
 | 路径 | 内容 |
 |---|---|
 | `src/media_library/` | 应用源码：175 个 Python 文件（其中 `ui/` 93 个）+ 三语 locale + 字体 / Logo 资源（含 N-01 新增 `ui/viewer_icons.py` / `ui/image_canvas.py`） |
-| `tests/` | pytest 测试：120 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%，13 个关键服务相对 `docs/coverage_baseline.json` 全部 +0.00）；2026-12-23 审查后 **1167 passed / 4 skipped**（`-W error`，385.86s；Ruff / mypy 175 files / quick UI `budgets_ok=true`；覆盖率未重跑）；分支覆盖基线见 `docs/coverage_baseline.json` |
+| `tests/` | pytest 测试：120 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 最终候选 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；分支覆盖基线见 `docs/coverage_baseline.json` |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
 | `.github/` | CI 工作流与 Issue / PR 模板 |
 | 根文件 | `README.md` / `README.en.md`、`CONTRIBUTING.md`、`SECURITY.md`、`LICENSE`、`pyproject.toml` |
 | `dist/`（忽略） | 既有已发布 `v1.16.8` / `v1.16.5` 本地产物；不要覆盖 |
-| `.local/`（忽略） | `libmpv/`、`validation-media/`、`v1.17.0/`（`final-dist/` 已发布产物原样副本、最终验证证据、基准 JSON、纯 PNG 审计截图）与 `v1.17.1/`（1.17.1 候选验证证据：pytest / coverage、布局冒烟、原生 150% 截图、`final-dist/`、隔离安装验证、基准 JSON） |
+| `.local/`（忽略） | `libmpv/`、`validation-media/`、`v1.17.0/`（`final-dist/` 已发布产物原样副本、最终验证证据、基准 JSON、纯 PNG 审计截图）与 `v1.17.1/`（1.17.1 最终候选验证证据：pytest / coverage、布局冒烟、原生 150% 截图、`final-dist-release/` 最终构建与校验文件、隔离安装验证、基准 JSON；早期候选证据保留） |
 | `.venv/`、`.dev-home/`（忽略） | 本地 Python 环境与开发运行数据 |
 
 ## 源码模块地图 `src/media_library/`
@@ -92,7 +92,7 @@
 
 - `.local/v1.17.0/final-dist/`：已发布 v1.17.0 产物的原样副本（安装器 `MediaLibrary-Setup-1.17.0.exe` 94,241,874 B / `6b838dd3…842b46`；便携包 `MediaLibrary-1.17.0-portable.zip` 132,752,538 B / `4b5bd959…ccd18f`；`MediaLibrary/` 目录；`SHA256SUMS.txt`），与 GitHub Release 资产一致。
 - `.local/v1.17.0/` 最终证据：`final_build.log`、`final_full_pytest.log`、`final_frozen_selfcheck.json`、`final_source_selfcheck.json/.log`、`final_install_verify.log`、`final_variant_compile.log`、`final_winget_validate.log`、`final_shots_dark_rerun.log`、`layout_smoke_win_all.log`、`bench_large_{10000,30000,50000,all}.json` 与 `ui_audit/` 六套纯 PNG 截图；`final-verify-variant/` 与 `make_verify_variant_final.py` 保留用于复现隔离安装验证。
-- `.local/v1.17.1/`：1.17.1 候选（未签名、未发布）验证证据：`pytest_final.log`、`coverage_final.json`、`ui_smoke.log` + `ui_audit_smoke/`（三语 × 双主题 × 1 / 1.25 / 1.5 缩放，1,566 项 0 finding）、`shots_default_native_150/` 与 `shots_dark_native_150/`（当前 `docs/screenshots/` 5 张来源；`shots_*_native/` 是作废试拍，不要引用）、`build.log` + `final-dist/`（候选安装器 / 便携 zip / 冻结目录）、`frozen-home/data/self-check.json`、`verify-variant/` + `install_verify.log` + `install-verify/`（隔离安装验证 PASS）、`benchmark_ui_quick.json`、`benchmark_ui_50000.json`。`final-dist/` 是候选构建，不是发布资产；正式发布前需生成 `SHA256SUMS.txt` 并刷新 winget / Scoop 清单。
+- `.local/v1.17.1/`：1.17.1 最终候选（已推送 main、未签名、未发布）验证证据：`pytest_coverage_release.log`、`coverage_release.json`、`ui_smoke_release.log` / `ui_audit_smoke_release/`、`viewer_final_shots/`、`final_build_20261223.log` + `final-dist-release/`（安装器、便携 zip、`SHA256SUMS.txt`、冻结目录）、`final_frozen_selfcheck.json`、`final-verify-variant/` + `final_install_verify.log` + `install-verify-release/`（隔离安装验证 PASS）、`benchmark_ui_takeover_quick.json`；早期候选的 `final-dist/`、`pytest_final.log`、`coverage_final.json`、`ui_smoke.log` + `ui_audit_smoke/`、`verify-variant/` + `install-verify/`、`benchmark_ui_50000.json` 与原生 150% 截图保留为历史。最终 `final-dist-release/` 不是已发布资产；正式发布前仍需授权打 tag / GitHub Release。
 - `.local/libmpv/`：libmpv 运行库与许可；`.local/validation-media/`：合成测试媒体。
 - `.local/stage5/`：阶段 5 证据（onedir 冻结构建 `dist/MediaLibrary` 与 `build_verify.log`、冻结自检 home、`capture_comic.py` 与 `comic_shots_1` / `comic_shots_1_5` 共 48 张截图、全量测试日志）；`.local/ui_bench/benchmark_ui_quick_stage5.json`；`.local/pdf_probe/`（QtPdf PyInstaller 探针）。
 - `.local/stage6/`：阶段 6 证据（`shots/<lang>_<theme>_<tag>/` 12 组截图、`layout_audit.jsonl` 与临时 `audit_stage6.py`、全量测试日志 `full_pytest_pass.txt`）。

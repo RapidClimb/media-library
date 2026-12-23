@@ -1,6 +1,6 @@
 # 打包、安装、自检与发布
 
-本文是 Windows 发行版的当前操作说明（v1.17.1 候选；最近正式发布 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
+本文是 Windows 发行版的当前操作说明（v1.17.1 最终候选；最近正式发布 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
 
 ## 1. 安装布局
 
@@ -40,7 +40,7 @@
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
-  -DistDir .local\v1.17.1\final-dist-rebuild `
+  -DistDir .local\v1.17.1\final-dist-release `
   -InnoCompiler "$env:LOCALAPPDATA\Programs\Inno\ISCC.exe"
 ```
 
@@ -114,7 +114,7 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 1. 生成变体 `.iss`，用 `ISCC.exe` 编译到 `.local/v1.17.0/final-verify-variant/installer/`。
 2. 运行 `final-verify-variant\verify_final.ps1 -InstallerPath <变体安装器> -TestRoot .local\v1.17.0\final-install-verify`，覆盖静默安装 → 断言 → 自检 → 同根重装 / 升级保留 data → 静默卸载保留 data，输出 `INSTALL VERIFY: PASS`。
 3. 清理生成物（`installer/`、`final-install-verify/`、临时 home），保留日志与两个脚本。
-4. v1.17.1 候选验证使用同型唯一 AppId（`MediaLibrary 1171 Isolated Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.1/verify-variant/`，测试根 `.local/v1.17.1/install-verify/`，日志 `.local/v1.17.1/install_verify.log`（`INSTALL VERIFY: PASS`）。
+4. v1.17.1 最终候选验证使用新的唯一 AppId（`Media Library 1171 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.1/final-verify-variant/`，测试根 `.local/v1.17.1/install-verify-release/`，日志 `.local/v1.17.1/final_install_verify.log`（`INSTALL VERIFY: PASS`）。2026-12-22 早期候选的 `verify-variant/` 与 `install-verify/` 保留为历史证据。
 
 ## 6. 当前发布（v1.17.0，2026-12-21，已发布）
 
@@ -130,11 +130,16 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
   - UI 与基准：`layout_smoke_win_all.log`、`final_shots_dark_rerun.log`、`bench_large_{10000,30000,50000,all}.json`、`ui_audit/` 六套纯 PNG 截图。
 - 注意：本次发布直接使用经最终证据验证的 `final-dist` 原样字节，未重新构建、未改源码。**任何未来重新构建都会改变哈希**，必须重新生成 `SHA256SUMS.txt`、刷新清单并同步全部文档。
 
-### v1.17.1 候选（2026-12-22，未发布，未签名）
+### v1.17.1 最终候选（2026-12-23，未发布，未签名）
 
-- 源码版本已升至 **1.17.1**，候选（已本地提交 `5732ee6`，未签名、未发布）完成本地验证：冻结构建 `.local/v1.17.1/final-dist/`（`MediaLibrary-Setup-1.17.1.exe` 94,701,537 B、`MediaLibrary-1.17.1-portable.zip` 137,038,182 B，仅本地候选）；`--self-check` `ok=true` / `frozen=true` / `app_version=1.17.1` / schema 24 / settings 13 / 2,009 keys；隔离安装验证 `INSTALL VERIFY: PASS`。
-- 自 `5732ee6` 复建的本地测试包在 `.local/v1.17.1/test-dist/`（未签名，`SHA256SUMS.txt` 仅本地校验用）：安装器 `MediaLibrary-Setup-1.17.1.exe` 94,699,837 B / `d3d5ba76dc7cd14c9eb6ad3f3bd06dc0c55bfe01dbd9ce4ef2ee37c70e7382cc`；便携包 `MediaLibrary-1.17.1-portable.zip` 133,269,901 B / `5456cf8e2958f3bac42a72c6482f6aa5b01c51b06ccb2a2cf4d4ea183514940a`；冻结 `--self-check` `ok=true`（`app_version=1.17.1`、schema 24、settings 13、2,009 keys）。重建会改变哈希，发布前需以最终发布构建重新生成 `SHA256SUMS.txt`。
-- 候选安装器与 `app\MediaLibrary.exe` 均为未签名（v1.17.1 决定不签名，构建 / 发布脚本保持未签名行为）；正式发布前生成 `SHA256SUMS.txt` 并刷新 winget / Scoop 清单，并在 Release / README 明示未签名与 SmartScreen 提示。第二台干净机器验证按维护者决定暂缓。
+- 范围：阶段 7（RV-7–RV-17、P2-1–P2-4）与 **N-01 图片查看器**（`ui/image_viewer.py` / `ui/image_canvas.py` / `ui/viewer_icons.py` 及测试），包含图标 pressed 态、快捷键回归与完整备份 manifest 路径校验修复。源码版本 **1.17.1**，当前构建源码为 `77810d6`。
+- 最终产物从当前源码重新构建到 `.local/v1.17.1/final-dist-release/`（未签名，未上传，不是已发布资产）：
+  - 安装器 `MediaLibrary-Setup-1.17.1.exe`：**94,710,538 B**，SHA-256 `7d4b44831837aacef427e82934e01a271c0caad1c696396bb8d6188483f350e5`。
+  - 便携包 `MediaLibrary-1.17.1-portable.zip`：**133,281,353 B**，SHA-256 `8a906cb2c129f8da70c1ab543eef214633166602e0bdeee1ddee4dd38bba63c8`。
+  - `SHA256SUMS.txt`：195 B，SHA-256 `d33a7e365be83f0447843018283da68b6df50fdc8d91674e8ed3e9415f8d0766`；两行标准 `sha256sum -c` 格式已回读校验。
+- 最终验证：全量 pytest **1167 passed / 4 skipped**（`-W error`，341.51s，日志 `.local/v1.17.1/pytest_coverage_release.log`）；分支覆盖率 **85.26%**（175 files，41,744 statements / 36,783 covered，10,624 branches / 7,868 covered；13 个关键服务相对基线无回退）；真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟合计 1,566 项 0 finding（`.local/v1.17.1/ui_audit_smoke_release/`）；冻结 `--self-check` `ok=true`、`frozen=true`、`app_version=1.17.1`、schema 24、settings 13、2,009 keys、libmpv / AVIF / HEIF / PDF 与数据库完整性通过；隔离安装 → 自检 → 同根重装保留 data → 静默卸载保留 data 与分类目录 **`INSTALL VERIFY: PASS`**。安装器与 `app\MediaLibrary.exe` 的 Authenticode 状态均为 `NotSigned`（v1.17.1 决定不签名，属预期）。
+- winget 清单已生成到 `packaging/winget/manifests/r/RapidClimb/MediaLibrary/1.17.1/`，Scoop 清单已刷新为 1.17.1 对应哈希；`winget validate` 通过。main 已推送；仍未打 tag、未创建 GitHub Release，正式发布前需维护者明确授权打 tag / 发布；第二台干净机器验证按维护者决定暂缓。
+- 2026-12-22 早期候选（`5732ee6`）的 `.local/v1.17.1/final-dist/`、`test-dist/` 与候选哈希保留为历史证据，不再用于最终发布；任何重新构建都会改变哈希，必须重新生成 `SHA256SUMS.txt` 并同步全部清单与文档。
 
 ## 7. 发布流程
 
@@ -146,8 +151,8 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 - 清单刷新：
 
   ```powershell
-  .\.venv\Scripts\python.exe scripts\generate_package_manifests.py --checksums .local\v1.17.0\final-dist\SHA256SUMS.txt
-  winget validate --manifest packaging\winget\manifests\r\RapidClimb\MediaLibrary\1.17.0
+  .\.venv\Scripts\python.exe scripts\generate_package_manifests.py --checksums .local\v1.17.1\final-dist-release\SHA256SUMS.txt
+  winget validate --manifest packaging\winget\manifests\r\RapidClimb\MediaLibrary\1.17.1
   ```
 
 ## 8. 已知限制

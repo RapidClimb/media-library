@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+PackageIdentifier: RapidClimb.MediaLibrary
+PackageVersion: 1.17.1
+PackageLocale: zh-CN
+Publisher: RapidClimb
+PublisherUrl: https://github.com/RapidClimb/media-library
+PublisherSupportUrl: https://github.com/RapidClimb/media-library/issues
+PackageName: Media Library
+PackageUrl: https://github.com/RapidClimb/media-library
+License: GPL-3.0-only
+LicenseUrl: https://github.com/RapidClimb/media-library/blob/main/LICENSE
+ShortDescription: "Local-first Windows desktop media library"
+Description: "Local-first Windows desktop library for games, anime, videos, images, audio works and website bookmarks, with built-in playback, reading and optional full-text search."
+Tags:
+  - media-library
+  - media-manager
+  - games
+  - anime
+  - video
+  - image
+  - audio
+  - bookmarks
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

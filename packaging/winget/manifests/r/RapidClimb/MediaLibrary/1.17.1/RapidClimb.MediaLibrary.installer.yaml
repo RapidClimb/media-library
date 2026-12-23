@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+PackageIdentifier: RapidClimb.MediaLibrary
+PackageVersion: 1.17.1
+InstallerType: inno
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerLocale: zh-CN
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/RapidClimb/media-library/releases/download/v1.17.1/MediaLibrary-Setup-1.17.1.exe
+    InstallerSha256: 7D4B44831837AACEF427E82934E01A271C0CAAD1C696396BB8D6188483F350E5
+ManifestType: installer
+ManifestVersion: 1.12.0
