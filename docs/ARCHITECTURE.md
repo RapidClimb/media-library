@@ -24,7 +24,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 混合合集 | `mixed/` | 独立一级目录，可扫描 `混合合集\` 或引用已有馆藏；成员在原分类隐藏，仍出现在全部馆藏与搜索。 |
 | 标签 | `tags` / `item_tags` / `bookmark_tags` | 单父标签树、别名、合并；手动标签与元数据标签分离，重刮不覆盖手动标签。 |
 | 元数据 | `item_metadata_fields` / `item_metadata_links` | 按字段合并，优先级 `手动 > 本地 > 来源 > 占位`；来源绑定保留置信度与原因。 |
-| 播放 / 阅读 | `playback_sessions`、`game_sessions`、`reading_positions` 等 | 播放位置、历史、完播状态、游戏计时与阅读进度；阅读版式偏好是全局设置。 |
+| 播放 / 阅读 | `playback_sessions`、`game_sessions`、`reading_positions` 等 | 播放位置、历史、完播状态、游戏计时与阅读进度；v25 新增 `reader_profiles`（条目 / 系列阅读配置）、`reading_lists` / `reading_list_items`（有序阅读 / 观看队列）与 `game_progress`（游戏完成状态），并为 `saved_filters` 追加智能合集列。 |
 | 全文索引 | `text_sources` / `library_text_search` / 短词表 | 从 TXT / EPUB / 字幕 / LRC / NFO 提取文本并分片，FTS5 检索；v23 增加绝对偏移映射用于阅读器定位；阶段 7 为 2 字 CJK 词增加惰性可重建的 `library_text_search_short` / `library_search_short` 二元组短词表，索引版本写入 `app_meta`（不改 schema v24），失效时回退 `LIKE`。 |
 | 维护 | 指纹索引、体检、移动历史、重复 / 相似查找 | 指纹归位、根重定位、导入预览、扫描规则、可撤销移动；重复 / 相似查找只读。 |
 | 基础设施 | 设置、会话与活动状态、备份、诊断、自检、任务、缓存 | `settings.py`（schema 13）、`ui_state.py`、`activity.py`、`backup.py`、`diagnostics.py`、`selfcheck.py`、`tasks/`、`online_cache.py`。`backup.py` 同时负责完整备份包 `.mlfull.zip`（manifest + 数据库 + 设置 / 音量 + 封面）与带冲突预览的元数据 JSON 导入。 |
@@ -46,7 +46,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
                 │ 领域对象、事务、作业取消 / 进度
 ┌───────────────▼──────────────────────────────────────────────┐
 │ 基础设施与适配器                                               │
-│ database(SQLite v24) · settings · paths · json_store · backup  │
+│ database(SQLite v25) · settings · paths · json_store · backup  │
 │ credentials · logging · i18n · image_plugins · update_check    │
 │ libmpv / Windows Job Object / Pillow / 在线 Provider           │
 └──────────────────────────────────────────────────────────────┘
@@ -89,9 +89,9 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 项目 | 值 |
 |---|---|
 | 版本 / 状态 | 源码 `1.17.1`（2026-12-23 已发布，未签名；annotated tag `v1.17.1`，发布构建基于 `77810d6`）；上一正式发布 `1.17.0`（2026-12-21） |
-| 数据库 / 设置 schema | v24 / v13 |
+| 数据库 / 设置 schema | v25 / v13 |
 | 翻译 | `zh_CN` / `en` / `ja` 各 2,009 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
-| 源码 / 测试 | 182 个 Python 源文件（`ui/` 100 个；2026-12-23 结构整理 +6，8B-1 新增 `ui/flow_layout.py`）；121 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json` |
+| 源码 / 测试 | 182 个 Python 源文件（`ui/` 100 个；2026-12-23 结构整理 +6，8B-1 新增 `ui/flow_layout.py`）；121 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json`；1B 前置基线 **1221 passed / 4 skipped**（`-W error`，453.78s，本地提交 `16cb138`；Ruff 344 files、mypy 182 source files、`check_release.py` 1.17.1） |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

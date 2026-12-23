@@ -1,13 +1,13 @@
 # 项目文件地图（v1.17.1 已发布）
 
-> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前源码版本 **1.17.1**（2026-12-23 已发布，未签名；上一正式发布 **1.17.0**，2026-12-21；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v24**，设置 schema **v13**。
+> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前源码版本 **1.17.1**（2026-12-23 已发布，未签名；上一正式发布 **1.17.0**，2026-12-21；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v25**，设置 schema **v13**。
 
 ## 顶层结构
 
 | 路径 | 内容 |
 |---|---|
 | `src/media_library/` | 应用源码：182 个 Python 文件（其中 `ui/` 100 个）+ 三语 locale + 字体 / Logo 资源（含 N-01 新增 `ui/viewer_icons.py` / `ui/image_canvas.py`；2026-12-23 结构整理新增 6 个 ui 模块；8B-1 新增 `ui/flow_layout.py`） |
-| `tests/` | pytest 测试：121 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；阶段 8 基线 **1209 passed / 4 skipped**（`-W error`，431.91s，8D 复跑）；阶段 8 验证：真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟 1,566 项 0 finding、quick UI `budgets_ok=true`、Ruff 342 files / mypy 182 source files、`check_release.py` 1.17.1；分支覆盖基线见 `docs/coverage_baseline.json`（阶段 8 未重采覆盖率，发布基线 85.26% 保留） |
+| `tests/` | pytest 测试：121 个 `test_*.py` + 共享 `ui_layout_audit.py`、`comic_fixtures.py`（1B 合成漫画夹具）与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；阶段 8 基线 **1209 passed / 4 skipped**（`-W error`，431.91s，8D 复跑）；阶段 8 验证：真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟 1,566 项 0 finding、quick UI `budgets_ok=true`、Ruff 342 files / mypy 182 source files、`check_release.py` 1.17.1；分支覆盖基线见 `docs/coverage_baseline.json`（阶段 8 未重采覆盖率，发布基线 85.26% 保留）；1B 前置基线 **1221 passed / 4 skipped**（`-W error`，453.78s，本地提交 `16cb138`；Ruff 344 files / mypy 182 source files / `check_release.py` 1.17.1） |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
@@ -22,9 +22,9 @@
 **入口与基础设施**
 
 - `app.py` — 组装 `AppContext`、bootstrap、后台服务装配；`__main__.py` / `__init__.py` — 入口与版本。
-- `database.py` — SQLite 迁移 v1–v24（v24 `recoverable_library_roots`：`library_roots.removed_at` 与仅约束活动根的身份唯一索引）；`settings.py` — 设置 schema 13（含全局阅读偏好、`remember_window_state`、`library_view_mode`、`reader_comic_immersive`）；`ui_state.py` — 窗口状态 schema 1 存储与屏幕夹取；`paths.py` / `json_store.py` / `credentials.py` — 路径、原子 JSON、Windows 凭据管理器。
+- `database.py` — SQLite 迁移 v1–v25（v24 `recoverable_library_roots`：`library_roots.removed_at` 与仅约束活动根的身份唯一索引；v25 `reading_profiles_lists_game_progress`：阅读配置、有序队列、游戏完成状态与 `saved_filters` 智能合集列，见 [SCHEMA_V25.md](SCHEMA_V25.md)）；`settings.py` — 设置 schema 13（含全局阅读偏好、`remember_window_state`、`library_view_mode`、`reader_comic_immersive`）；`ui_state.py` — 窗口状态 schema 1 存储与屏幕夹取；`paths.py` / `json_store.py` / `credentials.py` — 路径、原子 JSON、Windows 凭据管理器。
 - `activity.py` — 活动中心模型（`ActivityRecord` / `ActivityStore` / `ActivityService`、错误脱敏分类、`data/activity.json` 历史与取消 / 重试委托）；`undo.py` — 会话内批量回执与撤销令牌（`OperationReceipt` / `UndoOutcome` / `UndoToken` / `UndoService`，默认仅保留 1 条、无重做）。
-- `backup.py` / `diagnostics.py` / `selfcheck.py` — 备份恢复、迁移快照、完整备份包（`.mlfull.zip` + manifest 哈希校验 + 恢复前安全包）与元数据 JSON 导入预览 / 合并（保留手填字段）、脱敏诊断包、`--self-check`。
+- `backup.py` / `diagnostics.py` / `selfcheck.py` — 备份恢复、迁移快照、完整备份包（`.mlfull.zip` + manifest 哈希校验 + 恢复前安全包）与元数据 JSON 导入预览 / 合并（保留手填字段；v25 新表 `reader_profiles` / `reading_lists` / `reading_list_items` / `game_progress` 已纳入元数据导出）、脱敏诊断包、`--self-check`。
 - `logging_setup.py` / `i18n.py` / `filters.py` / `image_plugins.py` / `update_check.py` — 日志、三语、过滤、AVIF/HEIF 注册、手动检查更新。
 
 **馆藏与维护**
