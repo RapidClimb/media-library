@@ -329,6 +329,112 @@ def test_stage4_selection_bar_actions_disabled_reasons_and_completion(qapp, ui2_
     assert bar.complete_button.text() == t("selection.complete")
 
 
+@pytest.mark.parametrize("language", ("zh_CN", "en", "ja"))
+@pytest.mark.parametrize(
+    ("width", "height"), ((1120, 680), (1280, 800)), ids=("1120x680", "1280x800")
+)
+def test_stage4_selection_bar_keeps_single_row_without_orphan(
+    qapp, ui2_window, language: str, width: int, height: int
+) -> None:
+    """RV-21: every target language and default size keeps a 54 px single row."""
+    window, _context = ui2_window
+    assert window.set_language(language) is True
+    qapp.processEvents()
+    window.resize(width, height)
+    qapp.processEvents()
+    for name in ("Alpha", "Clip.mp4"):
+        _select_row(qapp, window, _row_for_name(window, name))
+        qapp.processEvents()
+        bar = window._selection_bar
+        assert bar.isHidden() is False
+        assert bar.height_for_width(bar.width()) == 54
+        assert bar.height() == 54
+        visible = [
+            bar.count_label,
+            bar.tags_button,
+            bar.collections_button,
+            bar.metadata_button,
+            bar.complete_button,
+            bar.clear_button,
+        ]
+        visible = [widget for widget in visible if widget.isVisible()]
+        assert bar.more_button.isVisible() == bool(bar._overflow_buttons)
+        if bar.more_button.isVisible():
+            visible.append(bar.more_button)
+        assert bar.count_label in visible and bar.clear_button in visible
+        for widget in visible:
+            geometry = widget.geometry()
+            assert geometry.top() >= 8
+            assert geometry.bottom() < bar.height() - 8
+        clear = bar.clear_button.geometry()
+        assert clear.x() + clear.width() == bar.width() - 12
+        for widget in visible:
+            if widget is bar.clear_button:
+                continue
+            assert widget.geometry().right() < clear.left()
+        bar_geometry = bar.geometry()
+        assert bar_geometry.x() == 12
+        assert bar_geometry.y() + bar_geometry.height() <= window._stack.height() - 12
+
+
+def test_stage4_selection_bar_overflow_menu_reaches_hidden_actions(qapp, ui2_window) -> None:
+    """RV-21: narrow widths move lower-priority actions into the More menu."""
+    window, context = ui2_window
+    t = context.translator.tr
+    assert window.set_language("en") is True
+    window.resize(1120, 680)
+    qapp.processEvents()
+    _select_row(qapp, window, _row_for_name(window, "Clip.mp4"))
+    qapp.processEvents()
+    bar = window._selection_bar
+    assert bar.more_button.isVisible() is True
+    assert bar.collections_button.isVisible() is False
+    assert bar.metadata_button.isVisible() is False
+    assert bar.complete_button.isVisible() is False
+    clip = next(item for item in window._model.items() if item.name == "Clip.mp4")
+    assert context.playback_completion.is_completed(clip.id) is False
+    menu = bar._build_more_menu()
+    try:
+        actions = {action.text(): action for action in menu.actions()}
+        assert set(actions) == {
+            t("selection.collections"),
+            t("selection.metadata"),
+            t("selection.complete"),
+        }
+        assert actions[t("selection.collections")].isEnabled() is True
+        assert actions[t("selection.collections")].toolTip() == t("selection.collections_tooltip")
+        actions[t("selection.complete")].trigger()
+        qapp.processEvents()
+        assert context.playback_completion.is_completed(clip.id) is True
+    finally:
+        menu.deleteLater()
+        qapp.processEvents()
+
+    # Disabled reasons travel with the action into the overflow menu.
+    bar.set_state(
+        count=1,
+        tags_enabled=True,
+        tags_reason="",
+        collections_enabled=True,
+        collections_reason="",
+        metadata_enabled=False,
+        metadata_reason=t("selection.disabled.metadata"),
+        complete_visible=True,
+        complete_enabled=True,
+        complete_reason="",
+    )
+    qapp.processEvents()
+    menu = bar._build_more_menu()
+    try:
+        actions = {action.text(): action for action in menu.actions()}
+        metadata = actions[t("selection.metadata")]
+        assert metadata.isEnabled() is False
+        assert metadata.toolTip() == t("selection.disabled.metadata")
+    finally:
+        menu.deleteLater()
+        qapp.processEvents()
+
+
 def test_stage4_selection_metadata_limit_and_collection_picker(
     qapp, ui2_window, monkeypatch
 ) -> None:
