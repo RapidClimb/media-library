@@ -24,15 +24,15 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 .\.venv\Scripts\python.exe scripts\check_release.py
 ```
 
-Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前 1.17.1 已发布版本的全量测试基线为 **1167 passed, 4 skipped**（`-W error`；341.51s；早期 2026-12-22 候选为 1155 passed；阶段 7 为 418.52s；v1.17.0 发布时为 1015）。`dev` 依赖固定 `mypy==1.20.2` 与 `coverage==7.18.0`；CI 在 Windows Python 3.12 / 3.13 / 3.14 上运行同样的 Ruff / mypy / `check_release.py` / pytest（3.14 带分支覆盖率与 `scripts/coverage_trend.py`），并运行 quick UI 预算门禁与 `package-windows` 冻结构建 + `--self-check` 冒烟；可用 `packaging\build.ps1 -Python <python>`（或 `MEDIA_LIBRARY_PYTHON`）指定干净 runner 的解释器。2026-12-23 发布基线的分支覆盖率为 **85.26%**（175 个文件、41,744 statements / 36,783 covered、10,624 branches / 7,868 covered；13 个关键服务相对基线均无回退）；早期 2026-12-22 候选为 85.16%（173 个文件；阶段 7 为 85.19%）。CI 默认允许关键服务回退 1.0 个百分点；更新基线的命令为 `scripts\coverage_trend.py .local\v1.17.1\coverage_release.json --update-baseline`。文档分层、权威顺序与更新时机见 [docs/README.md](docs/README.md)。
+Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前 1.17.1 已发布版本的全量测试基线为 **1167 passed, 4 skipped**（`-W error`；341.51s；早期 2026-12-22 候选为 1155 passed；阶段 7 为 418.52s；v1.17.0 发布时为 1015）；**main 上 N-02 后最新全量基线为 1238 passed, 4 skipped**（`-W error`；437.22s，本地提交 `0e6e2b5`，日志 `.local/v1.17.2/n02/full_pytest_final.log`）。`dev` 依赖固定 `mypy==1.20.2` 与 `coverage==7.18.0`；CI 在 Windows Python 3.12 / 3.13 / 3.14 上运行同样的 Ruff / mypy / `check_release.py` / pytest（3.14 带分支覆盖率与 `scripts/coverage_trend.py`），并运行 quick UI 预算门禁与 `package-windows` 冻结构建 + `--self-check` 冒烟；可用 `packaging\build.ps1 -Python <python>`（或 `MEDIA_LIBRARY_PYTHON`）指定干净 runner 的解释器。2026-12-23 发布基线的分支覆盖率为 **85.26%**（175 个文件、41,744 statements / 36,783 covered、10,624 branches / 7,868 covered；13 个关键服务相对基线均无回退）；早期 2026-12-22 候选为 85.16%（173 个文件；阶段 7 为 85.19%）。CI 默认允许关键服务回退 1.0 个百分点；更新基线的命令为 `scripts\coverage_trend.py .local\v1.17.1\coverage_release.json --update-baseline`。文档分层、权威顺序与更新时机见 [docs/README.md](docs/README.md)。
 
 ## 工程约定
 
 - **不真实联网**：测试通过 fixture / 假 transport / fake HTTP 注入，默认设置 `MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE=1`；不访问真实凭据库（`memory_credential_store` autouse fixture），不在测试中调用外部接口。
 - **界面规范**：源码不使用 Qt 样式表（禁止 `setStyleSheet(`、`style_for(`、`QStyleSheetStyle`）。所有控件由 `ui/endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py` 以 QPainter / QPalette 绘制；完整规则见 [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)。
-- **视觉改动必须看真实截图**：覆盖浅色 / 深色、简体中文 / English / 日本語、最小窗口 1120×680 与 Windows 150% 缩放；至少跑 `tests/test_ui_layout_audit.py`、`test_ui_stage1_guards.py` 与 `scripts/ui_layout_smoke.py`。深色与浅色截图需确认哈希不同。
-- **数据模型**：只新增递增迁移，不改写已发布迁移；同步更新迁移测试、`selfcheck.py` 最低版本断言与旧 schema 断言。当前数据库 schema **v24**、设置 schema **v13**。
-- **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 2,009 keys）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/JAPANESE_UI_TERMINOLOGY.md](docs/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
+- **视觉改动必须看真实截图**：覆盖浅色 / 深色、简体中文 / English / 日本語、主窗口最小 1120×680（以及阅读器 / 看图器等组件自身最小与临界尺寸，如阅读器 880×620 与 960×640、看图器 640×420）与 Windows 150% 缩放；至少跑 `tests/test_ui_layout_audit.py`、`test_ui_stage1_guards.py` 与 `scripts/ui_layout_smoke.py`。深色与浅色截图需确认哈希不同。
+- **数据模型**：只新增递增迁移，不改写已发布迁移；同步更新迁移测试、`selfcheck.py` 最低版本断言与旧 schema 断言。当前数据库 schema **v25**、设置 schema **v13**（v1.17.2 既定表结构已合并进 v25 一次性迁移，N-03 / N-04 / N-05 / N-12 不再各自递增迁移，见 [docs/SCHEMA_V25.md](docs/SCHEMA_V25.md)；其后新版本的增量结构再按递增迁移规则）。
+- **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 **2,027 keys**）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/JAPANESE_UI_TERMINOLOGY.md](docs/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
 - **元数据边界**：provider 只返回候选，不自动绑定、不自动联网、不覆盖手动字段；在线来源遵循 [METADATA.md](docs/METADATA.md) 的限速、代理、缓存与凭据规则。
 - **安全文件操作**：移动 / 删除 / 批量写入先在合成数据上测试；不触碰真实媒体与真实安装目录；不提交 `docs/HANDOFF*.md` 等内部交接文档。
 - **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”。

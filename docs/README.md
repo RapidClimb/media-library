@@ -30,11 +30,11 @@
 | 事实 | 唯一来源 | 需要同步的位置 |
 |---|---|---|
 | 版本号 | `src/media_library/__init__.py::__version__` | CHANGELOG 当前小节、`docs/releases/vX.Y.Z.md`、PACKAGING 摘要、ARCHITECTURE / ROADMAP / PROJECT_MAP / HANDOFF |
-| 数据库 / 设置 schema | `database.py` / `settings.py` | PROJECT_MAP、ARCHITECTURE、PACKAGING、HANDOFF |
+| 数据库 / 设置 schema | `database.py` / `settings.py` | PROJECT_MAP、ARCHITECTURE、PACKAGING、CONTRIBUTING、ROADMAP「当前状态」、HANDOFF |
 | 测试基线（passed / skipped / 覆盖率） | 最新 `.local/.../pytest_final.log` 与 `coverage_final.json` | CHANGELOG 候选验证、`releases/vX.Y.Z.md`、ROADMAP「当前状态」、ARCHITECTURE §7、HANDOFF、CONTRIBUTING |
 | 关键服务覆盖率基线 | [coverage_baseline.json](coverage_baseline.json) | `scripts/coverage_trend.py` 对照 |
 | 发布产物大小与哈希 | 正式 Release / `SHA256SUMS.txt` | PACKAGING、`releases/vX.Y.Z.md`、winget / Scoop 清单、`.local/v1.17.0/final-dist/` |
-| 翻译键数 | `src/media_library/locales/{zh_CN,en,ja}.json` | DESIGN_SYSTEM §5、PROJECT_MAP、CHANGELOG、HANDOFF |
+| 翻译键数 | `src/media_library/locales/{zh_CN,en,ja}.json` | DESIGN_SYSTEM §5、PROJECT_MAP、CONTRIBUTING、ROADMAP「当前状态」、CHANGELOG（当前未发布小节）、HANDOFF |
 | 文件 / 测试计数 | `src/` 与 `tests/` 实际文件 | PROJECT_MAP、ARCHITECTURE、ROADMAP、CONTRIBUTING |
 
 ## 4. 维护约定
