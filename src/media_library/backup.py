@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 FULL_BACKUP_FORMAT = "media-library-full-backup"
 FULL_BACKUP_VERSION = 1
 FULL_BACKUP_SUFFIX = ".mlfull.zip"
+ALLOWED_FULL_BACKUP_ENTRIES = frozenset({"library.db", "config.json", "playback_volumes.json"})
 METADATA_EXPORT_FORMAT = "media-library-metadata"
 METADATA_IMPORT_ORIGINS = frozenset({"manual", "local", "provider"})
 
@@ -424,14 +425,28 @@ class BackupService:
         if not isinstance(files, dict) or "library.db" not in files:
             raise BackupError("Full backup manifest is missing library.db")
         for name, info in files.items():
-            if not isinstance(name, str) or not name or name.startswith("/"):
+            if not isinstance(name, str) or not name:
                 raise BackupError("Full backup manifest has an unsafe file name")
             normalized = name.replace("\\", "/")
-            if "\\" in name or ".." in normalized.split("/"):
+            parts = normalized.split("/")
+            if "\\" in name or ":" in name or any(part in ("", ".", "..") for part in parts):
                 raise BackupError(f"Full backup manifest has an unsafe path: {name}")
+            if name not in ALLOWED_FULL_BACKUP_ENTRIES and not (
+                len(parts) == 2 and parts[0] == "covers"
+            ):
+                raise BackupError(f"Full backup manifest has an unexpected path: {name}")
             if not isinstance(info, dict):
                 raise BackupError(f"Full backup manifest entry is invalid: {name}")
-            if not isinstance(info.get("size"), int) or not isinstance(info.get("sha256"), str):
+            size = info.get("size")
+            digest = info.get("sha256")
+            if (
+                isinstance(size, bool)
+                or not isinstance(size, int)
+                or size < 0
+                or not isinstance(digest, str)
+                or len(digest) != 64
+                or any(char not in "0123456789abcdefABCDEF" for char in digest)
+            ):
                 raise BackupError(f"Full backup manifest entry is incomplete: {name}")
         return manifest
 

@@ -461,7 +461,8 @@ def test_preloads_neighbours_and_reuses_cached_images(qapp, tmp_path: Path, monk
         assert calls == [files[0].path, files[1].path, files[2].path]
         assert dialog.current_index == 2
         assert dialog._counter_label.text() == "3 / 3"
-        assert dialog._next_button.isEnabled() is True
+        assert dialog._next_button.isEnabled() is False
+        assert dialog._prev_button.isEnabled() is True
         assert len(dialog._image_cache) == 3
 
         dialog.close()
@@ -563,7 +564,7 @@ def test_bad_current_image_shows_error_and_zoom_controls_recover(
         assert dialog._zoom_label.text() == "—"
         assert dialog._zoom_in_button.isEnabled() is False
         assert dialog._fullscreen_button.isEnabled() is True
-        assert dialog._prev_button.isEnabled() is True
+        assert dialog._prev_button.isEnabled() is False
         assert dialog._next_button.isEnabled() is True
 
         dialog._go(1)
@@ -587,8 +588,10 @@ def test_keyboard_and_buttons_navigate_with_correct_index_and_counter(qapp, tmp_
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 4"
         assert dialog._name_label.text() == "art 1.png"
-        assert dialog._prev_button.isEnabled() is True
+        assert dialog._prev_button.isEnabled() is False
         assert dialog._next_button.isEnabled() is True
+        assert dialog._prev_button.isVisible() is True
+        assert dialog._next_button.isVisible() is True
 
         QTest.keyClick(dialog, Qt.Key.Key_Right)
         qapp.processEvents()
@@ -606,15 +609,15 @@ def test_keyboard_and_buttons_navigate_with_correct_index_and_counter(qapp, tmp_
         qapp.processEvents()
         assert dialog.current_index == 3
         assert dialog._counter_label.text() == "4 / 4"
-        assert dialog._next_button.isEnabled() is True
+        assert dialog._next_button.isEnabled() is False
         assert dialog._prev_button.isEnabled() is True
 
+        # Navigation stops at both ends instead of wrapping around.
         QTest.keyClick(dialog, Qt.Key.Key_Right)
         qapp.processEvents()
-        assert dialog.current_index == 0
-        assert dialog._wrap_label.isVisible() is True
-        assert dialog._wrap_label.text() == "已循环回到另一端"
-        QTest.keyClick(dialog, Qt.Key.Key_Left)
+        assert dialog.current_index == 3
+        assert dialog._counter_label.text() == "4 / 4"
+        QTest.keyClick(dialog, Qt.Key.Key_PageDown)
         qapp.processEvents()
         assert dialog.current_index == 3
 
@@ -629,20 +632,20 @@ def test_keyboard_and_buttons_navigate_with_correct_index_and_counter(qapp, tmp_
         qapp.processEvents()
         assert dialog.current_index == 0
         assert dialog._counter_label.text() == "1 / 4"
-        assert dialog._prev_button.isEnabled() is True
+        assert dialog._prev_button.isEnabled() is False
 
         QTest.keyClick(dialog, Qt.Key.Key_Left)
         qapp.processEvents()
-        assert dialog.current_index == 3
+        assert dialog.current_index == 0
 
         dialog._next_button.click()
         qapp.processEvents()
-        assert dialog.current_index == 0
-        assert dialog._counter_label.text() == "1 / 4"
+        assert dialog.current_index == 1
+        assert dialog._counter_label.text() == "2 / 4"
         dialog._prev_button.click()
         qapp.processEvents()
-        assert dialog.current_index == 3
-        assert dialog._counter_label.text() == "4 / 4"
+        assert dialog.current_index == 0
+        assert dialog._counter_label.text() == "1 / 4"
 
         # Navigation must not register viewing time, even after keyboard use.
         stats = context.history.stats(item.id)
@@ -821,7 +824,7 @@ def test_hint_and_zoom_label_are_localized(qapp, tmp_path: Path) -> None:
     context, item, files = _prepare(tmp_path / "zh", ["art 1.png"])
     dialog = _show_dialog(context, item, files, qapp)
     try:
-        zh = dialog._hint_label.text()
+        zh = dialog.accessibleDescription()
         assert zh == context.translator.tr("image.hint")
         for token in (
             "Ctrl+=",
@@ -843,7 +846,7 @@ def test_hint_and_zoom_label_are_localized(qapp, tmp_path: Path) -> None:
     context_en, item_en, files_en = _prepare(tmp_path / "en", ["art 1.png"], language="en")
     dialog_en = _show_dialog(context_en, item_en, files_en, qapp)
     try:
-        en = dialog_en._hint_label.text()
+        en = dialog_en.accessibleDescription()
         assert en == context_en.translator.tr("image.hint")
         for token in (
             "Ctrl+=",
@@ -864,3 +867,129 @@ def test_hint_and_zoom_label_are_localized(qapp, tmp_path: Path) -> None:
         assert dialog_en._actual_size_button.text() == "100%"
     finally:
         _dispose(dialog_en, qapp)
+
+
+def test_overlay_icon_controls_layout_accessibility_and_single_image_rules(
+    qapp, tmp_path: Path
+) -> None:
+    context, item, files = _prepare(tmp_path / "multi", ["art 1.png", "art 2.png", "art 3.png"])
+    dialog = _show_dialog(context, item, files, qapp)
+    try:
+        dialog.resize(1120, 760)
+        qapp.processEvents()
+        dialog._position_overlays()
+        stage = dialog._stage
+        assert dialog._prev_button.parent() is stage
+        assert dialog._next_button.parent() is stage
+        assert dialog._info_plaque.parent() is stage
+        assert dialog._bottom_bar.parent() is dialog._root
+        assert dialog._bottom_bar not in dialog._overlays
+        assert not hasattr(dialog, "_hint_label")
+        assert not hasattr(dialog, "_wrap_label")
+
+        # Graphic controls carry localized names, tooltips and a real focus target.
+        zh = dialog._t
+        assert dialog._prev_button.accessibleName() == zh("image.prev")
+        assert dialog._next_button.accessibleName() == zh("image.next")
+        assert dialog._close_button.accessibleName() == zh("image.close")
+        assert dialog._fullscreen_button.accessibleName() == zh("image.fullscreen")
+        assert dialog._fit_button.toolTip() == zh("image.fit_tooltip")
+        assert dialog._actual_size_button.toolTip() == zh("image.actual_size_tooltip")
+        for button in (
+            dialog._prev_button,
+            dialog._next_button,
+            dialog._fullscreen_button,
+            dialog._close_button,
+            dialog._zoom_out_button,
+            dialog._zoom_in_button,
+            dialog._fit_button,
+            dialog._actual_size_button,
+        ):
+            assert button.minimumWidth() >= 40
+            assert button.minimumHeight() >= 40
+            assert button.focusPolicy() != Qt.FocusPolicy.NoFocus
+            assert button.toolTip()
+
+        # Side arrows sit opposite each other; every stage overlay stays inside the stage.
+        prev_rect = dialog._prev_button.geometry()
+        next_rect = dialog._next_button.geometry()
+        assert prev_rect.right() < next_rect.left()
+        for overlay in dialog._overlays:
+            assert stage.rect().contains(overlay.geometry())
+        assert not dialog._info_plaque.geometry().intersects(dialog._top_actions.geometry())
+
+        # The zoom bar is docked below the stage in normal flow, never over the image.
+        assert dialog._bottom_bar.isVisible() is True
+        assert dialog._bottom_bar.geometry().top() >= stage.geometry().bottom()
+        assert not stage.geometry().intersects(dialog._bottom_bar.geometry())
+        canvas_bottom = dialog._canvas.mapTo(dialog, QPoint(0, dialog._canvas.height() - 1)).y()
+        bar_top = dialog._bottom_bar.mapTo(dialog, QPoint(0, 0)).y()
+        assert canvas_bottom < bar_top
+        dialog.resize(900, 650)
+        qapp.processEvents()
+        dialog._position_overlays()
+        assert dialog._bottom_bar.geometry().top() >= stage.geometry().bottom()
+        assert not stage.geometry().intersects(dialog._bottom_bar.geometry())
+    finally:
+        _dispose(dialog, qapp)
+
+    single_context, single_item, single_files = _prepare(tmp_path / "single", ["only.png"])
+    single = _show_dialog(single_context, single_item, single_files, qapp)
+    try:
+        # Single-image viewers still show both arrows, disabled, so the
+        # navigation affordance never looks missing.
+        assert single._prev_button.isVisible() is True
+        assert single._next_button.isVisible() is True
+        assert single._prev_button.isEnabled() is False
+        assert single._next_button.isEnabled() is False
+    finally:
+        _dispose(single, qapp)
+
+
+def test_fullscreen_chrome_autohides_and_reveals_on_pointer_or_keyboard(
+    qapp, tmp_path: Path
+) -> None:
+    context, item, files = _prepare(tmp_path, ["art 1.png", "art 2.png"])
+    dialog = _show_dialog(context, item, files, qapp)
+    try:
+        QTest.keyClick(dialog, Qt.Key.Key_F11)
+        qapp.processEvents()
+        assert dialog.fullscreen is True
+        assert dialog._chrome_visible is True
+        assert dialog._hide_timer.isActive() is True
+
+        dialog._hide_fullscreen_chrome()
+        assert dialog._chrome_visible is False
+        assert dialog._info_plaque.isVisible() is False
+        assert dialog._prev_button.isVisible() is False
+        assert dialog._bottom_bar.isVisible() is False
+        assert dialog._fullscreen_button.isVisible() is False
+
+        dialog._canvas.pointer_moved.emit()
+        assert dialog._chrome_visible is True
+        assert dialog._prev_button.isVisible() is True
+        assert dialog._hide_timer.isActive() is True
+
+        dialog._hide_fullscreen_chrome()
+        QTest.keyClick(dialog, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert dialog.current_index == 1
+        assert dialog._chrome_visible is True
+
+        dialog._hide_fullscreen_chrome()
+        _send_mouse(
+            dialog._canvas,
+            QEvent.Type.MouseButtonPress,
+            (dialog._canvas.width() // 2, dialog._canvas.height() // 2),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+        assert dialog._chrome_visible is True
+
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+        qapp.processEvents()
+        assert dialog.fullscreen is False
+        assert dialog._chrome_visible is True
+        assert dialog._hide_timer.isActive() is False
+    finally:
+        _dispose(dialog, qapp)

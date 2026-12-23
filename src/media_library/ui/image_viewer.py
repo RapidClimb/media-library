@@ -15,7 +15,6 @@ from PySide6.QtCore import (
     QPointF,
     QRectF,
     QRunnable,
-    QSize,
     Qt,
     QThreadPool,
     QTimer,
@@ -26,14 +25,10 @@ from PySide6.QtGui import (
     QImage,
     QKeyEvent,
     QKeySequence,
-    QMouseEvent,
     QPainter,
     QPaintEvent,
-    QPixmap,
-    QResizeEvent,
     QShortcut,
     QShowEvent,
-    QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -46,10 +41,20 @@ from PySide6.QtWidgets import (
 from ..image_plugins import register_image_plugins
 from ..media_files import MediaFile
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
-from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
-from .endfield_widgets import ChamferButton as QPushButton
-from .paint_kit import elide_middle, ui_font
+from .image_canvas import ImageViewCanvas
+from .paint_kit import cut_path, elide_middle, ui_font, widget_token
+from .viewer_icons import (
+    ICON_CHEVRON_LEFT,
+    ICON_CHEVRON_RIGHT,
+    ICON_CLOSE,
+    ICON_EXIT_FULLSCREEN,
+    ICON_FIT,
+    ICON_FULLSCREEN,
+    ICON_ZOOM_IN,
+    ICON_ZOOM_OUT,
+    ViewerIconButton,
+)
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -172,282 +177,39 @@ class _ImageDecodeTask(QRunnable):
         self._emit(self._purpose, image, "", True)
 
 
-class _ImageCanvas(QLabel):
-    """Zoomable image surface that fits, shows 100%, or pans a manual zoom.
+class _OverlayPanel(QWidget):
+    """Cut-corner plaque that keeps overlay labels legible over any image."""
 
-    The image is painted directly instead of being rescaled into a QLabel
-    pixmap, so an enlarged image can be dragged around while its edges always
-    stay inside the widget.  The offset is the displacement from the centered
-    position: ``(0, 0)`` means centered both horizontally and vertically.
-    """
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        del event
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        path = cut_path(rect, 7.0, corner="bottom-right")
+        painter.fillPath(path, widget_token(self, "panel"))
+        painter.setPen(widget_token(self, "rule"))
+        painter.drawPath(path)
+        painter.end()
 
-    FIT_PADDING = 12
-    MIN_ZOOM = 0.05
-    MAX_ZOOM = 8.0
-    ZOOM_STEP = 1.25
 
-    zoom_changed = Signal()
-    fullscreen_requested = Signal()
+class _BottomBar(QWidget):
+    """Solid dock below the image stage so zoom controls never cover the image."""
+
+    HEIGHT = 58
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._source: QPixmap | None = None
-        self._image_size = QSize()
-        self._zoom = 0.0
-        self._fit_mode = True
-        self._offset = QPointF(0.0, 0.0)
-        self._dragging = False
-        self._drag_start = QPointF()
-        self._drag_offset = QPointF()
-        self._wheel_remainder = 0
-        self.setObjectName("imageCanvas")
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setWordWrap(True)
-        self.setMinimumSize(560, 380)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
-    # ------------------------------------------------------------------ state
-    @property
-    def has_image(self) -> bool:
-        return self._source is not None and not self._source.isNull()
-
-    @property
-    def zoom(self) -> float:
-        """Current scale factor (image pixel -> widget pixel)."""
-        return self._zoom if self.has_image else 0.0
-
-    @property
-    def zoom_percent(self) -> int:
-        return max(1, round(self.zoom * 100)) if self.has_image else 0
-
-    @property
-    def fit_mode(self) -> bool:
-        return self._fit_mode
-
-    @property
-    def offset(self) -> QPointF:
-        return QPointF(self._offset)
-
-    @property
-    def can_pan(self) -> bool:
-        if not self.has_image:
-            return False
-        return (
-            self._image_size.width() * self._zoom > self.width() + 0.5
-            or self._image_size.height() * self._zoom > self.height() + 0.5
-        )
-
-    def set_image(self, image: QImage) -> None:
-        self._source = QPixmap.fromImage(image)
-        self._image_size = image.size()
-        self._dragging = False
-        self._wheel_remainder = 0
-        self.setText("")
-        self.set_fit()
-
-    def set_message(self, text: str) -> None:
-        self._source = None
-        self._image_size = QSize()
-        self._zoom = 0.0
-        self._fit_mode = True
-        self._offset = QPointF(0.0, 0.0)
-        self._dragging = False
-        self._wheel_remainder = 0
-        self.unsetCursor()
-        self.setText(text)
-        self.zoom_changed.emit()
-        self.update()
-
-    # ------------------------------------------------------------------ zoom
-    def _fit_zoom(self) -> float:
-        if self._image_size.isEmpty():
-            return 0.0
-        available_w = max(1, self.width() - 2 * self.FIT_PADDING)
-        available_h = max(1, self.height() - 2 * self.FIT_PADDING)
-        return min(
-            available_w / self._image_size.width(),
-            available_h / self._image_size.height(),
-        )
-
-    def _min_zoom(self) -> float:
-        return min(self.MIN_ZOOM, self._fit_zoom())
-
-    def _max_zoom(self) -> float:
-        return max(self.MAX_ZOOM, self._fit_zoom())
-
-    def _clamp_zoom(self, value: float) -> float:
-        return max(self._min_zoom(), min(self._max_zoom(), value))
-
-    def set_fit(self) -> None:
-        """Fit the image inside the canvas, centered: the reset action."""
-        self._fit_mode = True
-        self._offset = QPointF(0.0, 0.0)
-        self._dragging = False
-        self._zoom = self._fit_zoom() if self.has_image else 0.0
-        self._update_cursor()
-        self.zoom_changed.emit()
-        self.update()
-
-    def set_actual_size(self) -> None:
-        """Show the image at 100%, centered in the canvas."""
-        if not self.has_image:
-            return
-        self._fit_mode = False
-        self._zoom = self._clamp_zoom(1.0)
-        self._offset = QPointF(0.0, 0.0)
-        self._dragging = False
-        self._update_cursor()
-        self.zoom_changed.emit()
-        self.update()
-
-    def zoom_in(self) -> None:
-        self._zoom_by(self.ZOOM_STEP)
-
-    def zoom_out(self) -> None:
-        self._zoom_by(1.0 / self.ZOOM_STEP)
-
-    def _zoom_by(self, factor: float, anchor: QPointF | None = None) -> None:
-        if not self.has_image:
-            return
-        self._zoom_to(self._zoom * factor, anchor=anchor)
-
-    def _zoom_to(self, target: float, anchor: QPointF | None = None) -> None:
-        if not self.has_image:
-            return
-        current = self._zoom
-        new_zoom = self._clamp_zoom(target)
-        if abs(new_zoom - current) < 1e-9:
-            return
-        if anchor is None:
-            anchor = QPointF(self.width() / 2, self.height() / 2)
-        # Keep the image point under the anchor fixed while zooming.
-        origin_x = (self.width() - self._image_size.width() * current) / 2 + self._offset.x()
-        origin_y = (self.height() - self._image_size.height() * current) / 2 + self._offset.y()
-        image_x = (anchor.x() - origin_x) / current
-        image_y = (anchor.y() - origin_y) / current
-        self._fit_mode = False
-        self._zoom = new_zoom
-        new_origin_x = anchor.x() - image_x * new_zoom
-        new_origin_y = anchor.y() - image_y * new_zoom
-        self._offset = QPointF(
-            new_origin_x - (self.width() - self._image_size.width() * new_zoom) / 2,
-            new_origin_y - (self.height() - self._image_size.height() * new_zoom) / 2,
-        )
-        self._clamp_offset()
-        self._dragging = False
-        self._update_cursor()
-        self.zoom_changed.emit()
-        self.update()
-
-    def _clamp_offset(self) -> None:
-        if not self.has_image:
-            self._offset = QPointF(0.0, 0.0)
-            return
-        limit_x = max(0.0, (self._image_size.width() * self._zoom - self.width()) / 2)
-        limit_y = max(0.0, (self._image_size.height() * self._zoom - self.height()) / 2)
-        self._offset = QPointF(
-            min(max(self._offset.x(), -limit_x), limit_x),
-            min(max(self._offset.y(), -limit_y), limit_y),
-        )
-
-    def _update_cursor(self) -> None:
-        if not self.can_pan:
-            self.unsetCursor()
-        elif self._dragging:
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        else:
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
-
-    # ------------------------------------------------------------------ events
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
-        super().resizeEvent(event)
-        if not self.has_image:
-            return
-        if self._fit_mode:
-            new_zoom = self._fit_zoom()
-            changed = abs(new_zoom - self._zoom) > 1e-9
-            self._zoom = new_zoom
-            self._offset = QPointF(0.0, 0.0)
-            if changed:
-                self.zoom_changed.emit()
-        else:
-            self._clamp_offset()
-        self._update_cursor()
-        self.update()
+        self.setObjectName("imageBottomBar")
+        self.setFixedHeight(self.HEIGHT)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
-        source = self._source
-        if source is None or source.isNull():
-            super().paintEvent(event)
-            return
+        del event
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        width = self._image_size.width() * self._zoom
-        height = self._image_size.height() * self._zoom
-        left = (self.width() - width) / 2 + self._offset.x()
-        top = (self.height() - height) / 2 + self._offset.y()
-        painter.drawPixmap(
-            QRectF(left, top, width, height),
-            source,
-            QRectF(source.rect()),
-        )
+        painter.fillRect(self.rect(), widget_token(self, "panel"))
+        painter.setPen(widget_token(self, "rule"))
+        painter.drawLine(QPointF(0, 0.5), QPointF(self.width(), 0.5))
         painter.end()
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
-        if event.button() == Qt.MouseButton.LeftButton and self.can_pan:
-            self._dragging = True
-            self._drag_start = event.position()
-            self._drag_offset = QPointF(self._offset)
-            self._update_cursor()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
-        if self._dragging and event.buttons() & Qt.MouseButton.LeftButton:
-            delta = event.position() - self._drag_start
-            self._offset = QPointF(
-                self._drag_offset.x() + delta.x(),
-                self._drag_offset.y() + delta.y(),
-            )
-            self._clamp_offset()
-            self.update()
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
-        if event.button() == Qt.MouseButton.LeftButton and self._dragging:
-            self._dragging = False
-            self._update_cursor()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._dragging = False
-            self._update_cursor()
-            self.fullscreen_requested.emit()
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
-        if (
-            self.has_image
-            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
-            and event.angleDelta().y() != 0
-        ):
-            self._wheel_remainder += event.angleDelta().y()
-            steps = int(self._wheel_remainder / 120)
-            if steps:
-                self._wheel_remainder -= steps * 120
-                self._zoom_by(self.ZOOM_STEP**steps, anchor=event.position())
-            event.accept()
-            return
-        super().wheelEvent(event)
 
 
 class ImageViewerDialog(CenteredDialog):
@@ -456,6 +218,8 @@ class ImageViewerDialog(CenteredDialog):
     CACHE_LIMIT = 5
     CACHE_BYTE_LIMIT = 192 * 1024 * 1024
     PREVIEW_THRESHOLD_BYTES = 4 * 1024 * 1024
+    CHROME_HIDE_MS = 2500
+    OVERLAY_MARGIN = 16
 
     def __init__(
         self,
@@ -525,127 +289,231 @@ class ImageViewerDialog(CenteredDialog):
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
+        self._position_overlays()
 
     def _build_ui(self) -> None:
         t = self._t
+        self._chrome_visible = True
+        self._display_name = ""
+        self._display_path = ""
+        self._name_width_limit = 440
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 24)
+        outer.setContentsMargins(0, 0, 0, 0)
         root = QWidget(self)
+        self._root = root
         root.setObjectName("root")
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(24, 24, 24, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self._header_counter_label = QLabel("", root)
-        self._header_counter_label.setObjectName("imageHeaderCounter")
-        self._header_counter_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-        self._close_button = self._button(t("image.close"), root)
-        self._close_button.clicked.connect(self.close)
-        side = QWidget(root)
-        side_layout = QHBoxLayout(side)
-        side_layout.setContentsMargins(0, 0, 0, 0)
-        side_layout.setSpacing(12)
-        side_layout.addWidget(self._header_counter_label)
-        side_layout.addWidget(self._close_button)
-        self._header = DialogHeader(
-            root,
-            eyebrow=t("image.badge"),
-            title=self._title,
-            trailing=side,
-        )
-        self._header.add_to(layout)
-        layout.addSpacing(12)
+        self._stage = QWidget(root)
+        self._stage.setObjectName("imageStage")
+        layout.addWidget(self._stage, 1)
+        self._stage.installEventFilter(self)
+        stage_layout = QVBoxLayout(self._stage)
+        stage_layout.setContentsMargins(0, 0, 0, 0)
+        stage_layout.setSpacing(0)
+        self._canvas = ImageViewCanvas(self._stage)
+        stage_layout.addWidget(self._canvas)
 
-        self._canvas = _ImageCanvas(root)
-        layout.addWidget(self._canvas, 1)
-        layout.addSpacing(12)
-
-        self._build_tools(root, layout)
-        layout.addSpacing(12)
-
-        self._hint_label = QLabel(t("image.hint"), root)
-        self._hint_label.setObjectName("hintLabel")
-        self._hint_label.setWordWrap(True)
-        layout.addWidget(self._hint_label)
-        layout.addSpacing(12)
-
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        self._prev_button = self._button(t("image.prev"), root)
-        self._prev_button.clicked.connect(lambda: self._go(-1))
-        self._next_button = self._button(t("image.next"), root)
-        self._next_button.clicked.connect(lambda: self._go(1))
-        footer.addWidget(self._prev_button)
-        footer.addWidget(self._next_button)
-        footer.addStretch(1)
-        self._name_label = QLabel("", root)
+        self._info_plaque = _OverlayPanel(self._stage)
+        info_layout = QHBoxLayout(self._info_plaque)
+        info_layout.setContentsMargins(12, 4, 12, 4)
+        info_layout.setSpacing(8)
+        self._name_label = QLabel("", self._info_plaque)
         self._name_label.setObjectName("imageName")
-        self._name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        footer.addWidget(self._name_label)
-        footer.addStretch(1)
-        self._counter_label = QLabel("", root)
+        self._name_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        info_layout.addWidget(self._name_label)
+        self._counter_label = QLabel("", self._info_plaque)
         self._counter_label.setObjectName("imageCounter")
         self._counter_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        footer.addWidget(self._counter_label)
-        layout.addLayout(footer)
-        self._wrap_label = QLabel("", root)
-        self._wrap_label.setObjectName("imageWrapHint")
-        self._wrap_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._wrap_label.setVisible(False)
-        layout.addWidget(self._wrap_label)
+        info_layout.addWidget(self._counter_label)
 
-        self._canvas.zoom_changed.connect(self._on_zoom_changed)
-        self._canvas.fullscreen_requested.connect(self.toggle_fullscreen)
-        self._install_shortcuts()
+        self._prev_button = ViewerIconButton(
+            ICON_CHEVRON_LEFT,
+            t("image.prev"),
+            self._stage,
+            width=44,
+            height=64,
+        )
+        self._prev_button.clicked.connect(lambda: self._go(-1))
+        self._next_button = ViewerIconButton(
+            ICON_CHEVRON_RIGHT,
+            t("image.next"),
+            self._stage,
+            width=44,
+            height=64,
+        )
+        self._next_button.clicked.connect(lambda: self._go(1))
 
-    def _button(self, text: str, parent: QWidget) -> QPushButton:
-        button = QPushButton(text, parent)
-        button.setObjectName("secondaryButton")
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        return button
+        self._top_actions = QWidget(self._stage)
+        top_layout = QHBoxLayout(self._top_actions)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(8)
+        self._fullscreen_button = ViewerIconButton(
+            ICON_FULLSCREEN, t("image.fullscreen"), self._top_actions
+        )
+        self._fullscreen_button.clicked.connect(self.toggle_fullscreen)
+        self._close_button = ViewerIconButton(ICON_CLOSE, t("image.close"), self._top_actions)
+        self._close_button.clicked.connect(self.close)
+        top_layout.addWidget(self._fullscreen_button)
+        top_layout.addWidget(self._close_button)
 
-    def _build_tools(self, root: QWidget, layout: QVBoxLayout) -> None:
-        t = self._t
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
-        self._zoom_out_button = self._button(t("image.zoom_out"), root)
-        self._zoom_out_button.setToolTip(t("image.zoom_out"))
+        self._bottom_bar = _BottomBar(root)
+        bottom_layout = QHBoxLayout(self._bottom_bar)
+        bottom_layout.setContentsMargins(16, 8, 16, 8)
+        bottom_layout.setSpacing(8)
+        bottom_layout.addStretch(1)
+        self._zoom_out_button = ViewerIconButton(
+            ICON_ZOOM_OUT, t("image.zoom_out"), self._bottom_bar
+        )
         self._zoom_out_button.clicked.connect(self.zoom_out)
-        toolbar.addWidget(self._zoom_out_button)
-        self._zoom_label = QLabel("—", root)
+        bottom_layout.addWidget(self._zoom_out_button)
+        self._zoom_label = QLabel("—", self._bottom_bar)
         self._zoom_label.setObjectName("imageZoom")
         self._zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._zoom_label.setMinimumWidth(104)
-        toolbar.addWidget(self._zoom_label)
-        self._zoom_in_button = self._button(t("image.zoom_in"), root)
-        self._zoom_in_button.setToolTip(t("image.zoom_in"))
+        bottom_layout.addWidget(self._zoom_label)
+        self._zoom_in_button = ViewerIconButton(ICON_ZOOM_IN, t("image.zoom_in"), self._bottom_bar)
         self._zoom_in_button.clicked.connect(self.zoom_in)
-        toolbar.addWidget(self._zoom_in_button)
-        self._fit_button = self._button(t("image.fit"), root)
-        self._fit_button.setToolTip(t("image.fit_tooltip"))
+        bottom_layout.addWidget(self._zoom_in_button)
+        self._fit_button = ViewerIconButton(
+            ICON_FIT,
+            t("image.fit"),
+            self._bottom_bar,
+            tooltip=t("image.fit_tooltip"),
+        )
         self._fit_button.clicked.connect(self.zoom_to_fit)
-        toolbar.addWidget(self._fit_button)
-        self._actual_size_button = self._button(t("image.actual_size"), root)
-        self._actual_size_button.setToolTip(t("image.actual_size_tooltip"))
+        bottom_layout.addWidget(self._fit_button)
+        self._actual_size_button = ViewerIconButton(
+            None,
+            t("image.actual_size"),
+            self._bottom_bar,
+            tooltip=t("image.actual_size_tooltip"),
+            drawn_label=t("image.actual_size"),
+        )
         self._actual_size_button.clicked.connect(self.zoom_to_actual_size)
-        toolbar.addWidget(self._actual_size_button)
-        toolbar.addStretch(1)
-        self._fullscreen_button = self._button(t("image.fullscreen"), root)
-        self._fullscreen_button.setToolTip(t("image.fullscreen"))
-        self._fullscreen_button.clicked.connect(self.toggle_fullscreen)
-        toolbar.addWidget(self._fullscreen_button)
-        layout.addLayout(toolbar)
+        bottom_layout.addWidget(self._actual_size_button)
+        bottom_layout.addStretch(1)
+        layout.addWidget(self._bottom_bar, 0)
+
+        self._overlays = (
+            self._info_plaque,
+            self._prev_button,
+            self._next_button,
+            self._top_actions,
+        )
+        for chrome_root in (*self._overlays, self._bottom_bar):
+            for chrome_widget in (chrome_root, *chrome_root.findChildren(QWidget)):
+                chrome_widget.installEventFilter(self)
+        self.setAccessibleDescription(t("image.hint"))
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(self.CHROME_HIDE_MS)
+        self._hide_timer.timeout.connect(self._hide_fullscreen_chrome)
+
+        self._canvas.zoom_changed.connect(self._on_zoom_changed)
+        self._canvas.fullscreen_requested.connect(self.toggle_fullscreen)
+        self._canvas.pointer_moved.connect(self._on_pointer_moved)
+        self._install_shortcuts()
+        self._position_overlays()
+
+    # ------------------------------------------------------------------ overlay layout
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+        if watched is getattr(self, "_stage", None) and event.type() == QEvent.Type.Resize:
+            self._position_overlays()
+        elif self._fullscreen and event.type() in (
+            QEvent.Type.Enter,
+            QEvent.Type.MouseMove,
+            QEvent.Type.HoverMove,
+        ):
+            self._reveal_controls()
+        return super().eventFilter(watched, event)
+
+    def _position_overlays(self) -> None:
+        if not hasattr(self, "_stage") or not hasattr(self, "_top_actions"):
+            return
+        width = self._stage.width()
+        height = self._stage.height()
+        if width <= 0 or height <= 0:
+            return
+        self._top_actions.adjustSize()
+        top_width = self._top_actions.width()
+        self._top_actions.move(
+            max(12, width - self.OVERLAY_MARGIN - top_width), self.OVERLAY_MARGIN
+        )
+        counter_width = max(36, self._counter_label.sizeHint().width())
+        max_plaque = max(160, width - self.OVERLAY_MARGIN * 2 - top_width - 12)
+        self._name_width_limit = min(440, max(120, max_plaque - 24 - 10 - counter_width))
+        self._update_name_label()
+        self._info_plaque.adjustSize()
+        self._info_plaque.move(self.OVERLAY_MARGIN, self.OVERLAY_MARGIN)
+        self._prev_button.move(
+            self.OVERLAY_MARGIN,
+            max(self.OVERLAY_MARGIN, (height - self._prev_button.height()) // 2),
+        )
+        self._next_button.move(
+            max(self.OVERLAY_MARGIN, width - self.OVERLAY_MARGIN - self._next_button.width()),
+            max(self.OVERLAY_MARGIN, (height - self._next_button.height()) // 2),
+        )
+        for widget in self._overlays:
+            widget.raise_()
+
+    def _update_name_label(self) -> None:
+        if not hasattr(self, "_name_label"):
+            return
+        if not self._display_name:
+            self._name_label.setText("")
+            self._name_label.setToolTip("")
+            return
+        self._name_label.setText(
+            elide_middle(
+                self._display_name, self._name_label.font(), max(80, self._name_width_limit)
+            )
+        )
+        self._name_label.setToolTip(self._display_path)
+
+    def _apply_chrome_visibility(self) -> None:
+        visible = self._chrome_visible
+        for widget in (self._info_plaque, self._top_actions, self._bottom_bar):
+            widget.setVisible(visible)
+        # Keep the side arrows discoverable even for a single image (disabled),
+        # so the viewer always explains how folder navigation works.
+        show_arrows = visible and bool(self._files)
+        self._prev_button.setVisible(show_arrows)
+        self._next_button.setVisible(show_arrows)
+
+    def _set_chrome_visible(self, visible: bool) -> None:
+        self._chrome_visible = visible
+        self._apply_chrome_visibility()
+        if visible:
+            for widget in self._overlays:
+                widget.raise_()
+
+    def _on_pointer_moved(self) -> None:
+        if self._fullscreen:
+            self._reveal_controls()
+
+    def _reveal_controls(self) -> None:
+        if not self._chrome_visible:
+            self._set_chrome_visible(True)
+        if self._fullscreen:
+            self._hide_timer.start()
+
+    def _hide_fullscreen_chrome(self) -> None:
+        if self._fullscreen:
+            self._set_chrome_visible(False)
 
     def _install_shortcuts(self) -> None:
         bindings: list[tuple[str, object]] = [
             ("Ctrl+=", self.zoom_in),
             ("Ctrl++", self.zoom_in),
+            ("Ctrl+Shift+=", self.zoom_in),
+            ("Ctrl+Shift++", self.zoom_in),
             ("Ctrl+-", self.zoom_out),
             ("Ctrl+0", self.zoom_to_fit),
             ("Ctrl+1", self.zoom_to_actual_size),
@@ -793,13 +661,13 @@ class ImageViewerDialog(CenteredDialog):
         token = _DecodeToken()
         self._decode_token = token
         # CJK-aware middle elision: Qt's elidedText under-reports CJK widths
-        # with the Saira-first font stack and would overflow the footer.
-        elided = elide_middle(media.relative_path, self._name_label.font(), 440)
-        self._name_label.setText(elided)
-        self._name_label.setToolTip(str(media.path))
+        # with the Saira-first font stack; the overlay plaque also caps its
+        # own width so it can never run under the top-right window actions.
+        self._display_name = media.relative_path
+        self._display_path = str(media.path)
         counter_text = self._t("image.counter", index=self._index + 1, count=len(self._files))
         self._counter_label.setText(counter_text)
-        self._header_counter_label.setText(counter_text)
+        self._position_overlays()
         self._update_navigation()
         if path in self._image_errors:
             self._set_load_error(media, self._image_errors[path])
@@ -827,39 +695,26 @@ class ImageViewerDialog(CenteredDialog):
 
     # ------------------------------------------------------------------ navigation
     def _go(self, delta: int) -> None:
+        self._reveal_controls()
         count = len(self._files)
         if count <= 1 or delta == 0:
             return
         target = self._index + delta
-        wrapped = False
-        if target < 0:
-            target = count - 1
-            wrapped = True
-        elif target >= count:
-            target = 0
-            wrapped = True
-        if wrapped:
-            self._show_wrap_hint()
+        if target < 0 or target >= count:
+            return
         self._go_to(target)
 
-    def _show_wrap_hint(self) -> None:
-        self._wrap_label.setText(self._t("image.wrap_hint"))
-        self._wrap_label.setVisible(True)
-        QTimer.singleShot(1800, self._clear_wrap_hint)
-
-    def _clear_wrap_hint(self) -> None:
-        self._wrap_label.setText("")
-        self._wrap_label.setVisible(False)
-
     def _go_to(self, index: int) -> None:
+        self._reveal_controls()
         if 0 <= index < len(self._files) and index != self._index:
             self._index = index
             self._load_current()
 
     def _update_navigation(self) -> None:
-        has_multiple = len(self._files) > 1
-        self._prev_button.setEnabled(has_multiple)
-        self._next_button.setEnabled(has_multiple)
+        count = len(self._files)
+        self._prev_button.setEnabled(self._index > 0)
+        self._next_button.setEnabled(self._index < count - 1)
+        self._apply_chrome_visibility()
 
     # ------------------------------------------------------------------ zoom / fullscreen
     def _on_zoom_changed(self) -> None:
@@ -881,15 +736,19 @@ class ImageViewerDialog(CenteredDialog):
             self._zoom_label.setText(self._t("image.zoom_value", percent=self._canvas.zoom_percent))
 
     def zoom_in(self) -> None:
+        self._reveal_controls()
         self._canvas.zoom_in()
 
     def zoom_out(self) -> None:
+        self._reveal_controls()
         self._canvas.zoom_out()
 
     def zoom_to_fit(self) -> None:
+        self._reveal_controls()
         self._canvas.set_fit()
 
     def zoom_to_actual_size(self) -> None:
+        self._reveal_controls()
         self._canvas.set_actual_size()
 
     def toggle_fullscreen(self) -> None:
@@ -902,17 +761,23 @@ class ImageViewerDialog(CenteredDialog):
             self._state_before_fullscreen = self.windowState()
             self._fullscreen = True
             self.showFullScreen()
+            self._hide_timer.stop()
+            self._set_chrome_visible(True)
+            self._hide_timer.start()
         else:
             self._fullscreen = False
+            self._hide_timer.stop()
             self.showNormal()
             if self._state_before_fullscreen & Qt.WindowState.WindowMaximized:
                 self.showMaximized()
+            self._set_chrome_visible(True)
         self._update_fullscreen_button()
+        self._position_overlays()
 
     def _update_fullscreen_button(self) -> None:
         text = self._t("image.exit_fullscreen" if self._fullscreen else "image.fullscreen")
-        self._fullscreen_button.setText(text)
-        self._fullscreen_button.setToolTip(text)
+        icon = ICON_EXIT_FULLSCREEN if self._fullscreen else ICON_FULLSCREEN
+        self._fullscreen_button.set_content(icon, text, text)
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         super().changeEvent(event)
@@ -922,61 +787,16 @@ class ImageViewerDialog(CenteredDialog):
                 # The window manager left fullscreen without going through us.
                 self._fullscreen = actual
                 self._update_fullscreen_button()
+                self._hide_timer.stop()
+                self._set_chrome_visible(True)
 
     # ------------------------------------------------------------------ keyboard
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
-        key = event.key()
-        modifiers = event.modifiers()
-        ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
-        if key == Qt.Key.Key_Escape:
-            if self._fullscreen:
-                self._set_fullscreen(False)
-                event.accept()
-                return
-            super().keyPressEvent(event)
-            return
-        if ctrl and key in (Qt.Key.Key_Equal, Qt.Key.Key_Plus):
-            self.zoom_in()
+        self._reveal_controls()
+        if event.key() == Qt.Key.Key_Escape and self._fullscreen:
+            self._set_fullscreen(False)
             event.accept()
             return
-        if ctrl and key in (Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
-            self.zoom_out()
-            event.accept()
-            return
-        if ctrl and key == Qt.Key.Key_0:
-            self.zoom_to_fit()
-            event.accept()
-            return
-        if ctrl and key == Qt.Key.Key_1:
-            self.zoom_to_actual_size()
-            event.accept()
-            return
-        if key == Qt.Key.Key_F11:
-            self.toggle_fullscreen()
-            event.accept()
-            return
-        navigation_modifiers = (
-            Qt.KeyboardModifier.ControlModifier
-            | Qt.KeyboardModifier.AltModifier
-            | Qt.KeyboardModifier.MetaModifier
-        )
-        if self._files and not (modifiers & navigation_modifiers):
-            if key in (Qt.Key.Key_Left, Qt.Key.Key_PageUp):
-                self._go(-1)
-                event.accept()
-                return
-            if key in (Qt.Key.Key_Right, Qt.Key.Key_PageDown):
-                self._go(1)
-                event.accept()
-                return
-            if key == Qt.Key.Key_Home:
-                self._go_to(0)
-                event.accept()
-                return
-            if key == Qt.Key.Key_End:
-                self._go_to(len(self._files) - 1)
-                event.accept()
-                return
         super().keyPressEvent(event)
 
     # ------------------------------------------------------------------ window
@@ -984,6 +804,7 @@ class ImageViewerDialog(CenteredDialog):
         if self._shut_down:
             return
         self._shut_down = True
+        self._hide_timer.stop()
         self._cancel_decode()
         self._decode_pool.waitForDone(50)
         self._decode_inflight = 0

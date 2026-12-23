@@ -156,6 +156,29 @@ def test_full_restore_rejects_wrong_version_missing_or_corrupt_files_without_tou
     assert (target.paths.covers_dir / "keep.png").read_bytes() == b"keep"
 
 
+def test_full_restore_rejects_windows_drive_colon_and_nested_paths(tmp_path: Path) -> None:
+    source, _source_home, _source_media = _world(tmp_path, "source")
+    _write(source.paths.covers_dir / "cover.png", b"cover")
+    package = source.backup_service.backup_full()
+    target, _target_home, _target_media = _world(tmp_path, "target")
+    with zipfile.ZipFile(package) as archive:
+        original_manifest = json.loads(archive.read("manifest.json"))
+
+    for index, bad_name in enumerate(
+        ("C:/escape.png", "covers/evil:stream.png", "covers/nested/cover.png")
+    ):
+        manifest = json.loads(json.dumps(original_manifest))
+        manifest["files"][bad_name] = {"size": 0, "sha256": "0" * 64}
+        bad_package = tmp_path / f"bad-path-{index}.mlfull.zip"
+        _rewrite_zip(
+            package,
+            bad_package,
+            replace={"manifest.json": json.dumps(manifest).encode("utf-8")},
+        )
+        with pytest.raises(BackupError, match="unsafe|unexpected"):
+            target.backup_service.restore_full_backup(bad_package)
+
+
 def _metadata_payload(context, item, fields: list[dict], *, extra_items: list[dict] | None = None):
     with closing(context.database.connect()) as connection:
         root = connection.execute(
