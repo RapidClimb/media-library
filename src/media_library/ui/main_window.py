@@ -192,7 +192,7 @@ class MainWindow(
         self.setWindowIcon(make_app_icon())
         set_active_theme(self._settings.theme)
         app = QApplication.instance()
-        if app is not None:
+        if isinstance(app, QApplication):
             app.setPalette(endfield_palette(self._settings.theme))
         self.setMinimumSize(1120, 680)
         self.resize(1380, 860)
@@ -388,7 +388,7 @@ class MainWindow(
     def _apply_theme(self, theme: str) -> None:
         set_active_theme(theme)
         app = QApplication.instance()
-        if app is not None:
+        if isinstance(app, QApplication):
             app.setPalette(endfield_palette(theme))
         polish_endfield(self)
         self._fit_sidebar_brand()
@@ -465,7 +465,9 @@ class MainWindow(
 
             from .theme import apply_app_language
 
-            apply_app_language(QApplication.instance(), language)
+            app = QApplication.instance()
+            if isinstance(app, QApplication):
+                apply_app_language(app, language)
             self._font_language = language
         self.setWindowTitle(t("app.name"))
         self._brand_title.setText(t("app.name"))

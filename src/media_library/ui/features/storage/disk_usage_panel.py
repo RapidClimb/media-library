@@ -161,6 +161,8 @@ class DiskUsagePanel(QWidget):
     def _clear_rows(self) -> None:
         while self.rows_layout.count() > 1:
             item = self.rows_layout.takeAt(0)
+            if item is None:
+                break
             widget = item.widget()
             if widget is not None:
                 # deleteLater runs after the next event-loop turn.  Hide the old

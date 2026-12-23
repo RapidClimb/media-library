@@ -6,6 +6,7 @@
 
 - Windows 10/11 x64，Python 3.12+。依赖见 [pyproject.toml](pyproject.toml)。
 - 推荐使用项目 `.venv`（本机以 `--system-site-packages` 复用已验证的 PySide6 6.11.0，原因见 [DECISIONS.md](docs/DECISIONS.md)）。
+- **mypy 环境**：本机 `.venv` 复用的 Anaconda PySide6 缺少 `py.typed`，直接运行 mypy 会跳过 Qt 类型并可能漏报；与 CI 等价的检查需使用从 PyPI 安装依赖的独立环境（本机验证环境为 `.local\v1.17.1\ci-venv\Scripts\python.exe`）。
 - 播放测试与 `--self-check` 需要 Windows 版 libmpv 运行库，放在 `.local/libmpv/`（来源与哈希见 [THIRD_PARTY.md](docs/THIRD_PARTY.md)）；缺少时相关测试自动跳过。
 - 真实媒体、数据库、日志、缓存、API Key、Cookie、`.local/`、`dist/`、`.dev-home/` 一律不进入仓库。
 

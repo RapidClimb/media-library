@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import ClassVar, NamedTuple
+from typing import ClassVar, NamedTuple, overload
 
 from PySide6.QtCore import (
     QAbstractAnimation,
@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPainterPath,
+    QPaintEvent,
     QPen,
     QPolygonF,
 )
@@ -282,7 +283,7 @@ class ChamferButton(QPushButton):
             return tok("signal"), tok("on_signal"), tok("signal"), 5.0
         return tok("chip"), tok("ink"), tok("rule"), 7.0 if kind == "secondary" else 5.0
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -586,7 +587,7 @@ class SignalBar(QWidget):
         self.setFixedHeight(self.HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -744,7 +745,7 @@ class TelemetryBar(QWidget):
             for col in self._compute_columns(target)
         ]
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         columns = self._compute_columns(float(self.width()))
         if not columns:
@@ -816,7 +817,7 @@ class Hairline(QWidget):
             self.setFixedHeight(1)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(_widget_token(self, "rule")))
@@ -838,7 +839,7 @@ class ToneFrame(QFrame):
     def is_alert(self) -> bool:
         return self._alert
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -865,7 +866,7 @@ class SearchLineEdit(QLineEdit):
         super().__init__(parent)
         self.setTextMargins(28, 0, 4, 0)
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -981,7 +982,7 @@ class StarRating(QWidget):
         path.closeSubpath()
         return path
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1019,7 +1020,7 @@ class CommandRail(QFrame):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         rect = self.rect()
@@ -1056,7 +1057,7 @@ class TechBackdrop(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1105,7 +1106,7 @@ class CornerPanel(QFrame):
         self._cut = cut
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1137,7 +1138,7 @@ class EmptyCanvas(QFrame):
     it only existed in code.
     """
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1203,7 +1204,7 @@ class RailNote(QFrame):
     def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt override
         return True
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1230,9 +1231,16 @@ class AccentTitle(QLabel):
     states, not an ornament beside headings.
     """
 
-    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
-        if isinstance(text, QWidget) and parent is None:
-            parent = text
+    @overload
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None: ...
+
+    @overload
+    def __init__(self, text: QWidget, parent: None = None) -> None: ...
+
+    def __init__(self, text: str | QWidget = "", parent: QWidget | None = None) -> None:
+        if isinstance(text, QWidget):
+            if parent is None:
+                parent = text
             text = ""
         super().__init__(text, parent)
 
@@ -1258,7 +1266,7 @@ class BadgeLabel(QLabel):
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1301,7 +1309,7 @@ class BadgeLabel(QLabel):
 class CoverLabel(QLabel):
     """Hatched chip surface drawn before its pixmap or placeholder text."""
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -1389,7 +1397,7 @@ class ThemedFrame(QFrame):
         "readerToc": ("panel", "right", "rule"),
     }
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         surface = self._SURFACES.get(self.objectName())
         if surface is None:
             super().paintEvent(event)
@@ -1419,7 +1427,7 @@ class ThemedFrame(QFrame):
 class VideoSurface(QWidget):
     """Always-black viewing surface behind the native mpv window."""
 
-    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         del event
         painter = QPainter(self)
         painter.fillRect(self.rect(), _widget_token(self, "command"))

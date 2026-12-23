@@ -11,8 +11,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QMainWindow
 
-class MainWindowMixinBase:
+    class _MixinBase(QMainWindow):
+        """Static base so mixin ``self`` is a QMainWindow for type checkers."""
+
+else:
+
+    class _MixinBase:
+        """Runtime base stays empty; the real window supplies QMainWindow via MRO."""
+
+
+class MainWindowMixinBase(_MixinBase):
     """Typing surface shared by the MainWindow mixins (no runtime behaviour)."""
 
     # -- window state and chrome widgets (created in MainWindow.__init__ / _build_ui)

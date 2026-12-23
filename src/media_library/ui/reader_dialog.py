@@ -163,6 +163,7 @@ class _ComicDecodeTask(QRunnable):
 
     def run(self) -> None:  # noqa: D401 - QRunnable override
         original: QImage | None = None
+        payload: tuple[str, int, int, QSize, QImage | None, QImage | None, str]
         try:
             if self._token.cancelled:
                 return
@@ -177,9 +178,10 @@ class _ComicDecodeTask(QRunnable):
                     raise ReaderError(f"invalid image data for {self._page_name}")
                 original = image
             else:
-                image = self._source_image
-                if image is None or image.isNull():
+                source_image = self._source_image
+                if source_image is None or source_image.isNull():
                     raise ReaderError("no decoded comic page to scale")
+                image = source_image
             if self._token.cancelled:
                 return
             target = self._target

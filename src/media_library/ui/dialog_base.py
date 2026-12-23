@@ -92,6 +92,16 @@ class CenteredDialog(QDialog):
         heading.setObjectName("sectionHeading")
         return heading
 
+    def _confirm(self, title: str, text: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            title,
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
 
 class WrappedListDialog(CenteredDialog):
     """Centered dialog whose wrapping ``_list`` rows resize to fit their text."""
@@ -162,16 +172,6 @@ class ToolDialog(CenteredDialog):
         view.setTextElideMode(Qt.TextElideMode.ElideNone)
         view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         return view
-
-    def _confirm(self, title: str, text: str) -> bool:
-        answer = QMessageBox.question(
-            self,
-            title,
-            text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        return answer == QMessageBox.StandardButton.Yes
 
     def _show_status(self, text: str, *, error: bool = False) -> None:
         self._status_label.setText(text)

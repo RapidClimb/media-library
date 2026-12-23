@@ -116,7 +116,8 @@ class MixedCollectionsPage(LibraryCardsPage):
         layout.addWidget(self.summary_label)
         self._add_card_area(layout)
 
-    def tr(self, key: str, **kwargs) -> str:
+    # Catalog lookup uses named placeholders instead of QObject.tr's positional signature.
+    def tr(self, key: str, **kwargs) -> str:  # type: ignore[override]
         return self._context.translator.tr(key, **kwargs)
 
     def retranslate(self) -> None:
@@ -444,14 +445,14 @@ class MixedCollectionsPage(LibraryCardsPage):
                     )
                     return
                 synthetic = self._synthetic_item(member)
-                dialog = PlayerDialog(
+                player_dialog = PlayerDialog(
                     self._context,
                     synthetic,
                     files,
                     self,
                     track_activity=False,
                 )
-                exec_and_release(dialog)
+                exec_and_release(player_dialog)
                 return
             if member.category == "games":
                 self._launch_managed(member)

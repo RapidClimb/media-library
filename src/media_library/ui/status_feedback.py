@@ -8,27 +8,30 @@ and persistent state text stay put.
 
 from __future__ import annotations
 
+from weakref import WeakKeyDictionary
+
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLabel
 
 from .motion import fade_in
 
 STATUS_HOLD_MS = 2600
+_TIMERS: WeakKeyDictionary[QLabel, QTimer] = WeakKeyDictionary()
 
 
 def _timer_for(label: QLabel) -> QTimer:
-    timer = getattr(label, "_status_feedback_timer", None)
+    timer = _TIMERS.get(label)
     if timer is None:
         timer = QTimer(label)
         timer.setSingleShot(True)
         timer.timeout.connect(lambda: label.setText(""))
-        label._status_feedback_timer = timer
+        _TIMERS[label] = timer
     return timer
 
 
 def cancel_status_feedback(label: QLabel) -> None:
     """Stop a pending clear so persistent text is not erased later."""
-    timer = getattr(label, "_status_feedback_timer", None)
+    timer = _TIMERS.get(label)
     if timer is not None:
         timer.stop()
 

@@ -65,6 +65,24 @@ _SECTION_ORDER: tuple[str, ...] = ("interface", "network", "sources", "storage",
 class SettingsDialog(QDialog):
     """Settings page opened from the main window's top-right button."""
 
+    _language_title: QLabel
+    _language_hint: QLabel
+    _theme_title: QLabel
+    _theme_hint: QLabel
+    _session_title: QLabel
+    _session_hint: QLabel
+    _network_title: QLabel
+    _network_hint: QLabel
+    _local_metadata_title: QLabel
+    _local_metadata_hint: QLabel
+    _fulltext_title: QLabel
+    _fulltext_hint: QLabel
+    _sources_title: QLabel
+    _sources_hint: QLabel
+    _storage_title: QLabel
+    _storage_hint: QLabel
+    _about_title: QLabel
+
     def __init__(
         self, context: AppContext, host: MainWindow, parent: QWidget | None = None
     ) -> None:

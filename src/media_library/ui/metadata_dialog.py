@@ -185,6 +185,7 @@ class MetadataDialog(CenteredDialog):
             label.setObjectName("detailKey")
             fields.addWidget(label)
             fields.addSpacing(4)
+            widget: QLineEdit | QPlainTextEdit
             if field_name == "description":
                 widget = QPlainTextEdit(content)
                 widget.setObjectName("metadataDescription")

@@ -108,7 +108,8 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._add_card_area(layout)
         self.grid.selectionModel().currentChanged.connect(self._on_grid_current_changed)
 
-    def tr(self, key: str, **kwargs) -> str:
+    # Catalog lookup uses named placeholders instead of QObject.tr's positional signature.
+    def tr(self, key: str, **kwargs) -> str:  # type: ignore[override]
         return self._context.translator.tr(key, **kwargs)
 
     def _set_empty(self, title_key: str, description_key: str, **kwargs) -> None:

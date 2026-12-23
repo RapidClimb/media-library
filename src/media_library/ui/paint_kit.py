@@ -11,7 +11,7 @@ import re
 import unicodedata
 from functools import lru_cache
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QLine, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -144,7 +144,7 @@ def widget_theme(widget: QWidget | None) -> str:
     combo-box popups: their view lives in a separate popup window whose
     ancestors include the owning combo and the forced-dark player dialog.
     """
-    current = widget
+    current: QObject | None = widget
     visited: set[int] = set()
     while current is not None and id(current) not in visited:
         visited.add(id(current))
@@ -371,12 +371,12 @@ def draw_corner_brackets(
     painter.setPen(pen)
     left, right = rect.left() + 0.8, rect.right() - 0.8
     top, bottom = rect.top() + 0.8, rect.bottom() - 0.8
-    painter.drawLine(left, top, left + length, top)
-    painter.drawLine(left, top, left, top + length)
-    painter.drawLine(right, top, right - length, top)
-    painter.drawLine(right, top, right, top + length)
-    painter.drawLine(left, bottom, left + length, bottom)
-    painter.drawLine(left, bottom, left, bottom - length)
-    painter.drawLine(right, bottom, right - length, bottom)
-    painter.drawLine(right, bottom, right, bottom - length)
+    painter.drawLine(QLine(int(left), int(top), int(left + length), int(top)))
+    painter.drawLine(QLine(int(left), int(top), int(left), int(top + length)))
+    painter.drawLine(QLine(int(right), int(top), int(right - length), int(top)))
+    painter.drawLine(QLine(int(right), int(top), int(right), int(top + length)))
+    painter.drawLine(QLine(int(left), int(bottom), int(left + length), int(bottom)))
+    painter.drawLine(QLine(int(left), int(bottom), int(left), int(bottom - length)))
+    painter.drawLine(QLine(int(right), int(bottom), int(right - length), int(bottom)))
+    painter.drawLine(QLine(int(right), int(bottom), int(right), int(bottom - length)))
     painter.restore()

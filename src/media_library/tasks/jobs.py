@@ -119,7 +119,7 @@ class JobEvent:
 
 
 class _JobSignals(QObject):
-    event = Signal(object)
+    event = Signal(object)  # type: ignore[assignment]  # Qt signal, not QObject.event
 
 
 class _JobRunnable(QRunnable):
@@ -228,7 +228,7 @@ class _RunningJob:
 class JobManager(QObject):
     """Schedules jobs with per-key single-flight and per-group concurrency limits."""
 
-    event = Signal(object)
+    event = Signal(object)  # type: ignore[assignment]  # Qt signal, not QObject.event
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)

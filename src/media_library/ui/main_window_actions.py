@@ -83,6 +83,7 @@ class ActionsMixin(MainWindowMixinBase):
             QMessageBox.information(self, t("player.no_media_title"), t("player.no_media_message"))
             return
         try:
+            dialog: ImageViewerDialog | PlayerDialog
             if action == "view":
                 dialog = ImageViewerDialog(self._context, item, files, self)
             else:

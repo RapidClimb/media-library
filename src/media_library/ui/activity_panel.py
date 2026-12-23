@@ -381,6 +381,8 @@ class ActivityPanelDialog(ToolDialog):
     def _clear_layout(self, layout: QVBoxLayout, keep: set[str]) -> None:
         while layout.count():
             item = layout.takeAt(0)
+            if item is None:
+                break
             widget = item.widget()
             if widget is None:
                 continue

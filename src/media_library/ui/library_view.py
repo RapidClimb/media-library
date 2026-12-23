@@ -9,6 +9,7 @@ from PySide6.QtCore import (
     QAbstractTableModel,
     QEvent,
     QModelIndex,
+    QPersistentModelIndex,
     QPointF,
     QRectF,
     QSize,
@@ -205,7 +206,9 @@ class LibraryGridView(QListView):
         self._update_row(row)
 
     def currentChanged(  # noqa: N802 - Qt override
-        self, current: QModelIndex, previous: QModelIndex
+        self,
+        current: QModelIndex | QPersistentModelIndex,
+        previous: QModelIndex | QPersistentModelIndex,
     ) -> None:
         """Animate a newly current row; initial population lands fully."""
         super().currentChanged(current, previous)
@@ -301,10 +304,14 @@ class LibraryListModel(QAbstractTableModel):
         self._unrated_accessible = "Unrated"
         self._sort_tooltip = ""
 
-    def rowCount(self, parent: QModelIndex = _NO_PARENT) -> int:  # noqa: N802
+    def rowCount(  # noqa: N802
+        self, parent: QModelIndex | QPersistentModelIndex = _NO_PARENT
+    ) -> int:
         return 0 if parent.isValid() else len(self._items)
 
-    def columnCount(self, parent: QModelIndex = _NO_PARENT) -> int:  # noqa: N802
+    def columnCount(  # noqa: N802
+        self, parent: QModelIndex | QPersistentModelIndex = _NO_PARENT
+    ) -> int:
         return 0 if parent.isValid() else len(TABLE_COLUMNS)
 
     def set_texts(
@@ -384,7 +391,11 @@ class LibraryListModel(QAbstractTableModel):
             )
         return self._display_text(item, column)
 
-    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):  # noqa: ANN201
+    def data(
+        self,
+        index: QModelIndex | QPersistentModelIndex,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ):  # noqa: ANN201
         if not index.isValid() or not 0 <= index.row() < len(self._items):
             return None
         item = self._items[index.row()]
@@ -403,7 +414,7 @@ class LibraryListModel(QAbstractTableModel):
             return int(column_alignment(column))
         return None
 
-    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+    def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
         if not index.isValid():
             return Qt.ItemFlag.NoItemFlags
         return Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
@@ -527,7 +538,11 @@ class LibraryCardDelegate(QStyledItemDelegate):
         self.status_labels = status_labels
         self.folder_label = folder_label
 
-    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:  # noqa: N802
+    def sizeHint(  # noqa: N802
+        self,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> QSize:
         del option, index
         return QSize(self._cell_width, CELL_HEIGHT)
 
@@ -536,7 +551,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         self,
         painter: QPainter,
         option: QStyleOptionViewItem,
-        index: QModelIndex,
+        index: QModelIndex | QPersistentModelIndex,
     ) -> None:
         item = index.data(ITEM_ROLE)
         if not isinstance(item, LibraryItem):
@@ -943,7 +958,7 @@ class LibraryRowDelegate(QStyledItemDelegate):
         self,
         painter: QPainter,
         option: QStyleOptionViewItem,
-        index: QModelIndex,
+        index: QModelIndex | QPersistentModelIndex,
     ) -> None:
         item = index.data(ITEM_ROLE)
         if not isinstance(item, LibraryItem):
@@ -965,14 +980,12 @@ class LibraryRowDelegate(QStyledItemDelegate):
             # RV-13: a 4 px trace bar marks the selected row instead of a
             # full-width signal fill; trace is ink in light, signal in dark.
             painter.fillRect(
-                rect.left(), rect.top(), 4.0, rect.height(), widget_token(option.widget, "trace")
+                QRectF(rect.left(), rect.top(), 4.0, rect.height()),
+                widget_token(option.widget, "trace"),
             )
         else:
             painter.fillRect(
-                rect.left(),
-                rect.bottom(),
-                rect.width(),
-                1,
+                QRectF(rect.left(), rect.bottom(), rect.width(), 1.0),
                 widget_token(option.widget, "rule"),
             )
         display = str(index.data(Qt.ItemDataRole.DisplayRole) or "")

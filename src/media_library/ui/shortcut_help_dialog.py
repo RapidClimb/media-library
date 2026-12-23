@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QModelIndex, QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -144,7 +144,7 @@ class ShortcutHelpDialog(CenteredDialog):
         for _group, _title, shortcut in self._rows:
             shortcut_width = max(shortcut_width, text_width(shortcut, shortcut_font) + 28)
         self._tree.setColumnWidth(1, shortcut_width)
-        self._tree.setCurrentItem(None)
+        self._tree.setCurrentIndex(QModelIndex())
         self._tree.clearSelection()
         self._tree.setToolTip(t("command.palette.hint"))
 

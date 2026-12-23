@@ -73,7 +73,7 @@ class MoveDialog(CenteredDialog):
         return self._moved
 
     @property
-    def result(self) -> MoveResult | None:
+    def move_result(self) -> MoveResult | None:
         return self._result
 
     # ------------------------------------------------------------------ UI

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QLine, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -77,10 +77,7 @@ class CommandPaletteDelegate(QStyledItemDelegate):
                 y = rect.center().y() + 4.0
                 painter.setPen(QPen(QColor(token_color("rule", theme)), 1.0))
                 painter.drawLine(
-                    rect.left() + 12 + used,
-                    y,
-                    rect.right() - 12,
-                    y,
+                    QLine(int(rect.left() + 12 + used), int(y), int(rect.right() - 12), int(y))
                 )
             painter.restore()
             return
@@ -128,16 +125,20 @@ class CommandPaletteDelegate(QStyledItemDelegate):
             painter.drawPath(box_path)
             painter.setPen(QPen(QColor(token_color("on_signal", theme)), 1.8))
             painter.drawLine(
-                box.left() + 3.0,
-                box.center().y(),
-                box.center().x() - 0.5,
-                box.bottom() - 4.0,
+                QLine(
+                    int(box.left() + 3.0),
+                    int(box.center().y()),
+                    int(box.center().x() - 0.5),
+                    int(box.bottom() - 4.0),
+                )
             )
             painter.drawLine(
-                box.center().x() - 0.5,
-                box.bottom() - 4.0,
-                box.right() - 3.0,
-                box.top() + 4.0,
+                QLine(
+                    int(box.center().x() - 0.5),
+                    int(box.bottom() - 4.0),
+                    int(box.right() - 3.0),
+                    int(box.top() + 4.0),
+                )
             )
 
         title_rect = QRectF(x, rect.top() + 6.0, available, 22.0)

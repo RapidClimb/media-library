@@ -53,6 +53,7 @@ from .endfield_widgets import (
 )
 from .filter_chips import FilterChipsBar
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView, LibraryTableView
+from .main_window_base import MainWindowMixinBase
 from .paint_kit import SPACE_SCALE as S
 from .paint_kit import text_width, ui_font
 from .receipt_bar import ReceiptBar
@@ -112,7 +113,7 @@ SIDEBAR_NOTE_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - S["lg"] - S["md"]
 BRAND_TITLE_SIZES = (18, 15, 13, 11)
 
 
-class MainWindowChromeMixin:
+class MainWindowChromeMixin(MainWindowMixinBase):
     """Builds the painted Endfield shell; mixed into ``MainWindow``."""
 
     if TYPE_CHECKING:

@@ -58,7 +58,9 @@ class Translator(QObject):
     def native_name(language: str) -> str:
         return LANGUAGE_NATIVE_NAMES.get(language, language)
 
-    def tr(self, key: str, **values: Any) -> str:
+    # Catalog lookup intentionally uses named placeholders instead of QObject.tr's
+    # positional (source, disambiguation, n) signature.
+    def tr(self, key: str, **values: Any) -> str:  # type: ignore[override]
         template = self._catalogs[self._language].get(key)
         if template is None:
             template = self._catalogs[DEFAULT_LANGUAGE].get(key, key)

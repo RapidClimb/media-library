@@ -9,7 +9,9 @@ and tool buttons. It reads the active Endfield tokens and honours a
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from typing import cast
+
+from PySide6.QtCore import QLine, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QStyleOption,
     QStyleOptionButton,
     QStyleOptionComboBox,
+    QStyleOptionComplex,
     QStyleOptionMenuItem,
     QStyleOptionProgressBar,
     QStyleOptionSlider,
@@ -133,8 +136,8 @@ class EndfieldStyle(QProxyStyle):
             # 10 pt font plus 8 px made ordinary QPushButton instances (notably
             # QMessageBox's standard Yes/No/OK buttons) too narrow, so their
             # labels were elided to an unreadable ellipsis.
-            opt = QStyleOptionButton(option)
-            raw_label = button_text(opt.text)
+            button_opt = QStyleOptionButton(cast(QStyleOptionButton, option))
+            raw_label = button_text(button_opt.text)
             label, has_caret = split_button_caret(raw_label)
             caret_extra = int(round(button_caret_extra(raw_label)))
             if label:
@@ -152,7 +155,7 @@ class EndfieldStyle(QProxyStyle):
             size.setHeight(max(size.height(), 36))
         elif contents_type == ct.CT_ComboBox:
             size.setHeight(max(size.height(), 34))
-            combo_option = QStyleOptionComboBox(option)
+            combo_option = QStyleOptionComboBox(cast(QStyleOptionComboBox, option))
             font = widget.font() if widget is not None else QApplication.font()
             size.setWidth(
                 max(size.width(), text_width(combo_option.currentText or "", font) + 44, 72)
@@ -170,16 +173,16 @@ class EndfieldStyle(QProxyStyle):
         elif contents_type == ct.CT_ItemViewItem:
             size.setHeight(max(size.height() + 8, 30))
         elif contents_type in (ct.CT_CheckBox, ct.CT_RadioButton):
-            opt = QStyleOptionButton(option)
+            check_opt = QStyleOptionButton(cast(QStyleOptionButton, option))
             font = widget.font() if widget is not None else QApplication.font()
             size.setHeight(max(size.height(), QFontMetrics(font).height() + 4, 24))
-            label_width = self._button_label_width(button_text(opt.text), font)
-            icon_width = (opt.iconSize.width() + 4) if not opt.icon.isNull() else 0
+            label_width = self._button_label_width(button_text(check_opt.text), font)
+            icon_width = (check_opt.iconSize.width() + 4) if not check_opt.icon.isNull() else 0
             size.setWidth(max(18, 16 + 6 + icon_width + label_width + 6))
         elif contents_type == ct.CT_MenuItem:
-            opt = QStyleOptionMenuItem(option)
-            if opt.menuItemType == QStyleOptionMenuItem.MenuItemType.Separator:
-                heading = button_text(opt.text)
+            menu_opt = QStyleOptionMenuItem(cast(QStyleOptionMenuItem, option))
+            if menu_opt.menuItemType == QStyleOptionMenuItem.MenuItemType.Separator:
+                heading = button_text(menu_opt.text)
                 if heading:
                     heading_font = _font(11, 700, width=125)
                     size.setWidth(max(0, text_width(heading, heading_font) + 28))
@@ -188,14 +191,14 @@ class EndfieldStyle(QProxyStyle):
                     size.setWidth(max(1, size.width()))
                     size.setHeight(11)
                 return size
-            text = button_text(opt.text)
+            text = button_text(menu_opt.text)
             label, _, shortcut = text.partition("\t")
             label_font = _font(13, 500)
             shortcut_font = _font(11, 500, width=125)
-            left = 40 + (max(16, opt.maxIconWidth) if opt.maxIconWidth > 0 else 0)
+            left = 40 + (max(16, menu_opt.maxIconWidth) if menu_opt.maxIconWidth > 0 else 0)
             shortcut_width = text_width(shortcut, shortcut_font) if shortcut else 0
             right = 28 + (shortcut_width + 16 if shortcut_width else 0)
-            if opt.menuItemType == QStyleOptionMenuItem.MenuItemType.SubMenu:
+            if menu_opt.menuItemType == QStyleOptionMenuItem.MenuItemType.SubMenu:
                 right += 16
             width = max(196, left + text_width(label, label_font) + right)
             size.setWidth(width)
@@ -213,7 +216,7 @@ class EndfieldStyle(QProxyStyle):
         option: QStyleOption,
         widget: QWidget | None = None,
     ) -> QRect:
-        rect = super().subElementRect(element, option, widget)
+        rect = super().subElementRect(element, option, cast(QWidget, widget))
         if element == QStyle.SubElement.SE_LineEditContents:
             return rect.adjusted(8, 0, -8, 0)
         se = QStyle.SubElement
@@ -343,16 +346,20 @@ class EndfieldStyle(QProxyStyle):
                 painter.fillRect(inner, QColor(_tok(widget, "on_signal")))
             else:
                 painter.drawLine(
-                    rect.left() + 3.5,
-                    rect.center().y(),
-                    rect.center().x() - 0.5,
-                    rect.bottom() - 4.0,
+                    QLine(
+                        int(rect.left() + 3.5),
+                        int(rect.center().y()),
+                        int(rect.center().x() - 0.5),
+                        int(rect.bottom() - 4.0),
+                    )
                 )
                 painter.drawLine(
-                    rect.center().x() - 0.5,
-                    rect.bottom() - 4.0,
-                    rect.right() - 3.0,
-                    rect.top() + 4.0,
+                    QLine(
+                        int(rect.center().x() - 0.5),
+                        int(rect.bottom() - 4.0),
+                        int(rect.right() - 3.0),
+                        int(rect.top() + 4.0),
+                    )
                 )
         painter.restore()
 
@@ -416,11 +423,11 @@ class EndfieldStyle(QProxyStyle):
         painter.setPen(pen)
         cx, cy = rect.center().x(), rect.center().y()
         if right:
-            painter.drawLine(cx - 3, cy - 4, cx + 1, cy)
-            painter.drawLine(cx + 1, cy, cx - 3, cy + 4)
+            painter.drawLine(QLine(int(cx - 3), int(cy - 4), int(cx + 1), int(cy)))
+            painter.drawLine(QLine(int(cx + 1), int(cy), int(cx - 3), int(cy + 4)))
         else:
-            painter.drawLine(cx - 4, cy - 2, cx, cy + 2)
-            painter.drawLine(cx, cy + 2, cx + 4, cy - 2)
+            painter.drawLine(QLine(int(cx - 4), int(cy - 2), int(cx), int(cy + 2)))
+            painter.drawLine(QLine(int(cx), int(cy + 2), int(cx + 4), int(cy - 2)))
         painter.restore()
 
     # ------------------------------------------------------------------ menus
@@ -445,7 +452,7 @@ class EndfieldStyle(QProxyStyle):
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None
     ) -> None:
         """Paint section labels, separators and command rows without Fusion."""
-        opt = QStyleOptionMenuItem(option)
+        opt = QStyleOptionMenuItem(cast(QStyleOptionMenuItem, option))
         state = QStyle.StateFlag
         rect = QRectF(opt.rect)
         enabled = self._state(option, state.State_Enabled)
@@ -507,13 +514,20 @@ class EndfieldStyle(QProxyStyle):
                 painter.drawPath(_cut_path(box, 3.0))
                 painter.setPen(QPen(QColor(_tok(widget, "on_signal")), 1.8))
                 painter.drawLine(
-                    box.left() + 3.0, box.center().y(), box.center().x() - 0.5, box.bottom() - 4.0
+                    QLine(
+                        int(box.left() + 3.0),
+                        int(box.center().y()),
+                        int(box.center().x() - 0.5),
+                        int(box.bottom() - 4.0),
+                    )
                 )
                 painter.drawLine(
-                    box.center().x() - 0.5,
-                    box.bottom() - 4.0,
-                    box.right() - 3.0,
-                    box.top() + 4.0,
+                    QLine(
+                        int(box.center().x() - 0.5),
+                        int(box.bottom() - 4.0),
+                        int(box.right() - 3.0),
+                        int(box.top() + 4.0),
+                    )
                 )
             else:
                 painter.setPen(QPen(QColor(_tok(widget, "on_signal" if active else "ink2")), 1.0))
@@ -572,7 +586,7 @@ class EndfieldStyle(QProxyStyle):
     def _draw_check_label(
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None, *, radio: bool
     ) -> None:
-        opt = QStyleOptionButton(option)
+        opt = QStyleOptionButton(cast(QStyleOptionButton, option))
         rect = QRectF(opt.rect)
         enabled = self._state(option, QStyle.StateFlag.State_Enabled)
         indicator_option = QStyleOptionButton(opt)
@@ -651,7 +665,7 @@ class EndfieldStyle(QProxyStyle):
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None
     ) -> None:
         state = QStyle.StateFlag
-        opt = QStyleOptionButton(option)
+        opt = QStyleOptionButton(cast(QStyleOptionButton, option))
         enabled = self._state(option, state.State_Enabled)
         hovered = self._state(option, state.State_MouseOver)
         pressed = self._state(option, state.State_Sunken)
@@ -698,7 +712,7 @@ class EndfieldStyle(QProxyStyle):
     def _draw_progress(
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None
     ) -> None:
-        opt = QStyleOptionProgressBar(option)
+        opt = QStyleOptionProgressBar(cast(QStyleOptionProgressBar, option))
         if opt.maximum <= opt.minimum:
             return
         span = max(0.0, min(1.0, (opt.progress - opt.minimum) / (opt.maximum - opt.minimum)))
@@ -741,12 +755,12 @@ class EndfieldStyle(QProxyStyle):
         if control == cc.CC_ToolButton:
             self._draw_toolbutton(option, painter, widget)
             return
-        super().drawComplexControl(control, option, painter, widget)
+        super().drawComplexControl(control, cast(QStyleOptionComplex, option), painter, widget)
 
     def _draw_scrollbar(
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None
     ) -> None:
-        opt = QStyleOptionSlider(option)
+        opt = QStyleOptionSlider(cast(QStyleOptionSlider, option))
         base = self.baseStyle()
         slider = base.subControlRect(
             QStyle.ComplexControl.CC_ScrollBar, opt, QStyle.SubControl.SC_ScrollBarSlider, widget
@@ -770,7 +784,7 @@ class EndfieldStyle(QProxyStyle):
         painter.restore()
 
     def _draw_slider(self, option: QStyleOption, painter: QPainter, widget: QWidget | None) -> None:
-        opt = QStyleOptionSlider(option)
+        opt = QStyleOptionSlider(cast(QStyleOptionSlider, option))
         base = self.baseStyle()
         groove = QRectF(
             base.subControlRect(
@@ -827,7 +841,7 @@ class EndfieldStyle(QProxyStyle):
     def _draw_combo(
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None = None
     ) -> None:
-        opt = QStyleOptionComboBox(option)
+        opt = QStyleOptionComboBox(cast(QStyleOptionComboBox, option))
         state = QStyle.StateFlag
         enabled = self._state(option, state.State_Enabled)
         hovered = self._state(option, state.State_MouseOver)
@@ -868,7 +882,7 @@ class EndfieldStyle(QProxyStyle):
     def _draw_combo_label(
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None = None
     ) -> None:
-        opt = QStyleOptionComboBox(option)
+        opt = QStyleOptionComboBox(cast(QStyleOptionComboBox, option))
         enabled = self._state(option, QStyle.StateFlag.State_Enabled)
         font = _font(13, 500)
         painter.save()
@@ -881,7 +895,7 @@ class EndfieldStyle(QProxyStyle):
             QStyle.ComplexControl.CC_ComboBox,
             opt,
             QStyle.SubControl.SC_ComboBoxEditField,
-            widget,
+            cast(QWidget, widget),
         )
         if not edit_rect.isValid() or edit_rect.width() <= 4:
             edit_rect = QRect(
@@ -902,7 +916,7 @@ class EndfieldStyle(QProxyStyle):
     def _draw_toolbutton(
         self, option: QStyleOption, painter: QPainter, widget: QWidget | None
     ) -> None:
-        opt = QStyleOptionToolButton(option)
+        opt = QStyleOptionToolButton(cast(QStyleOptionToolButton, option))
         state = QStyle.StateFlag
         rect = QRectF(opt.rect).adjusted(1, 1, -1, -1)
         active = self._state(option, state.State_On) or self._state(option, state.State_Sunken)
