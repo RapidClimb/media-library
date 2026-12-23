@@ -342,6 +342,72 @@ def test_main_window_layout_audit_across_themes_languages_and_sizes(
         _settle(qapp)
 
 
+def test_telemetry_bar_only_visible_on_unfiltered_all_library(
+    qapp, audit_env, audit_window
+) -> None:
+    """RV-12: whole-library telemetry belongs only to the unfiltered All view."""
+    window = audit_window
+    try:
+        for theme in ("default", "dark"):
+            assert window.set_theme(theme) is True
+            for language in AUDIT_LANGUAGES:
+                assert window.set_language(language) is True
+                _settle(qapp, 30)
+                window._nav_buttons["all"].click()
+                _settle(qapp, 60)
+                assert window._telemetry_bar.isVisible() is True
+                assert len(window._telemetry_bar.cells()) == 5
+                # The detail badge's ja fallback glyphs depend on a freshly
+                # polished widget; the main-window audit above already covers
+                # selected details, so keep this check on the header chrome.
+                window._show_no_detail()
+                _settle(qapp, 20)
+                for width, height in AUDIT_WINDOW_SIZES:
+                    window.resize(width, height)
+                    _settle(qapp, 40)
+                    findings = audit_layout(window)
+                    assert findings == [], format_findings(
+                        f"All telemetry [{theme}] at {width}x{height} [{language}]",
+                        findings,
+                    )
+
+                for category in (key for key in window._nav_buttons if key != "all"):
+                    window._nav_buttons[category].click()
+                    _settle(qapp, 60)
+                    assert window._telemetry_bar.isVisible() is False, (
+                        f"[{theme}/{language}] telemetry leaked into {category}"
+                    )
+
+                window._nav_buttons["all"].click()
+                _settle(qapp, 80)
+                assert window._telemetry_bar.isVisible() is True
+
+                window._search_input.setText("Orbit Foundry")
+                window._on_search_submitted()
+                _settle(qapp, 100)
+                assert window._telemetry_bar.isVisible() is False
+                window._search_input.clear()
+                window._on_search_submitted()
+                _settle(qapp, 100)
+                assert window._telemetry_bar.isVisible() is True
+
+                window._favorites_only_button.click()
+                _settle(qapp, 100)
+                assert window._telemetry_bar.isVisible() is False
+                window._favorites_only_button.click()
+                _settle(qapp, 100)
+                assert window._telemetry_bar.isVisible() is True
+    finally:
+        window._search_input.clear()
+        if window._favorites_only:
+            window._favorites_only_button.click()
+        window._nav_buttons["all"].click()
+        assert window.set_theme("default") is True
+        assert window.set_language("zh_CN") is True
+        window.resize(1280, 800)
+        _settle(qapp)
+
+
 @pytest.mark.parametrize(
     ("category", "item_attr"),
     [

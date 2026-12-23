@@ -226,6 +226,24 @@ class CatalogMixin(MainWindowMixinBase):
         if hasattr(self, "_table_view"):
             self._table_view.sync_sort_indicator(self._sort_key)
 
+    def _telemetry_visible(self) -> bool:
+        """Whole-library telemetry belongs only to the unfiltered All view.
+
+        RV-12: category, collection, empty-region and filtered result pages
+        must not repeat whole-library totals next to their own counts.
+        """
+        stats = self._catalog_stats
+        if self._current_category != ALL_VIEW or stats is None or stats.total <= 0:
+            return False
+        search_input = getattr(self, "_search_input", None)
+        query = search_input.text().strip() if search_input is not None else ""
+        return not (
+            query
+            or self._selected_tag_ids
+            or self._favorites_only
+            or self._advanced_filter_active()
+        )
+
     def _apply_chrome_visibility(self) -> None:
         """Hide controls that have nothing to act on in an empty region."""
         if not hasattr(self, "_stack") or not hasattr(self, "_library_controls"):
@@ -258,8 +276,7 @@ class CatalogMixin(MainWindowMixinBase):
             self._detail_panel.setVisible(not self._detail_collapsed)
         if not self._is_library_view() and hasattr(self, "_selection_bar"):
             self._selection_bar.hide()
-        stats = self._catalog_stats
-        self._telemetry_bar.setVisible(stats is not None and stats.total > 0)
+        self._telemetry_bar.setVisible(self._telemetry_visible())
         self._update_scan_status_label()
 
     def _update_primary_chrome_visibility(self) -> None:
@@ -287,7 +304,7 @@ class CatalogMixin(MainWindowMixinBase):
                 (t("library.stats.size"), format_size(stats.size_bytes) or "0 B"),
             )
         )
-        self._telemetry_bar.setVisible(stats.total > 0)
+        self._telemetry_bar.setVisible(self._telemetry_visible())
         if hasattr(self, "_results_label") and self._is_empty_state_showing():
             self._results_label.hide()
 
