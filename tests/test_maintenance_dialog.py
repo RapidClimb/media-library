@@ -669,6 +669,31 @@ def test_relocate_success_with_refresh_failure_keeps_the_refresh_error(
 
 
 # ------------------------------------------------------------------ fingerprints in the background
+@pytest.mark.parametrize("language", ("zh_CN", "en", "ja"))
+def test_fingerprint_progress_bar_is_hidden_while_idle(
+    qapp, env, open_dialog, language: str
+) -> None:
+    env.context.translator.set_language(language)
+    _root, games_dir = _add_games_root(env)
+    _write(games_dir / "Alpha.bin", b"alpha")
+    env.context.library.scan()
+    dialog = open_dialog(env.context)
+    assert dialog._fingerprint_progress.isHidden() is True
+    assert dialog._fingerprint_progress.isVisible() is False
+
+    dialog._fingerprint_button.click()
+    assert dialog._fingerprint_progress.isHidden() is False
+    assert _wait_until(qapp, lambda: not dialog._fingerprint_running) is True
+    assert dialog._fingerprint_progress.isVisible() is True
+    assert dialog._fingerprint_progress.maximum() >= 1
+    assert dialog._fingerprint_progress.value() == dialog._fingerprint_progress.maximum()
+
+    dialog._refresh_button.click()
+    qapp.processEvents()
+    assert dialog._fingerprint_progress.isVisible() is True
+    assert dialog._fingerprint_progress.value() == dialog._fingerprint_progress.maximum()
+
+
 def test_fingerprint_worker_builds_the_index_in_the_background_and_updates_the_ui(
     qapp, env, open_dialog
 ) -> None:
@@ -800,6 +825,7 @@ def test_fingerprint_worker_exception_is_shown_and_the_dialog_can_retry(
     assert "fingerprint storage unavailable" in dialog._fingerprint_status_label.text()
     assert dialog._last_fingerprint_report is None
     assert dialog._fingerprint_progress.value() == 0
+    assert dialog._fingerprint_progress.isHidden() is True
     assert dialog._fingerprint_button.isEnabled() is True
     assert dialog._fingerprint_cancel_button.isEnabled() is False
     assert dialog.isVisible() is True

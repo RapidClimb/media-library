@@ -240,6 +240,7 @@ class MaintenanceDialog(ToolDialog):
         self._fingerprint_progress.setFixedHeight(8)
         self._fingerprint_progress.setRange(0, 1)
         self._fingerprint_progress.setValue(0)
+        self._fingerprint_progress.setVisible(False)
         right.addWidget(self._fingerprint_progress)
         self._fingerprint_status_label = QLabel(self)
         self._fingerprint_status_label.setObjectName("maintenanceFingerprintStatus")
@@ -872,6 +873,7 @@ class MaintenanceDialog(ToolDialog):
         worker.signals.failed.connect(self._on_fingerprint_failed)
         self._fingerprint_progress.setRange(0, 0)
         self._fingerprint_progress.setValue(0)
+        self._fingerprint_progress.setVisible(True)
         self._fingerprint_status_label.setText(t("maintenance.fingerprint.starting"))
         set_text_tone(self._fingerprint_status_label, "muted")
         self._update_action_buttons()
@@ -888,6 +890,7 @@ class MaintenanceDialog(ToolDialog):
     def _on_fingerprint_progress(self, done: int, total: int) -> None:
         if self._closing or not self._alive():
             return
+        self._fingerprint_progress.setVisible(True)
         if total > 0:
             self._fingerprint_progress.setRange(0, total)
             self._fingerprint_progress.setValue(min(max(done, 0), total))
@@ -907,6 +910,7 @@ class MaintenanceDialog(ToolDialog):
         if not isinstance(report, FingerprintRefreshReport):
             self._fingerprint_progress.setRange(0, 1)
             self._fingerprint_progress.setValue(0)
+            self._fingerprint_progress.setVisible(False)
             self._fingerprint_status_label.setText(
                 self._t("maintenance.fingerprint.failed", detail="Unexpected result")
             )
@@ -915,8 +919,14 @@ class MaintenanceDialog(ToolDialog):
             return
         self._last_fingerprint_report = report
         attempted = report.succeeded + report.failed
-        self._fingerprint_progress.setRange(0, max(1, report.candidates))
-        self._fingerprint_progress.setValue(min(max(attempted, 0), max(1, report.candidates)))
+        if report.candidates > 0:
+            self._fingerprint_progress.setRange(0, report.candidates)
+            self._fingerprint_progress.setValue(min(max(attempted, 0), report.candidates))
+            self._fingerprint_progress.setVisible(True)
+        else:
+            self._fingerprint_progress.setRange(0, 1)
+            self._fingerprint_progress.setValue(0)
+            self._fingerprint_progress.setVisible(False)
         key = (
             "maintenance.fingerprint.done_cancelled"
             if report.cancelled
@@ -952,6 +962,7 @@ class MaintenanceDialog(ToolDialog):
             return
         self._fingerprint_progress.setRange(0, 1)
         self._fingerprint_progress.setValue(0)
+        self._fingerprint_progress.setVisible(False)
         self._fingerprint_status_label.setText(
             self._t("maintenance.fingerprint.failed", detail=message)
         )

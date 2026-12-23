@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from io import BytesIO
 from pathlib import Path
@@ -409,6 +410,56 @@ def test_batch_metadata_dialog_queries_and_requires_manual_bind(
         # The failed item still has no metadata after the other one was bound.
         assert context.metadata.effective(items[1].id).link is None
     finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize("language", ("zh_CN", "en", "ja"))
+def test_batch_metadata_dialog_hides_progress_until_started(
+    qapp, tmp_path: Path, monkeypatch, language: str
+) -> None:
+    context = bootstrap(tmp_path / "home", console_log=False)
+    context.translator.set_language(language)
+    _write(context.paths.home / "游戏" / "Alpha.exe")
+    context.library.scan()
+    items = context.library.list_items("games")
+    started = threading.Event()
+    gate = threading.Event()
+
+    def fake_search_partial(query: MetadataQuery, *, provider_ids=None):
+        started.set()
+        gate.wait(5)
+        return [MetadataCandidate("steam", "10", 90, "name_match", title="Portal 2")], {}
+
+    monkeypatch.setattr(context.metadata_matcher, "search_partial", fake_search_partial)
+    dialog = MetadataBatchDialog(context, items)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog._progress.isHidden() is True
+        assert dialog._progress.isVisible() is False
+
+        dialog._start_button.click()
+        assert started.wait(2) is True
+        qapp.processEvents()
+        assert dialog._progress.isHidden() is False
+        assert dialog._progress.isVisible() is True
+        assert dialog._progress.maximum() == 1
+        assert dialog._progress.value() == 0
+
+        gate.set()
+        deadline = time.monotonic() + 5.0
+        while dialog._running and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+        assert dialog._running is False
+        assert dialog._progress.isVisible() is True
+        assert dialog._progress.maximum() == 1
+        assert dialog._progress.value() == 1
+    finally:
+        gate.set()
         dialog.close()
         dialog.deleteLater()
         qapp.processEvents()

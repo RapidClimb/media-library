@@ -151,6 +151,7 @@ class MetadataBatchDialog(QDialog):
         self._progress.setMinimumWidth(200)
         self._progress.setRange(0, 1)
         self._progress.setValue(0)
+        self._progress.setVisible(False)
         progress_row.addWidget(self._progress)
         outer.addLayout(progress_row)
         outer.addSpacing(8)
@@ -333,6 +334,7 @@ class MetadataBatchDialog(QDialog):
         indices = [index for index in range(len(self._items)) if index not in self._bound]
         if not indices:
             self._progress_label.setText(self._t("metadata.batch.nothing_to_query"))
+            self._progress.setVisible(False)
             return
         self._start_worker(indices)
 
@@ -356,6 +358,7 @@ class MetadataBatchDialog(QDialog):
             ids = [source]
         if not ids:
             self._progress_label.setText(self._t("metadata.batch.no_source"))
+            self._progress.setVisible(False)
             return
         self._running = True
         self._cancel_event.clear()
@@ -367,6 +370,7 @@ class MetadataBatchDialog(QDialog):
             self._refresh_row(index)
         self._progress.setRange(0, max(1, self._pending_count))
         self._progress.setValue(0)
+        self._progress.setVisible(True)
         self._progress_label.setText(
             self._t("metadata.batch.progress", done=0, total=self._pending_count)
         )
