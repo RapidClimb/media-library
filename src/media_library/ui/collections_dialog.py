@@ -44,6 +44,7 @@ from .dialog_scaffold import DialogHeader, EmptyState
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield, set_text_tone
 from .formatting import format_clock
+from .list_rows import apply_two_line_row
 from .status_feedback import announce_status
 
 if TYPE_CHECKING:
@@ -493,6 +494,7 @@ class CollectionsDialog(CenteredDialog):
             entry.setData(Qt.ItemDataRole.UserRole, record.id)
             entry.setToolTip(record.description or record.name)
             self._collections_list.addItem(entry)
+            apply_two_line_row(self._collections_list, entry)
             if record.id == select_id:
                 row_to_select = index
         if row_to_select < 0 and self._collections:
@@ -572,6 +574,7 @@ class CollectionsDialog(CenteredDialog):
             entry.setData(Qt.ItemDataRole.UserRole, member.item_id)
             entry.setToolTip(member.relative_path)
             self._members_list.addItem(entry)
+            apply_two_line_row(self._members_list, entry)
             if member.item_id in pending:
                 entry.setSelected(True)
         self._members_list.blockSignals(False)

@@ -9,10 +9,12 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QLabel, QListWidgetItem, QMessageBox
+from ui_layout_audit import audit_layout
 
 from media_library.app import bootstrap
 from media_library.collections import CollectionError, CollectionService
 from media_library.ui.collections_dialog import CollectionItemPickerDialog, CollectionsDialog
+from media_library.ui.list_rows import TwoLineRowWidget
 from media_library.ui.main_window import MainWindow
 
 
@@ -910,3 +912,47 @@ def test_stats_failure_is_reported_without_hiding_members(
     qapp.processEvents()
     assert dialog._stats_label.text() == _ZH_TWO_IDLE_STATS
     assert dialog._status_label.text() == "已重新读取合集。"
+
+
+def _assert_two_line_rows(qapp, view, expected_count: int) -> None:
+    assert view.count() == expected_count
+    for row in range(view.count()):
+        item = view.item(row)
+        lines = item.text().splitlines()
+        assert len(lines) == 2
+        widget = view.itemWidget(item)
+        assert isinstance(widget, TwoLineRowWidget)
+        primary = widget.layout().itemAt(0).widget()
+        secondary = widget.layout().itemAt(1).widget()
+        assert primary.text() == lines[0]
+        assert secondary.text() == lines[1]
+        assert primary.isVisible()
+        assert secondary.isVisible()
+        assert view.visualItemRect(item).height() >= widget.minimumHeight()
+        assert secondary.geometry().bottom() < widget.height()
+
+
+@pytest.mark.parametrize("language", ("zh_CN", "en", "ja"))
+@pytest.mark.parametrize("embedded", (False, True), ids=("dialog", "workspace"))
+def test_collections_and_member_rows_show_two_lines(
+    qapp, env, language: str, embedded: bool
+) -> None:
+    """RV-20: both lines of collection and member rows stay visible at 1120x680."""
+    ids = _prepare_library(env)
+    env.context.translator.set_language(language)
+    record = env.service.create_collection("周末清单")
+    env.service.add_items(record.id, [ids["Alpha"], ids["Beta"]])
+    env.service.update_collection(record.id, name="周末清单", description="", rating=4)
+    dialog = CollectionsDialog(env.context, embedded=embedded)
+    dialog.show()
+    qapp.processEvents()
+    try:
+        dialog.resize(1120, 680)
+        qapp.processEvents()
+        _assert_two_line_rows(qapp, dialog._collections_list, 1)
+        _assert_two_line_rows(qapp, dialog._members_list, 2)
+        assert audit_layout(dialog) == []
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
