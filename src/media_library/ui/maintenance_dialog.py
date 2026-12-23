@@ -15,8 +15,8 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QThreadPool, Slot
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QRect, QSize, Qt, QThreadPool, Slot
+from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -346,6 +346,41 @@ class MaintenanceDialog(ToolDialog):
         self._update_action_buttons()
         return True
 
+    @staticmethod
+    def _fit_item_height(view: QListWidget, item: QListWidgetItem) -> None:
+        metrics = view.fontMetrics()
+        width = max(160, view.viewport().width() - 32)
+        wrap_flags = int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere)
+        height = 0
+        for paragraph in item.text().split("\n") or [""]:
+            bounds = metrics.boundingRect(QRect(0, 0, width, 10000), wrap_flags, paragraph)
+            height += max(metrics.lineSpacing(), bounds.height())
+        item.setSizeHint(QSize(0, height + 12))
+
+    def _fit_list_rows(self, view: QListWidget) -> None:
+        for row in range(view.count()):
+            item = view.item(row)
+            if item is not None:
+                self._fit_item_height(view, item)
+
+    def _fit_all_list_rows(self) -> None:
+        for view in (
+            getattr(self, "_roots_list", None),
+            getattr(self, "_missing_list", None),
+            getattr(self, "_history_list", None),
+            getattr(self, "_candidates_list", None),
+        ):
+            if view is not None:
+                self._fit_list_rows(view)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._fit_all_list_rows()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._fit_all_list_rows()
+
     def _populate_roots(self, *, select_root_id: int | None) -> None:
         t = self._t
         self._roots_list.blockSignals(True)
@@ -367,6 +402,7 @@ class MaintenanceDialog(ToolDialog):
                 relative=entry.relative_path or "/",
             )
             item = QListWidgetItem(text)
+            self._fit_item_height(self._roots_list, item)
             item.setData(Qt.ItemDataRole.UserRole, entry.root_id)
             item.setToolTip(path_text)
             self._roots_list.addItem(item)
@@ -399,6 +435,7 @@ class MaintenanceDialog(ToolDialog):
                 missing_at=missing_at,
             )
             item = QListWidgetItem(text)
+            self._fit_item_height(self._missing_list, item)
             item.setData(Qt.ItemDataRole.UserRole, entry.id)
             item.setToolTip(entry.full_path)
             self._missing_list.addItem(item)
@@ -458,6 +495,7 @@ class MaintenanceDialog(ToolDialog):
                 state=state_text,
             )
             item = QListWidgetItem(text)
+            self._fit_item_height(self._history_list, item)
             item.setData(Qt.ItemDataRole.UserRole, record.id)
             self._history_list.addItem(item)
             if record.id == select_history_id:
@@ -683,6 +721,7 @@ class MaintenanceDialog(ToolDialog):
         self._candidates_list.clear()
         for candidate in self._candidates:
             entry = QListWidgetItem(self._candidate_text(candidate))
+            self._fit_item_height(self._candidates_list, entry)
             entry.setData(Qt.ItemDataRole.UserRole, candidate.item_id)
             entry.setToolTip(candidate.full_path)
             self._candidates_list.addItem(entry)

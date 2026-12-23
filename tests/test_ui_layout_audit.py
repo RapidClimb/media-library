@@ -11,7 +11,17 @@ from __future__ import annotations
 import time
 
 import pytest
-from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 from ui_layout_audit import (
     AUDIT_DIALOG_NAMES,
     AUDIT_DIALOG_SIZES,
@@ -20,7 +30,10 @@ from ui_layout_audit import (
     CONTRAST_PAIRS,
     SETTINGS_SECTIONS,
     audit_contrast,
+    audit_empty_state_geometry,
     audit_layout,
+    audit_scroll_content_width,
+    audit_selection_bar_geometry,
     contrast_ratio,
     create_audit_env,
     create_audit_window,
@@ -29,8 +42,9 @@ from ui_layout_audit import (
     seed_audit_home,
 )
 
-from media_library.ui.dialog_scaffold import WrappedLabel
+from media_library.ui.dialog_scaffold import EmptyState, WrappedLabel
 from media_library.ui.paint_kit import set_ui_language, text_width, ui_font
+from media_library.ui.selection_bar import SelectionActionBar
 from media_library.ui.settings_dialog import SettingsDialog
 
 
@@ -135,6 +149,113 @@ def test_audit_contrast_passes_both_themes_and_catches_the_rv7_pair() -> None:
     # White text on signal yellow (the old dark selection) is far below AA.
     assert contrast_ratio("#FFFFFF", "#FFFA00") < 1.5
     assert contrast_ratio("#161616", "#FFFA00") > 7.0
+
+
+def test_audit_helpers_detect_scroll_page_wider_than_viewport(qapp) -> None:
+    """RV-26 / RV-18: a resizable scroll page wider than its viewport is flagged."""
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(0, 0, 0, 0)
+    scroll = QScrollArea(host)
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    content = QWidget()
+    content.setMinimumWidth(331)
+    content_layout = QVBoxLayout(content)
+    content_layout.addWidget(QLabel("detail content", content))
+    scroll.setWidget(content)
+    layout.addWidget(scroll)
+    host.resize(300, 200)
+    host.show()
+    qapp.processEvents()
+    try:
+        findings = audit_scroll_content_width(host)
+        assert "scroll-content-overflow" in {finding.kind for finding in findings}
+        content.setMinimumWidth(0)
+        qapp.processEvents()
+        assert audit_scroll_content_width(host) == []
+    finally:
+        host.close()
+
+
+def test_audit_helpers_detect_multiline_list_item_below_text_height(qapp) -> None:
+    """RV-26 / RV-20: a two-line item squeezed into a 30 px row is flagged."""
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    view = QListWidget(host)
+    view.setWordWrap(True)
+    view.setTextElideMode(Qt.TextElideMode.ElideNone)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    layout.addWidget(view)
+    item = QListWidgetItem("周末清单\n0 个条目 / 评分 0/5")
+    view.addItem(item)
+    host.resize(360, 200)
+    host.show()
+    qapp.processEvents()
+    try:
+        findings = audit_layout(host)
+        assert "list-row-height" in {finding.kind for finding in findings}
+        item.setSizeHint(QSize(0, 60))
+        qapp.processEvents()
+        assert "list-row-height" not in {finding.kind for finding in audit_layout(host)}
+    finally:
+        host.close()
+
+
+def test_audit_helpers_detect_stretched_empty_state_label(qapp) -> None:
+    """RV-26 / RV-19: an empty-state title stretched taller than its text is flagged."""
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    state = EmptyState("还没有整理记录。", "", host)
+    layout.addWidget(state)
+    host.resize(420, 300)
+    host.show()
+    qapp.processEvents()
+    try:
+        assert audit_empty_state_geometry(host) == []
+        state.title_label.setFixedHeight(state.title_label.height() + 80)
+        qapp.processEvents()
+        findings = audit_empty_state_geometry(host)
+        assert "empty-state-label-stretched" in {finding.kind for finding in findings}
+    finally:
+        host.close()
+
+
+def test_audit_helpers_detect_selection_bar_orphan_rows(qapp, audit_env, monkeypatch) -> None:
+    """RV-26 / RV-21: a default-width selection bar with wrapped rows is flagged."""
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(0, 0, 0, 0)
+    bar = SelectionActionBar(audit_env.context.translator.tr, host)
+    layout.addWidget(bar)
+    bar.setFixedWidth(436)
+    bar.set_state(
+        count=2,
+        tags_enabled=True,
+        collections_enabled=True,
+        metadata_enabled=True,
+        complete_visible=True,
+        complete_enabled=True,
+    )
+    host.show()
+    qapp.processEvents()
+    try:
+        bar.show()
+        bar.resize(436, bar.height_for_width(436))
+        bar._relayout()
+        qapp.processEvents()
+        assert audit_selection_bar_geometry(bar) == []
+        monkeypatch.setattr(bar, "_relayout", lambda: None)
+        bar._layout_legacy(bar.width())
+        qapp.processEvents()
+        findings = audit_selection_bar_geometry(bar)
+        assert "selection-bar-orphan-row" in {finding.kind for finding in findings}
+        monkeypatch.undo()
+        bar._relayout()
+        qapp.processEvents()
+        assert audit_selection_bar_geometry(bar) == []
+    finally:
+        host.close()
 
 
 def test_audit_helpers_detect_overlapping_siblings(qapp) -> None:
@@ -261,6 +382,9 @@ def test_detail_page_fits_scroll_viewport_across_languages_and_sizes(
                 assert page.width() <= viewport.width(), (
                     f"[{language}] {category} at {width}x{height}: detail page "
                     f"{page.width()}px > viewport {viewport.width()}px"
+                )
+                assert audit_scroll_content_width(scroll) == [], (
+                    f"[{language}] {category} at {width}x{height}: {scroll.objectName()}"
                 )
                 for field, label in window._detail_key_labels.items():
                     if not window._detail_field_widgets[field].isVisible():

@@ -10,7 +10,11 @@ plain ``QWidget.grab()`` at 100 % offscreen scaling misses:
   scroll areas;
 * single-line labels whose text is wider/taller than their box, or whose text
   shapes with .notdef tofu glyphs (RV-8 / RV-9 / RV-17);
-* semantic colour-token contrast ratios in both themes (RV-7 / RV-14 / RV-17).
+* semantic colour-token contrast ratios in both themes (RV-7 / RV-14 / RV-17);
+* scroll pages wider than their viewport (RV-18 / RV-26);
+* multi-line list rows shorter than their wrapped text (RV-20 / RV-26);
+* stretched empty-state labels and multi-row / orphaned selection bar
+  layouts (RV-19 / RV-21 / RV-26).
 
 They are shared by ``tests/test_ui_layout_audit.py`` (offscreen pytest) and
 ``scripts/ui_layout_smoke.py`` (real Windows platform at 100/125/150 %).
@@ -20,16 +24,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractScrollArea,
     QLabel,
+    QListWidget,
+    QScrollArea,
     QWidget,
 )
 
-from media_library.ui.dialog_scaffold import WrappedLabel
+from media_library.ui.dialog_scaffold import EmptyState, WrappedLabel
 
 _MAX_WIDGET_SIZE = 16777215  # QWIDGETSIZE_MAX
 _TOLERANCE = 1
@@ -461,6 +467,262 @@ def audit_contrast(theme: str | None = None) -> list[LayoutFinding]:
     return findings
 
 
+def audit_scroll_content_width(root: QWidget) -> list[LayoutFinding]:
+    """Flag vertical scroll pages whose content is wider than the viewport.
+
+    RV-18: the detail dossier's en / ja rows pushed ``detail_page`` past the
+    332 px rail while horizontal scrolling was disabled, so the right side of
+    values and footer buttons was silently clipped.  Any resizable scroll page
+    with horizontal scrolling off must keep its content no wider than viewport.
+    """
+    findings: list[LayoutFinding] = []
+    areas: list[QScrollArea] = []
+    if isinstance(root, QScrollArea):
+        areas.append(root)
+    areas.extend(root.findChildren(QScrollArea))
+    for area in areas:
+        if not area.isVisibleTo(root):
+            continue
+        if area.horizontalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff:
+            continue
+        content = area.widget()
+        if content is None or not content.isVisibleTo(root):
+            continue
+        viewport = area.viewport()
+        if content.width() > viewport.width() + _TOLERANCE:
+            findings.append(
+                LayoutFinding(
+                    "scroll-content-overflow",
+                    _describe(area),
+                    (
+                        f"content {content.width()}px > viewport {viewport.width()}px "
+                        f"({_describe(content)})"
+                    ),
+                )
+            )
+    return findings
+
+
+def _list_item_font(view: QListWidget, item) -> QFont:
+    font = item.font()
+    return font if font.family() else view.font()
+
+
+def _required_list_row_height(view: QListWidget, item) -> int:
+    text = item.text()
+    if not text.strip():
+        return 0
+    metrics = QFontMetrics(_list_item_font(view, item))
+    line_height = max(1, metrics.lineSpacing())
+    lines = max(1, len(text.split("\n")))
+    needed = line_height * lines
+    if view.wordWrap():
+        width = max(1, view.viewport().width() - 24)
+        bounds = metrics.boundingRect(
+            QRect(0, 0, width, 1_000_000),
+            int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere),
+            text,
+        )
+        needed = max(needed, bounds.height())
+    # Single-line rows are covered by label / button fit checks.  Only rows
+    # that genuinely need more than one line are guarded here.
+    if needed <= line_height:
+        return 0
+    return needed
+
+
+def audit_multiline_list_rows(root: QWidget) -> list[LayoutFinding]:
+    """Flag multi-line QListWidget rows shorter than their text requires.
+
+    RV-20: collection and member entries contain two lines separated by ``\n``
+    but Qt's default 30 px row height only paints the first line.  The guard
+    also honours an attached item widget's minimum height, because two-line
+    rows are painted by ``TwoLineRowWidget`` over their item rectangle.
+    """
+    findings: list[LayoutFinding] = []
+    views: list[QListWidget] = []
+    if isinstance(root, QListWidget):
+        views.append(root)
+    views.extend(root.findChildren(QListWidget))
+    for view in views:
+        if not view.isVisibleTo(root):
+            continue
+        for row in range(view.count()):
+            item = view.item(row)
+            if item is None or item.isHidden():
+                continue
+            needed = _required_list_row_height(view, item)
+            if needed <= 0:
+                continue
+            widget = view.itemWidget(item)
+            if widget is not None and widget.minimumHeight() > 0:
+                needed = max(needed, widget.minimumHeight())
+            rect = view.visualItemRect(item)
+            if rect.height() <= 0:
+                continue
+            if rect.height() + _TOLERANCE < needed:
+                findings.append(
+                    LayoutFinding(
+                        "list-row-height",
+                        _describe(view),
+                        (
+                            f"row {row} height {rect.height()}px < required {needed}px "
+                            f"(text {item.text()!r})"
+                        ),
+                    )
+                )
+    return findings
+
+
+def _natural_label_height(label: QLabel) -> int:
+    metrics = QFontMetrics(label.font())
+    if label.wordWrap():
+        width = max(1, label.contentsRect().width() or label.width())
+        bounds = metrics.boundingRect(
+            QRect(0, 0, width, 1_000_000),
+            int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere),
+            label.text() or " ",
+        )
+        return max(1, bounds.height())
+    return max(label.sizeHint().height(), metrics.lineSpacing())
+
+
+def audit_empty_state_geometry(root: QWidget) -> list[LayoutFinding]:
+    """Flag vertically stretched labels in empty states (RV-19).
+
+    An empty ``MoveHistoryDialog`` used to stretch its single remaining label
+    to 263 px tall because the empty-state branch had no alignment stretch.
+    EmptyState headings and descriptions (and the detail panel's named empty
+    labels) must stay at their natural text height.
+    """
+    findings: list[LayoutFinding] = []
+    labels: list[QLabel] = []
+    seen: set[int] = set()
+
+    def add(label: QLabel | None) -> None:
+        if label is None or id(label) in seen or not label.isVisibleTo(root):
+            return
+        seen.add(id(label))
+        labels.append(label)
+
+    states: list[EmptyState] = []
+    if isinstance(root, EmptyState):
+        states.append(root)
+    states.extend(root.findChildren(EmptyState))
+    for state in states:
+        if not state.isVisibleTo(root):
+            continue
+        add(state.title_label)
+        add(state.description_label)
+
+    empty_names = {"detailEmptyTitle", "detailEmptyText"}
+    for label in root.findChildren(QLabel):
+        if label.objectName() in empty_names:
+            add(label)
+
+    for label in labels:
+        if not label.text().strip():
+            continue
+        width = label.width()
+        height = label.height()
+        if width <= 0 or height <= 0:
+            continue
+        needed = _natural_label_height(label)
+        if needed > 0 and height > needed + _TOLERANCE:
+            findings.append(
+                LayoutFinding(
+                    "empty-state-label-stretched",
+                    _describe(label),
+                    f"height {height}px > natural {needed}px (text {label.text()!r})",
+                )
+            )
+    return findings
+
+
+def audit_selection_bar_geometry(root: QWidget) -> list[LayoutFinding]:
+    """Flag multi-row / orphaned selection action bars at default widths.
+
+    RV-21: at 1120 px windows the selection bar used to wrap into 2-3 rows
+    with orphan buttons and a ragged height.  At or above its single-row
+    minimum width every visible item must share one row, stay inside the bar,
+    and keep Clear selection pinned to the right margin.
+    """
+    from media_library.ui.paint_kit import SPACE_SCALE as S
+    from media_library.ui.selection_bar import _SINGLE_ROW_MIN_WIDTH, SelectionActionBar
+
+    findings: list[LayoutFinding] = []
+    bars: list[SelectionActionBar] = []
+    if isinstance(root, SelectionActionBar):
+        bars.append(root)
+    bars.extend(root.findChildren(SelectionActionBar))
+    for bar in bars:
+        if not bar.isVisibleTo(root) or bar.width() <= 0 or bar.height() <= 0:
+            continue
+        if bar.width() < _SINGLE_ROW_MIN_WIDTH:
+            continue
+        visible = [
+            widget
+            for widget in (
+                bar.count_label,
+                bar.tags_button,
+                bar.collections_button,
+                bar.metadata_button,
+                bar.complete_button,
+                bar.more_button,
+                bar.clear_button,
+            )
+            if widget.isVisible()
+        ]
+        if not visible:
+            continue
+        rows: list[list[QWidget]] = []
+        row_centers: list[int] = []
+        for widget in visible:
+            center = widget.geometry().center().y()
+            for index, row_center in enumerate(row_centers):
+                if abs(center - row_center) <= 2:
+                    rows[index].append(widget)
+                    break
+            else:
+                row_centers.append(center)
+                rows.append([widget])
+        if len(rows) > 1:
+            orphan_rows = sum(1 for widgets in rows if len(widgets) == 1)
+            findings.append(
+                LayoutFinding(
+                    "selection-bar-orphan-row",
+                    _describe(bar),
+                    (f"{len(rows)} rows at width {bar.width()}px ({orphan_rows} orphan row(s))"),
+                )
+            )
+        if bar.clear_button.isVisible():
+            clear = bar.clear_button.geometry()
+            expected_right = bar.width() - S["md"]
+            if abs((clear.x() + clear.width()) - expected_right) > _TOLERANCE:
+                findings.append(
+                    LayoutFinding(
+                        "selection-bar-clear-unpinned",
+                        _describe(bar),
+                        (f"clear right edge {clear.x() + clear.width()}px != {expected_right}px"),
+                    )
+                )
+        for index, first in enumerate(visible):
+            for second in visible[index + 1 :]:
+                intersection = first.geometry().intersected(second.geometry())
+                if intersection.width() > _TOLERANCE and intersection.height() > _TOLERANCE:
+                    findings.append(
+                        LayoutFinding(
+                            "selection-bar-overlap",
+                            _describe(bar),
+                            (
+                                f"{_describe(first)} overlaps {_describe(second)} by "
+                                f"{intersection.width()}x{intersection.height()}px"
+                            ),
+                        )
+                    )
+    return findings
+
+
 def audit_layout(root: QWidget) -> list[LayoutFinding]:
     """Run all layout, text-fit, glyph and contrast checks."""
     findings: list[LayoutFinding] = []
@@ -469,6 +731,10 @@ def audit_layout(root: QWidget) -> list[LayoutFinding]:
     findings.extend(audit_button_clipping(root))
     findings.extend(audit_child_overflow(root))
     findings.extend(audit_sibling_overlap(root))
+    findings.extend(audit_scroll_content_width(root))
+    findings.extend(audit_multiline_list_rows(root))
+    findings.extend(audit_empty_state_geometry(root))
+    findings.extend(audit_selection_bar_geometry(root))
     findings.extend(audit_glyph_coverage(root))
     findings.extend(audit_contrast())
     return findings

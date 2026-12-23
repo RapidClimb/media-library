@@ -523,7 +523,7 @@ class SettingsDialog(QDialog):
         self._tmdb_api_key_edit.setObjectName("metadataInput")
         self._tmdb_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self._tmdb_api_key_edit.setMaxLength(MAX_API_KEY_LENGTH)
-        self._tmdb_api_key_edit.setMinimumWidth(300)
+        self._tmdb_api_key_edit.setMinimumWidth(240)
         self._tmdb_api_key_edit.setMaximumWidth(430)
         self._show_api_key_checkbox = QCheckBox(card)
         self._show_api_key_checkbox.setObjectName("settingsCheck")

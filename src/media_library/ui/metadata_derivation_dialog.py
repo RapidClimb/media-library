@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -299,6 +300,28 @@ class MetadataDerivationDialog(CenteredDialog):
         display_name = self._rule_service.localized_name(rule, self._language())
         return f"{display_name} / {kind}{disabled}\n{rule.pattern}"
 
+    def _fit_rule_heights(self) -> None:
+        if not hasattr(self, "_rule_list"):
+            return
+        metrics = self._rule_list.fontMetrics()
+        width = self._rule_list.viewport().width()
+        avail = max(120, (width if width >= 120 else 320) - 24)
+        wrap_flags = int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere)
+        for row in range(self._rule_list.count()):
+            item = self._rule_list.item(row)
+            if item is None:
+                continue
+            bounds = metrics.boundingRect(QRect(0, 0, avail, 10000), wrap_flags, item.text())
+            item.setSizeHint(QSize(0, max(58, bounds.height() + 16)))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._fit_rule_heights()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._fit_rule_heights()
+
     def _refresh_rules(self, select_id: int | None = None) -> None:
         self._rules = self._rule_service.list_rules()
         self._rule_list.blockSignals(True)
@@ -310,6 +333,7 @@ class MetadataDerivationDialog(CenteredDialog):
             if rule.id is not None:
                 item.setToolTip(rule.pattern)
             self._rule_list.addItem(item)
+        self._fit_rule_heights()
         self._rule_list.blockSignals(False)
         has_rules = bool(self._rules)
         self._rule_list.setVisible(has_rules)
