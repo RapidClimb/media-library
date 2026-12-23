@@ -87,7 +87,7 @@ def test_v17_migration_moves_game_targets_into_default_actions(tmp_path: Path) -
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 24
+        assert Database.schema_version(connection) == 25
         assert (
             connection.execute("SELECT name FROM schema_migrations WHERE version = 17").fetchone()[
                 0
@@ -151,16 +151,16 @@ def test_v17_migration_moves_game_targets_into_default_actions(tmp_path: Path) -
 
         # Re-applying migrations is a no-op and never duplicates the migrated action.
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 24
+        assert Database.schema_version(connection) == 25
         assert connection.execute("SELECT COUNT(*) FROM game_actions").fetchone()[0] == 1
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
     finally:
         connection.close()
 
 
 def test_v17_game_actions_enforce_constraints_and_cascade(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 24
+    assert database.initialize() == 25
     with closing(database.connect()) as connection:
         _seed_v16_game_rows(connection)
         connection.execute(
@@ -288,7 +288,7 @@ def test_v17_migrated_game_target_resolves_as_a_default_launch(tmp_path: Path) -
         )
         connection.commit()
     # A fresh connection applies v17 once and migrates the legacy row into an action.
-    assert context.database.initialize() == 24
+    assert context.database.initialize() == 25
     actions = context.games.list_actions(item.id)
     assert len(actions) == 1 and actions[0].is_default
     assert actions[0].executable_relative_path == "bin/Play.exe"

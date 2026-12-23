@@ -59,7 +59,7 @@ def test_backup_database_is_consistent_unique_and_restorable(tmp_path: Path) -> 
         assert connection.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 2
     # The restored database has been migrated to the current schema before the connection closes.
     with closing(context.database.connect()) as connection:
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 24
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 25
 
 
 def test_export_metadata_json_contains_readable_tables(tmp_path: Path) -> None:
@@ -91,6 +91,10 @@ def test_export_metadata_json_contains_readable_tables(tmp_path: Path) -> None:
         "tags",
         "item_tags",
         "bookmarks",
+        "reader_profiles",
+        "reading_lists",
+        "reading_list_items",
+        "game_progress",
     } <= set(tables)
     assert "metadata_cache" not in tables
     assert "disk_usage_snapshots" not in tables

@@ -18,9 +18,9 @@ from media_library.database import (
 def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
     database = Database(tmp_path / "data" / "library.db")
 
-    assert database.initialize() == 24
+    assert database.initialize() == 25
     assert database.path.is_file()
-    assert database.initialize() == 24
+    assert database.initialize() == 25
 
     with closing(database.connect()) as connection:
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -52,6 +52,7 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             (22, "fulltext_text_sources"),
             (23, "text_source_chunk_offsets"),
             (24, "recoverable_library_roots"),
+            (25, "reading_profiles_lists_game_progress"),
         ]
         tables = {
             row[0]
@@ -86,6 +87,10 @@ def test_initialize_creates_and_migrates_database(tmp_path: Path) -> None:
             "playback_completion",
             "reading_positions",
             "game_actions",
+            "reader_profiles",
+            "reading_lists",
+            "reading_list_items",
+            "game_progress",
         } <= tables
 
 
@@ -152,7 +157,7 @@ def test_v9_tag_kind_migration_preserves_item_and_bookmark_tag_links(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 24
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 25
         assert [
             tuple(row)
             for row in connection.execute(
@@ -263,7 +268,7 @@ def test_v13_migration_preserves_v12_data_and_adds_missing_at(tmp_path: Path) ->
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 24
+        assert Database.schema_version(connection) == 25
         assert (
             connection.execute("SELECT name FROM schema_migrations WHERE version = 13").fetchone()[
                 0
@@ -312,7 +317,7 @@ def test_v13_migration_preserves_v12_data_and_adds_missing_at(tmp_path: Path) ->
 
 def test_v13_new_tables_and_fingerprint_value_index_exist(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 24
+    assert database.initialize() == 25
 
     with closing(database.connect()) as connection:
         tables = {
@@ -416,7 +421,7 @@ def test_v13_new_tables_enforce_relations_and_history_kinds(tmp_path: Path) -> N
 
 def test_repeated_initialize_is_idempotent(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 24
+    assert database.initialize() == 25
     with closing(database.connect()) as connection:
         _seed_root_and_item(connection)
         connection.execute(
@@ -431,12 +436,12 @@ def test_repeated_initialize_is_idempotent(tmp_path: Path) -> None:
         )
         connection.commit()
 
-    assert database.initialize() == 24
-    assert database.initialize() == 24
+    assert database.initialize() == 25
+    assert database.initialize() == 25
 
     with closing(database.connect()) as connection:
-        assert Database.schema_version(connection) == 24
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert Database.schema_version(connection) == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM library_roots").fetchone()[0] == 1
         assert (
@@ -453,7 +458,7 @@ def test_repeated_initialize_is_idempotent(tmp_path: Path) -> None:
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
 
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
         assert (
             connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
@@ -497,7 +502,7 @@ def test_v14_migration_preserves_v13_data_and_adds_collection_tables(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 24
+        assert Database.schema_version(connection) == 25
         version_row = connection.execute(
             "SELECT name FROM schema_migrations WHERE version = 14"
         ).fetchone()
@@ -525,8 +530,8 @@ def test_v14_migration_preserves_v13_data_and_adds_collection_tables(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 24
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert Database.schema_version(connection) == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
@@ -537,7 +542,7 @@ def test_v14_collection_tables_enforce_defaults_constraints_and_foreign_keys(
     tmp_path: Path,
 ) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 24
+    assert database.initialize() == 25
 
     with closing(database.connect()) as connection:
         _seed_root_and_item(connection)
@@ -685,7 +690,7 @@ def test_v15_migration_preserves_v14_data_and_adds_playback_completion(tmp_path:
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 24
+        assert Database.schema_version(connection) == 25
         version_row = connection.execute(
             "SELECT name FROM schema_migrations WHERE version = 15"
         ).fetchone()
@@ -706,15 +711,15 @@ def test_v15_migration_preserves_v14_data_and_adds_playback_completion(tmp_path:
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 24
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert Database.schema_version(connection) == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
     finally:
         connection.close()
 
 
 def test_v15_playback_completion_enforces_keys_and_cascades(tmp_path: Path) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 24
+    assert database.initialize() == 25
 
     with closing(database.connect()) as connection:
         _seed_root_and_item(connection)
@@ -818,8 +823,8 @@ def test_v16_migration_preserves_v15_data_and_adds_reading_positions(tmp_path: P
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 24
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert Database.schema_version(connection) == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
         assert connection.execute("SELECT COUNT(*) FROM library_items").fetchone()[0] == 1
         v21_columns = {
             row["name"]: row for row in connection.execute("PRAGMA table_info(reading_positions)")
@@ -845,7 +850,7 @@ def test_v16_reading_positions_enforce_primary_key_not_null_and_percent_range(
     tmp_path: Path,
 ) -> None:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 24
+    assert database.initialize() == 25
 
     with closing(database.connect()) as connection:
         connection.execute(
@@ -949,7 +954,7 @@ def test_v18_migration_preserves_v17_data_and_adds_fingerprint_freshness_columns
 
         apply_migrations(connection, MIGRATIONS)
 
-        assert Database.schema_version(connection) == 24
+        assert Database.schema_version(connection) == 25
         version_row = connection.execute(
             "SELECT name FROM schema_migrations WHERE version = 18"
         ).fetchone()
@@ -976,14 +981,14 @@ def test_v18_migration_preserves_v17_data_and_adds_fingerprint_freshness_columns
             for row in connection.execute("PRAGMA table_info(library_item_fingerprints)")
         }
         assert {"source_size_bytes", "source_modified_ns"} <= columns
-        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 24
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
         apply_migrations(connection, MIGRATIONS)
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 24
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 24
+        assert Database.schema_version(connection) == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
         assert (
             connection.execute("SELECT COUNT(*) FROM library_item_fingerprints").fetchone()[0] == 1
         )
@@ -1012,7 +1017,7 @@ def test_v24_recoverable_library_roots_migration(tmp_path: Path) -> None:
         )
 
         apply_migrations(connection, MIGRATIONS)
-        assert Database.schema_version(connection) == 24
+        assert Database.schema_version(connection) == 25
         assert (
             connection.execute("SELECT name FROM schema_migrations WHERE version = 24").fetchone()[
                 "name"
@@ -1057,3 +1062,389 @@ def test_v24_recoverable_library_roots_migration(tmp_path: Path) -> None:
         assert cursor.lastrowid == 2
     finally:
         connection.close()
+
+
+def test_v25_migration_preserves_v24_data_and_adds_v25_structures(tmp_path: Path) -> None:
+    connection = sqlite3.connect(tmp_path / "v24.db", isolation_level=None)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        apply_migrations(connection, MIGRATIONS[:24])
+        assert Database.schema_version(connection) == 24
+        connection.execute(
+            """
+            INSERT INTO library_roots (
+                id, category, volume_serial, volume_label, relative_path,
+                last_known_path, is_default, created_at
+            ) VALUES (1, 'games', 'vol', 'Vol', 'games', 'D:/games', 1, 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO library_items (
+                id, root_id, relative_path, name, title, category, kind,
+                size_bytes, modified_ns, is_missing, indexed_at
+            ) VALUES (1, 1, 'Game.exe', 'Game.exe', 'Old Game', 'games', 'exe', 10, 123, 0, 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO saved_filters (id, name, name_key, payload_json, created_at, updated_at)
+            VALUES (1, 'Old filter', 'old filter', '{"query":"old"}', 'now', 'now')
+            """
+        )
+
+        apply_migrations(connection, MIGRATIONS)
+
+        assert Database.schema_version(connection) == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
+        assert (
+            connection.execute("SELECT name FROM schema_migrations WHERE version = 25").fetchone()[
+                "name"
+            ]
+            == "reading_profiles_lists_game_progress"
+        )
+        tables = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert {
+            "reader_profiles",
+            "reading_lists",
+            "reading_list_items",
+            "game_progress",
+        } <= tables
+        item = connection.execute("SELECT * FROM library_items WHERE id = 1").fetchone()
+        assert (item["name"], item["title"], item["rating"]) == ("Game.exe", "Old Game", 0)
+        saved = connection.execute("SELECT * FROM saved_filters WHERE id = 1").fetchone()
+        assert (
+            saved["name"],
+            saved["payload_json"],
+            saved["is_smart"],
+            saved["sort_order"],
+            saved["icon"],
+        ) == ("Old filter", '{"query":"old"}', 0, 0, "")
+
+        indexes = {
+            row["name"]: row["sql"]
+            for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'index'"
+            ).fetchall()
+        }
+        assert {
+            "idx_reader_profiles_item",
+            "idx_reader_profiles_series",
+            "idx_reading_list_items_item",
+            "idx_reading_list_items_order",
+            "idx_game_progress_status",
+        } <= set(indexes)
+        assert "UNIQUE" in indexes["idx_reader_profiles_item"].upper()
+        assert "WHERE item_id IS NOT NULL" in indexes["idx_reader_profiles_item"]
+        assert "UNIQUE" in indexes["idx_reader_profiles_series"].upper()
+        assert "WHERE item_id IS NULL" in indexes["idx_reader_profiles_series"]
+        assert "list_id, sort_order, item_id" in indexes["idx_reading_list_items_order"]
+        assert "status, updated_at" in indexes["idx_game_progress_status"]
+
+        apply_migrations(connection, MIGRATIONS)
+        apply_migrations(connection, MIGRATIONS)
+        assert Database.schema_version(connection) == 25
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+def test_v25_migration_failure_rolls_back_saved_filters_changes(tmp_path: Path) -> None:
+    connection = sqlite3.connect(tmp_path / "v24-fail.db", isolation_level=None)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        apply_migrations(connection, MIGRATIONS[:24])
+        connection.execute(
+            """
+            INSERT INTO saved_filters (id, name, name_key, payload_json, created_at, updated_at)
+            VALUES (1, 'Old filter', 'old filter', '{"query":"old"}', 'now', 'now')
+            """
+        )
+        v25 = next(migration for migration in MIGRATIONS if migration.version == 25)
+        broken = Migration(
+            version=v25.version,
+            name=v25.name,
+            statements=(*v25.statements, "SELECT * FROM missing_v25_failure_table"),
+        )
+
+        with pytest.raises(sqlite3.OperationalError):
+            apply_migrations(connection, (*MIGRATIONS[:24], broken))
+
+        assert Database.schema_version(connection) == 24
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 25"
+            ).fetchone()[0]
+            == 0
+        )
+        tables = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert {
+            "reader_profiles",
+            "reading_lists",
+            "reading_list_items",
+            "game_progress",
+        }.isdisjoint(tables)
+        columns = [
+            row["name"] for row in connection.execute("PRAGMA table_info(saved_filters)").fetchall()
+        ]
+        assert {"is_smart", "sort_order", "icon"}.isdisjoint(columns)
+        saved = connection.execute("SELECT * FROM saved_filters WHERE id = 1").fetchone()
+        assert (saved["name"], saved["payload_json"]) == ("Old filter", '{"query":"old"}')
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+def test_v25_constraints_validate_profiles_lists_and_game_progress(tmp_path: Path) -> None:
+    database = Database(tmp_path / "library.db")
+    assert database.initialize() == 25
+    with closing(database.connect()) as connection:
+        connection.execute(
+            """
+            INSERT INTO library_roots (
+                id, category, volume_serial, volume_label, relative_path,
+                last_known_path, is_default, created_at
+            ) VALUES (1, 'games', 'vol', 'Vol', 'games', 'D:/games', 1, 'now')
+            """
+        )
+        for item_id, name in ((1, "One.exe"), (2, "Two.exe")):
+            connection.execute(
+                """
+                INSERT INTO library_items (
+                    id, root_id, relative_path, name, title, category, kind,
+                    size_bytes, modified_ns, is_missing, indexed_at
+                ) VALUES (?, 1, ?, ?, ?, 'games', 'exe', 5, 1, 0, 'now')
+                """,
+                (item_id, name, name, name),
+            )
+
+        connection.execute(
+            """
+            INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+            VALUES (1, NULL, '{"mode":"rtl"}', 'now')
+            """
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+                VALUES (1, NULL, '{}', 'now')
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+                VALUES (2, 'Series A', '{}', 'now')
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+                VALUES (NULL, NULL, '{}', 'now')
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+                VALUES (NULL, '   ', '{}', 'now')
+                """
+            )
+        connection.execute(
+            """
+            INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+            VALUES (NULL, 'Series A', '{}', 'now')
+            """
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+                VALUES (NULL, 'series a', '{}', 'now')
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reader_profiles (item_id, series_key, profile_json, updated_at)
+                VALUES (999, NULL, '{}', 'now')
+                """
+            )
+
+        connection.execute(
+            """
+            INSERT INTO saved_filters (id, name, name_key, payload_json, created_at, updated_at)
+            VALUES (10, 'Plain filter', 'plain filter', '{}', 'now', 'now')
+            """
+        )
+        saved = connection.execute("SELECT * FROM saved_filters WHERE id = 10").fetchone()
+        assert (saved["is_smart"], saved["sort_order"], saved["icon"]) == (0, 0, "")
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO saved_filters (
+                    name, name_key, payload_json, created_at, updated_at, is_smart
+                ) VALUES ('Bad smart', 'bad smart', '{}', 'now', 'now', 2)
+                """
+            )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reading_lists (name, name_key, created_at, updated_at)
+                VALUES ('   ', 'blank', 'now', 'now')
+                """
+            )
+        connection.execute(
+            """
+            INSERT INTO reading_lists (id, name, name_key, created_at, updated_at)
+            VALUES (10, 'Queue', 'queue', 'now', 'now')
+            """
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reading_lists (name, name_key, created_at, updated_at)
+                VALUES ('Queue duplicate', 'queue', 'now', 'now')
+                """
+            )
+        connection.execute(
+            """
+            INSERT INTO reading_lists (id, name, name_key, created_at, updated_at)
+            VALUES (11, 'Queue 2', 'queue 2', 'now', 'now')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO reading_list_items (list_id, item_id, added_at, sort_order)
+            VALUES (10, 1, 'now', 2)
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO reading_list_items (list_id, item_id, added_at, sort_order)
+            VALUES (10, 2, 'now', 1)
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO reading_list_items (list_id, item_id, added_at, sort_order)
+            VALUES (11, 1, 'now', 0)
+            """
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reading_list_items (list_id, item_id, added_at, sort_order)
+                VALUES (10, 1, 'now', 3)
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reading_list_items (list_id, item_id, added_at, sort_order)
+                VALUES (999, 1, 'now', 0)
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO reading_list_items (list_id, item_id, added_at, sort_order)
+                VALUES (10, 999, 'now', 0)
+                """
+            )
+        connection.execute("DELETE FROM reading_lists WHERE id = 10")
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM reading_list_items WHERE list_id = 10"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM reading_list_items WHERE list_id = 11"
+            ).fetchone()[0]
+            == 1
+        )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO game_progress (item_id, status, updated_at)
+                VALUES (1, 'playing', 'now')
+                """
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO game_progress (item_id, status, updated_at)
+                VALUES (999, 'planned', 'now')
+                """
+            )
+        connection.execute(
+            "INSERT INTO game_progress (item_id, status, updated_at) VALUES (1, 'cleared', 'now')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO game_progress (item_id, status, updated_at)
+                VALUES (1, 'planned', 'now')
+                """
+            )
+        connection.execute(
+            "UPDATE game_progress SET status = 'completed', updated_at = 'later' WHERE item_id = 1"
+        )
+        connection.execute(
+            "INSERT INTO game_progress (item_id, status, updated_at) VALUES (2, 'planned', 'now')"
+        )
+
+        connection.execute("DELETE FROM library_items WHERE id = 1")
+        assert (
+            connection.execute("SELECT COUNT(*) FROM reader_profiles WHERE item_id = 1").fetchone()[
+                0
+            ]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM reader_profiles WHERE series_key = 'Series A'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM reading_list_items WHERE item_id = 1"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM reading_list_items WHERE item_id = 2"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute("SELECT COUNT(*) FROM game_progress WHERE item_id = 1").fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute("SELECT COUNT(*) FROM game_progress WHERE item_id = 2").fetchone()[0]
+            == 1
+        )
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        connection.commit()

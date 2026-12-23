@@ -6,9 +6,12 @@ import os
 import zipfile
 from contextlib import closing
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from comic_fixtures import COMIC_FIXTURE_SPECS, write_comic_fixture, write_invalid_archive
+from PIL import Image, UnidentifiedImageError
 
 from media_library.app import bootstrap
 from media_library.database import Database
@@ -553,12 +556,45 @@ def test_load_comic_rejects_empty_and_broken_archives(tmp_path: Path) -> None:
         read_comic_page(broken, "1.png")
 
 
+@pytest.mark.parametrize("case", sorted(COMIC_FIXTURE_SPECS))
+def test_synthetic_comic_fixture_loads_with_declared_pages(tmp_path: Path, case: str) -> None:
+    fixture = write_comic_fixture(tmp_path, case)
+    content = load_comic(fixture.path)
+    assert content.kind == "comic"
+    assert content.title == fixture.spec.name
+    assert content.pages == fixture.page_names
+    assert content.page_count == len(fixture.spec.pages)
+    assert [index for group in fixture.spec.expected_spreads for index in group] == list(
+        range(content.page_count)
+    )
+    assert all(group for group in fixture.spec.expected_spreads)
+
+
+def test_synthetic_comic_fixture_pages_preserve_size_and_corruption(tmp_path: Path) -> None:
+    for case, spec in COMIC_FIXTURE_SPECS.items():
+        fixture = write_comic_fixture(tmp_path, case)
+        for index, (page_name, page) in enumerate(zip(fixture.page_names, spec.pages, strict=True)):
+            data = read_comic_page(fixture.path, page_name)
+            if index in spec.corrupt_indices:
+                assert page.corrupt
+                with pytest.raises(UnidentifiedImageError):
+                    Image.open(BytesIO(data)).verify()
+            else:
+                with Image.open(BytesIO(data)) as image:
+                    assert image.size == (page.width, page.height)
+                    assert image.format == "PNG"
+
+    bad_archive = write_invalid_archive(tmp_path)
+    with pytest.raises(ReaderError):
+        load_comic(bad_archive)
+
+
 # --------------------------------------------------------------------- positions
 
 
 def _database(tmp_path: Path) -> Database:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 24
+    assert database.initialize() == 25
     return database
 
 
@@ -607,7 +643,7 @@ def test_reading_positions_survive_a_new_database_instance(tmp_path: Path) -> No
     ReadingPositions(database).save(book, text_locator(0, 123), 50.0)
 
     reopened = Database(tmp_path / "library.db")
-    assert reopened.initialize() == 24
+    assert reopened.initialize() == 25
     found = ReadingPositions(reopened).get(book)
     assert found is not None
     assert found.locator == text_locator(0, 123)

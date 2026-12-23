@@ -868,6 +868,91 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        version=25,
+        name="reading_profiles_lists_game_progress",
+        statements=(
+            # v1.17.2 single schema step.  N-03 stores per-item or per-series
+            # reader overrides; a profile is either an item row (cascades with
+            # the library item) or a non-empty series key row, never both.
+            """
+            CREATE TABLE reader_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER REFERENCES library_items(id) ON DELETE CASCADE,
+                series_key TEXT COLLATE NOCASE,
+                profile_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                CHECK (
+                    (item_id IS NOT NULL AND series_key IS NULL)
+                    OR (
+                        item_id IS NULL
+                        AND series_key IS NOT NULL
+                        AND length(trim(series_key)) > 0
+                    )
+                )
+            )
+            """,
+            """
+            CREATE UNIQUE INDEX idx_reader_profiles_item
+            ON reader_profiles(item_id)
+            WHERE item_id IS NOT NULL
+            """,
+            """
+            CREATE UNIQUE INDEX idx_reader_profiles_series
+            ON reader_profiles(series_key)
+            WHERE item_id IS NULL
+            """,
+            # N-04 ordered queues: user-named lists with ordered cross-category
+            # members; deleting a list or library item cascades its members.
+            """
+            CREATE TABLE reading_lists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                name_key TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE reading_list_items (
+                list_id INTEGER NOT NULL REFERENCES reading_lists(id) ON DELETE CASCADE,
+                item_id INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+                added_at TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (list_id, item_id)
+            )
+            """,
+            """
+            CREATE INDEX idx_reading_list_items_item
+            ON reading_list_items(item_id)
+            """,
+            """
+            CREATE INDEX idx_reading_list_items_order
+            ON reading_list_items(list_id, sort_order, item_id)
+            """,
+            # N-12 F2 game completion states (in_progress / cleared / completed
+            # / dropped / planned); one row per library item.
+            """
+            CREATE TABLE game_progress (
+                item_id INTEGER PRIMARY KEY REFERENCES library_items(id) ON DELETE CASCADE,
+                status TEXT NOT NULL CHECK(status IN (
+                    'in_progress', 'cleared', 'completed', 'dropped', 'planned'
+                )),
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX idx_game_progress_status
+            ON game_progress(status, updated_at)
+            """,
+            # N-05 smart collections: saved_filters rows keep their existing
+            # payload and default to ordinary, non-pinned saved filters.
+            "ALTER TABLE saved_filters ADD COLUMN is_smart INTEGER NOT NULL DEFAULT 0 "
+            "CHECK(is_smart IN (0, 1))",
+            "ALTER TABLE saved_filters ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE saved_filters ADD COLUMN icon TEXT NOT NULL DEFAULT ''",
+        ),
+    ),
 )
 
 

@@ -118,7 +118,7 @@ def _build_index_world(tmp_path: Path) -> SimpleNamespace:
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 24
+    assert database.initialize() == 25
     connection = database.connect()
     cursor = connection.execute(
         """
@@ -427,7 +427,7 @@ def _make_real_library(tmp_path: Path) -> SimpleNamespace:
     paths = AppPaths.for_home(home)
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 24
+    assert database.initialize() == 25
     from media_library.library import LibraryService
 
     resolver = _Resolver({"VOL1": volume})
@@ -900,7 +900,7 @@ def test_hits_carry_absolute_offsets_and_stale_rows_are_rebuilt(tmp_path: Path) 
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 24
+    assert database.initialize() == 25
     with closing(database.connect()) as connection:
         cursor = connection.execute(
             """

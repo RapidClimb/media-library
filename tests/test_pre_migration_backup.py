@@ -104,7 +104,8 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == (
             PREVIOUS
         )
-    # The old snapshot has the v23 text cache but not the v24 removed_at column.
+    # The v24 snapshot has removed_at, but not the v25 reading / game tables
+    # or the new smart-collection saved_filters columns.
     with closing(sqlite3.connect(str(backup))) as connection:
         tables = {
             str(row[0])
@@ -123,10 +124,16 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         old_root_columns = [
             row[1] for row in connection.execute("PRAGMA table_info(library_roots)")
         ]
+        old_filter_columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(saved_filters)")
+        ]
     assert "item_manual_covers" in tables
     assert "item_local_covers" in tables
     assert "metadata_derivation_rules" in tables
     assert {"mixed_collections", "mixed_nodes", "disk_usage_snapshots"} <= tables
+    assert {"reader_profiles", "reading_lists", "reading_list_items", "game_progress"}.isdisjoint(
+        tables
+    )
     assert old_columns == [
         "path_key",
         "locator",
@@ -139,7 +146,8 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
     assert "text_sources" in tables
     assert "library_text_search" in tables
     assert "chunk_offsets_json" in old_text_columns
-    assert "removed_at" not in old_root_columns
+    assert "removed_at" in old_root_columns
+    assert {"is_smart", "sort_order", "icon"}.isdisjoint(old_filter_columns)
 
     # Now the real migration runs and keeps every row.
     assert Database(path).initialize() == LATEST
@@ -164,6 +172,10 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
             "metadata_derivation_rules",
             "text_sources",
             "library_text_search",
+            "reader_profiles",
+            "reading_lists",
+            "reading_list_items",
+            "game_progress",
         } <= tables
         new_text_columns = [row[1] for row in connection.execute("PRAGMA table_info(text_sources)")]
         assert "chunk_offsets_json" in new_text_columns
@@ -171,6 +183,10 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
             row[1] for row in connection.execute("PRAGMA table_info(library_roots)")
         ]
         assert "removed_at" in new_root_columns
+        new_filter_columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(saved_filters)")
+        ]
+        assert {"is_smart", "sort_order", "icon"} <= set(new_filter_columns)
         assert (
             connection.execute("SELECT removed_at FROM library_roots WHERE id = 1").fetchone()[0]
             is None
