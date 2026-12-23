@@ -7,7 +7,7 @@
 | 路径 | 内容 |
 |---|---|
 | `src/media_library/` | 应用源码：182 个 Python 文件（其中 `ui/` 100 个）+ 三语 locale + 字体 / Logo 资源（含 N-01 新增 `ui/viewer_icons.py` / `ui/image_canvas.py`；2026-12-23 结构整理新增 6 个 ui 模块；8B-1 新增 `ui/flow_layout.py`） |
-| `tests/` | pytest 测试：121 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；阶段 8 基线 **1208 passed / 4 skipped**（426.47s，RV-26 后）；分支覆盖基线见 `docs/coverage_baseline.json` |
+| `tests/` | pytest 测试：121 个 `test_*.py` + 共享 `ui_layout_audit.py` 与 fixtures；阶段 7 基线 **1155 passed / 4 skipped**（418.52s，已本地提交 `0b92a03`）；1.17.1 早期候选 **1155 passed / 4 skipped**（453.65s，分支覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务均无回退；Ruff / mypy 175 files / quick UI `budgets_ok=true`）；阶段 8 基线 **1209 passed / 4 skipped**（420.78s，RV-12 遗留后）；分支覆盖基线见 `docs/coverage_baseline.json` |
 | `docs/` | 项目文档、发布说明、变更日志、截图（见下方文档索引） |
 | `packaging/` | PyInstaller spec / entry、Inno Setup 脚本、便携说明、安装验证脚本、winget / Scoop 清单 |
 | `scripts/` | `release.ps1`、`check_release.py`、基准脚本、UI 截图审计、布局冒烟、清单生成 |
