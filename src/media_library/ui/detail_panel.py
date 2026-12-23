@@ -261,7 +261,7 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
     )
     window._open_folder_button.hide()
     window._detail_action_widgets = action_widgets
-    window._detail_action_buttons: dict[str, list[QWidget]] = {
+    window._detail_action_buttons = {
         "executable": [window._choose_exe_button, window._game_actions_button],
         "game_activity": [window._game_history_button],
         "root": [window._open_folder_button],
