@@ -86,3 +86,12 @@
 - **图片查看器**：保留 Endfield 视觉语言（切角、纯色、无圆角 / 阴影、无 QSS），布局与交互借 Windows 11 看图：保留原生系统标题栏，两侧悬浮上一张 / 下一张箭号（单图保留禁用态，不隐藏），画布内右上角全屏 / 关闭图标，底部缩放条为画布下方独立实色停靠栏（不悬浮、不遮挡图片）；Ctrl+滚轮缩放与 Ctrl+0 / Ctrl+1 等现有快捷键不变，普通滚轮不缩放，单击图片不切换适应 / 100%，首尾到两端停止不循环，双击仍切换全屏，全屏空闲自动隐藏悬浮控件与停靠栏；图标使用 QPainter 矢量绘制（`ui/viewer_icons.py`），不使用字体 glyph。
 - **F 包**：F1（本地启动动作）与 F2（计时 / 历史）按既有实现验收；F2 新增游戏完成状态，F3 新增大屏 / 全屏模式；不自动启动、不改动游戏文件。
 - **可维护性**：作为 v1.17.2 的交付目标——新增逻辑优先抽独立模块 / 纯函数（新文件目标 ≤600 行、不新增 ≥1000 行文件），共享组件复用（`viewer_icons` / `image_canvas` / `paint_kit`），UI 不直接写 SQL，数据库变更合并为一次 schema v25 迁移，每个工作项带离屏 / 单元测试并同步三语文案与文档；现有 15 个 ≥1000 行文件按 N-19 在触碰时渐进拆分（N-01 已将 `ui/image_viewer.py` 拆至 822 行并抽出 `ui/image_canvas.py`）。
+
+## 10. 发布硬门禁（2026-12-23，v1.17.1 发布复盘）
+
+- **事故事实**：v1.17.1 发布前只有本地环境证据；本地 `.venv` 复用 Anaconda 的 PySide6 缺少 `py.typed`，mypy 漏检 163 个 Qt 类型问题。推送后 CI 才暴露 PyPI PySide6 类型检查、Python 3.12 / SQLite 3.49 重复注册 SQL 函数、Windows runner 缺 CJK 字体以及更新检查测试触网等问题。发布时必需的 CI 检查被绕过，且先推送 `main`、之后才补 tag / Release。
+- **发布硬门禁**：任何 `vX.Y.Z` tag 或 GitHub Release 之前，目标提交的 GitHub Actions Windows 3.12 / 3.13 / 3.14 测试和 `package-windows` 必须全部 `success`；必需检查未完成或失败时不得发布，不得用管理员权限绕过。
+- **验证同构**：发布证据必须来自干净环境或 CI；本地复用 Anaconda PySide6 的 `.venv` mypy 结果不能作为依据（其缺 `py.typed`）。mypy 需使用从 PyPI 安装依赖、PySide6 带类型存根的环境；同时复跑全量 pytest、Ruff、`check_release.py` 与 quick UI 预算。
+- **测试确定性**：发布测试不得触网（更新检查等用 fake）；Windows 离屏 UI 测试的 CJK 字体由 CI 提供（Noto Sans SC / JP）；基准抖动需重跑并记录，不得用放宽预算掩盖。
+- **发布完整性**：`main` 推送成功不等于发布完成。tag 必须指向已通过 CI 的提交；draft Release 的 `tag_name` 必须是 `vX.Y.Z`（拒绝 `untagged-…`）；发布后必须回查 `releases/latest` 与资产名称 / 大小 / SHA-256。
+- **不可变资产**：已发布 tag、Release 和资产不可移动、覆盖或替换；发现缺陷在 `main` 修复，并以新的 patch 版本重新构建、验证和发布。详细操作清单见 [PACKAGING.md](PACKAGING.md) 的发布复盘与硬门禁。

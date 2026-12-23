@@ -46,9 +46,11 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
   3. 更新 `docs/PACKAGING.md` 的当前发布、哈希与验证摘要；
   4. `tests/test_version.py` 与 `scripts/check_release.py` 校验以上条件。
 - **发布流程**（未获维护者明确授权，不 commit / tag / push / 创建 Release）：
-  1. 通过测试、Ruff、mypy 与 `check_release.py`；提交发布变更并创建 **annotated** tag `vX.Y.Z`。
-  2. `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1`：默认执行校验、测试、构建，并生成 `dist\SHA256SUMS.txt`，不推送不上传。
-  3. 仅 `-Publish` 才推送缺失 tag（绝不 force / 移动已有 tag）、创建 draft Release、上传安装器 / 便携 zip / `SHA256SUMS.txt` 并回查。
+  1. 提交并推送最终发布变更，先在 GitHub Actions 上等待 Windows 3.12 / 3.13 / 3.14 与 `package-windows` 全部 `success`；未通过 CI 不得创建 tag 或 Release，不得绕过必需状态检查。
+  2. 用与 CI 同构的干净环境复跑测试、Ruff、mypy 与 `check_release.py`（本地复用 Anaconda PySide6 的 `.venv` mypy 通过不算证据，见 [PACKAGING.md](docs/PACKAGING.md) 的发布复盘与硬门禁）；通过后创建 **annotated** tag `vX.Y.Z`。
+  3. `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1`：默认执行校验、测试、构建，并生成 `dist\SHA256SUMS.txt`，不推送不上传。
+  4. 仅 `-Publish` 才推送缺失 tag（绝不 force / 移动已有 tag）、创建 draft Release、上传安装器 / 便携 zip / `SHA256SUMS.txt` 并回查；脚本不验证 CI 和 latest 状态，发布人必须自行确认。
+  5. 发布后回查 GitHub 页面 / API：tag 指向通过 CI 的提交，`releases/latest` 为当前版本，资产名称 / 大小 / SHA-256 与本地一致；仅推送 `main` 不算发布完成。
 - **重建会改变哈希**：任何重新构建都必须重新生成 `SHA256SUMS.txt`、刷新 winget / Scoop 清单并同步全部文档中的大小与哈希；不要覆盖 `dist/` 中既有已发布资产。
 - 详细流程与隔离验证见 [PACKAGING.md](docs/PACKAGING.md)；未签名现状见 [CODE_SIGNING.md](docs/CODE_SIGNING.md)。
 

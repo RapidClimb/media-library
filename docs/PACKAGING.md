@@ -159,6 +159,25 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
   winget validate --manifest packaging\winget\manifests\r\RapidClimb\MediaLibrary\1.17.1
   ```
 
+### 发布复盘与硬门禁（2026-12-23，v1.17.1）
+
+v1.17.1 在本地构建、冻结自检和隔离安装验证通过后发布，但 GitHub Actions 在发布时连续失败，随后又确认已发布代码包含两个类型检查暴露的缺陷：`MoveHistoryDialog` 缺少 `_confirm` 导致“移动历史 → 撤销”报错，以及 `MoveDialog.result` 遮蔽 `QDialog.result()` 的 API 冲突。复盘如下：
+
+- 本地 `.venv` 复用 Anaconda 的 PySide6 6.11.0，缺少 `PySide6/py.typed`，mypy 因此跳过 Qt 类型并漏检 **163 个错误**；CI 从 PyPI 安装的同版本 wheel 带 `py.typed`，会真正检查。此前这批本地提交从未在 CI 上运行。
+- CI 使用 Python 3.12.10 / SQLite 3.49.1；在 FTS 使用后重复调用 `create_function` 会抛 `sqlite3.OperationalError: Error creating function`。本地 Python 3.14.11 / SQLite 3.54.1 较宽松，未暴露该问题。
+- GitHub Windows runner 缺少 Microsoft YaHei UI / Yu Gothic UI，离屏测试出现缺字；同时更新检查对话框的布局审计触发了真实 GitHub API 请求。CI 后续改为下载 Noto Sans SC / JP 字体并设置 `QT_QPA_FONTDIR`，更新检查审计改用离线 fake checker。
+- 发布时绕过了尚未通过的必需检查（`Test (Windows, Python 3.12)`），且只推送 `main` 被误当成了发布完成；补发 Release 又曾在 draft 阶段出现 `untagged-…` 临时标签。`release.ps1 -Publish` 本身不会验证 CI 状态或 GitHub 的 latest / tag 关联，因此这些必须作为发布人的强制检查。
+- 发布后已修复上述问题并合入 `main`（最新 CI run `51256558397` attempt 2 全绿）；`v1.17.2` 及以后版本必须包含这些修复，`v1.17.1` 已发布的 tag / 资产不可改写。
+
+**发布硬门禁（每次发布必做）：**
+
+1. 先推送待发布 commit，等待 GitHub Actions 的 Windows 3.12 / 3.13 / 3.14 测试和 `package-windows` 全部 `success`。必需检查未完成或失败时不得创建 tag / Release，不得绕过分支保护。
+2. 只有与 CI 同构的验证可作为发布依据：mypy 必须在从 PyPI 安装依赖（PySide6 含 `py.typed`）的干净环境通过；复用 Anaconda PySide6 的 `.venv` mypy 结果不算证据。同时复跑全量 pytest、Ruff、`check_release.py` 与 quick UI 预算。
+3. 测试必须离线且环境可重复：更新检查等使用 fake，不得依赖真实网络；CJK 布局测试所需字体由 CI 准备（当前为 Noto Sans SC / JP）；共享 runner 的基准抖动不得用放宽预算掩盖，重跑结果记录在案。
+4. 创建 tag 前确认 `git rev-parse vX.Y.Z^{commit}` 等于已通过 CI 的提交；创建 draft Release 后先确认其 `tag_name` 为 `vX.Y.Z`（拒绝 `untagged-…`），上传后再 publish。
+5. 发布完成后用 GitHub 页面 / API 回查：tag 指向正确提交、`releases/latest` 为当前版本、安装器 / 便携 zip / `SHA256SUMS.txt` 的名称、大小与 SHA-256 一致。仅推送 `main` 不算发布完成。
+6. 已发布 tag / Release / 资产绝不移动或覆盖；发现缺陷在 `main` 修复，并以新的 patch 版本重新构建、验证、发布。
+
 ## 8. 已知限制
 
 - 未签名、无自动更新、仅每用户安装；未在第二台干净 Windows 机器 / 无 Python 环境验证（v1.17.1 第二台机器验证按维护者决定暂缓）。v1.17.1 继续不签名（2026-12-22 决定），发布时需在说明中保持未签名声明。
