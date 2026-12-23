@@ -20,7 +20,7 @@ jobs:
     env:
       PYTHONUTF8: "1"
       QT_QPA_PLATFORM: offscreen
-      QT_QPA_FONTDIR: C:\Windows\Fonts
+      QT_QPA_FONTDIR: ${{ github.workspace }}/.local/ci-fonts
       MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE: "1"
     steps:
       - uses: actions/checkout@v4
@@ -28,22 +28,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - name: Install CJK fonts for layout audits
+      - name: Install open-source CJK fonts for layout audits
         shell: pwsh
         run: |
-          $caps = Get-WindowsCapability -Online |
-            Where-Object { $_.Name -like 'Language.Fonts.Hans~~~*' -or $_.Name -like 'Language.Fonts.Jpan~~~*' }
-          if (-not $caps) { throw 'No CJK font capabilities found on this runner' }
-          foreach ($cap in $caps) {
-            if ($cap.State -ne 'Installed') {
-              Write-Host "Installing $($cap.Name)"
-              Add-WindowsCapability -Online -Name $cap.Name | Out-Host
-            }
+          $fontDir = Join-Path $env:GITHUB_WORKSPACE '.local\ci-fonts'
+          New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+          $fonts = @{
+            'NotoSansSC-VF.ttf' = 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'
+            'NotoSansJP-VF.ttf' = 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf'
           }
-          $fonts = Get-ChildItem C:\Windows\Fonts |
-            Where-Object { $_.Name -match 'simhei|Deng|meiryo|YuGoth|msyh' }
-          if (-not $fonts) { throw 'CJK fonts are still unavailable' }
-          $fonts | Select-Object -First 10 -ExpandProperty Name
+          foreach ($entry in $fonts.GetEnumerator()) {
+            $target = Join-Path $fontDir $entry.Key
+            curl.exe -sS -L --fail --retry 3 --retry-delay 2 --max-time 120 -o $target $entry.Value
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $target) -or (Get-Item -LiteralPath $target).Length -lt 1000000) {
+              throw "Failed to download layout-test font $($entry.Key)"
+            }
+            Write-Host "Added $($entry.Key) ($((Get-Item -LiteralPath $target).Length) bytes)"
+          }
+          Get-ChildItem -LiteralPath $fontDir -Filter 'NotoSans*-VF.ttf' | Select-Object -ExpandProperty Name
       - name: Install project and test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Lint
