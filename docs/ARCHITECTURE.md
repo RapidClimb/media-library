@@ -88,10 +88,10 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 
 | 项目 | 值 |
 |---|---|
-| 版本 / 状态 | 源码 `1.17.1`（最终候选，2026-12-23 已从 `77810d6` 重新构建并刷新清单；已推送 main / 未打 tag / 未发布）；最近正式发布 `1.17.0`（2026-12-21，未签名） |
+| 版本 / 状态 | 源码 `1.17.1`（2026-12-23 已发布，未签名；annotated tag `v1.17.1`，发布构建基于 `77810d6`）；上一正式发布 `1.17.0`（2026-12-21） |
 | 数据库 / 设置 schema | v24 / v13 |
 | 翻译 | `zh_CN` / `en` / `ja` 各 2,009 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
-| 源码 / 测试 | 175 个 Python 源文件（`ui/` 93 个）；120 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 最终候选 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json` |
+| 源码 / 测试 | 175 个 Python 源文件（`ui/` 93 个）；120 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json` |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

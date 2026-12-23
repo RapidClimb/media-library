@@ -1,6 +1,6 @@
 # 打包、安装、自检与发布
 
-本文是 Windows 发行版的当前操作说明（v1.17.1 最终候选；最近正式发布 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
+本文是 Windows 发行版的当前操作说明（v1.17.1 已发布；上一正式发布 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
 
 ## 1. 安装布局
 
@@ -114,9 +114,20 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 1. 生成变体 `.iss`，用 `ISCC.exe` 编译到 `.local/v1.17.0/final-verify-variant/installer/`。
 2. 运行 `final-verify-variant\verify_final.ps1 -InstallerPath <变体安装器> -TestRoot .local\v1.17.0\final-install-verify`，覆盖静默安装 → 断言 → 自检 → 同根重装 / 升级保留 data → 静默卸载保留 data，输出 `INSTALL VERIFY: PASS`。
 3. 清理生成物（`installer/`、`final-install-verify/`、临时 home），保留日志与两个脚本。
-4. v1.17.1 最终候选验证使用新的唯一 AppId（`Media Library 1171 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.1/final-verify-variant/`，测试根 `.local/v1.17.1/install-verify-release/`，日志 `.local/v1.17.1/final_install_verify.log`（`INSTALL VERIFY: PASS`）。2026-12-22 早期候选的 `verify-variant/` 与 `install-verify/` 保留为历史证据。
+4. v1.17.1 发布构建验证使用新的唯一 AppId（`Media Library 1171 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.1/final-verify-variant/`，测试根 `.local/v1.17.1/install-verify-release/`，日志 `.local/v1.17.1/final_install_verify.log`（`INSTALL VERIFY: PASS`）。2026-12-22 早期候选的 `verify-variant/` 与 `install-verify/` 保留为历史证据。
 
-## 6. 当前发布（v1.17.0，2026-12-21，已发布）
+## 6. 当前发布（v1.17.1，2026-12-23，已发布，未签名）
+
+- 发布：安装器、便携包与 `SHA256SUMS.txt` 已上传至 [v1.17.1 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.1)；`.local/v1.17.1/final-dist-release/` 保留发布产物的原样副本。
+- 安装器 `MediaLibrary-Setup-1.17.1.exe`：**94,710,538 B**，SHA-256 `7d4b44831837aacef427e82934e01a271c0caad1c696396bb8d6188483f350e5`。
+- 便携包 `MediaLibrary-1.17.1-portable.zip`：**133,281,353 B**，SHA-256 `8a906cb2c129f8da70c1ab543eef214633166602e0bdeee1ddee4dd38bba63c8`。
+- `SHA256SUMS.txt`：195 B，SHA-256 `d33a7e365be83f0447843018283da68b6df50fdc8d91674e8ed3e9415f8d0766`；两行标准 `sha256sum -c` 格式已回读校验。
+- 范围：阶段 7（RV-7–RV-17、P2-1–P2-4）与 **N-01 图片查看器**（`ui/image_viewer.py` / `ui/image_canvas.py` / `ui/viewer_icons.py` 及测试），包含图标 pressed 态、快捷键回归与完整备份 manifest 路径校验修复。源码版本 **1.17.1**，发布构建源码为 `77810d6`。
+- 验证基线（证据保留在 `.local/v1.17.1/`）：全量 pytest **1167 passed / 4 skipped**（`-W error`，341.51s，日志 `pytest_coverage_release.log`）；分支覆盖率 **85.26%**（175 files，41,744 statements / 36,783 covered，10,624 branches / 7,868 covered；13 个关键服务相对基线无回退）；真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟合计 1,566 项 0 finding（`ui_audit_smoke_release/`）；冻结 `--self-check` `ok=true`、`frozen=true`、`app_version=1.17.1`、schema 24、settings 13、2,009 keys、libmpv / AVIF / HEIF / PDF 与数据库完整性通过；隔离安装 → 自检 → 同根重装保留 data → 静默卸载保留 data 与分类目录 **`INSTALL VERIFY: PASS`**；N-01 查看器三语 × 双主题 × 1120×680 原生 150% 截图 6 张（`viewer_final_shots/`）。安装器与 `app\MediaLibrary.exe` 的 Authenticode 状态均为 `NotSigned`（v1.17.1 决定不签名，属预期）。
+- 清单：winget 1.17.1 清单位于 `packaging/winget/manifests/r/RapidClimb/MediaLibrary/1.17.1/`，Scoop 清单已刷新为 1.17.1 对应哈希；`winget validate` 通过。第二台干净机器验证按维护者决定暂缓。
+- 注意：本次发布使用经最终证据验证的 `final-dist-release` 原样字节，未重新构建。**任何未来重新构建都会改变哈希**，必须重新生成 `SHA256SUMS.txt`、刷新清单并同步全部文档；已发布 tag / 资产不可覆盖。
+
+### v1.17.0（2026-12-21，历史发布）
 
 - 发布：安装器、便携包与 `SHA256SUMS.txt` 已上传至 [v1.17.0 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.0)；`.local/v1.17.0/final-dist/` 保留发布产物的原样副本。
 - 安装器 `MediaLibrary-Setup-1.17.0.exe`：**94,241,874 B**，SHA-256 `6b838dd37283ecc920e649ea0e7e6fc790d674c2a010efd82b8bb998b3842b46`。
@@ -128,25 +139,18 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
   - 构建与清单：`final_build.log`、`final_winget_validate.log`；winget 三份 YAML 与 Scoop `packaging/scoop/media-library.json` 已用发布哈希生成，`winget validate` 通过。
   - 安装验证：`final_install_verify.log`（**INSTALL VERIFY: PASS**）、`final_variant_compile.log`。
   - UI 与基准：`layout_smoke_win_all.log`、`final_shots_dark_rerun.log`、`bench_large_{10000,30000,50000,all}.json`、`ui_audit/` 六套纯 PNG 截图。
-- 注意：本次发布直接使用经最终证据验证的 `final-dist` 原样字节，未重新构建、未改源码。**任何未来重新构建都会改变哈希**，必须重新生成 `SHA256SUMS.txt`、刷新清单并同步全部文档。
+- 注意：该历史发布使用当时验证的 `final-dist` 原样字节，不重新构建、不覆盖已发布资产。
 
-### v1.17.1 最终候选（2026-12-23，未发布，未签名）
+### v1.17.1 早期候选（2026-12-22，历史证据）
 
-- 范围：阶段 7（RV-7–RV-17、P2-1–P2-4）与 **N-01 图片查看器**（`ui/image_viewer.py` / `ui/image_canvas.py` / `ui/viewer_icons.py` 及测试），包含图标 pressed 态、快捷键回归与完整备份 manifest 路径校验修复。源码版本 **1.17.1**，当前构建源码为 `77810d6`。
-- 最终产物从当前源码重新构建到 `.local/v1.17.1/final-dist-release/`（未签名，未上传，不是已发布资产）：
-  - 安装器 `MediaLibrary-Setup-1.17.1.exe`：**94,710,538 B**，SHA-256 `7d4b44831837aacef427e82934e01a271c0caad1c696396bb8d6188483f350e5`。
-  - 便携包 `MediaLibrary-1.17.1-portable.zip`：**133,281,353 B**，SHA-256 `8a906cb2c129f8da70c1ab543eef214633166602e0bdeee1ddee4dd38bba63c8`。
-  - `SHA256SUMS.txt`：195 B，SHA-256 `d33a7e365be83f0447843018283da68b6df50fdc8d91674e8ed3e9415f8d0766`；两行标准 `sha256sum -c` 格式已回读校验。
-- 最终验证：全量 pytest **1167 passed / 4 skipped**（`-W error`，341.51s，日志 `.local/v1.17.1/pytest_coverage_release.log`）；分支覆盖率 **85.26%**（175 files，41,744 statements / 36,783 covered，10,624 branches / 7,868 covered；13 个关键服务相对基线无回退）；真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟合计 1,566 项 0 finding（`.local/v1.17.1/ui_audit_smoke_release/`）；冻结 `--self-check` `ok=true`、`frozen=true`、`app_version=1.17.1`、schema 24、settings 13、2,009 keys、libmpv / AVIF / HEIF / PDF 与数据库完整性通过；隔离安装 → 自检 → 同根重装保留 data → 静默卸载保留 data 与分类目录 **`INSTALL VERIFY: PASS`**。安装器与 `app\MediaLibrary.exe` 的 Authenticode 状态均为 `NotSigned`（v1.17.1 决定不签名，属预期）。
-- winget 清单已生成到 `packaging/winget/manifests/r/RapidClimb/MediaLibrary/1.17.1/`，Scoop 清单已刷新为 1.17.1 对应哈希；`winget validate` 通过。main 已推送；仍未打 tag、未创建 GitHub Release，正式发布前需维护者明确授权打 tag / 发布；第二台干净机器验证按维护者决定暂缓。
-- 2026-12-22 早期候选（`5732ee6`）的 `.local/v1.17.1/final-dist/`、`test-dist/` 与候选哈希保留为历史证据，不再用于最终发布；任何重新构建都会改变哈希，必须重新生成 `SHA256SUMS.txt` 并同步全部清单与文档。
+- 早期候选（`5732ee6`）的 `.local/v1.17.1/final-dist/`、`test-dist/` 与候选哈希保留为历史证据，不再用于最终发布；重建后的最终发布哈希以上方 v1.17.1 当前发布为准。
 
 ## 7. 发布流程
 
 - `scripts\release.ps1` 默认（无 `-Publish`）：`check_release.py` 校验版本 / 动态 pyproject / CHANGELOG 小节 / 发布说明 → 要求干净工作树 → Ruff → pytest → `packaging\build.ps1` → 生成并回读校验 `dist\SHA256SUMS.txt`；不提交、不推送、不上传。
 - `-Publish`：要求 `main`、干净工作树、指向 HEAD 的 annotated tag `v<version>` 且与 `origin/main` 一致；绝不 force / 移动已有 tag；确认无同名 Release 后创建 draft Release（正文来自 `docs/releases/vX.Y.Z.md`），上传安装器、便携 zip、`SHA256SUMS.txt`，发布并回查资产名称 / 大小 / digest。v1.17.1 决定不签名，发布脚本不要求签名参数，发布产物与校验文件均为未签名状态。
 - `-AllowDirty` / `-SkipTests` / `-SkipBuild` 仅本地验证，不能与 `-Publish` 同用。
-- v1.17.0 实际发布沿用最终候选的原样字节，通过 GitHub API 上传并回查名称、大小与 SHA-256，未运行会触发重建的 `release.ps1 -Publish`；后续版本仍按上述完整发布流程执行。
+- v1.17.0 与 v1.17.1 实际发布均沿用已验证构建的原样字节，通过 GitHub API 上传并回查名称、大小与 SHA-256，未运行会触发重建的 `release.ps1 -Publish`；后续版本仍按上述完整发布流程执行。
 - 发布前必须由维护者明确授权；已发布 tag / Release / `dist\` 资产绝不覆盖，有问题升版本。
 - 清单刷新：
 

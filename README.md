@@ -18,7 +18,7 @@
 
 [English README](README.en.md) · [功能](#功能) · [下载](#下载与安装) · [快速开始](#快速开始) · [已知限制](#已知限制) · [项目文档](#项目文档)
 
-> **版本说明**：当前正式版为 **1.17.0**（2026-12-21 发布）。Windows 10 / 11 x64 安装包与便携包见 [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest)，请用 Release 中的 `SHA256SUMS.txt` 核对下载。
+> **版本说明**：当前正式版为 **1.17.1**（2026-12-23 发布）。Windows 10 / 11 x64 安装包与便携包见 [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest)，请用 Release 中的 `SHA256SUMS.txt` 核对下载。
 
 Media Library 不会要求你改名、搬移或导入文件。它直接为已有目录建立索引，把散落在不同硬盘里的收藏汇入同一个界面：能找、能看、能听、能读，也能在确认之后安全整理。无需账号、无遥测；除你主动发起的在线元数据查询和手动检查更新外，可完全离线使用。
 
@@ -83,7 +83,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [项目文件地图](docs/PROJECT_MAP.md) — 源码、测试、脚本与文档索引。
 - [设计系统](docs/DESIGN_SYSTEM.md) · [开发与贡献指南](CONTRIBUTING.md)
 - [产品与技术决策](docs/DECISIONS.md) · [路线图](docs/ROADMAP.md) · [更新日志](docs/CHANGELOG.md)
-- [v1.17.0 发布说明](docs/releases/v1.17.0.md) · [大库基准](docs/BENCHMARK.md)
+- [v1.17.1 发布说明](docs/releases/v1.17.1.md) · [v1.17.0 发布说明](docs/releases/v1.17.0.md) · [大库基准](docs/BENCHMARK.md)
 - [元数据指南](docs/METADATA.md) · [打包与自检](docs/PACKAGING.md)
 - [第三方组件与许可](docs/THIRD_PARTY.md) · [代码签名评估](docs/CODE_SIGNING.md)
 - [English README](README.en.md) · [安全策略](SECURITY.md)
