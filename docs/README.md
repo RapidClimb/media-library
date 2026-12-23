@@ -22,7 +22,7 @@
 | 规则 | [DECISIONS.md](DECISIONS.md)、[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | 已确认的产品 / 技术边界与界面约定 | 先改约定文档，再改代码 |
 | 现状 | [ARCHITECTURE.md](ARCHITECTURE.md) §7、[PROJECT_MAP.md](PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步 |
 | 专题指南 | [PACKAGING.md](PACKAGING.md)、[METADATA.md](METADATA.md)、[JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
-| 历史归档 | [BENCHMARK.md](BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、ROADMAP 已完成阶段的细节 | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
+| 历史归档 | [BENCHMARK.md](BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、[ROADMAP_HISTORY.md](ROADMAP_HISTORY.md)（阶段 0–7 已交付明细） | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
 | 内部交接 | `docs/HANDOFF.md`（`.git/info/exclude` 忽略） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
 
 ## 3. 单一事实来源

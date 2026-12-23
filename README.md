@@ -82,7 +82,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [项目思路与架构](docs/ARCHITECTURE.md) — 产品原则、领域模型、分层架构与关键数据流。
 - [项目文件地图](docs/PROJECT_MAP.md) — 源码、测试、脚本与文档索引。
 - [设计系统](docs/DESIGN_SYSTEM.md) · [开发与贡献指南](CONTRIBUTING.md)
-- [产品与技术决策](docs/DECISIONS.md) · [路线图](docs/ROADMAP.md) · [更新日志](docs/CHANGELOG.md)
+- [产品与技术决策](docs/DECISIONS.md) · [路线图](docs/ROADMAP.md) · [路线图历史](docs/ROADMAP_HISTORY.md) · [更新日志](docs/CHANGELOG.md)
 - [v1.17.1 发布说明](docs/releases/v1.17.1.md) · [v1.17.0 发布说明](docs/releases/v1.17.0.md) · [大库基准](docs/BENCHMARK.md)
 - [元数据指南](docs/METADATA.md) · [打包与自检](docs/PACKAGING.md)
 - [第三方组件与许可](docs/THIRD_PARTY.md) · [代码签名评估](docs/CODE_SIGNING.md)

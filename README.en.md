@@ -82,7 +82,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [Architecture and design principles](docs/ARCHITECTURE.md) — product principles, domain model, layers, and key data flows.
 - [Project map](docs/PROJECT_MAP.md) — source, tests, scripts, and documentation index.
 - [Design system](docs/DESIGN_SYSTEM.md) · [Development and contributing guide](CONTRIBUTING.md)
-- [Product and technical decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](docs/CHANGELOG.md)
+- [Product and technical decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md) · [Roadmap history](docs/ROADMAP_HISTORY.md) · [Changelog](docs/CHANGELOG.md)
 - [v1.17.1 release notes](docs/releases/v1.17.1.md) · [v1.17.0 release notes](docs/releases/v1.17.0.md) · [Large-library benchmarks](docs/BENCHMARK.md)
 - [Metadata guide](docs/METADATA.md) · [Packaging and self-checks](docs/PACKAGING.md)
 - [Third-party components](docs/THIRD_PARTY.md) · [Code-signing assessment](docs/CODE_SIGNING.md)
