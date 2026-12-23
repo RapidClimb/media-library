@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .dialog_base import WrappedListDialog
-from .dialog_scaffold import DialogHeader
+from .dialog_scaffold import DialogHeader, EmptyState
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time, format_size
@@ -89,6 +89,10 @@ class MoveHistoryDialog(WrappedListDialog):
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.currentRowChanged.connect(self._on_selection_changed)
         layout.addWidget(self._list, 1)
+
+        self._empty_state = EmptyState(parent=root)
+        self._empty_state.hide()
+        layout.addWidget(self._empty_state, 1)
         layout.addSpacing(8)
 
         footer = QHBoxLayout()
@@ -111,10 +115,14 @@ class MoveHistoryDialog(WrappedListDialog):
         self._undo_reasons = [self._mover.undo_block_reason(record) for record in records]
         self._list.clear()
         if not records:
-            self._summary_label.setText(self._t("inbox.history.empty"))
-            self._undo_button.setEnabled(False)
             self._list.hide()
+            self._empty_state.set_text(self._t("inbox.history.empty"))
+            self._empty_state.show()
+            self._summary_label.hide()
+            self._undo_button.setEnabled(False)
             return
+        self._empty_state.hide()
+        self._summary_label.show()
         self._summary_label.setText(self._t("inbox.history.summary", count=len(records)))
         for record in records:
             method = self._t(f"inbox.method.{record.method}")

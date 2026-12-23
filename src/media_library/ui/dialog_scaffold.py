@@ -135,8 +135,9 @@ class DialogHeader:
             self.description_label = WrappedLabel(description, self.text_widget)
             self.description_label.setObjectName("dialogDescription")
             text_column.addWidget(self.description_label)
+        text_column.addStretch(1)
 
-        self.layout.addWidget(self.text_widget, 1)
+        self.layout.addWidget(self.text_widget, 1, Qt.AlignmentFlag.AlignTop)
         self.trailing: QWidget | None = None
         if trailing is not None:
             self.add_trailing(trailing)
