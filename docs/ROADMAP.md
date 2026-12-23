@@ -10,9 +10,10 @@
 - 发布后修复（2026-12-23）：main `c81f359` 已修复 163 个 mypy 错误（含把 `_confirm` 移到 `CenteredDialog`，修复移动历史撤销的 `AttributeError`；`MoveDialog.result` 改名 `move_result`）、SQLite 3.49 重复注册搜索函数、CI 缺 CJK 字体、布局审计触网；CI run `51256558397` attempt 2 全绿。**这些修复不在 `v1.17.1` tag / 已发布安装包中**；下一次 patch 发布需重新构建包含它们，详细原因与硬门禁见 [PACKAGING.md](PACKAGING.md)。
 - 2026-12-22 UI 审计与阶段 7：按 endfield-ui + refactoring-ui（Workflow D）复核阶段 6 截图与源码，新增复审项 **RV-7 至 RV-17**（4 个 P0、5 个 P1、2 个 P2 与 1 项审计门禁）；新增待办 **P2-4「优化日语 UI 文本用字」**；阶段 7 重排为 7A（UI 可读性修复）→ 7B（P2-1 → P2-4）。当日已实施 7A 全部 RV-7–RV-17 与 7B 全部 P2-1–P2-4（含 `docs/JAPANESE_UI_TERMINOLOGY.md`），并完成本地验证：全量 **1155 passed / 4 skipped**（418.52s）、分支覆盖率 85.19% + 基线、真实 Windows 三语 × 双主题 × 1 / 1.25 / 1.5 缩放布局冒烟 1,566 项 0 finding、quick UI 预算通过、`docs/screenshots/` 5 张发布图全部以系统原生 150% 重拍；**已本地提交 `0b92a03`，未 push / 未升版本号**。维护者已接受 P2-4 歧义默认决定；下一版本号确定为 **1.17.1**，并进一步决定：**取消 RV-11**（撤回主操作收口，保留原按钮角色）、**确认执行并保留 RV-13**、**v1.17.1 不签名**（撤回工作树中的签名接入，继续未签名发布）、**第二台干净机器验证暂缓**。后续补齐（2026-12-22，已本地提交 `5732ee6`）：RV-11 已回退，版本号与发布文档升至 1.17.1；候选验证见下方记录，产物为未签名候选。
 - 2026-12-22 后续规划：维护者确认将 A1、A2、A4、B1、B2、B5、B4、C1、D3、E1、F 整包（F1 / F2 / F3）、G1、G2、G4、H5、H7、I5、J3 加入待办，并追加图片查看器 Windows 11 布局 / 图形化改造；其余工作项**全部纳入 v1.17.2**，同时把「代码易于维护」列为交付目标。视觉 / 窗口 / 操作口径与排期见下方「v1.17.2 待办与工程规划（2026-12-22 维护者确认）」。N-01 已实现并在 2026-12-23 审查提交中落地（`ui/image_viewer.py` + 新增 `ui/image_canvas.py` + `ui/viewer_icons.py` 及测试；单图保留禁用态箭号、底部缩放条改为画布下方独立停靠栏、修复图标 pressed 态与快捷键回归），**已随 1.17.1 发布**，不再留到 1.17.2。
-- 2026-12-23 UI 审阅（第二轮，endfield-ui + refactoring-ui Workflow D）：复核 `main @ d431619`（v1.17.1 发布后提交）的截图与源码，新增复审项 **RV-18 至 RV-26**（1 个 P0、4 个 P1、3 个 P2 与 1 项守卫补齐；RV-22 与已取消的 RV-11 同决定，不执行），并记录 1 项 RV-12 遗留（分类 / 合集页仍显示整库 Telemetry）。维护者 2026-12-23 决定：**不单独发补丁**；**阶段 8 审阅修复（先于 1B）**与原 v1.17.2 的 18 项功能同属 **v1.17.2**，发布后修复 `e038fde` / `c4533a7` / `c81f359` 随该版本一起发布；**RV-11 取消决定维持**；**RV-12 遗留选 A**（改实现：仅「全部馆藏」显示整库 Telemetry，排入 8C-5）；**与 endfield-ui 的 4 处取舍全部选 A**（接受为项目例外并写入 `DESIGN_SYSTEM.md` §6）。文档已登记并同步（2026-12-23），**阶段 8 已开始：8B-1 · RV-18、8B-2 · RV-19、8B-3 · RV-20 与 8B-4 · RV-21 已修复并本地提交，其余项尚未开始**。
+- 2026-12-23 UI 审阅（第二轮，endfield-ui + refactoring-ui Workflow D）：复核 `main @ d431619`（v1.17.1 发布后提交）的截图与源码，新增复审项 **RV-18 至 RV-26**（1 个 P0、4 个 P1、3 个 P2 与 1 项守卫补齐；RV-22 与已取消的 RV-11 同决定，不执行），并记录 1 项 RV-12 遗留（分类 / 合集页仍显示整库 Telemetry）。维护者 2026-12-23 决定：**不单独发补丁**；**阶段 8 审阅修复（先于 1B）**与原 v1.17.2 的 18 项功能同属 **v1.17.2**，发布后修复 `e038fde` / `c4533a7` / `c81f359` 随该版本一起发布；**RV-11 取消决定维持**；**RV-12 遗留选 A**（改实现：仅「全部馆藏」显示整库 Telemetry，排入 8C-5）；**与 endfield-ui 的 4 处取舍全部选 A**（接受为项目例外并写入 `DESIGN_SYSTEM.md` §6）。文档已登记并同步（2026-12-23），**阶段 8 已开始：8B-1 · RV-18、8B-2 · RV-19、8B-3 · RV-20、8B-4 · RV-21 与 8C-1 · RV-23 已修复并本地提交，其余项尚未开始**。
 - 2026-12-23 工程结构与文档整理（本地提交）：文档层将阶段 0–7 交付记录、2026-12-21 / 12-22 复审发现与已完成工作项规格拆到 [ROADMAP_HISTORY.md](ROADMAP_HISTORY.md)（ROADMAP 只留当前状态、待办、阶段 8 与 v1.17.2 规划）；代码层完成 N-19 首批「先拆后改」（`main_window_chrome.py` → `detail_panel.py`、`collections_dialog.py` → `collection_item_picker_dialog.py`、`reader_dialog.py` → 文本 / 漫画 / PDF 视图 mixin，行为不变）；验证：全量 pytest **1167 passed / 4 skipped**（`-W error`，371.91s）、Ruff check / format、mypy 181 files、`check_release.py` 通过。
 - 2026-12-23 8B-1 · RV-18（P0）已修复（本地提交 `00f486b`，未 push）：新增 `ui/flow_layout.py`（`FlowLayout` / `FlowRow`），详情面板的徽标行动作、工具按钮行、字段操作行与底部主操作行按可用宽度折行；标题 / 字段容器 / value 标签横向可收缩（`QSizePolicy.Ignored` + `setMinimumWidth(0)`），长路径继续中间省略；显隐或文案变化后刷新折行。新增 `tests/test_flow_layout.py` 与 `tests/test_ui_layout_audit.py::test_detail_page_fits_scroll_viewport_across_languages_and_sizes`（三语 × 1120×680 / 1280×800 × 游戏 / 可读视频 / 书签，断言 `detail_page.width ≤ viewport.width`、key 列与行内 / footer 按钮不裁切）；100% / 125% / 150% 缩放下通过，全量 **1171 passed / 4 skipped**（`-W error`，376.91s），Ruff check / format（342 files）、mypy 182 files、`check_release.py` 通过。RV-26 的通用滚动页 / 多行行高 / 空态与选择条守卫仍待 8C-4。
+- 2026-12-23 8C-1 · RV-23（P2）已修复（本地提交 `41a5c89`，未 push）：`MetadataHealthDialog` 列表显式启用 `setWordWrap(True)`、`ElideNone` 与关闭横向滚动，按视口宽度与实际字体计算每条记录行高，并在刷新 / `resizeEvent` / `showEvent` 重算，超长标题与缺失项改为多行完整显示（不再单行省略）；条目 tooltip 包含完整行文本与完整路径。新增 `tests/test_metadata_workflow.py::test_metadata_health_dialog_wraps_long_rows`（三语 × 720×640 / 820×700 6 组参数），100% 与 150% 通过，三语 820×700 离屏截图见 `.local/stage8/rv23/`；全量 **1192 passed / 4 skipped**（`-W error`，406.37s），元数据 / DLsite / 布局审计定向 85 passed，Ruff check / format（342 files）、mypy 182 files、`check_release.py` 1.17.1 通过。RV-26 的通用列表多行行高守卫仍待 8C-4；下一项为 8C-2 · RV-24（等待维护者指令）。
 
 ## 版本里程碑
 
@@ -108,10 +109,10 @@
 | RV-20 | 合集 / 成员列表两行文本被压成单行 | P1 | 已修（本地提交 `2b53fd1`） | — | 8B-3 | 同上 |
 | RV-21 | 选择操作条折行 | P1 | 已修（本地提交 `ab1f7b0`） | — | 8B-4 | 同上 |
 | RV-22 | 同屏多枚 ink 主按钮 | P1 | **不执行**（与 RV-11 同决定，2026-12-23 确认） | — | — | 同上 |
-| RV-23 | 元数据完整度超长行硬裁 | P2 | 待办 | — | 8C-1 | 同上 |
+| RV-23 | 元数据完整度超长行硬裁 | P2 | 已修（本地提交 `41a5c89`） | — | 8C-1 | 同上 |
 | RV-24 | 维护对话框空闲进度条空槽 | P2 | 待办 | — | 8C-2 | 同上 |
 | RV-25 | 合集弹窗重复解释文字 | P2 | 待办 | — | 8C-3 | 同上 |
-| RV-26 | 布局审计守卫补齐（滚动页宽 / 多行行高 / 空态与选择条） | P2 | 待办（详情页宽度守卫已随 RV-18 落地，整理记录空态 / 合集两行列表 / 选择条单行回归用例已随 RV-19 / RV-20 / RV-21 落地，其余见 8C-4） | — | 8C-4 | 同上 |
+| RV-26 | 布局审计守卫补齐（滚动页宽 / 多行行高 / 空态与选择条） | P2 | 待办（详情页宽度守卫已随 RV-18 落地，整理记录空态 / 合集两行列表 / 选择条单行 / 元数据完整度长行换行回归用例已随 RV-19 / RV-20 / RV-21 / RV-23 落地，其余见 8C-4） | — | 8C-4 | 同上 |
 | RV-12 遗留 | 分类 / 合集页仍显示整库 Telemetry → 仅在「全部馆藏」显示 | P1 遗留 | **待办**（2026-12-23 拍板 A：改实现） | — | 8C-5 | 2026-12-23 审阅复核 |
 | 设计取舍 | 与 endfield-ui 固定规则 4 处取舍（切角语义 / 危险红范围 / 黄色面积 / tag 数据色） | 已拍板 | **已拍板**（2026-12-23：全部接受为项目例外，写入 DESIGN_SYSTEM §6） | — | 8A | 同上 |
 
@@ -125,7 +126,7 @@
 
 - **8A · 文档登记（2026-12-23 已完成）**：在 ROADMAP 登记 RV-18–RV-26 与阶段 8，更新 HANDOFF、DECISIONS 与 DESIGN_SYSTEM；两项拍板已落文档——RV-12 遗留选 A（改实现，见 8C-5）与 endfield-ui 4 处取舍选 A（写入 `DESIGN_SYSTEM.md` §6「项目接受的例外」）。
 - **8B · P0 与 P1（按序，每项先写失败测试）**：RV-18（2026-12-23 已修并本地提交 `00f486b`）→ RV-19（2026-12-23 已修并本地提交 `4a68195`）→ RV-20（2026-12-23 已修并本地提交 `2b53fd1`）→ RV-21（2026-12-23 已修并本地提交 `ab1f7b0`）；按维护者要求完成 8B-4 后暂停，不自动进入 8C-1 · RV-23。
-- **8C · P2、守卫与 RV-12 遗留（按序）**：RV-23 → RV-24 → RV-25 → RV-26 → RV-12 遗留（拍板 A：仅在「全部馆藏」显示整库 Telemetry，补离屏测试）。
+- **8C · P2、守卫与 RV-12 遗留（按序）**：RV-23（2026-12-23 已修并本地提交 `41a5c89`；按维护者要求完成 8C-1 后暂停，不自动进入 8C-2 · RV-24）→ RV-24 → RV-25 → RV-26 → RV-12 遗留（拍板 A：仅在「全部馆藏」显示整库 Telemetry，补离屏测试）。
 - **8D · 验证**：三语 × 双主题 × 100 / 125 / 150% 布局审计；定向 + 全量 pytest（基线 1167 passed / 4 skipped，`-W error`）；Ruff check / format；mypy 用 `.local/v1.17.1/ci-venv`；quick UI 预算；重拍受影响截图；同步 CHANGELOG / ROADMAP / PROJECT_MAP / DESIGN_SYSTEM。
 - 退出：RV-18–RV-21、RV-23–RV-26 修复并有回归守卫（RV-26 的守卫能复现 RV-18–RV-21 的问题并转绿）；RV-22 标注与 RV-11 同决定；RV-12 遗留按拍板 A 修复并测试；4 处取舍已写入 `DESIGN_SYSTEM.md` §6。
 
