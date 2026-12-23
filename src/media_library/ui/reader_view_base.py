@@ -1,0 +1,197 @@
+"""Typing-only shared surface for the reader view mixins.
+
+``ReaderDialog`` is assembled from the text, comic and PDF view mixins.  They
+reach the dialog's state, widgets and sibling helpers through ``self``; this
+base declares that shared surface for static type checkers and holds the one
+small helper shared by every view (the keyboard modifier check).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeyEvent
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QDialog
+
+    class _MixinBase(QDialog):
+        """Static base so mixin ``self`` is a dialog for type checkers."""
+
+else:
+
+    class _MixinBase:
+        """Runtime base stays empty; the real dialog supplies QDialog via MRO."""
+
+
+def coerce_index(value: object, default: int = 0) -> int:
+    """Best-effort non-negative index from a locator value."""
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return max(0, value)
+    if isinstance(value, float) and value.is_integer():
+        return max(0, int(value))
+    if isinstance(value, str):
+        try:
+            return max(0, int(value.strip()))
+        except ValueError:
+            return default
+    return default
+
+
+class ReaderViewMixinBase(_MixinBase):
+    """Static surface shared by the text / comic / PDF reader mixins."""
+
+    # -- class constants defined on ReaderDialog
+    MIN_FONT_SIZE: int
+    MAX_FONT_SIZE: int
+    DEFAULT_FONT_SIZE: int
+    FONT_STEP: int
+    FONT_PRESETS: tuple[int, ...]
+    MEASURE_WIDTH: int
+    MEASURE_PADDING: int
+    MEASURE_WIDTHS: tuple[int, ...]
+    MEASURE_KEYS: tuple[str, ...]
+    DEFAULT_MEASURE_INDEX: int
+    LINE_HEIGHT_PERCENT: int
+    LINE_HEIGHT_PERCENTS: tuple[int, ...]
+    LINE_SPACING_KEYS: tuple[str, ...]
+    DEFAULT_LINE_SPACING_INDEX: int
+    TOC_WIDTH: int
+    TOC_MAX_LEVEL: int
+    OVERLAY_AUTO_HIDE_MS: int
+    COMIC_EDGE_MARGIN: int
+    COMIC_HEADER_GAP: int
+    COMIC_STACK_GAP: int
+
+    # -- dialog state created in ReaderDialog.__init__
+    _context: Any
+    _path: Any
+    _t: Any
+    _positions: Any
+    _item_id: Any
+    _relative_path: Any
+    _content: Any
+    _error: Any
+    _message_kind: Any
+    _chapter_index: Any
+    _page_index: Any
+    _font_size: Any
+    _line_spacing_index: Any
+    _line_height_percent: Any
+    _measure_index: Any
+    _measure_width: Any
+    _comic_immersive: Any
+    _shut_down: Any
+    _progress_percent: Any
+    _toc_entries: Any
+    _toc_items: Any
+    _toc_visible: Any
+    _page_pixmap: Any
+    _page_image: Any
+    _page_load_error: Any
+    _scaled_target: Any
+    _comic_generation: Any
+    _comic_scale_generation: Any
+    _comic_page_token: Any
+    _comic_scale_token: Any
+    _comic_scale_target: Any
+    _comic_pool: Any
+    _comic_bridge: Any
+    _pending_text_char: Any
+    _restore_scheduled: Any
+    _jump_query: Any
+    _jump_char: Any
+    _highlight_active: Any
+    _jump_chapter_index: Any
+    _jump_anchor_char: Any
+    _is_pdf: Any
+    _pdf_view: Any
+    _pdf_ready: Any
+    _pdf_pending_page: Any
+    _pdf_pending_ratio: Any
+    # -- widgets created in ReaderDialog._build_ui / view builders
+    _root: Any
+    _root_layout: Any
+    _header_widget: Any
+    _badge_label: Any
+    _title_label: Any
+    _text_settings: Any
+    _font_smaller_button: Any
+    _font_larger_button: Any
+    _font_preset_combo: Any
+    _line_spacing_button: Any
+    _measure_button: Any
+    _close_button: Any
+    _header_spacer: Any
+    _text_controls: Any
+    _toc_button: Any
+    _chapter_prev_button: Any
+    _chapter_counter_label: Any
+    _chapter_next_button: Any
+    _text_progress_label: Any
+    _comic_controls: Any
+    _prev_page_button: Any
+    _page_counter_label: Any
+    _next_page_button: Any
+    _comic_hint_label: Any
+    _comic_progress_label: Any
+    _immersive_button: Any
+    _stack_spacer: Any
+    _stack: Any
+    _text_page: Any
+    _toc_panel: Any
+    _toc_badge: Any
+    _toc_title: Any
+    _toc_list: Any
+    _text_column: Any
+    _chapter_title_label: Any
+    _text_edit: Any
+    _comic_page: Any
+    _page_label: Any
+    _message_label: Any
+    _comic_overlay_timer: Any
+    _comic_shortcuts: Any
+
+    @property
+    def is_comic(self) -> bool:
+        raise NotImplementedError
+
+    @staticmethod
+    def _has_blocking_modifier(event: QKeyEvent) -> bool:
+        blocked = (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        )
+        return bool(event.modifiers() & blocked)
+
+    # -- dialog services implemented by ReaderDialog / sibling mixins
+    def _save_position(self) -> None:
+        raise NotImplementedError
+
+    def _parse_saved_position(self) -> dict[str, object] | None:
+        raise NotImplementedError
+
+    def _persist(self, locator: str, percent: float) -> None:
+        raise NotImplementedError
+
+    def _show_message(self, text: str, *, kind: str) -> None:
+        raise NotImplementedError
+
+    def _show_error(self, detail: str) -> None:
+        raise NotImplementedError
+
+    def _update_progress(self) -> None:
+        raise NotImplementedError
+
+    def _persist_reader_preferences(self) -> None:
+        raise NotImplementedError
+
+    def _set_toc_visible(self, visible: bool) -> None:
+        raise NotImplementedError
+
+    def _enable_comic_shortcuts(self, enabled: bool) -> None:
+        raise NotImplementedError

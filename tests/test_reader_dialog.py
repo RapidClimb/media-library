@@ -1087,12 +1087,12 @@ def test_comic_decode_is_async_threaded_and_discards_stale_pages(
     import threading
     import time
 
-    import media_library.ui.reader_dialog as reader_dialog_module
+    import media_library.ui.reader_comic_view as reader_comic_module
 
     gate = threading.Event()
     calls: list[tuple[str, bool]] = []
     main_thread = threading.current_thread()
-    real_read = reader_dialog_module.read_comic_page
+    real_read = reader_comic_module.read_comic_page
 
     def slow_read(path: Path, name: str) -> bytes:
         calls.append((name, threading.current_thread() is main_thread))
@@ -1100,7 +1100,7 @@ def test_comic_decode_is_async_threaded_and_discards_stale_pages(
             gate.wait(2.0)
         return real_read(path, name)
 
-    monkeypatch.setattr(reader_dialog_module, "read_comic_page", slow_read)
+    monkeypatch.setattr(reader_comic_module, "read_comic_page", slow_read)
     context = _context(tmp_path, "comic-async-home")
     path = _write_cbz(
         tmp_path / "异步.cbz",
@@ -1151,18 +1151,18 @@ def test_comic_close_cancels_pending_decode(qapp, tmp_path: Path, monkeypatch) -
     import threading
     import time
 
-    import media_library.ui.reader_dialog as reader_dialog_module
+    import media_library.ui.reader_comic_view as reader_comic_module
 
     gate = threading.Event()
     entered = threading.Event()
-    real_read = reader_dialog_module.read_comic_page
+    real_read = reader_comic_module.read_comic_page
 
     def blocked_read(path: Path, name: str) -> bytes:
         entered.set()
         gate.wait(2.0)
         return real_read(path, name)
 
-    monkeypatch.setattr(reader_dialog_module, "read_comic_page", blocked_read)
+    monkeypatch.setattr(reader_comic_module, "read_comic_page", blocked_read)
     context = _context(tmp_path, "comic-cancel-home")
     path = _write_cbz(tmp_path / "取消.cbz")
     dialog = ReaderDialog(context, path)
