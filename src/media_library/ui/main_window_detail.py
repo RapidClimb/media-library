@@ -33,14 +33,13 @@ from ..reader import READER_EXTENSIONS, ReadableFile, discover_readable_files
 from ..tagging import TAG_KINDS, ItemTag
 from ..undo import OperationReceipt
 from .command_registry import CommandContext
+from .detail_panel import DETAIL_KEY_MAX_WIDTH, DETAIL_KEY_MIN_WIDTH
 from .dialog_utils import exec_and_release
 from .formatting import format_clock, format_local_time, format_size
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
     BOOKMARKS,
     COVER_KEYS,
-    DETAIL_KEY_MAX_WIDTH,
-    DETAIL_KEY_MIN_WIDTH,
     MIXED_VIEW,
 )
 from .metadata_batch_dialog import MetadataBatchDialog
