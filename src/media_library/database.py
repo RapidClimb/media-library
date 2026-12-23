@@ -922,9 +922,18 @@ class Database:
                     int(row["version"]) if row is not None and row["version"] is not None else 0
                 )
                 if current == _LATEST_SCHEMA_VERSION:
+                    # Search helpers register this SQL function once, when the
+                    # connection is created. Python 3.12 / SQLite 3.49 rejects
+                    # re-registering it after the FTS companion has been used.
+                    from .search_index import register_sql_functions
+
+                    register_sql_functions(connection)
                     return connection
             connection.execute("PRAGMA journal_mode = WAL")
             apply_migrations(connection, MIGRATIONS)
+            from .search_index import register_sql_functions
+
+            register_sql_functions(connection)
         except Exception:
             connection.close()
             raise

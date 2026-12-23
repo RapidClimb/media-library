@@ -188,7 +188,8 @@ def bigram_tokens(text: str) -> str:
     return " ".join(tokens)
 
 
-def _register_functions(connection: sqlite3.Connection) -> None:
+def register_sql_functions(connection: sqlite3.Connection) -> None:
+    """Register the bigram SQL helper once per :class:`Database` connection."""
     connection.create_function(_BIGRAM_SQL_FUNCTION, 1, bigram_tokens, deterministic=True)
 
 
@@ -273,7 +274,6 @@ def _delete_bookmark(connection: sqlite3.Connection, bookmark_id: int) -> None:
 
 
 def _rebuild_short_table(connection: sqlite3.Connection) -> None:
-    _register_functions(connection)
     _create_short_table(connection)
     connection.execute(f"DELETE FROM {SHORT_TABLE}")
     connection.execute(
@@ -314,7 +314,6 @@ def _sync_short_entities(
     *,
     replace: bool = True,
 ) -> None:
-    _register_functions(connection)
     _create_short_table(connection)
     for chunk in _id_chunks(entity_ids):
         placeholders = ", ".join("?" for _ in chunk)
@@ -451,7 +450,6 @@ def mark_text_short_index_ready(connection: sqlite3.Connection) -> None:
 
 def rebuild_text_short_index(connection: sqlite3.Connection) -> None:
     """Derive the chunk bigram table from the existing trigram chunk rows."""
-    _register_functions(connection)
     create_text_short_table(connection)
     connection.execute(f"DELETE FROM {TEXT_SHORT_TABLE}")
     connection.execute(

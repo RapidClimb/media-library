@@ -615,6 +615,11 @@ def dialog_factories(env, window) -> dict:
     from media_library.ui.tag_manager_dialog import TagManagerDialog
     from media_library.ui.tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
     from media_library.ui.update_check_dialog import UpdateCheckDialog
+    from media_library.update_check import UpdateCheckError
+
+    class _OfflineUpdateChecker:
+        def check(self):
+            raise UpdateCheckError("unavailable", "layout audit")
 
     context = env.context
     from media_library.text_index import TextHit
@@ -660,7 +665,7 @@ def dialog_factories(env, window) -> dict:
         "game_history": lambda: GameHistoryDialog(
             context.games, env.game_item, context.translator, window
         ),
-        "update_check": lambda: UpdateCheckDialog(context, window),
+        "update_check": lambda: UpdateCheckDialog(context, window, checker=_OfflineUpdateChecker()),
     }
 
 

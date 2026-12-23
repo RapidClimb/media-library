@@ -20,6 +20,7 @@ jobs:
     env:
       PYTHONUTF8: "1"
       QT_QPA_PLATFORM: offscreen
+      QT_QPA_FONTDIR: C:\Windows\Fonts
       MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE: "1"
     steps:
       - uses: actions/checkout@v4
