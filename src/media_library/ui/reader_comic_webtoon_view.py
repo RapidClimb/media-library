@@ -122,7 +122,6 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
         ):
             return
         view = self._comic_webtoon_view
-        ratio_before = view.scroll_ratio() if preserve_ratio else 0.0
         width, height = self._webtoon_available_size()
         config_key = (width, height, self._comic_fit)
         if not initial and preserve_ratio and self._comic_webtoon_last_config == config_key:
@@ -131,6 +130,20 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
         if not sizes:
             return
         previous_sizes = self._comic_webtoon_page_sizes
+        anchor_before = view.current_page_index()
+        offset_fraction = 0.0
+        if not initial and preserve_ratio:
+            # Preserve the current page anchor and its in-page offset across
+            # viewport/slot size changes (pure scroll ratio loses the anchor
+            # near the archive end when viewport height changes).
+            bar = view.verticalScrollBar()
+            slot_height_before = (
+                previous_sizes[anchor_before].height()
+                if anchor_before < len(previous_sizes)
+                else max(1, height)
+            )
+            offset_before = bar.value() - view.canvas.page_top(anchor_before)
+            offset_fraction = max(0.0, min(1.0, offset_before / max(1, slot_height_before)))
         if not initial and previous_sizes and previous_sizes != sizes:
             # Display target size changed (viewport resize, scrollbar appearing):
             # drop old-sized bitmaps and cancel in-flight decodes so pages reload
@@ -162,7 +175,13 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
                 anchor = max(0, min(int(restore_anchor), max(0, total - 1)))
                 view.scroll_to_page(anchor)
         elif preserve_ratio:
-            view.scroll_to_ratio(ratio_before)
+            anchor_index = max(0, min(anchor_before, total - 1))
+            slot_height = (
+                sizes[anchor_index].height() if anchor_index < len(sizes) else max(1, height)
+            )
+            bar = view.verticalScrollBar()
+            restored = view.canvas.page_top(anchor_index) + round(offset_fraction * slot_height)
+            bar.setValue(max(0, min(bar.maximum(), restored)))
         anchor = view.current_page_index()
         self._comic_webtoon_anchor = max(0, min(anchor, max(0, total - 1)))
         self._page_index = self._comic_webtoon_anchor

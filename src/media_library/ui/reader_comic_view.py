@@ -458,13 +458,18 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
             )
             if layout.indexOf(self._header_widget) == -1:
                 layout.insertWidget(0, self._header_widget)
-            if layout.indexOf(self._comic_controls) == -1:
-                insert_at = layout.count()
-                for index in range(layout.count()):
-                    if layout.itemAt(index) is self._stack_spacer:
-                        insert_at = index
-                        break
-                layout.insertWidget(insert_at, self._comic_controls)
+            # Dock standard-mode controls below the canvas: [_stack (stretch 1),
+            # _stack_spacer (gap), _comic_controls].  Re-appending in a fixed
+            # order is idempotent and normalizes the initial build order (where
+            # controls were originally added above _stack) on both entry paths.
+            layout.removeWidget(self._stack)
+            if layout.indexOf(self._stack_spacer) != -1:
+                layout.removeItem(self._stack_spacer)
+            if layout.indexOf(self._comic_controls) != -1:
+                layout.removeWidget(self._comic_controls)
+            layout.addWidget(self._stack, 1)
+            layout.addItem(self._stack_spacer)
+            layout.addWidget(self._comic_controls)
             self._header_widget.show()
             self._comic_controls.show()
         layout.invalidate()
@@ -473,7 +478,10 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
         QTimer.singleShot(0, self._after_comic_layout_changed)
 
     def _after_comic_layout_changed(self) -> None:
-        if not self.is_comic or self._message_kind is None:
+        # Normal loaded comic state has _message_kind is None (non-None means a
+        # loading/error/empty message page).  Run the deferred layout refresh
+        # after _apply_comic_layout_mode settles _stack geometry.
+        if not self.is_comic or self._message_kind is not None:
             return
         self._root_layout.invalidate()
         self._root_layout.activate()
