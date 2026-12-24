@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterable, Sequence
@@ -670,6 +671,49 @@ class TagService:
         self._revision += 1
         return self.get_tag(current.id)
 
+    @staticmethod
+    def _rewrite_saved_filter_tag_refs(
+        connection: sqlite3.Connection, source_id: int, target_id: int
+    ) -> None:
+        """Keep saved filters and smart collections pointing at the merged tag."""
+        rows = connection.execute("SELECT id, payload_json FROM saved_filters").fetchall()
+        now = _utc_now()
+        for row in rows:
+            try:
+                payload = json.loads(str(row["payload_json"]))
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            changed = False
+            for key in ("tags", "excluded_tags"):
+                raw = payload.get(key)
+                if not isinstance(raw, list):
+                    continue
+                if not any(
+                    isinstance(value, int) and not isinstance(value, bool) and value == source_id
+                    for value in raw
+                ):
+                    continue
+                rewritten: list[object] = []
+                for value in raw:
+                    replaced = (
+                        target_id
+                        if isinstance(value, int)
+                        and not isinstance(value, bool)
+                        and value == source_id
+                        else value
+                    )
+                    if replaced not in rewritten:
+                        rewritten.append(replaced)
+                payload[key] = rewritten
+                changed = True
+            if changed:
+                connection.execute(
+                    "UPDATE saved_filters SET payload_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(payload, ensure_ascii=False, sort_keys=True), now, int(row["id"])),
+                )
+
     def delete_tag(self, tag_id: int) -> None:
         self.get_tag(tag_id)
         with self.database.connection() as connection:
@@ -734,6 +778,7 @@ class TagService:
                     "UPDATE OR IGNORE tag_aliases SET tag_id = ? WHERE tag_id = ?",
                     (target_id, source_id),
                 )
+                self._rewrite_saved_filter_tag_refs(connection, source_id, target_id)
                 target_ancestors: set[int] = set()
                 ancestor = target.parent_id
                 while ancestor is not None and ancestor not in target_ancestors:

@@ -571,10 +571,16 @@ class TagManagerDialog(QDialog):
                         bookmarks=tag.bookmark_count,
                     )
                     if tag.aliases:
-                        tooltip += "\n" + t(
+                        alias_tip = t(
                             "tag.manage.item_alias_tooltip", aliases=", ".join(tag.aliases)
                         )
+                        tooltip += "\n" + alias_tip
+                        item.setData(
+                            Qt.ItemDataRole.AccessibleTextRole,
+                            f"{label.strip()} {alias_tip}",
+                        )
                     item.setToolTip(tooltip)
+                    item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, tooltip)
                     self._list.addItem(item)
                     self._rows[tag.id] = self._list.row(item)
         target_row = self._rows.get(previous) if previous is not None else None

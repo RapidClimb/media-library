@@ -176,17 +176,26 @@ class TagAssignmentDialog(QDialog):
                 checkbox.setIcon(make_color_icon(tag.color, 12))
                 checkbox.setIconSize(QSize(12, 12))
                 checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
-                if tag.aliases:
-                    checkbox.setToolTip(
-                        t("tag.assign.alias_tooltip", aliases=", ".join(tag.aliases))
-                    )
+                alias_tip = (
+                    t("tag.assign.alias_tooltip", aliases=", ".join(tag.aliases))
+                    if tag.aliases
+                    else ""
+                )
+                checkbox.setAccessibleName(tag.name)
+                if alias_tip:
+                    checkbox.setToolTip(alias_tip)
+                    checkbox.setAccessibleDescription(alias_tip)
                 if self._single:
                     checked = tag.id in self._item_tag_ids
                     if tag.id in self._read_only_tag_ids:
                         checkbox.setChecked(True)
                         checkbox.setEnabled(False)
                         checkbox.setText(display_name + t("tag.assign.metadata_suffix"))
-                        checkbox.setToolTip(t("tag.assign.metadata_tooltip"))
+                        checkbox.setAccessibleName(tag.name + t("tag.assign.metadata_suffix"))
+                        tooltip = t("tag.assign.metadata_tooltip")
+                        if alias_tip:
+                            tooltip = f"{tooltip}\n{alias_tip}"
+                        checkbox.setToolTip(tooltip)
                     else:
                         checkbox.setChecked(checked)
                 else:
@@ -339,6 +348,7 @@ class TagFilterDialog(QDialog):
         self._checks: dict[int, _TagFilterCheckBox] = {}
         self._ordered_tag_ids: list[int] = []
         self._tag_display: dict[int, str] = {}
+        self._tag_names: dict[int, str] = {}
         self._anchor_tag_id: int | None = None
         self.selected_tag_ids: tuple[int, ...] = ()
         self.excluded_tag_ids: tuple[int, ...] = ()
@@ -441,19 +451,21 @@ class TagFilterDialog(QDialog):
                 checkbox = _TagFilterCheckBox(display_name, content)
                 checkbox.setIcon(make_color_icon(tag.color, 12))
                 checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
+                checkbox.setAccessibleName(tag.name)
                 if tag.id in self._initial_excluded:
                     checkbox.setCheckState(Qt.CheckState.PartiallyChecked)
                 elif tag.id in self._initial_selected:
                     checkbox.setCheckState(Qt.CheckState.Checked)
                 if tag.aliases:
-                    checkbox.setToolTip(
-                        t("tag.assign.alias_tooltip", aliases=", ".join(tag.aliases))
-                    )
+                    alias_tip = t("tag.assign.alias_tooltip", aliases=", ".join(tag.aliases))
+                    checkbox.setToolTip(alias_tip)
+                    checkbox.setAccessibleDescription(alias_tip)
                 checkbox.cycleRequested.connect(lambda tag_id=tag.id: self._on_tag_cycle(tag_id))
                 groups_layout.addWidget(checkbox)
                 self._checks[tag.id] = checkbox
                 self._ordered_tag_ids.append(tag.id)
                 self._tag_display[tag.id] = display_name
+                self._tag_names[tag.id] = tag.name
                 self._refresh_tag_text(tag.id)
             groups_layout.addSpacing(12)
         groups_layout.addStretch(1)
@@ -600,11 +612,13 @@ class TagFilterDialog(QDialog):
             return
         state = checkbox.checkState()
         if state == Qt.CheckState.Checked:
-            checkbox.setText(base + self._t("tag.filter.state_included"))
+            suffix = self._t("tag.filter.state_included")
         elif state == Qt.CheckState.PartiallyChecked:
-            checkbox.setText(base + self._t("tag.filter.state_excluded"))
+            suffix = self._t("tag.filter.state_excluded")
         else:
-            checkbox.setText(base)
+            suffix = ""
+        checkbox.setText(base + suffix)
+        checkbox.setAccessibleName(self._tag_names.get(tag_id, base) + suffix)
 
     def _set_tag_state(self, tag_id: int, state: Qt.CheckState) -> None:
         checkbox = self._checks.get(tag_id)
