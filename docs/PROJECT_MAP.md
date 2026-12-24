@@ -25,7 +25,7 @@
 - `database.py` — SQLite 迁移 v1–v25（v24 `recoverable_library_roots`：`library_roots.removed_at` 与仅约束活动根的身份唯一索引；v25 `reading_profiles_lists_game_progress`：阅读配置、有序队列、游戏完成状态与 `saved_filters` 智能合集列，见 [SCHEMA_V25.md](SCHEMA_V25.md)）；`settings.py` — 设置 schema 13（含全局阅读偏好、`remember_window_state`、`library_view_mode`、`reader_comic_immersive` 与 N-02 的 `reader_comic_direction` / `reader_comic_layout` / `reader_comic_fit` / `reader_comic_webtoon`）；`ui_state.py` — 窗口状态 schema 1 存储与屏幕夹取；`paths.py` / `json_store.py` / `credentials.py` — 路径、原子 JSON、Windows 凭据管理器。
 - `activity.py` — 活动中心模型（`ActivityRecord` / `ActivityStore` / `ActivityService`、错误脱敏分类、`data/activity.json` 历史与取消 / 重试委托）；`undo.py` — 会话内批量回执与撤销令牌（`OperationReceipt` / `UndoOutcome` / `UndoToken` / `UndoService`，默认仅保留 1 条、无重做）。
 - `backup.py` / `diagnostics.py` / `selfcheck.py` — 备份恢复、迁移快照、完整备份包（`.mlfull.zip` + manifest 哈希校验 + 恢复前安全包）与元数据 JSON 导入预览 / 合并（保留手填字段；v25 新表 `reader_profiles` / `reading_lists` / `reading_list_items` / `game_progress` 已纳入元数据导出）、脱敏诊断包、`--self-check`。
-- `logging_setup.py` / `i18n.py` / `filters.py` / `image_plugins.py` / `update_check.py` — 日志、三语、过滤、AVIF/HEIF 注册、手动检查更新。
+- `logging_setup.py` / `i18n.py` / `filters.py` / `image_plugins.py` / `update_check.py` — 日志、三语、过滤（含 N-05 智能合集：`SavedFilterService` 读写 `saved_filters` 的 `is_smart` / `sort_order` / `icon` 与 `payload_json` 内可选 `query`，并给出失效条件告警码）、AVIF/HEIF 注册、手动检查更新。
 
 **馆藏与维护**
 
@@ -63,7 +63,7 @@
 
 - `assets/branding/` — `catgirl_icon_rounded_dark.ico`、`catgirl_icon_transparent.png`、来源说明 `README.md`。
 - `assets/fonts/` — `Saira.ttf` + `Saira-OFL.txt`。
-- `locales/{zh_CN,en,ja}.json` — 当前各 **2,087 keys**（N-02 新增 18 个漫画 key 至 2,027，阶段 9B-5 新增 `reader.comic.webtoon_fixed_tooltip` 至 2,028，N-03 新增 5 个阅读记忆菜单 key 至 2,033，N-04 新增 54 个队列界面 / 回执 / 撤销 key 至 2,087），键集合与占位符一致；日语用字见 `docs/JAPANESE_UI_TERMINOLOGY.md`（废弃写法 0 命中、片假名字符占比当前 14.31%，P2-4 口径基线 14.28%）。
+- `locales/{zh_CN,en,ja}.json` — 当前各 **2,111 keys**（N-02 新增 18 个漫画 key 至 2,027，阶段 9B-5 新增 `reader.comic.webtoon_fixed_tooltip` 至 2,028，N-03 新增 5 个阅读记忆菜单 key 至 2,033，N-04 新增 54 个队列界面 / 回执 / 撤销 key 至 2,087，N-05 新增 24 个智能合集侧栏 / 菜单 / 告警 key 至 2,111），键集合与占位符一致；日语用字见 `docs/JAPANESE_UI_TERMINOLOGY.md`（废弃写法 0 命中、片假名字符占比当前 14.31%，P2-4 口径基线 14.28%）。
 
 ## 测试地图 `tests/`
 

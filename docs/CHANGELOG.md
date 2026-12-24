@@ -4,6 +4,15 @@
 
 ## 未发布（v1.17.2 开发中）
 
+### 1C · N-05 智能合集（已完成，2026-12-24）
+
+- **范围与边界**：维护者「开工1」指令授权执行下一候选 N-05（批次 1C 第一项）。本轮未升版本号（保持 `1.17.1`）、未改数据库 schema（保持 v25，直接读写 `saved_filters` 既有列与 v25 已追加的 `is_smart` / `sort_order` / `icon`，未建 `smart_collections` 表）、未改设置 schema（保持 v13，未改 `LibraryFilterState` 字段）、三语各 +24 keys 至 **2,111**、未新增依赖、未写 QSS、未打包；仅本地提交，未 push / tag / Release。完成后停在 N-05 边界，未自动进入 N-06。
+- **服务层 `src/media_library/filters.py`**：`SavedFilter` 扩展 `query`（取自 `payload_json.query`，旧数据默认空）、`is_smart`、`sort_order`、`icon`。`SavedFilterService` 新增 `list_smart_collections`（仅 `is_smart = 1`，按 `sort_order, id` 排序）、`save_smart_collection`（新增 / 更新智能合集，自动维护 `sort_order`，保留 `created_at` 与既有排序，重名 / 空名 / 超长沿用 `FilterError` 错误码并跨智能合集与旧方案共用唯一名称键）、`reorder_smart_collections`、`smart_collection_warnings`（返回 `corrupt` / `missing_tag` / `invalid_condition` 告警码：JSON 损坏或非对象、标签已删除、分类 / 标签匹配 / 评分 / 年份 / 可用性 / 完成状态 / 排序 / 文本字段类型非法）。`list_filters` 只返回 `is_smart = 0` 旧保存筛选；`save_filter` 的更新语句加 `AND is_smart = 0`，旧路径更新不会误改智能合集行；智能合集搜索词只写入 `payload_json.query`，不触碰 `LibraryFilterState` 与 settings v13 里的 `view_state` payload。
+- **界面与入口**：`ui/main_window_chrome.py` 在侧栏「整理」分组下新增智能合集按钮容器（与普通导航同属互斥按钮组）；`ui/main_window_filters.py` 新增 `_reload_saved_filters` 同时加载旧方案 / 智能合集并重建侧栏按钮、`_refresh_smart_collection_counts` 计算每个合集的实时计数与告警并更新按钮文本（`名称 · 计数`）、tooltip 与无障碍名称；`_load_smart_collection` 应用保存的分类、搜索词、标签、匹配模式、收藏、评分、年份、作者 / 声优 / 角色、可用性、完成状态与排序，标题显示合集名，点击普通导航即退出合集；激活合集有失效条件时在结果行追加「失效条件：…」提示；标签被删除的条件会被安全忽略（合集降级为其余条件）并给出告警；损坏 payload 回退默认筛选仍可打开。已保存筛选菜单新增「智能合集」区：打开各合集、将当前条件保存为智能合集…、管理子菜单（用当前条件更新 / 重命名 / 删除）。`ui/main_window_catalog.py` 在每次目录重载时刷新计数与告警，旧 `is_smart = 0` 方案菜单行为不变。
+- **三语**：`locales/{zh_CN,en,ja}.json` 各新增 24 个 `smart.*` key（菜单、侧栏无障碍 / tooltip、告警、错误、激活结果行；各 2,087 → **2,111**），键集合与占位符一致；遵循无中间点 `·` 守卫，日语片假名占比守卫通过。
+- **测试与验证**：新增 `tests/test_smart_collections.py`（5 项）与 `tests/test_smart_collections_ui.py`（5 项，含侧栏实时计数、应用与退出、标签 / 评分变化刷新、标签删除降级告警、损坏 payload、旧方案隔离）。定向 14 套件 **139 passed**（`-W error`）；全仓 Ruff `check .` / `format --check .` **366 files** 全过；CI 同构 `.local/v1.17.1/ci-venv` mypy **191 source files** 零问题；主窗口含智能合集按钮在 1120×680 下布局审计 0 finding。
+- **收口验证（2026-12-24）**：**全量收口基线待验证登记**（干净已提交代码上独立后台全量 pytest、quick UI 与原生 Windows `--no-show` 三档冒烟结果在 `__N05_CLOSEOUT__`）。完成后按「一次只做一个工作项」约定停在 N-05 边界，未自动进入 N-06。
+
 ### 1B · N-04 有序阅读 / 观看队列（已完成，2026-12-24）
 
 - **范围与边界**：维护者「开始」指令授权执行 N-04（上一候选，排在本轮 N-03 之后）。本轮新增服务与队列界面模块，未升版本号（保持 `1.17.1`）、未改数据库 schema（保持 v25，直接复用既有 `reading_lists` / `reading_list_items` 表与既有 `reading_positions` / `playback_positions` / `playback_completion` 进度表）、未改设置 schema（保持 v13）、三语各 +54 keys 至 **2,087**、未新增依赖、未写 QSS、未打包；仅本地提交（代码 `8cb14f3`），未 push / tag / Release。完成后停在 N-04 边界，未自动进入批次 1C · N-05。
