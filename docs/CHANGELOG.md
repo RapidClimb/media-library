@@ -4,6 +4,16 @@
 
 ## 未发布（v1.17.2 开发中）
 
+### 1C · N-08 标签层级 / 别名一致性验收与 1C 收口（已完成，2026-12-25）
+
+- **范围与边界**：维护者「进行1C」指令授权完成批次 1C 剩余项 N-08（B5，P2）验收并做 1C 批次收口。N-08 为既有标签层级 / 别名的只读验收；验收中发现 2 处真实缺口并做最小修复（不新建平行标签体系）。版本号保持 `1.17.1`、数据库 schema 保持 v25、设置 schema 保持 v13、三语各保持 **2,149 keys**（复用既有 `tag.assign.*` / `tag.manage.*` / `tag.filter.*` / `tag.editor.*`，未新增 key）、未新增依赖、未写 QSS、未打包；仅本地提交（代码 `5721053`），未 push / tag / Release。1C 全部 5 项（N-05 / N-06 / N-07 / N-08 / N-09）完成，停在 **1C 完成边界**，未自动进入 2A · N-10。
+- **验收范围与测试**：新增 `tests/test_tag_hierarchy_alias_acceptance.py`（2 项）。服务层验收覆盖：父子 / 孙子树在包含、排除、any / all、`count_items`、`query_items_page` 与书签中的一致过滤；别名搜索命中直接关联条目 / 书签且 `tags_for_item` / `tags_for_bookmark` 仍返回原标签名；重命名后新名与保留别名可搜、保存筛选与智能合集按 id 继续生效；合并移动别名 / 子标签 / 手动与书签关联、去重保存方案引用；删除父标签只解绑子标签并保留孙标签；元数据 JSON 导出包含 `tags.parent_id` / `tag_aliases` / `item_tags` / `bookmark_tags`，回导不破坏层级与别名；完整备份 `.mlfull.zip` 在全新 home 恢复后层级、别名、别名搜索与书签关联一致。界面验收覆盖：别名搜索返回条目时详情面板显示原标签名（不显示别名）；`zh_CN` / `en` / `ja` 三语的 `TagAssignmentDialog`、`TagFilterDialog`、`TagManagerDialog` 与 `TagEditorDialog` 的别名 tooltip、可访问名称 / 描述与三态状态文案。
+- **验收发现并修复的缺口**：
+  1. **合并标签未同步智能合集 / 保存筛选引用**：合并 A → B 后 `saved_filters.payload_json` 仍引用已删除的 A，智能合集降级为 `missing_tag` 告警而不是跟随 B。`tagging.py::TagService.merge_tags` 现于同一事务内调用 `_rewrite_saved_filter_tag_refs`，把全部保存方案与智能合集的 `tags` / `excluded_tags` 中 A 替换为 B 并去重（保留其余条件与顺序），写入 `updated_at`；合并后智能合集与保存方案继续命中 B 的子树，无 `missing_tag`。
+  2. **别名提示与无障碍信息缺口**：`TagAssignmentDialog` 中元数据只读标签的 tooltip 会覆盖别名提示且复选框无 `accessibleDescription`；`TagFilterDialog` 三态切换后无障碍名称不附带包含 / 排除后缀；`TagManagerDialog` 列表行的可访问文本不含别名。现 `tag_picker_dialog.py` 为分配 / 排除三态复选框设置 `accessibleName`（元数据只读保留「（元数据）」、三态更新包含 / 排除后缀）、`accessibleDescription` 为别名 tooltip，只读元数据 tooltip 合并元数据说明与别名行；`tag_manager_dialog.py` 为带别名的标签行写入 `AccessibleTextRole`（含别名提示）与 `AccessibleDescriptionRole`（完整 tooltip）。行为保持纯 tooltip / 无障碍层，不改视觉布局。
+- **验证**：新增验收 `tests/test_tag_hierarchy_alias_acceptance.py` **2 passed**；标签 / 三态 / 智能合集 / 搜索 / 备份相关既有回归（`test_tag_ui.py`、`test_tag_tri_state_filter.py`、`test_smart_collections.py`、`test_smart_collections_ui.py`、`test_search_and_filters.py`、`test_backup.py`、`test_full_backup_and_metadata_import.py`、`test_bookmarks.py`、`test_tone_semantics.py`）**52 passed**；Ruff `check .` / `format --check .` **373 files** 全过；`.local/v1.17.1/ci-venv` mypy **194 source files** 零问题；`scripts/check_release.py` 输出 `1.17.1`、`tests/test_version.py` 18 passed。
+- **1C 批次收口验证（干净已提交代码 `5721053`）**：完整 `pytest -q -W error -p no:cacheprovider` **`1510 passed, 4 skipped in 677.01s`**（退出码 0，进程 679.06s，日志 `.local/v1.17.2/1c_close/full_pytest_1c.log`，4 skipped 为 3 个 Windows 符号链接权限 + 1 个 POSIX FIFO）；quick UI `benchmark_ui.py --quick --check-budgets` → **`budgets_ok=true`**（`.local/v1.17.2/1c_close/quick_ui_1c.json`）；原生 `windows --no-show` 三档冒烟（1 / 1.25 / 1.5）三档各 **687**、合计 **2,061** 布局 **0 finding**（`all_passed=true`、`failed_scales=[]`，199.25s，`.local/v1.17.2/1c_close/smoke_1c/layout_smoke_summary.json`）；1C 五条工作项全部完成，停在 1C 完成边界，下一候选为 2A · N-10（须维护者明确指令）。
+
 ### 1C · N-09 搜索预览窗格（已完成，2026-12-25）
 
 - **范围与边界**：维护者「开始下一个模块」指令授权执行下一候选 N-09（批次 1C，C1，P0）。本轮未升版本号（保持 `1.17.1`）、未改数据库 schema（保持 v25，未迁移）、未改设置 schema（保持 v13）、三语各新增 21 keys 至 **2,149**、未新增依赖、未写 QSS、未打包；仅本地提交（代码 `a344a56`），未 push / tag / Release。完成后停在 N-09 边界，未自动进入 N-08 验收。
