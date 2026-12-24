@@ -729,7 +729,17 @@ def audit_selection_bar_geometry(root: QWidget) -> list[LayoutFinding]:
 
 
 def audit_layout(root: QWidget) -> list[LayoutFinding]:
-    """Run all layout, text-fit, glyph and contrast checks."""
+    """Run all layout, text-fit, glyph and contrast checks on activated geometry."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    # Qt flushes LayoutRequest before painting.  Async row rebuilds (e.g.
+    # DiskUsagePanel._render on job completion) can run inside the final
+    # processEvents() of a settle loop and leave LayoutRequest queued; deliver
+    # them and drain resulting resize/layout events so audits see the geometry
+    # that will actually be painted rather than a pre-activation frame.
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+    QCoreApplication.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
     findings: list[LayoutFinding] = []
     findings.extend(audit_wrapped_labels(root))
     findings.extend(audit_label_fit(root))

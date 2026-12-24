@@ -115,3 +115,51 @@ def test_dialog_eyebrows_share_one_english_running_head() -> None:
         assert key in zh and key in en and key in ja, key
         assert zh[key] == en[key] == ja[key], f"{key}: {zh[key]!r} != {en[key]!r} != {ja[key]!r}"
         assert EYEBROW_PATTERN.match(en[key]), f"{key}: {en[key]!r}"
+
+
+def test_audit_layout_activates_deferred_layout_requests(qapp) -> None:
+    """Deferred ``LayoutRequest`` from async row rebuilds must be flushed before auditing."""
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+    from ui_layout_audit import audit_layout
+
+    root = QWidget()
+    root.setObjectName("auditActivationProbe")
+    root.resize(640, 240)
+    outer = QVBoxLayout(root)
+    card = QWidget(root)
+    outer.addWidget(card)
+    row = QHBoxLayout(card)
+    title = QLabel("存储卷", card)
+    title.setObjectName("settingsItemTitle")
+    row.addWidget(title, 1)
+    metric = QLabel("已用 84.6%", card)
+    metric.setObjectName("settingsMetric")
+    metric.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+    row.addWidget(metric, 0, Qt.AlignmentFlag.AlignTop)
+    try:
+        root.show()
+        qapp.processEvents()
+
+        # Emulate DiskUsagePanel._render running inside the last processEvents()
+        # of a smoke settle loop: role font applied, layout dirtied, child still
+        # holding its pre-activation squeezed geometry (native 1.5x measured 7px
+        # for zh_CN and 4px for ja while the painted result is 21px).
+        metric.setFont(title.font())
+        metric.setGeometry(QRect(0, 0, 72, 7))
+        card.layout().invalidate()
+        outer.invalidate()
+        assert metric.height() == 7
+
+        findings = audit_layout(root)
+        assert metric.height() > 7, f"deferred layout not activated: height={metric.height()}"
+        assert [f.kind for f in findings] == [], findings
+
+        # Real fixed-width clipping must still fail closed after the flush.
+        metric.setFixedWidth(24)
+        real_findings = audit_layout(root)
+        assert any(f.kind == "label-clipped" for f in real_findings), real_findings
+    finally:
+        root.close()
+        root.deleteLater()
+        qapp.processEvents()
