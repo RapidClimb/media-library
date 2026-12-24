@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QRect, QSize, Qt, QThread, Signal
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -25,7 +27,9 @@ from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
+from .formatting import format_size
 from .list_rows import apply_two_line_row, split_row_text
+from .search_preview import PreviewData, SearchPreviewPane
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -103,6 +107,8 @@ class FullTextSearchDialog(CenteredDialog):
         self.activated_id: int | None = None
         self.activated_hit: TextHit | None = None
         self.activated_query = ""
+        self.activated_action = "open"
+        self._preview_visible = True
         self._search_token = 0
         self._active_query = ""
         self._search_thread: _BodySearchThread | None = None
@@ -119,10 +125,12 @@ class FullTextSearchDialog(CenteredDialog):
         self.setWindowTitle(self._t("fulltext.title"))
         self.setModal(True)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
-        self.setMinimumSize(720, 520)
+        self.setMinimumSize(720, 620)
         self.resize(900, 640)
         self._build_ui()
         polish_endfield(self)
+        self._preview_pane.apply_polish()
+        self._apply_preview_orientation()
         self._refresh_state(initial_query=initial_query)
         self._center_on_parent(parent)
 
@@ -174,6 +182,15 @@ class FullTextSearchDialog(CenteredDialog):
         self._cancel_button.hide()
         self._cancel_button.clicked.connect(self._cancel_search)
         search_row.addWidget(self._cancel_button)
+        self._preview_button = QPushButton(t("fulltext.preview.toggle"), root)
+        self._preview_button.setObjectName("secondaryButton")
+        self._preview_button.setCheckable(True)
+        self._preview_button.setChecked(True)
+        self._preview_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._preview_button.setAccessibleName(t("fulltext.preview.toggle"))
+        self._preview_button.setToolTip(t("fulltext.preview.toggle_tooltip"))
+        self._preview_button.toggled.connect(self._on_preview_toggled)
+        search_row.addWidget(self._preview_button)
         layout.addLayout(search_row)
         layout.addSpacing(8)
 
@@ -183,7 +200,12 @@ class FullTextSearchDialog(CenteredDialog):
         layout.addWidget(self._summary_label)
         layout.addSpacing(12)
 
-        self._list = QListWidget(root)
+        self._body_splitter = QSplitter(Qt.Orientation.Horizontal, root)
+        self._body_splitter.setObjectName("fulltextBodySplitter")
+        self._body_splitter.setChildrenCollapsible(False)
+        self._body_splitter.setHandleWidth(4)
+
+        self._list = QListWidget(self._body_splitter)
         self._list.setObjectName("fulltextResultsList")
         self._list.setAccessibleName(t("fulltext.results.accessible"))
         self._list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -192,8 +214,17 @@ class FullTextSearchDialog(CenteredDialog):
         self._list.setUniformItemSizes(False)
         self._list.setMouseTracking(True)
         self._list.itemSelectionChanged.connect(self._update_open_button)
+        self._list.currentRowChanged.connect(self._on_current_row_changed)
         self._list.itemActivated.connect(self._on_item_activated)
-        layout.addWidget(self._list, 1)
+        self._body_splitter.addWidget(self._list)
+
+        self._preview_pane = SearchPreviewPane(self._t, self._body_splitter)
+        self._preview_pane.action_requested.connect(self._on_preview_action)
+        self._body_splitter.addWidget(self._preview_pane)
+        self._body_splitter.setStretchFactor(0, 3)
+        self._body_splitter.setStretchFactor(1, 2)
+        self._body_splitter.setSizes([520, 320])
+        layout.addWidget(self._body_splitter, 1)
 
         self._empty_state = EmptyState(parent=root)
         self._empty_state.hide()
@@ -232,15 +263,24 @@ class FullTextSearchDialog(CenteredDialog):
 
     def _refresh_state(self, *, initial_query: str = "") -> None:
         self._enabled = bool(self._context.settings.fulltext_search_enabled)
+        self.activated_action = "open"
         self._query_input.setEnabled(self._enabled)
         self._search_button.setEnabled(self._enabled)
+        self._preview_button.setEnabled(self._enabled)
+        self._preview_button.setToolTip(
+            self._t("fulltext.preview.toggle_tooltip")
+            if self._enabled
+            else self._t("fulltext.disabled.summary")
+        )
         self._open_button.setEnabled(False)
         self._list.clear()
         self._row_entries.clear()
+        self._preview_pane.set_result(None, "")
         for key in self.result_counts:
             self.result_counts[key] = 0
         if not self._enabled:
             self._summary_label.setText(self._t("fulltext.disabled.summary"))
+            self._body_splitter.hide()
             self._list.hide()
             self._empty_state.set_text(
                 self._t("fulltext.disabled.title"), self._t("fulltext.disabled.desc")
@@ -259,18 +299,120 @@ class FullTextSearchDialog(CenteredDialog):
         )
 
     def _show_empty(self, title: str, description: str) -> None:
+        self._body_splitter.hide()
         self._list.hide()
+        self._preview_pane.set_result(None, "")
         self._empty_state.set_text(title, description)
         self._empty_state.show()
         self._open_button.setEnabled(False)
 
     def _show_results(self) -> None:
         self._empty_state.hide()
+        self._body_splitter.show()
         self._list.show()
+        self._preview_pane.setVisible(self._preview_visible)
+        self._apply_preview_orientation()
+        self._apply_splitter_sizes()
         self._refresh_row_heights()
         if self._list.count():
             self._list.setCurrentRow(0)
+        self._update_preview()
         self._update_open_button()
+
+    def _on_current_row_changed(self, _row: int) -> None:
+        self._update_preview()
+        self._update_open_button()
+
+    def _update_preview(self) -> None:
+        item = self._list.currentItem()
+        if item is None:
+            self._preview_pane.set_result(None, "")
+            return
+        data = item.data(Qt.ItemDataRole.UserRole)
+        preview = (
+            data[3]
+            if isinstance(data, tuple) and len(data) >= 4 and isinstance(data[3], PreviewData)
+            else None
+        )
+        query = self._active_query or self._query_input.text().strip()
+        self._preview_pane.set_result(preview, query)
+
+    def _on_preview_toggled(self, checked: bool) -> None:
+        self._preview_visible = bool(checked)
+        if self._body_splitter.isHidden() or not self._list.count():
+            return
+        self._preview_pane.setVisible(self._preview_visible)
+        if self._preview_visible:
+            self._apply_preview_orientation()
+            self._apply_splitter_sizes()
+            self._update_preview()
+        self._refresh_row_heights()
+
+    def _apply_preview_orientation(self) -> None:
+        if not hasattr(self, "_body_splitter"):
+            return
+        narrow = self.width() < 840
+        orientation = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
+        changed = self._body_splitter.orientation() != orientation
+        self._body_splitter.setOrientation(orientation)
+        if narrow:
+            self._preview_pane.setMinimumWidth(0)
+            self._list.setMinimumWidth(0)
+            self._list.setMinimumHeight(96)
+        else:
+            self._preview_pane.setMinimumWidth(320)
+            self._list.setMinimumWidth(300)
+            self._list.setMinimumHeight(120)
+        if changed and self._preview_visible and not self._body_splitter.isHidden():
+            self._apply_splitter_sizes()
+
+    def _apply_splitter_sizes(self) -> None:
+        if not hasattr(self, "_body_splitter"):
+            return
+        width = max(1, self._body_splitter.width())
+        height = max(1, self._body_splitter.height())
+        handle = self._body_splitter.handleWidth()
+        if not self._preview_visible:
+            return
+        if self._body_splitter.orientation() == Qt.Orientation.Vertical:
+            preview_height = min(250, max(226, int(height * 0.6)))
+            preview_height = min(preview_height, max(120, height - 94))
+            list_height = max(80, height - preview_height - handle)
+            self._body_splitter.setSizes([list_height, preview_height])
+        else:
+            preview_width = max(320, int(width * 0.38))
+            preview_width = min(preview_width, max(300, width - 320))
+            list_width = max(300, width - preview_width - handle)
+            self._body_splitter.setSizes([list_width, preview_width])
+
+    def _on_preview_action(self, action: str) -> None:
+        item = self._list.currentItem()
+        if item is None:
+            return
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(data, tuple) or len(data) < 2:
+            return
+        kind = str(data[0])
+        entity_id = int(data[1])
+        hit = data[2] if len(data) >= 3 and isinstance(data[2], TextHit) else None
+        query = self._active_query or self._query_input.text().strip()
+        if action == "reveal":
+            if kind != "item":
+                return
+            self.activated_action = "reveal"
+        elif action == "locate":
+            if not isinstance(hit, TextHit):
+                return
+            self.activated_action = "locate"
+        elif action == "open":
+            self.activated_action = "open_item" if kind == "item" and hit is not None else "open"
+        else:
+            return
+        self.activated_kind = kind
+        self.activated_id = entity_id
+        self.activated_hit = hit
+        self.activated_query = query if hit is not None else ""
+        self.accept()
 
     # ------------------------------------------------------------------ search
     def search(self) -> None:
@@ -285,10 +427,12 @@ class FullTextSearchDialog(CenteredDialog):
         self.activated_id = None
         self.activated_hit = None
         self.activated_query = ""
+        self.activated_action = "open"
         for key in self.result_counts:
             self.result_counts[key] = 0
         self._list.clear()
         self._row_entries.clear()
+        self._preview_pane.set_result(None, query)
         if not query:
             self._cancel_button.hide()
             self._summary_label.setText(self._stats_line())
@@ -300,6 +444,7 @@ class FullTextSearchDialog(CenteredDialog):
         status_key = "fulltext.search.short_scanning" if short_scan else "fulltext.search.searching"
         self._summary_label.setText(self._t(status_key))
         self._cancel_button.show()
+        self._body_splitter.hide()
         self._list.hide()
         self._empty_state.hide()
         self._open_button.setEnabled(False)
@@ -390,8 +535,89 @@ class FullTextSearchDialog(CenteredDialog):
         self._cancel_all_searches()
         super().closeEvent(event)
 
+    # ------------------------------------------------------------------ preview payloads
+    def _item_meta(self, item: Any) -> str:
+        if item is None:
+            return ""
+        parts: list[str] = []
+        category = getattr(item, "category", "")
+        if category:
+            parts.append(self._t(f"nav.{category}"))
+        size = format_size(getattr(item, "size_bytes", None))
+        if size:
+            parts.append(size)
+        return " / ".join(part for part in parts if part)
+
+    def _can_reveal(self, item: Any) -> bool:
+        return (
+            item is not None
+            and bool(getattr(item, "full_path", ""))
+            and getattr(item, "category", "") != "bookmarks"
+        )
+
+    def _hit_display_path(self, item: Any, hit: TextHit) -> str:
+        relative = hit.relative_path
+        if item is not None:
+            full_path = str(getattr(item, "full_path", ""))
+            if full_path:
+                base = Path(full_path)
+                if getattr(item, "kind", "") == "folder" and relative:
+                    return str(base.joinpath(*PurePosixPath(relative).parts))
+                return str(base)
+        return relative
+
+    def _hit_preview(self, hit: TextHit, title: str, item: Any) -> PreviewData:
+        source_label = self._t(f"fulltext.source.{hit.source_kind}")
+        meta = " / ".join(part for part in (source_label, self._item_meta(item)) if part)
+        return PreviewData(
+            kind="item",
+            title=title,
+            meta=meta,
+            path=self._hit_display_path(item, hit),
+            snippet=hit.snippet,
+            can_reveal=self._can_reveal(item),
+            can_locate=True,
+        )
+
+    def _metadata_preview(self, item: Any) -> PreviewData:
+        return PreviewData(
+            kind="item",
+            title=item.effective_title,
+            meta=self._item_meta(item),
+            path=str(getattr(item, "full_path", "") or getattr(item, "relative_path", "")),
+            snippet=self._t("fulltext.preview.metadata_only"),
+            can_reveal=self._can_reveal(item),
+            can_locate=False,
+        )
+
+    def _collection_preview(self, record: Any) -> PreviewData:
+        description = record.description.strip()
+        meta = " / ".join(
+            part
+            for part in (
+                self._t("fulltext.preview.kind.collection"),
+                self._t("fulltext.result.collection_meta", count=record.item_count),
+            )
+            if part
+        )
+        return PreviewData(
+            kind="collection",
+            title=record.name,
+            meta=meta,
+            snippet=description or record.name,
+        )
+
+    def _filter_preview(self, saved: SavedFilter) -> PreviewData:
+        return PreviewData(
+            kind="filter",
+            title=saved.name,
+            meta=self._t("fulltext.preview.kind.filter"),
+            snippet=saved.name,
+        )
+
     def _finish_results(self, query: str, hits: list[TextHit]) -> None:
         self._active_query = query
+        self.activated_action = "open"
         body_item_ids = {hit.item_id for hit in hits}
         try:
             metadata_items = [
@@ -405,16 +631,19 @@ class FullTextSearchDialog(CenteredDialog):
         collections = self._search_collections(query)[:20]
         saved_filters = self._search_filters(query)[:20]
         titles: dict[int, str] = {}
+        items_by_id: dict[int, Any] = {}
         if hits or metadata_items:
             ids = {hit.item_id for hit in hits} | {item.id for item in metadata_items}
             try:
                 loaded = self._context.library.get_items_by_ids(sorted(ids))
             except Exception:
-                logger.exception("Could not load item titles for search results")
+                logger.exception("Could not load item details for search results")
                 loaded = {}
+            items_by_id.update(loaded)
             titles = {item_id: item.effective_title for item_id, item in loaded.items()}
         for item in metadata_items:
             titles.setdefault(item.id, item.effective_title)
+            items_by_id.setdefault(item.id, item)
 
         for hit in hits:
             title = titles.get(hit.item_id) or self._t("fulltext.untitled_item", id=hit.item_id)
@@ -442,6 +671,7 @@ class FullTextSearchDialog(CenteredDialog):
                 primary=lines[0] if lines else text,
                 secondary=lines[1] if len(lines) > 1 else "",
                 extra=lines[2] if len(lines) > 2 else "",
+                preview=self._hit_preview(hit, title, items_by_id.get(hit.item_id)),
             )
             self.result_counts["body"] += 1
         for item in metadata_items:
@@ -452,7 +682,12 @@ class FullTextSearchDialog(CenteredDialog):
                 category=category,
                 path=item.relative_path,
             )
-            self._append_row("item", item.id, text)
+            self._append_row(
+                "item",
+                item.id,
+                text,
+                preview=self._metadata_preview(item),
+            )
             self.result_counts["item"] += 1
         for record in collections:
             description = record.description.strip()
@@ -464,11 +699,21 @@ class FullTextSearchDialog(CenteredDialog):
                 name=record.name,
                 meta=meta,
             )
-            self._append_row("collection", record.id, text)
+            self._append_row(
+                "collection",
+                record.id,
+                text,
+                preview=self._collection_preview(record),
+            )
             self.result_counts["collection"] += 1
         for saved in saved_filters:
             text = self._t("fulltext.result.filter", name=saved.name)
-            self._append_row("filter", saved.id, text)
+            self._append_row(
+                "filter",
+                saved.id,
+                text,
+                preview=self._filter_preview(saved),
+            )
             self.result_counts["filter"] += 1
 
         total = sum(self.result_counts.values())
@@ -561,9 +806,10 @@ class FullTextSearchDialog(CenteredDialog):
         primary: str | None = None,
         secondary: str | None = None,
         extra: str = "",
+        preview: PreviewData | None = None,
     ) -> None:
         row = QListWidgetItem(text)
-        row.setData(Qt.ItemDataRole.UserRole, (kind, int(entity_id), hit))
+        row.setData(Qt.ItemDataRole.UserRole, (kind, int(entity_id), hit, preview))
         self._row_entries.append((kind, text))
         self._list.addItem(row)
         if "\n" in text:
@@ -590,12 +836,13 @@ class FullTextSearchDialog(CenteredDialog):
 
     def _activate(self, item: QListWidgetItem) -> None:
         data = item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(data, tuple) or len(data) not in {2, 3}:
+        if not isinstance(data, tuple) or len(data) not in {2, 3, 4}:
             return
         kind, entity_id = data[0], data[1]
-        hit = data[2] if len(data) == 3 else None
+        hit = data[2] if len(data) >= 3 else None
         if kind not in {"item", "collection", "filter"}:
             return
+        self.activated_action = "open"
         self.activated_kind = str(kind)
         self.activated_id = int(entity_id)
         if isinstance(hit, TextHit):
@@ -630,8 +877,12 @@ class FullTextSearchDialog(CenteredDialog):
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
+        self._apply_preview_orientation()
         self._refresh_row_heights()
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
+        self._apply_preview_orientation()
+        if self._preview_visible and not self._body_splitter.isHidden():
+            self._apply_splitter_sizes()
         self._refresh_row_heights()

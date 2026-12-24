@@ -163,6 +163,10 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "queueNextLabel": (13, 600),
     "queueHintLabel": (13, 400),
     "queueStatusLabel": (13, 400),
+    "searchPreviewTitle": (15, 700),
+    "searchPreviewMeta": (13, 400),
+    "searchPreviewPath": (13, 400),
+    "searchPreviewCounter": (13, 600),
 }
 
 _MUTED = {
@@ -199,6 +203,8 @@ _MUTED = {
     "playerContext",
     "playerNowMeta",
     "playlistContext",
+    "searchPreviewMeta",
+    "searchPreviewPath",
     "footerHeading",
     "optionLabel",
     "playerNotice",

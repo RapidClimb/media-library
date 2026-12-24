@@ -6,6 +6,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+
 from ..tasks.jobs import JobEvent, JobSpec
 from ..text_index import TextHit, TextIndexReport
 from .dialog_utils import exec_and_release
@@ -260,11 +263,26 @@ class FullTextMixin(MainWindowMixinBase):
         exec_and_release(dialog)
         kind = dialog.activated_kind
         entity_id = dialog.activated_id
+        action = getattr(dialog, "activated_action", "open") or "open"
         if kind is None or entity_id is None:
             return
         if kind == "item":
-            hit = dialog.activated_hit
-            query = dialog.activated_query
+            hit = getattr(dialog, "activated_hit", None)
+            query = getattr(dialog, "activated_query", "")
+            if action == "reveal":
+                if self._reveal_fulltext_item(entity_id):
+                    return
+                self.open_item_by_id(entity_id)
+                return
+            if action == "locate":
+                if isinstance(hit, TextHit) and hit.item_id == entity_id:
+                    if self._open_fulltext_hit(hit, query):
+                        return
+                self.open_item_by_id(entity_id)
+                return
+            if action == "open_item":
+                self.open_item_by_id(entity_id)
+                return
             if isinstance(hit, TextHit) and hit.item_id == entity_id:
                 if self._open_fulltext_hit(hit, query):
                     return
@@ -273,6 +291,20 @@ class FullTextMixin(MainWindowMixinBase):
             self._open_collections_workspace_tab("virtual", initial_collection_id=entity_id)
         elif kind == "filter":
             self._load_saved_filter(entity_id)
+
+    def _reveal_fulltext_item(self, item_id: int) -> bool:
+        """Open the item's local folder in the file manager; return whether it opened."""
+        item = self._find_item_by_id(item_id)
+        if item is None or getattr(item, "category", "") == "bookmarks":
+            return False
+        full_path = getattr(item, "full_path", "")
+        if not full_path:
+            return False
+        path = Path(full_path)
+        target = path if path.is_dir() else path.parent
+        if not target.exists():
+            return False
+        return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))))
 
     def _open_fulltext_hit(self, hit: TextHit, query: str) -> bool:
         """Navigate a full-text body hit; return False to fall back to plain selection."""
