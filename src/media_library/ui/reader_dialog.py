@@ -64,6 +64,7 @@ from ..reader import (
 from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
+from .endfield_widgets import ElidedLabel
 from .pdf_reader_view import PdfReaderView
 from .reader_comic_view import (
     ReaderComicViewMixin,
@@ -416,8 +417,12 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._comic_options_button.setToolTip(t("reader.comic.options_tooltip"))
         self._comic_options_button.setAccessibleName(t("reader.comic.options"))
         self._comic_options_button.clicked.connect(self._show_comic_options_menu)
-        self._comic_hint_label = QLabel(t("reader.hint"), self._comic_controls)
+        self._comic_hint_label = ElidedLabel(self._comic_controls, mode=Qt.TextElideMode.ElideRight)
         self._comic_hint_label.setObjectName("metadataHint")
+        self._comic_hint_label.setMinimumWidth(0)
+        self._comic_hint_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
         self._comic_progress_label = self._make_progress_label(self._comic_controls)
         self._immersive_button = self._button(t("reader.comic.immersive"), self._comic_controls)
         self._immersive_button.setCheckable(True)
@@ -429,8 +434,12 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         comic_bar.addWidget(self._page_counter_label)
         comic_bar.addWidget(self._next_page_button)
         comic_bar.addWidget(self._comic_options_button)
-        comic_bar.addStretch(1)
-        comic_bar.addWidget(self._comic_hint_label)
+        # Hint is the sole Expanding (stretch=1) item; a stretch=1 spacer here
+        # would compete for slack and squeeze the Ignored/Elided hint to 0 px.
+        comic_bar.addSpacerItem(
+            QSpacerItem(0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+        )
+        comic_bar.addWidget(self._comic_hint_label, 1)
         comic_bar.addWidget(self._comic_progress_label)
         comic_bar.addWidget(self._immersive_button)
         layout.addWidget(self._comic_controls)

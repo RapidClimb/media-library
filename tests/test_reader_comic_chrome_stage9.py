@@ -7,6 +7,7 @@ import time
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel
 from test_reader_dialog import (
     _context,
     _dispose,
@@ -19,7 +20,10 @@ from test_reader_dialog import (
 )
 from ui_layout_audit import audit_layout, format_findings
 
+from media_library.ui.endfield_widgets import ElidedLabel
+from media_library.ui.paint_kit import text_width
 from media_library.ui.reader_dialog import ReaderDialog
+from media_library.ui.theme import apply_app_style
 
 
 def _pump(qapp, seconds: float) -> None:
@@ -40,11 +44,28 @@ def _six_page_cbz(tmp_path, name: str):
     return _write_cbz(tmp_path / name, pages=pages)
 
 
-def _non_hint_findings(dialog, findings):
-    # 960x640 en Webtoon hint clipping is RV-32 (fixed in 9B-6, unfiltered test there).
-    # 9B-4 only ignores label-clipped on the hint label itself; every other finding fails.
-    hint_id = dialog._comic_hint_label.objectName()
-    return [f for f in findings if not (f.kind == "label-clipped" and hint_id in f.widget)]
+def _remaining_hint_width(dialog) -> float:
+    ctrl = dialog._comic_controls
+    bar = ctrl.layout()
+    hint = dialog._comic_hint_label
+    fixed = 0.0
+    non_hint_slots = 0
+    for index in range(bar.count()):
+        item = bar.itemAt(index)
+        widget = item.widget() if item is not None else None
+        if widget is hint:
+            continue
+        non_hint_slots += 1
+        if widget is not None and not widget.isHidden():
+            fixed += max(widget.minimumWidth(), widget.sizeHint().width())
+    margins = bar.getContentsMargins()
+    return (
+        ctrl.contentsRect().width()
+        - margins[0]
+        - margins[2]
+        - fixed
+        - bar.spacing() * non_hint_slots
+    )
 
 
 @pytest.mark.parametrize("webtoon", [False, True], ids=["paged", "webtoon"])
@@ -96,7 +117,7 @@ def test_comic_standard_controls_dock_below_canvas_across_matrix(
             )
             assert controls.geometry().bottom() <= root.height() - dialog.COMIC_EDGE_MARGIN
             assert controls.geometry().bottom() <= dialog.height()
-            findings = _non_hint_findings(dialog, audit_layout(dialog))
+            findings = audit_layout(dialog)
             assert findings == [], format_findings(f"{label} [{language}/{size}]", findings)
 
         assert_docked_and_clean("initial-standard")
@@ -364,3 +385,176 @@ def test_comic_webtoon_menu_state_reopens_with_disabled_prefs(qapp, tmp_path) ->
             m.deleteLater()
         qapp.processEvents()
         _dispose(reopened, qapp)
+
+
+def test_comic_hint_display_policy_thresholds() -> None:
+    from media_library.ui.reader_comic_options import comic_hint_display_mode
+
+    assert comic_hint_display_mode(400, 300) == "full"
+    assert comic_hint_display_mode(300, 300) == "full"
+    assert comic_hint_display_mode(299, 300) == "elide"
+    assert comic_hint_display_mode(120, 300) == "elide"
+    assert comic_hint_display_mode(119.5, 300) == "hide"
+    assert comic_hint_display_mode(900, 900) == "full"
+    assert comic_hint_display_mode(300, 900) == "elide"
+    assert comic_hint_display_mode(299, 900) == "hide"
+    assert comic_hint_display_mode(150, 240) == "elide"
+    assert comic_hint_display_mode(100, 240) == "hide"
+    assert comic_hint_display_mode(0, 0) == "full"
+
+
+@pytest.mark.parametrize("webtoon", [False, True], ids=["paged", "webtoon"])
+@pytest.mark.parametrize("theme", ["default", "dark"])
+@pytest.mark.parametrize("language", ["zh_CN", "en", "ja"])
+@pytest.mark.parametrize("size", [(880, 620), (959, 640), (960, 640), (1024, 640)])
+def test_comic_hint_matrix_zero_unfiltered_findings(
+    qapp, tmp_path, webtoon: bool, theme: str, language: str, size: tuple[int, int]
+) -> None:
+    apply_app_style(qapp, theme)
+    context = _context(tmp_path, f"rv32-{theme}-{webtoon}-{language}-{size[0]}-home")
+    context.translator.set_language(language)
+    path = _six_page_cbz(tmp_path, f"rv32-{language}.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp, width=size[0], height=size[1])
+    label = f"RV-32 [{theme}/{language}/{'webtoon' if webtoon else 'paged'}/{size[0]}x{size[1]}]"
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._immersive_button.setChecked(False)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        if webtoon:
+            dialog._set_comic_webtoon(True)
+            qapp.processEvents()
+            _wait_webtoon_ready(dialog, qapp)
+            _wait_webtoon_page(dialog, qapp, 0)
+        _pump(qapp, 0.06)
+
+        hint = dialog._comic_hint_label
+        expected = context.translator.tr("reader.hint_webtoon" if webtoon else "reader.hint")
+        assert isinstance(hint, ElidedLabel), f"{label}: expected ElidedLabel"
+        assert hint.wordWrap() is False
+        assert hint.text() == expected
+        findings = audit_layout(dialog)
+        assert findings == [], format_findings(label, findings)
+
+        if hint.isVisible():
+            painted = QLabel.text(hint)
+            assert hint.toolTip() == expected, f"{label}: tooltip must expose full text"
+            assert hint.accessibleDescription() == expected, label
+            assert text_width(painted, hint.font()) <= hint.contentsRect().width() + 1, label
+            assert (
+                hint.geometry().left() >= 0
+                and hint.geometry().right() <= dialog._comic_controls.width()
+            )
+    finally:
+        _dispose(dialog, qapp)
+        context.translator.set_language("zh_CN")
+        apply_app_style(qapp, "default")
+
+
+@pytest.mark.parametrize(
+    ("language", "size"),
+    [("en", (960, 640)), ("ja", (880, 620))],
+    ids=["en-webtoon-960x640", "ja-webtoon-880x620"],
+)
+def test_comic_hint_elides_right_with_full_access_and_no_oscillation(
+    qapp, tmp_path, language: str, size: tuple[int, int]
+) -> None:
+    apply_app_style(qapp, "default")
+    context = _context(tmp_path, f"rv32-elide-{language}-home")
+    context.translator.set_language(language)
+    path = _six_page_cbz(tmp_path, f"rv32-elide-{language}.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp, width=size[0], height=size[1])
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._immersive_button.setChecked(False)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        _pump(qapp, 0.06)
+
+        hint = dialog._comic_hint_label
+        full_text = context.translator.tr("reader.hint_webtoon")
+        assert isinstance(hint, ElidedLabel)
+        assert hint.isVisible() is True
+        painted = QLabel.text(hint)
+        assert painted.endswith("…"), (language, size, painted)
+        assert painted != full_text
+        assert full_text.startswith(painted[:-1]), (full_text, painted)
+        assert hint.text() == full_text
+        assert hint.toolTip() == full_text
+        assert hint.accessibleDescription() == full_text
+        assert not hint.wordWrap()
+        assert audit_layout(dialog) == [], format_findings("elide", audit_layout(dialog))
+
+        snapshots = set()
+        for _ in range(6):
+            _pump(qapp, 0.05)
+            snapshots.add((hint.isVisible(), QLabel.text(hint), hint.width()))
+        assert len(snapshots) == 1, (language, snapshots)
+
+        dialog.resize(1180, 760)
+        qapp.processEvents()
+        _pump(qapp, 0.08)
+        assert hint.isVisible() is True
+        assert QLabel.text(hint) == full_text
+        assert audit_layout(dialog) == [], format_findings("restored-wide", audit_layout(dialog))
+
+        dialog.resize(size[0], size[1])
+        qapp.processEvents()
+        _pump(qapp, 0.08)
+        assert hint.isVisible() is True
+        assert QLabel.text(hint).endswith("…")
+        assert audit_layout(dialog) == [], format_findings("narrow-again", audit_layout(dialog))
+    finally:
+        _dispose(dialog, qapp)
+        context.translator.set_language("zh_CN")
+        apply_app_style(qapp, "default")
+
+
+@pytest.mark.parametrize("language", ["zh_CN", "en"])
+def test_comic_hint_hides_when_remaining_too_narrow_and_recovers(
+    qapp, tmp_path, language: str
+) -> None:
+    context = _context(tmp_path, f"rv32-hide-{language}-home")
+    context.translator.set_language(language)
+    path = _six_page_cbz(tmp_path, f"rv32-hide-{language}.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=760)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._immersive_button.setChecked(False)
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        _pump(qapp, 0.06)
+
+        hint = dialog._comic_hint_label
+        full_text = context.translator.tr("reader.hint")
+        assert hint.isVisible() is True
+        counter = dialog._page_counter_label
+        extra = max(0, int(_remaining_hint_width(dialog)) - 40)
+        counter.setMinimumWidth(counter.minimumWidth() + extra)
+        dialog._update_comic_hint_visibility()
+        dialog._comic_controls.layout().activate()
+        _pump(qapp, 0.06)
+        assert hint.isVisible() is False
+        assert audit_layout(dialog) == [], format_findings("hidden", audit_layout(dialog))
+
+        counter.setMinimumWidth(96)
+        dialog._update_comic_hint_visibility()
+        dialog._comic_controls.layout().activate()
+        _pump(qapp, 0.06)
+        assert hint.isVisible() is True
+        assert QLabel.text(hint) == full_text
+        assert hint.toolTip() == full_text
+        assert hint.accessibleDescription() == full_text
+
+        dialog._immersive_button.setChecked(True)
+        qapp.processEvents()
+        _pump(qapp, 0.05)
+        assert hint.isVisible() is False
+    finally:
+        _dispose(dialog, qapp)
+        context.translator.set_language("zh_CN")
+        apply_app_style(qapp, "default")

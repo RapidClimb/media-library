@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from PySide6.QtGui import QAction, QActionGroup
 
@@ -10,6 +10,28 @@ from .endfield_menu import EndfieldMenu
 
 if TYPE_CHECKING:
     from .reader_comic_view import ReaderComicViewMixin
+
+HINT_MIN_ELIDE_WIDTH = 120.0
+HINT_MIN_ELIDE_RATIO = 1.0 / 3.0
+
+
+def comic_hint_display_mode(
+    available_width: float, full_text_width: float
+) -> Literal["full", "elide", "hide"]:
+    """Return ``"full"``, ``"elide"`` or ``"hide"`` for the comic bar hint.
+
+    The decision depends only on remaining width and the *unelided* text width,
+    never on the hint's current visibility or already-elided sizeHint, so layout
+    passes cannot oscillate between showing and hiding.
+    """
+    full_w = max(0.0, float(full_text_width))
+    available = float(available_width)
+    if full_w <= 0.0 or available >= full_w:
+        return "full"
+    min_readable = max(HINT_MIN_ELIDE_WIDTH, full_w * HINT_MIN_ELIDE_RATIO)
+    if available >= min_readable:
+        return "elide"
+    return "hide"
 
 
 def build_comic_options_menu(owner: ReaderComicViewMixin) -> EndfieldMenu:

@@ -441,7 +441,7 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
             self._comic_overlay_timer.stop()
             self._header_widget.set_overlay(False)
             self._comic_controls.set_overlay(False)
-            self._update_comic_hint_visibility()
+            self._update_comic_hint_visibility(immersive=mode)
             self._header_spacer.changeSize(
                 1,
                 self.COMIC_HEADER_GAP,
@@ -490,12 +490,51 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
         else:
             self._rescale_page()
 
-    def _update_comic_hint_visibility(self) -> None:
+    def _update_comic_hint_visibility(self, immersive: bool | None = None) -> None:
         if not self.is_comic:
             return
-        root = getattr(self, "_root", None)
-        narrow = root is not None and 0 < root.width() < 960
-        self._comic_hint_label.setVisible(not self._comic_immersive and not narrow)
+        from .paint_kit import text_width
+        from .reader_comic_options import comic_hint_display_mode
+
+        hint = self._comic_hint_label
+        immersive_now = self._comic_immersive if immersive is None else immersive
+        bar_widget = getattr(self, "_comic_controls", None)
+        bar = bar_widget.layout() if bar_widget is not None else None
+        if immersive_now or self._message_kind is not None:
+            hint.hide()
+            return
+        if bar is None or bar_widget is None or bar_widget.width() <= 0:
+            hint.setVisible(True)
+            return
+
+        root_layout = getattr(self, "_root_layout", None)
+        if root_layout is not None:
+            root_layout.activate()
+        full_text = hint.text()
+        full_w = text_width(full_text, hint.font())
+        fixed_width = 0
+        non_hint_slots = 0
+        for index in range(bar.count()):
+            item = bar.itemAt(index)
+            if item is None or item.widget() is hint:
+                continue
+            non_hint_slots += 1
+            widget = item.widget()
+            if widget is not None and not widget.isHidden():
+                fixed_width += max(widget.minimumWidth(), widget.sizeHint().width())
+        left_margin, _, right_margin, _ = bar.getContentsMargins()
+        available = (
+            bar_widget.contentsRect().width()
+            - left_margin
+            - right_margin
+            - fixed_width
+            - bar.spacing() * non_hint_slots
+        )
+        mode = comic_hint_display_mode(available, full_w)
+        hint.setToolTip(full_text)
+        hint.setAccessibleDescription(full_text)
+        hint.setVisible(mode != "hide")
+        bar.activate()
 
     def _position_comic_overlays(self) -> None:
         if not self.is_comic or not self._comic_immersive:
@@ -553,6 +592,7 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
         else:
             key = "reader.hint"
         self._comic_hint_label.setText(self._t(key))
+        self._update_comic_hint_visibility()
 
     def _build_comic_options_menu(self) -> EndfieldMenu:
         from .reader_comic_options import build_comic_options_menu
