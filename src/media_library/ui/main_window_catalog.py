@@ -801,6 +801,8 @@ class CatalogMixin(MainWindowMixinBase):
         self._empty_roots_heading.setVisible(heading_visible)
         self._empty_roots.setText(roots_text)
         self._empty_roots.setVisible(bool(roots_text))
+        self._empty_roots.setToolTip(roots_text)
+        self._empty_roots.setAccessibleDescription(roots_text)
         self._update_empty_state_actions(
             category=category,
             show_roots=show_roots,

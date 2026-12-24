@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -36,6 +36,7 @@ from .endfield_widgets import (
     AccentTitle,
     ChamferButton,
     CommandRail,
+    ElidedLabel,
     EmptyCanvas,
     Hairline,
     RailNote,
@@ -44,6 +45,7 @@ from .endfield_widgets import (
     TechBackdrop,
     TelemetryBar,
     ToneFrame,
+    elide_middle,
 )
 from .filter_chips import FilterChipsBar
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView, LibraryTableView
@@ -98,6 +100,43 @@ SIDEBAR_NOTE_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - S["lg"] - S["md"]
 # Brand title sizes tried, largest first, when the localized name is too wide
 # for the 140 px column (ja "メディアライブラリ" is 162 px at 18 px).
 BRAND_TITLE_SIZES = (18, 15, 13, 11)
+
+
+class _EmptyRootsLabel(ElidedLabel):
+    """Height-limited middle-elided configured roots, never wrapping mid-path.
+
+    Each directory occupies one line (up to ``_MAX_VISIBLE_LINES`` lines), so a
+    long Windows path cannot break mid-name or leave a single-character orphan
+    line. ``text()`` (via ``ElidedLabel``) still returns the full source text.
+    """
+
+    _MAX_VISIBLE_LINES = 4
+
+    def _apply_elision(self) -> None:
+        if not self._full_text:
+            if QLabel.text(self):
+                QLabel.setText(self, "")
+            return
+        width = max(0.0, float(self.contentsRect().width()))
+        source_lines = self._full_text.split("\n")
+        visible = source_lines[: self._MAX_VISIBLE_LINES]
+        overflow_more = len(source_lines) > self._MAX_VISIBLE_LINES
+        shown_lines = []
+        for index, line in enumerate(visible):
+            is_more_line = overflow_more and index == len(visible) - 1
+            reserve = text_width("  …", self.font()) if is_more_line else 0.0
+            elided = elide_middle(line, self.font(), max(0.0, width - reserve)) if line else ""
+            shown_lines.append(f"{elided}  …" if is_more_line and elided else elided)
+        shown = "\n".join(shown_lines)
+        if QLabel.text(self) != shown:
+            QLabel.setText(self, shown)
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt override
+        # Compute directly from the visible line count rather than QLabel's
+        # cached sizeHint, which is clamped by our previous setFixedHeight.
+        lines = len(self._full_text.split("\n")) if self._full_text else 1
+        count = max(1, min(lines, self._MAX_VISIBLE_LINES))
+        return max(1, count * QFontMetrics(self.font()).height())
 
 
 class MainWindowChromeMixin(MainWindowMixinBase):
@@ -675,10 +714,9 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         self._empty_roots_heading = QLabel(self._empty_state)
         self._empty_roots_heading.setObjectName("emptyRootsHeading")
         self._empty_roots_heading.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._empty_roots = QLabel(self._empty_state)
+        self._empty_roots = _EmptyRootsLabel(self._empty_state)
         self._empty_roots.setObjectName("emptyRoots")
         self._empty_roots.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._empty_roots.setWordWrap(True)
         self._empty_roots.setMaximumWidth(600)
         self._empty_roots.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         empty_layout.addWidget(self._empty_title)
