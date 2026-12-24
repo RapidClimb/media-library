@@ -353,6 +353,12 @@ class MainWindowChromeMixin(MainWindowMixinBase):
                 self._nav_buttons[category] = button
                 layout.addWidget(button)
                 layout.addSpacing(S["xs"])
+        # Pinned smart collections (N-05) live under the organize entries and
+        # are rebuilt whenever saved_filters rows with is_smart = 1 change.
+        self._smart_nav_layout = QVBoxLayout()
+        self._smart_nav_layout.setContentsMargins(0, 0, 0, 0)
+        self._smart_nav_layout.setSpacing(S["xs"])
+        layout.addLayout(self._smart_nav_layout)
         self._nav_buttons[self._current_category].setChecked(True)
 
         layout.addStretch(1)

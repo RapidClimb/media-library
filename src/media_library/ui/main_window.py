@@ -181,6 +181,11 @@ class MainWindow(
         self._completion_filter = "all"
         self._reader_last_dir: str | None = None
         self._saved_filters: list = []
+        self._smart_collections: list = []
+        self._smart_counts: dict[int, int] = {}
+        self._smart_warnings: dict[int, tuple[str, ...]] = {}
+        self._smart_nav_buttons: dict[int, ChamferButton] = {}
+        self._active_smart_collection_id: int | None = None
         self._catalog_stats: LibraryStats | None = None
         self._category_counts: dict[str, int] | None = None
         self._stats_dirty = True
@@ -492,9 +497,13 @@ class MainWindow(
         self._note_body.setText(t("sidebar.note.body"))
         self._sidebar_stage.setText(t("sidebar.stage", version=__version__))
         self._eyebrow.setText(t("stage.badge", version=__version__))
-        self._page_title.setText(
-            t(NAV_LABEL_KEYS.get(self._current_category, f"nav.{self._current_category}"))
-        )
+        active_smart = self._active_smart_collection()
+        if active_smart is not None:
+            self._page_title.setText(active_smart.name)
+        else:
+            self._page_title.setText(
+                t(NAV_LABEL_KEYS.get(self._current_category, f"nav.{self._current_category}"))
+            )
         self._settings_button.setText(t("settings.open_button"))
         self._settings_button.setAccessibleName(t("settings.open_button"))
         self._settings_button.setToolTip(t("settings.open_tooltip"))
@@ -592,6 +601,7 @@ class MainWindow(
         self._move_history_button.setToolTip(t("inbox.history.button"))
         self._update_scan_button()
         self._update_activity_entry()
+        self._update_smart_nav_labels()
         self._update_scan_status_label()
         self._update_text_index_ui()
         if self._metadata_ctl.active:

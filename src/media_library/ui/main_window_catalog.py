@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QItemSelectionModel, QTimer
 from PySide6.QtWidgets import (
@@ -45,6 +45,12 @@ COMPACT_VIEW_CATEGORIES: tuple[str, ...] = (
 
 class CatalogMixin(MainWindowMixinBase):
     """Catalog statistics, item reloads, thumbnail prefetch and empty-state layout."""
+
+    if TYPE_CHECKING:
+
+        def _refresh_smart_collection_counts(self) -> None: ...
+        def _active_smart_collection(self) -> Any: ...
+        def _smart_warning_text(self, saved: Any) -> str: ...
 
     def _refresh_catalog_stats(self) -> None:
         """Re-read sidebar counts and telemetry totals from the database.
@@ -310,6 +316,7 @@ class CatalogMixin(MainWindowMixinBase):
 
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
         self._ensure_catalog_query_state()
+        self._refresh_smart_collection_counts()
         t = self._t
         selected_id = self._current_item.id if preserve_selection and self._current_item else None
         filter_view = self._is_filter_view()
@@ -434,6 +441,13 @@ class CatalogMixin(MainWindowMixinBase):
                 count=total,
             )
         )
+        active_smart = self._active_smart_collection()
+        if active_smart is not None:
+            smart_label = f"{t('smart.results', name=active_smart.name)} · {total}"
+            smart_warning = self._smart_warning_text(active_smart)
+            if smart_warning:
+                smart_label = f"{smart_label} · {smart_warning}"
+            self._results_label.setText(smart_label)
         self._update_hidden_mixed_button()
         self._search_input.setEnabled(True)
 

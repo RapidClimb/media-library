@@ -201,6 +201,10 @@ class SavedFilter:
     state: LibraryFilterState
     created_at: str
     updated_at: str
+    query: str = ""
+    is_smart: bool = False
+    sort_order: int = 0
+    icon: str = ""
 
 
 def _utc_now() -> str:
@@ -217,28 +221,57 @@ class SavedFilterService:
         return self.database.connect()
 
     @staticmethod
-    def _row_to_filter(row: sqlite3.Row) -> SavedFilter:
+    def _payload(raw: sqlite3.Row) -> tuple[object, object]:
         try:
-            payload = json.loads(str(row["payload_json"]))
+            payload = json.loads(str(raw["payload_json"]))
         except (TypeError, ValueError):
             payload = {}
+        return payload, raw["payload_json"]
+
+    @classmethod
+    def _row_to_filter(cls, row: sqlite3.Row) -> SavedFilter:
+        payload, _raw = cls._payload(row)
+        data = payload if isinstance(payload, dict) else {}
+        keys = row.keys()
+
+        def _column(name: str, default: object) -> object:
+            return row[name] if name in keys else default
+
+        sort_raw = _column("sort_order", 0)
+        sort_order = (
+            int(sort_raw) if isinstance(sort_raw, int) and not isinstance(sort_raw, bool) else 0
+        )
         return SavedFilter(
             id=int(row["id"]),
             name=str(row["name"]),
             state=LibraryFilterState.from_dict(payload),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
+            query=_clean_text(data.get("query", "")),
+            is_smart=bool(_column("is_smart", 0)),
+            sort_order=sort_order,
+            icon=str(_column("icon", "") or ""),
         )
 
     def list_filters(self) -> list[SavedFilter]:
         connection = self._connection()
         try:
-            rows = connection.execute("SELECT * FROM saved_filters").fetchall()
+            rows = connection.execute("SELECT * FROM saved_filters WHERE is_smart = 0").fetchall()
         finally:
             connection.close()
         filters = [self._row_to_filter(row) for row in rows]
         filters.sort(key=lambda item: (item.name.casefold(), item.id))
         return filters
+
+    def list_smart_collections(self) -> list[SavedFilter]:
+        connection = self._connection()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM saved_filters WHERE is_smart = 1 ORDER BY sort_order, id"
+            ).fetchall()
+        finally:
+            connection.close()
+        return [self._row_to_filter(row) for row in rows]
 
     def get_filter(self, filter_id: int) -> SavedFilter:
         connection = self._connection()
@@ -278,7 +311,7 @@ class SavedFilterService:
                     """
                     UPDATE saved_filters
                     SET name = ?, name_key = ?, payload_json = ?, updated_at = ?
-                    WHERE id = ?
+                    WHERE id = ? AND is_smart = 0
                     """,
                     (cleaned, cleaned.casefold(), payload, now, saved_id),
                 )
@@ -294,6 +327,156 @@ class SavedFilterService:
         finally:
             connection.close()
         return self.get_filter(saved_id)
+
+    def save_smart_collection(
+        self,
+        name: str,
+        state: LibraryFilterState,
+        *,
+        query: str = "",
+        icon: str | None = None,
+        collection_id: int | None = None,
+    ) -> SavedFilter:
+        """Create or update an ``is_smart = 1`` collection in ``saved_filters``."""
+        cleaned = validate_filter_name(name)
+        payload = state.to_dict()
+        payload["query"] = _clean_text(query)
+        payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        now = _utc_now()
+        icon_value = "" if icon is None else str(icon)[:60]
+        connection = self._connection()
+        try:
+            if collection_id is None:
+                row = connection.execute(
+                    "SELECT COALESCE(MAX(sort_order), -1) AS top FROM saved_filters "
+                    "WHERE is_smart = 1"
+                ).fetchone()
+                next_order = int(row["top"]) + 1 if row is not None else 0
+                cursor = connection.execute(
+                    """
+                    INSERT INTO saved_filters
+                        (name, name_key, payload_json, created_at, updated_at,
+                         is_smart, sort_order, icon)
+                    VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (cleaned, cleaned.casefold(), payload_json, now, now, next_order, icon_value),
+                )
+                lastrowid = cursor.lastrowid
+                if lastrowid is None:  # pragma: no cover - SQLite sets it after INSERT
+                    raise FilterError("无法读取新智能合集的编号。", code="filter.error.save_failed")
+                saved_id = int(lastrowid)
+            else:
+                saved_id = int(collection_id)
+                if icon is None:
+                    cursor = connection.execute(
+                        """
+                        UPDATE saved_filters
+                        SET name = ?, name_key = ?, payload_json = ?, updated_at = ?
+                        WHERE id = ? AND is_smart = 1
+                        """,
+                        (cleaned, cleaned.casefold(), payload_json, now, saved_id),
+                    )
+                else:
+                    cursor = connection.execute(
+                        """
+                        UPDATE saved_filters
+                        SET name = ?, name_key = ?, payload_json = ?, updated_at = ?, icon = ?
+                        WHERE id = ? AND is_smart = 1
+                        """,
+                        (cleaned, cleaned.casefold(), payload_json, now, icon_value, saved_id),
+                    )
+                if cursor.rowcount == 0:
+                    raise FilterError("这个智能合集已经不存在。", code="filter.error.missing")
+            sync_saved_filter(connection, saved_id)
+            connection.commit()
+        except sqlite3.IntegrityError as exc:
+            connection.rollback()
+            raise FilterError(
+                "已经有同名的已保存方案，请换一个名字。", code="filter.error.duplicate"
+            ) from exc
+        finally:
+            connection.close()
+        return self.get_filter(saved_id)
+
+    def reorder_smart_collections(self, ordered_ids: list[int]) -> list[SavedFilter]:
+        connection = self._connection()
+        try:
+            for position, filter_id in enumerate(ordered_ids):
+                connection.execute(
+                    "UPDATE saved_filters SET sort_order = ? WHERE id = ? AND is_smart = 1",
+                    (position, int(filter_id)),
+                )
+            connection.commit()
+        finally:
+            connection.close()
+        return self.list_smart_collections()
+
+    def smart_collection_warnings(self, filter_id: int) -> tuple[str, ...]:
+        """Return stable warning codes for stale conditions in a smart collection."""
+        connection = self._connection()
+        try:
+            row = connection.execute(
+                "SELECT payload_json FROM saved_filters WHERE id = ? AND is_smart = 1",
+                (int(filter_id),),
+            ).fetchone()
+            if row is None:
+                return ("corrupt",)
+            try:
+                payload = json.loads(str(row["payload_json"]))
+            except (TypeError, ValueError):
+                return ("corrupt",)
+            if not isinstance(payload, dict):
+                return ("corrupt",)
+            warnings: list[str] = []
+            tags_raw = payload.get("tags", ())
+            invalid = False
+            if not isinstance(tags_raw, (list, tuple)):
+                invalid = True
+                tag_ids: list[int] = []
+            else:
+                tag_ids = []
+                for value in tags_raw:
+                    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                        tag_ids.append(value)
+                    else:
+                        invalid = True
+            if tag_ids:
+                placeholders = ", ".join("?" for _ in tag_ids)
+                existing = {
+                    int(tag_row["id"])
+                    for tag_row in connection.execute(
+                        f"SELECT id FROM tags WHERE id IN ({placeholders})", tag_ids
+                    ).fetchall()
+                }
+                if any(tag_id not in existing for tag_id in tag_ids):
+                    warnings.append("missing_tag")
+        finally:
+            connection.close()
+        if payload.get("category", "all") not in FILTER_CATEGORIES:
+            invalid = True
+        if payload.get("tag_match", "any") not in ("any", "all"):
+            invalid = True
+        if "favorites_only" in payload and not isinstance(payload.get("favorites_only"), bool):
+            invalid = True
+        if "rating_min" in payload:
+            rating = payload.get("rating_min")
+            if isinstance(rating, bool) or not isinstance(rating, int) or not 0 <= rating <= 5:
+                invalid = True
+        for year_key in ("year_from", "year_to"):
+            if payload.get(year_key) is not None and _clean_year(payload.get(year_key)) is None:
+                invalid = True
+        if payload.get("availability", "all") not in FILTER_AVAILABILITY:
+            invalid = True
+        if payload.get("completion", "all") not in FILTER_COMPLETION:
+            invalid = True
+        if payload.get("sort", "default") not in FILTER_SORTS:
+            invalid = True
+        for text_key in ("creator", "artists", "voice_actors", "query"):
+            if text_key in payload and not isinstance(payload.get(text_key), str):
+                invalid = True
+        if invalid:
+            warnings.append("invalid_condition")
+        return tuple(warnings)
 
     def delete_filter(self, filter_id: int) -> bool:
         connection = self._connection()

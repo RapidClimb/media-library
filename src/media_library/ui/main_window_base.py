@@ -184,6 +184,12 @@ class MainWindowMixinBase(_MixinBase):
     _results_label: Any
     _saved_filters: Any
     _saved_filters_button: Any
+    _smart_collections: Any
+    _smart_counts: Any
+    _smart_warnings: Any
+    _smart_nav_buttons: Any
+    _smart_nav_layout: Any
+    _active_smart_collection_id: Any
     _scan_button: Any
     _scan_error: Any
     _scan_started_once: Any
