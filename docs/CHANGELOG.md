@@ -4,6 +4,15 @@
 
 ## 未发布（v1.17.2 开发中）
 
+### 1B · N-04 有序阅读 / 观看队列（已完成，2026-12-24）
+
+- **范围与边界**：维护者「开始」指令授权执行 N-04（上一候选，排在本轮 N-03 之后）。本轮新增服务与队列界面模块，未升版本号（保持 `1.17.1`）、未改数据库 schema（保持 v25，直接复用既有 `reading_lists` / `reading_list_items` 表与既有 `reading_positions` / `playback_positions` / `playback_completion` 进度表）、未改设置 schema（保持 v13）、三语各 +54 keys 至 **2,087**、未新增依赖、未写 QSS、未打包；仅本地提交（代码 `8cb14f3`），未 push / tag / Release。完成后停在 N-04 边界，未自动进入批次 1C · N-05。
+- **服务层 `src/media_library/reading_lists.py`（新增 585 行）**：`ReadingListsService` 提供队列 CRUD（名称去首尾空白、`casefold` 唯一键拒绝重名、删除只级联成员行而保留馆藏条目）、`list_members` / `next_member`、`add_items_with_snapshot` / `remove_items_with_snapshot` / `reorder_items_with_snapshot`（精确成员集校验、拒绝重复与缺漏、返回前 / 后成员行快照与修订号）以及 `list_mutation_conflict` / `restore_list_membership`；进度只读关联 `reading_positions.percent`、`playback_positions` 比例与 `playback_completion`（≥99.5% 或手动已看完即完成），**队列任何操作与撤销均不写进度 / 完成表、不修改条目状态**；`is_missing` 条目保留成员行作占位且不会被选为下一项；「下一项」是队列顺序中首个未完成且存在的成员，只作查询不自动播放。
+- **会话内撤销与回执（白名单扩展落地）**：`undo.py` 新增 `build_reading_list_token` / `reading_list_receipt` / `record_reading_list_change`，动作 `reading_list_add` / `reading_list_remove` / `reading_list_reorder`，回执附队列名；沿用最新 1 条令牌、重启清空、无重做；冲突校验返回 `undo.error.list_missing`（队列已删）/ `undo.error.item_missing`（受影响条目已删）/ `undo.error.changed`（后续写入或状态变化）；撤销只恢复队列成员与顺序及队列 `updated_at`，不回退阅读 / 播放进度；`AppContext.reading_lists` 注入共享服务实例。
+- **界面与入口**：新增 `src/media_library/ui/reading_queue_panel.py`（585 行：队列列表与新建 / 重命名 / 删除、成员双行列表显示序号 / 标题 / 分类 / 进度、缺失占位提示、下一项标签、拖拽 `InternalMove` 与上移 / 下移排序、显式「打开所选」与双击打开、空状态与状态行）与 `ui/reading_queue_dialog.py`（64 行：继续菜单「阅读队列…」模态外壳，显式打开所选条目后由主窗口调用既有打开逻辑）；`ui/collections_workspace.py` 新增第三个页签「阅读队列」（`TAB_QUEUE` / `open_queue()`，队列条目经馆藏解析后发出既有 `openLibraryItem`），`ui/main_window_chrome.py` 的继续菜单新增「阅读队列…」入口（位于继续阅读 / 观看之后的独立分隔项），`ui/main_window.py` 在撤销成功后刷新队列面板；三语各新增 54 个 key（`collections.tab.queue`、`queue.*`、`continue.queue.menu`、`receipt.action.reading_list_*`、`undo.error.list_missing`），键集合与占位符一致，片假名占比守卫通过；同步当前事实锚点（`CONTRIBUTING.md`、`docs/DESIGN_SYSTEM.md` §5、`docs/ROADMAP.md` 基线行、`docs/ARCHITECTURE.md` §7）。
+- **测试与验证**：新增 `tests/test_reading_lists.py`（13 项：队列 CRUD / 重名 / 持久化、成员保序去重、缺失占位保留与移除、非法排序拒绝、进度与下一项、队列操作与撤销不改动进度 / 完成表、三种撤销恢复、冲突规则 `changed` / `list_missing` / `item_missing`、仅最新 1 条令牌、重启无令牌）与 `tests/test_reading_queue_ui.py`（12 项：界面创建 / 重命名 / 删除与空名校验、选择器添加与回执、进度 / 缺失 / 下一项显示且不产生撤销令牌、显式打开与双击、上下移排序回执与撤销、拖拽排序回执、移除回执与撤销、工作区队列页签与打开信号、三语对话框、三语 × 双尺寸布局审计 0 finding、继续菜单入口）。定向 8 套件 **92 passed**（`-W error`）；全仓 Ruff `check .` / `format --check .` **364 files** 全过；CI 同构 `.local/v1.17.1/ci-venv` mypy **191 source files** 零问题；`scripts/check_release.py` 输出 `1.17.1`（含 RV-37 当前事实校验）。
+- **收口验证（2026-12-24，代码 `8cb14f3`）**：**全量收口基线待验证登记**（干净已提交代码上独立后台全量 pytest、quick UI 与原生 Windows `--no-show` 三档冒烟结果在 `__N04_CLOSEOUT__`）。完成后按「一次只做一个工作项」约定停在 N-04 边界，未自动进入 N-05。
+
 ### 1B · N-03 阅读配置按系列 / 库记忆（已完成，2026-12-24）
 
 - **范围与边界**：维护者「开始」指令授权执行 N-03（上一候选，排在阶段 9D 之后）。本轮新增服务与 UI 模块，未升版本号（保持 `1.17.1`）、未改数据库 schema（保持 v25，复用既有 `reader_profiles` 表与部分唯一索引）、未改设置 schema（保持 v13）、三语各 +5 keys 至 **2,033**、未新增依赖、未写 QSS、未打包；仅本地提交（代码 `cb15100`），未 push / tag / Release。完成后停在 N-03 边界，未自动进入 N-04。
