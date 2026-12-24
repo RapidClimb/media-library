@@ -123,6 +123,7 @@ class TagMutationResult:
     before: tuple[TagManualRow, ...]
     after: tuple[TagManualRow, ...]
     revision: int
+    skipped_reasons: tuple[tuple[str, int], ...] = ()
 
 
 def _utc_now() -> str:
@@ -1075,6 +1076,18 @@ class TagService:
                     after=before,
                     revision=self._revision,
                 )
+            item_placeholders = ", ".join("?" for _ in item_values)
+            tag_placeholders = ", ".join("?" for _ in ids)
+            pair_origins: dict[tuple[int, int], set[str]] = {}
+            for row in connection.execute(
+                f"""
+                SELECT item_id, tag_id, origin FROM item_tags
+                WHERE item_id IN ({item_placeholders}) AND tag_id IN ({tag_placeholders})
+                """,
+                [*item_values, *ids],
+            ).fetchall():
+                pair = (int(row["item_id"]), int(row["tag_id"]))
+                pair_origins.setdefault(pair, set()).add(str(row["origin"]))
             try:
                 success = 0
                 if action == "add":
@@ -1092,8 +1105,6 @@ class TagService:
                             if cursor.rowcount > 0:
                                 success += 1
                 else:
-                    item_placeholders = ", ".join("?" for _ in item_values)
-                    tag_placeholders = ", ".join("?" for _ in ids)
                     cursor = connection.execute(
                         f"""
                         DELETE FROM item_tags
@@ -1113,6 +1124,24 @@ class TagService:
             if success or before != after:
                 self._revision += 1
             skipped = max(0, len(item_values) * len(ids) - success)
+            reasons: dict[str, int] = {}
+            if skipped:
+                for item_id in item_values:
+                    for tag_id in ids:
+                        origins = pair_origins.get((item_id, tag_id), set())
+                        if action == "add":
+                            if "manual" not in origins:
+                                continue
+                            reason = "tag.batch.reason.already_tagged"
+                        else:
+                            if "manual" in origins:
+                                continue
+                            reason = (
+                                "tag.batch.reason.metadata_readonly"
+                                if "metadata" in origins
+                                else "tag.batch.reason.not_tagged"
+                            )
+                        reasons[reason] = reasons.get(reason, 0) + 1
             return TagMutationResult(
                 action=action,
                 item_ids=tuple(item_values),
@@ -1122,6 +1151,7 @@ class TagService:
                 before=before,
                 after=after,
                 revision=self._revision,
+                skipped_reasons=tuple(reasons.items()),
             )
 
     def replace_manual_tags_with_snapshot(

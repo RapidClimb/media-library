@@ -217,6 +217,7 @@ def tag_receipt(result: TagMutationResult, token: UndoToken | None) -> Operation
         action=action,
         success=result.success_count,
         skipped=result.skipped_count,
+        failures=result.skipped_reasons,
         undoable=token is not None,
         undo_id=token.id if token is not None else None,
     )

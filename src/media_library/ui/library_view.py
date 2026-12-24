@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from ..library import LibraryItem
 from .cover_loader import CoverArtLoader
 from .formatting import format_local_time, format_modified_ns, format_size
+from .item_drag import ItemDragMixin
 from .motion import ROW_MS, animations_enabled, make_animation, mech_curve
 from .paint_kit import (
     SPACE_SCALE,
@@ -144,7 +145,7 @@ def fit_grid_size(available_width: int, *, cell_height: int = CELL_HEIGHT) -> QS
     return QSize(max(1, width // columns), cell_height)
 
 
-class LibraryGridView(QListView):
+class LibraryGridView(ItemDragMixin, QListView):
     """Icon-mode grid whose cell width follows the viewport width."""
 
     def __init__(self, parent=None) -> None:
@@ -1002,7 +1003,7 @@ class LibraryRowDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class LibraryTableView(QTableView):
+class LibraryTableView(ItemDragMixin, QTableView):
     """Virtualized seven-column compact list sharing the catalog model.
 
     Sorting stays with the catalog query (header clicks emit ``sort_requested``)

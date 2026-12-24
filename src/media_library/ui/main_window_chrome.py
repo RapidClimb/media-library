@@ -54,6 +54,7 @@ from .paint_kit import SPACE_SCALE as S
 from .paint_kit import text_width, ui_font
 from .receipt_bar import ReceiptBar
 from .selection_bar import SelectionActionBar
+from .tag_drop_bar import TagDropBar
 from .widgets import LanguageComboBox
 
 if TYPE_CHECKING:
@@ -604,6 +605,9 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         self._selection_bar.metadata_requested.connect(self._open_metadata_batch_dialog)
         self._selection_bar.complete_requested.connect(self._toggle_selected_completion)
         self._selection_bar.clear_requested.connect(self._clear_selection)
+        self._tag_drop_bar = TagDropBar(self._t, self._stack)
+        self._tag_drop_bar.action_requested.connect(self._on_tag_drop_action)
+        self._refresh_tag_drop_bar()
         self._last_receipt = None
         self._receipt_retry = None
         self._receipt_bar = ReceiptBar(self._t, self._stack)
@@ -707,6 +711,11 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         self._table_view.doubleClicked.connect(self._on_item_double_clicked)
         self._table_view.sort_requested.connect(self._on_table_sort_requested)
         self._stack.addWidget(self._table_view)
+        for view in (self._list_view, self._table_view):
+            view.setDragEnabled(True)
+            view.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+            view.setDefaultDropAction(Qt.DropAction.CopyAction)
+            view.set_drag_item_ids_provider(self._drag_item_ids)
 
         self._empty_state = EmptyCanvas(self._stack)
         self._empty_state.setObjectName("emptyState")

@@ -609,6 +609,9 @@ class MainWindow(
             self._update_metadata_progress_label()
         self._update_game_status_label()
         self._update_tag_filter_ui()
+        if hasattr(self, "_tag_drop_bar"):
+            self._tag_drop_bar.retranslate(t)
+            self._sync_tag_drop_bar()
         if self._last_receipt is not None and hasattr(self, "_receipt_bar"):
             self._receipt_bar.set_receipt(self._last_receipt, t)
             self._position_receipt_bar()

@@ -285,6 +285,8 @@ class CatalogMixin(MainWindowMixinBase):
             self._selection_bar.hide()
         self._telemetry_bar.setVisible(self._telemetry_visible())
         self._update_scan_status_label()
+        if hasattr(self, "_tag_drop_bar"):
+            self._sync_tag_drop_bar()
 
     def _update_primary_chrome_visibility(self) -> None:
         self._apply_chrome_visibility()
@@ -926,25 +928,48 @@ class CatalogMixin(MainWindowMixinBase):
         """Anchor the selection bar over the bottom edge of the library stack."""
         if not hasattr(self, "_selection_bar") or not hasattr(self, "_stack"):
             return
-        self._position_receipt_bar()
         bar = self._selection_bar
+        if not bar.isHidden():
+            stack = self._stack
+            margin = 12
+            width = max(240, stack.width() - 2 * margin)
+            height = max(bar.height_for_width(width), 54)
+            bottom = stack.height() - margin
+            current = stack.currentWidget()
+            if current is getattr(self, "_table_view", None):
+                scrollbar = self._table_view.horizontalScrollBar()
+                if scrollbar.isVisible():
+                    bottom -= scrollbar.height()
+            bar.setGeometry(margin, max(0, bottom - height), width, height)
+            bar.raise_()
+        self._position_tag_drop_bar()
+        self._position_receipt_bar()
+
+    def _position_tag_drop_bar(self) -> None:
+        """Anchor the compact tag drop bar above the selection bar."""
+        if not hasattr(self, "_tag_drop_bar") or not hasattr(self, "_stack"):
+            return
+        bar = self._tag_drop_bar
         if bar.isHidden():
             return
         stack = self._stack
         margin = 12
         width = max(240, stack.width() - 2 * margin)
-        height = max(bar.height_for_width(width), 54)
+        height = bar.height_for_width(width)
         bottom = stack.height() - margin
         current = stack.currentWidget()
         if current is getattr(self, "_table_view", None):
             scrollbar = self._table_view.horizontalScrollBar()
             if scrollbar.isVisible():
                 bottom -= scrollbar.height()
+        selection = getattr(self, "_selection_bar", None)
+        if selection is not None and not selection.isHidden():
+            bottom -= selection.height() + 8
         bar.setGeometry(margin, max(0, bottom - height), width, height)
         bar.raise_()
 
     def _position_receipt_bar(self) -> None:
-        """Anchor the transient receipt above the selection bar (or stack bottom)."""
+        """Anchor the transient receipt above the selection and tag bars."""
         if not hasattr(self, "_receipt_bar") or not hasattr(self, "_stack"):
             return
         bar = self._receipt_bar
@@ -963,6 +988,9 @@ class CatalogMixin(MainWindowMixinBase):
         selection = getattr(self, "_selection_bar", None)
         if selection is not None and not selection.isHidden():
             bottom -= selection.height() + 8
+        tag_bar = getattr(self, "_tag_drop_bar", None)
+        if tag_bar is not None and not tag_bar.isHidden():
+            bottom -= tag_bar.height() + 8
         bar.setGeometry(margin, max(0, bottom - height), width, height)
         bar.raise_()
 

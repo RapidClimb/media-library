@@ -21,6 +21,7 @@ from ..filters import FILTER_NAME_MAX_LENGTH, FilterError, LibraryFilterState, S
 from ..inbox import INBOX_CATEGORY
 from ..library import FOLDER_CATEGORIES, LibraryError, LibraryItem
 from ..media_files import TRACKED_CATEGORIES
+from ..tagging import TagError
 from ..undo import (
     record_collection_change,
     record_completion_change,
@@ -39,6 +40,7 @@ from .main_window_chrome import (
     MIXED_VIEW,
     NAV_ENTRIES,
 )
+from .tag_common import tag_error_text
 from .tag_manager_dialog import TagManagerDialog
 from .tag_picker_dialog import TagAssignmentDialog, TagFilterDialog
 
@@ -585,6 +587,7 @@ class FilterMixin(MainWindowMixinBase):
             )
         if count <= 0 or not filter_view or not library_view:
             self._selection_bar.hide()
+            self._sync_tag_drop_bar()
             return
         tags_enabled = library_view
         collections_enabled = library_view and any(item.id >= 0 for item in items)
@@ -622,6 +625,7 @@ class FilterMixin(MainWindowMixinBase):
         )
         self._selection_bar.show()
         self._selection_bar.raise_()
+        self._sync_tag_drop_bar()
         self._position_selection_bar()
 
     def _clear_selection(self) -> None:
@@ -983,6 +987,7 @@ class FilterMixin(MainWindowMixinBase):
         dialog = TagManagerDialog(self._context, self)
         exec_and_release(dialog)
         self._after_tag_change()
+        self._refresh_tag_drop_bar()
 
     def _open_tag_filter_dialog(self) -> None:
         dialog = TagFilterDialog(
@@ -1031,6 +1036,87 @@ class FilterMixin(MainWindowMixinBase):
             return
         receipt = record_tag_change(self._context.tags, self._context.undo, mutation)
         self._show_receipt(receipt)
+
+    # ------------------------------------------------------------------ drag-to-tag (N-07)
+    def _drag_item_ids(self) -> tuple[int, ...]:
+        if not self._is_library_view():
+            return ()
+        return tuple(item.id for item in self._selected_items() if item.id >= 0)
+
+    def _refresh_tag_drop_bar(self) -> None:
+        bar = getattr(self, "_tag_drop_bar", None)
+        if bar is None:
+            return
+        try:
+            tags = self._context.tags.list_tags()
+        except Exception:
+            logger.exception("Could not load tags for the drag drop bar")
+            tags = []
+        bar.set_tags(tags)
+        self._sync_tag_drop_bar()
+
+    def _sync_tag_drop_bar(self) -> None:
+        bar = getattr(self, "_tag_drop_bar", None)
+        if bar is None or not hasattr(self, "_stack"):
+            return
+        active = self._stack.currentWidget() in (
+            getattr(self, "_list_view", None),
+            getattr(self, "_table_view", None),
+        )
+        visible = self._is_library_view() and bool(bar.tags) and active
+        bar.setVisible(visible)
+        if visible:
+            self._position_tag_drop_bar()
+            bar.raise_()
+
+    def _on_tag_drop_action(self, tag_id: int, action: str, item_ids: object = None) -> None:
+        if action not in ("add", "remove") or not self._is_library_view():
+            return
+        if item_ids is None:
+            raw_ids: list[object] = [item.id for item in self._selected_items()]
+        elif isinstance(item_ids, (list, tuple, set)):
+            raw_ids = list(item_ids)
+        else:
+            return
+        ids: list[int] = []
+        for raw in raw_ids:
+            if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+                continue
+            try:
+                item_id = int(raw)
+            except ValueError:
+                continue
+            if item_id >= 0 and item_id not in ids:
+                ids.append(item_id)
+        if not ids:
+            return
+        try:
+            found = self._context.library.get_items_by_ids(ids)
+        except Exception:
+            logger.exception("Could not resolve items for drag tag action")
+            return
+        valid_ids = [item_id for item_id in ids if item_id in found]
+        if not valid_ids:
+            return
+        try:
+            mutation = self._context.tags.apply_manual_tag_change(
+                valid_ids, [int(tag_id)], action=action
+            )
+        except TagError as exc:
+            bar = getattr(self, "_receipt_bar", None)
+            if bar is not None:
+                bar.show_error(tag_error_text(self._context.translator, exc))
+                bar.show()
+                self._position_receipt_bar()
+                bar.raise_()
+            self._refresh_tag_drop_bar()
+            return
+        if mutation.success_count == 0 and mutation.skipped_count == 0:
+            return
+        receipt = record_tag_change(self._context.tags, self._context.undo, mutation)
+        self._show_receipt(receipt)
+        if mutation.success_count > 0:
+            self._after_tag_change()
 
     def _bookmark_to_item(self, bookmark: Bookmark) -> LibraryItem:
         icon = self._bookmarks.icon_path(bookmark.icon_filename)

@@ -77,6 +77,7 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "activitySummary": (13, 600),
     "activityEmpty": (13, 400),
     "selectionCount": (13, 700),
+    "tagDropLabel": (13, 600),
     "receiptAction": (13, 700),
     "receiptSummary": (13, 600),
     "receiptStatus": (13, 600),
