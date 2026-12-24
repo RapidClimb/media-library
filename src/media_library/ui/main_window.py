@@ -350,6 +350,9 @@ class MainWindow(
         self._dismiss_receipt()
         self._stats_dirty = True
         self._after_tag_change()
+        workspace = getattr(self, "_collections_workspace_instance", None)
+        if workspace is not None:
+            workspace.queue_panel.refresh()
         if self._current_item is not None and hasattr(self, "_populate_detail_membership"):
             self._populate_detail_membership(
                 self._current_item, self._current_category == BOOKMARKS

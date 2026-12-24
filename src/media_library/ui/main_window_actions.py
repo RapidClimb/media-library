@@ -38,6 +38,7 @@ from .main_window_chrome import (
 from .maintenance_dialog import MaintenanceDialog
 from .player_dialog import PlayerDialog
 from .reader_dialog import ReaderDialog
+from .reading_queue_dialog import ReadingQueueDialog
 from .roots_dialog import RootsDialog
 
 if TYPE_CHECKING:
@@ -146,6 +147,7 @@ class ActionsMixin(MainWindowMixinBase):
         self._continue_reading_action.setText(t("continue.reading.menu", count=reading))
         self._continue_watching_action.setVisible(watching > 0)
         self._continue_reading_action.setVisible(reading > 0)
+        self._continue_queue_action.setText(t("continue.queue.menu"))
         label = t("continue.merged.button", count=total)
         self._continue_button.setText(label)
         self._continue_button.setAccessibleName(t("continue.merged.accessible", count=total))
@@ -195,6 +197,22 @@ class ActionsMixin(MainWindowMixinBase):
             relative_path=position.relative_path,
         )
         exec_and_release(reader)
+
+    def _open_reading_queue_dialog(self) -> None:
+        dialog = ReadingQueueDialog(self._context, self)
+        try:
+            exec_and_release(dialog)
+            selected_item_id = dialog.selected_item_id
+        finally:
+            self._update_continue_controls()
+            workspace = getattr(self, "_collections_workspace_instance", None)
+            if workspace is not None:
+                workspace.queue_panel.refresh()
+        if selected_item_id is None:
+            return
+        item = self._find_item_by_id(selected_item_id)
+        if item is not None:
+            self._open_item_action(item)
 
     def _find_item_by_id(self, item_id: int) -> LibraryItem | None:
         try:

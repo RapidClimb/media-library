@@ -128,6 +128,7 @@ class MainWindowMixinBase(_MixinBase):
     _continue_menu: Any
     _continue_reading_action: Any
     _continue_watching_action: Any
+    _continue_queue_action: Any
     _empty_action_button: Any
     _content_widget: Any
     _document_cache: Any

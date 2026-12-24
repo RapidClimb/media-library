@@ -21,6 +21,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .collections import CollectionMutationResult, CollectionService
 from .playback.completion import CompletionMutationResult, PlaybackCompletion
+from .reading_lists import ReadingListMutationResult, ReadingListsService
 from .tagging import TagMutationResult, TagService
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,22 @@ def build_collection_token(
     )
 
 
+def build_reading_list_token(
+    service: ReadingListsService, result: ReadingListMutationResult
+) -> UndoToken:
+    return UndoToken(
+        id=_new_token_id(),
+        action=f"reading_list_{result.action}",
+        domain="reading_lists",
+        domain_version=result.revision,
+        affected_item_ids=result.item_ids,
+        before=result.before,
+        after=result.after,
+        check_fn=lambda: service.list_mutation_conflict(result),
+        undo_fn=lambda: service.restore_list_membership(result),
+    )
+
+
 def build_completion_token(
     service: PlaybackCompletion, result: CompletionMutationResult
 ) -> UndoToken:
@@ -218,6 +235,19 @@ def collection_receipt(
     )
 
 
+def reading_list_receipt(
+    result: ReadingListMutationResult, token: UndoToken | None
+) -> OperationReceipt:
+    return OperationReceipt(
+        action=f"reading_list_{result.action}",
+        success=result.success_count,
+        skipped=result.skipped_count,
+        undoable=token is not None,
+        undo_id=token.id if token is not None else None,
+        args=(("name", result.list_name),),
+    )
+
+
 def completion_receipt(
     result: CompletionMutationResult, token: UndoToken | None
 ) -> OperationReceipt:
@@ -247,6 +277,16 @@ def record_collection_change(
     if result.success_count > 0:
         token = undo.push(build_collection_token(service, result))
     return collection_receipt(result, token)
+
+
+def record_reading_list_change(
+    service: ReadingListsService, undo: UndoService, result: ReadingListMutationResult
+) -> OperationReceipt:
+    """Push a queue token only when membership/order changed, then build the receipt."""
+    token: UndoToken | None = None
+    if result.success_count > 0:
+        token = undo.push(build_reading_list_token(service, result))
+    return reading_list_receipt(result, token)
 
 
 def record_completion_change(

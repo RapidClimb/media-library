@@ -42,6 +42,7 @@ from .playback.completion import PlaybackCompletion
 from .playback.history import PlaybackHistory
 from .playback.positions import PlaybackPositions
 from .playback.volumes import PlaybackVolumeStore
+from .reading_lists import ReadingListsService
 from .settings import AppSettings, SettingsStore
 from .storage import (
     DiskUsageService,
@@ -88,6 +89,7 @@ class AppContext:
     tags: TagService
     bookmarks: BookmarkService
     collections: CollectionService
+    reading_lists: ReadingListsService
     images: ImageCatalogService
     storage_inventory: StorageInventory
     disk_usage: DiskUsageService
@@ -163,6 +165,7 @@ def bootstrap(
     tags = TagService(database)
     bookmarks = BookmarkService(database, paths, tags)
     collections = CollectionService(database)
+    reading_lists = ReadingListsService(database)
     text_index = FullTextIndex(database, library)
     images = ImageCatalogService(library, collections)
     storage_inventory = StorageInventory(library, paths)
@@ -218,6 +221,7 @@ def bootstrap(
         tags=tags,
         bookmarks=bookmarks,
         collections=collections,
+        reading_lists=reading_lists,
         images=images,
         storage_inventory=storage_inventory,
         disk_usage=disk_usage,

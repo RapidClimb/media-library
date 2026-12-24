@@ -15,10 +15,12 @@ from .collections_dialog import CollectionsDialog
 from .endfield_widgets import ChamferButton
 from .features.mixed import MixedCollectionsPage
 from .paint_kit import SPACE_SCALE as S
+from .reading_queue_dialog import ReadingQueuePanel
 
 TAB_VIRTUAL = "virtual"
 TAB_MIXED = "mixed"
-WORKSPACE_TABS: tuple[str, ...] = (TAB_VIRTUAL, TAB_MIXED)
+TAB_QUEUE = "queue"
+WORKSPACE_TABS: tuple[str, ...] = (TAB_VIRTUAL, TAB_MIXED, TAB_QUEUE)
 
 
 class CollectionsWorkspacePage(QWidget):
@@ -66,9 +68,14 @@ class CollectionsWorkspacePage(QWidget):
         self._mixed_tab_button.setObjectName("secondaryButton")
         self._mixed_tab_button.setCheckable(True)
         self._mixed_tab_button.setAutoDefault(False)
+        self._queue_tab_button = ChamferButton(self)
+        self._queue_tab_button.setObjectName("secondaryButton")
+        self._queue_tab_button.setCheckable(True)
+        self._queue_tab_button.setAutoDefault(False)
         self._tab_buttons = {
             TAB_VIRTUAL: self._virtual_tab_button,
             TAB_MIXED: self._mixed_tab_button,
+            TAB_QUEUE: self._queue_tab_button,
         }
         for tab, button in self._tab_buttons.items():
             self._tab_group.addButton(button)
@@ -90,12 +97,26 @@ class CollectionsWorkspacePage(QWidget):
         self._mixed_page.openLibraryItem.connect(self.openLibraryItem)
         self._mixed_page.scanRequested.connect(self.scanRequested)
         self._mixed_page.contentChanged.connect(self._emit_content_changed)
+        self._queue_panel = ReadingQueuePanel(self._context, self)
+        self._queue_panel.receiptRecorded.connect(self.receiptRecorded)
+        self._queue_panel.openItemRequested.connect(self._emit_open_queue_item)
+        self._queue_panel.contentChanged.connect(self._emit_content_changed)
         self._stack.addWidget(self._virtual_panel)
         self._stack.addWidget(self._mixed_page)
+        self._stack.addWidget(self._queue_panel)
         layout.addWidget(self._stack, 1)
 
     def _emit_content_changed(self, *_args) -> None:
         self.contentChanged.emit()
+
+    def _emit_open_queue_item(self, item_id: int) -> None:
+        try:
+            items = self._context.library.list_items(None)
+        except Exception:
+            return
+        item = next((candidate for candidate in items if candidate.id == int(item_id)), None)
+        if item is not None:
+            self.openLibraryItem.emit(item)
 
     # ------------------------------------------------------------------ public API
     @property
@@ -111,9 +132,15 @@ class CollectionsWorkspacePage(QWidget):
         return self._mixed_page
 
     @property
+    def queue_panel(self) -> ReadingQueuePanel:
+        return self._queue_panel
+
+    @property
     def result_count(self) -> int:
         if self._current_tab == TAB_VIRTUAL:
             return self._virtual_panel.collection_count
+        if self._current_tab == TAB_QUEUE:
+            return self._queue_panel.queue_count()
         return self._mixed_page.card_count
 
     def set_tab(self, tab: str, *, force: bool = False) -> None:
@@ -125,7 +152,11 @@ class CollectionsWorkspacePage(QWidget):
             button.blockSignals(True)
             button.setChecked(name == tab)
             button.blockSignals(False)
-        if tab == TAB_MIXED:
+        if tab == TAB_QUEUE:
+            self._stack.setCurrentWidget(self._queue_panel)
+            if changed or force:
+                self._queue_panel.refresh()
+        elif tab == TAB_MIXED:
             self._stack.setCurrentWidget(self._mixed_page)
             if not self._mixed_loaded or self._query.strip() != getattr(
                 self._mixed_page, "_query", ""
@@ -145,7 +176,9 @@ class CollectionsWorkspacePage(QWidget):
     def refresh(self, query: str = "") -> None:
         """Apply the window search query to the mixed tab when active."""
         self._query = query
-        if self._current_tab == TAB_MIXED:
+        if self._current_tab == TAB_QUEUE:
+            self._queue_panel.refresh()
+        elif self._current_tab == TAB_MIXED:
             self._mixed_page.refresh(query)
             self._mixed_loaded = True
         else:
@@ -167,15 +200,22 @@ class CollectionsWorkspacePage(QWidget):
             self._mixed_loaded = True
         self.contentChanged.emit()
 
+    def open_queue(self) -> None:
+        self.set_tab(TAB_QUEUE, force=True)
+        self._queue_panel.refresh()
+        self.contentChanged.emit()
+
     def retranslate(self) -> None:
         t = self._t
         labels = {
             TAB_VIRTUAL: t("collections.tab.virtual"),
             TAB_MIXED: t("collections.tab.mixed"),
+            TAB_QUEUE: t("collections.tab.queue"),
         }
         tooltips = {
             TAB_VIRTUAL: t("collections.description"),
             TAB_MIXED: t("mixed.manager.description"),
+            TAB_QUEUE: t("queue.description"),
         }
         for tab, button in self._tab_buttons.items():
             label = labels[tab]
@@ -184,4 +224,5 @@ class CollectionsWorkspacePage(QWidget):
             button.setToolTip(tooltips[tab])
         self._virtual_panel.retranslate()
         self._mixed_page.retranslate()
+        self._queue_panel.retranslate()
         self.contentChanged.emit()
