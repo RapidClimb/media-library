@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import math
+from io import BytesIO
+
+import pytest
+from PIL import Image, ImageDraw
+from PySide6.QtCore import QRect, QRectF, QSize
+from PySide6.QtGui import QColor, QImage, QPainter
+from test_reader_dialog import (
+    _context,
+    _dispose,
+    _show,
+    _wait_comic_loaded,
+    _wait_webtoon_page,
+    _wait_webtoon_ready,
+    _write_cbz,
+)
+
+from media_library.comic_layout import fit_comic_size
+from media_library.ui.reader_comic_webtoon import ComicWebtoonCanvas
+from media_library.ui.reader_dialog import ReaderDialog
+
+# Distinct saturated quadrants far from paper / panel tokens and from each other.
+QUAD_RGB = (
+    (220, 30, 30),  # top-left: red
+    (30, 190, 50),  # top-right: green
+    (30, 60, 220),  # bottom-left: blue
+    (230, 200, 20),  # bottom-right: yellow
+)
+
+
+def _quad_png(size: tuple[int, int]) -> bytes:
+    w, h = size
+    im = Image.new("RGB", size)
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((0, 0, w // 2 - 1, h // 2 - 1), fill=QUAD_RGB[0])
+    draw.rectangle((w // 2, 0, w - 1, h // 2 - 1), fill=QUAD_RGB[1])
+    draw.rectangle((0, h // 2, w // 2 - 1, h - 1), fill=QUAD_RGB[2])
+    draw.rectangle((w // 2, h // 2, w - 1, h - 1), fill=QUAD_RGB[3])
+    buffer = BytesIO()
+    im.save(buffer, format="PNG", compress_level=1)
+    return buffer.getvalue()
+
+
+def _quad_qimage(size: tuple[int, int]) -> QImage:
+    w, h = size
+    image = QImage(w, h, QImage.Format.Format_RGB32)
+    painter = QPainter(image)
+    painter.fillRect(0, 0, w // 2, h // 2, QColor(*QUAD_RGB[0]))
+    painter.fillRect(w // 2, 0, w - w // 2, h // 2, QColor(*QUAD_RGB[1]))
+    painter.fillRect(0, h // 2, w // 2, h - h // 2, QColor(*QUAD_RGB[2]))
+    painter.fillRect(w // 2, h // 2, w - w // 2, h - h // 2, QColor(*QUAD_RGB[3]))
+    painter.end()
+    return image
+
+
+def _quad_index_at(image: QImage, x: int, y: int) -> int:
+    assert 0 <= x < image.width() and 0 <= y < image.height(), (x, y, image.width(), image.height())
+    color = image.pixelColor(x, y)
+    for index, (r, g, b) in enumerate(QUAD_RGB):
+        if (
+            abs(color.red() - r) <= 30
+            and abs(color.green() - g) <= 30
+            and abs(color.blue() - b) <= 30
+        ):
+            return index
+    return -1
+
+
+def _contain_rect(page_rect: QRect, size: QSize) -> QRectF:
+    scale = min(page_rect.width() / size.width(), page_rect.height() / size.height())
+    tw = size.width() * scale
+    th = size.height() * scale
+    return QRectF(
+        page_rect.x() + (page_rect.width() - tw) / 2.0,
+        page_rect.y() + (page_rect.height() - th) / 2.0,
+        tw,
+        th,
+    )
+
+
+def _assert_quadrant_target(rendered: QImage, target: QRectF) -> None:
+    left = math.floor(target.left())
+    top = math.floor(target.top())
+    right = math.ceil(target.right())
+    bottom = math.ceil(target.bottom())
+    inset_x = min(12, max(3, int(target.width()) // 12))
+    inset_y = min(12, max(3, int(target.height()) // 12))
+    samples = (
+        (left + inset_x, top + inset_y, 0),
+        (right - 1 - inset_x, top + inset_y, 1),
+        (left + inset_x, bottom - 1 - inset_y, 2),
+        (right - 1 - inset_x, bottom - 1 - inset_y, 3),
+    )
+    for x, y, expected in samples:
+        actual = _quad_index_at(rendered, x, y)
+        assert actual == expected, f"corner ({x},{y}) expected quad {expected}, got {actual}"
+    # 2 px outside the horizontal edges inside the same vertical band must never hold page pixels.
+    for frac_y in (0.25, 0.75):
+        y = int(top + target.height() * frac_y)
+        if left - 2 >= 0:
+            assert _quad_index_at(rendered, left - 2, y) == -1, ("left-outside", left - 2, y)
+        if right - 1 + 2 < rendered.width():
+            assert _quad_index_at(rendered, right + 1, y) == -1, ("right-outside", right + 1, y)
+
+
+@pytest.mark.parametrize(
+    ("fit", "natural", "viewport"),
+    [
+        ("height", (900, 1600), (700, 600)),
+        ("width", (1600, 900), (700, 600)),
+        ("width", (300, 200), (700, 600)),  # small image scaled up to target
+        ("height", (3600, 2400), (700, 600)),  # large image scaled down to target
+        ("original", (320, 240), (700, 600)),  # 1:1 original smaller than viewport
+        ("original", (2000, 3000), (700, 600)),  # 1:1 original larger than viewport
+    ],
+)
+def test_webtoon_canvas_draws_into_target_rect(
+    qapp,
+    fit: str,
+    natural: tuple[int, int],
+    viewport: tuple[int, int],
+) -> None:
+    slot = fit_comic_size(natural[0], natural[1], viewport[0], viewport[1], fit)
+    leading_w = max(slot[0], viewport[0]) + 120
+    leading_h = 160
+    canvas = ComicWebtoonCanvas()
+    try:
+        canvas.configure([leading_w, slot[0]], [leading_h, slot[1]])
+        image = _quad_qimage(natural)
+        canvas.set_image(1, image)
+        rendered = QImage(canvas.width(), canvas.height(), QImage.Format.Format_RGB32)
+        canvas.render(rendered)
+        target = _contain_rect(canvas.page_rect(1), image.size())
+        _assert_quadrant_target(rendered, target)
+        if fit == "original":
+            assert abs(target.width() - natural[0]) <= 1.0
+            assert abs(target.height() - natural[1]) <= 1.0
+        actual_target = canvas.target_rect(1)
+        assert abs(actual_target.x() - target.x()) <= 1.5
+        assert abs(actual_target.y() - target.y()) <= 1.5
+        assert abs(actual_target.width() - target.width()) <= 1.5
+        assert abs(actual_target.height() - target.height()) <= 1.5
+    finally:
+        canvas.close()
+        canvas.deleteLater()
+
+
+@pytest.mark.parametrize("fit", ["height", "width"])
+def test_webtoon_reader_renders_quadrant_pages_by_fit(qapp, tmp_path, fit: str) -> None:
+    context = _context(tmp_path, f"rv27-{fit}-home")
+    sizes = [(2000, 1200), (900, 1600), (1600, 900)]
+    pages = {f"{i:02d}.png": _quad_png(size) for i, size in enumerate(sizes)}
+    path = _write_cbz(tmp_path / f"quad-{fit}.cbz", pages)
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_fit(fit)
+        qapp.processEvents()
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        view = dialog._comic_webtoon_view
+        for index in range(len(sizes)):
+            view.scroll_to_page(index)
+            qapp.processEvents()
+            _wait_webtoon_page(dialog, qapp, index)
+        view.scroll_to_page(0)
+        qapp.processEvents()
+        canvas = view.canvas
+        rendered = QImage(canvas.width(), canvas.height(), QImage.Format.Format_RGB32)
+        canvas.render(rendered)
+        for index, (nw, nh) in enumerate(sizes):
+            slot = canvas.page_rect(index)
+            target = _contain_rect(slot, QSize(nw, nh))
+            # Full canvas covers horizontal margins of narrower slots inside it.
+            left = math.floor(target.left())
+            right = math.ceil(target.right())
+            inset_x = min(12, max(3, int(target.width()) // 12))
+            inset_y = min(12, max(3, int(target.height()) // 12))
+            top, bottom = math.floor(target.top()), math.ceil(target.bottom())
+            expected = (
+                (left + inset_x, top + inset_y, 0),
+                (right - 1 - inset_x, top + inset_y, 1),
+                (left + inset_x, bottom - 1 - inset_y, 2),
+                (right - 1 - inset_x, bottom - 1 - inset_y, 3),
+            )
+            for x, y, quad in expected:
+                actual = _quad_index_at(rendered, x, y)
+                assert actual == quad, (fit, index, (x, y), quad, actual)
+            if left - 2 >= 0 and right + 1 < rendered.width():
+                for frac_y in (0.25, 0.75):
+                    y = int(top + target.height() * frac_y)
+                    assert _quad_index_at(rendered, left - 2, y) == -1, ("left-2px", fit, index)
+                    assert _quad_index_at(rendered, right + 1, y) == -1, ("right-2px", fit, index)
+    finally:
+        _dispose(dialog, qapp)

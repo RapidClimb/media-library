@@ -290,10 +290,7 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
                 page_index, self._t("reader.page_error", name=Path(name).name)
             )
             return
-        image = original if isinstance(original, QImage) and not original.isNull() else scaled
-        if not isinstance(image, QImage) or image.isNull():
-            self._comic_webtoon_failed.add(page_index)
-            return
+        image = scaled
         self._comic_webtoon_cache[page_index] = image
         self._comic_webtoon_cache.move_to_end(page_index)
         self._comic_webtoon_view.set_image(page_index, image)

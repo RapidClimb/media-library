@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import QFrame, QScrollArea, QWidget
 
@@ -45,6 +45,16 @@ class ComicWebtoonCanvas(QWidget):
         height = max(1, self._heights[index])
         x = max(0, (self.width() - width) // 2)
         return QRect(x, self._offsets[index], width, height)
+
+    def target_rect(self, index: int) -> QRectF:
+        """Return the fitted image rect inside ``page_rect`` in canvas coordinates."""
+        rect = self.page_rect(index)
+        image = self._images.get(index)
+        size = image.size() if image is not None and not image.isNull() else rect.size()
+        target = self._fit_image(size, rect.size())
+        x = rect.x() + (rect.width() - target.width()) / 2.0
+        y = rect.y() + (rect.height() - target.height()) / 2.0
+        return QRectF(x, y, float(target.width()), float(target.height()))
 
     def page_top(self, index: int) -> int:
         if not self._heights:
@@ -128,6 +138,7 @@ class ComicWebtoonCanvas(QWidget):
         painter.fillRect(self.rect(), QColor(token_color("paper")))
         if not self._heights:
             return
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setFont(ui_font(13, 500))
         text_color = QColor(token_color("ink2"))
         border_color = QColor(token_color("rule"))
@@ -136,10 +147,9 @@ class ComicWebtoonCanvas(QWidget):
             rect = self.page_rect(index)
             image = self._images.get(index)
             if image is not None and not image.isNull():
-                target = self._fit_image(image.size(), rect.size())
-                x = rect.x() + (rect.width() - target.width()) // 2
-                y = rect.y() + (rect.height() - target.height()) // 2
-                painter.drawImage(QPointF(x, y), image)
+                painter.drawImage(
+                    self.target_rect(index), image, QRectF(0.0, 0.0, image.width(), image.height())
+                )
                 continue
             painter.fillRect(rect, panel_color)
             painter.setPen(QPen(border_color, 1))
