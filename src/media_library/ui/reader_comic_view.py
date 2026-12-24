@@ -16,8 +16,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, QRunnable, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
     QColor,
     QImage,
     QKeySequence,
@@ -557,71 +555,9 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
         self._comic_hint_label.setText(self._t(key))
 
     def _build_comic_options_menu(self) -> EndfieldMenu:
-        menu = EndfieldMenu(self)
-        menu.setObjectName("comicOptionsMenu")
-        direction_group = QActionGroup(menu)
-        direction_group.setExclusive(True)
-        menu.add_header(self._t("reader.comic.section_direction"))
-        for value, key in (
-            ("ltr", "reader.comic.direction_ltr"),
-            ("rtl", "reader.comic.direction_rtl"),
-        ):
-            action = QAction(self._t(key), menu)
-            action.setCheckable(True)
-            action.setChecked(self._comic_direction == value)
-            action.setData(("direction", value))
-            action.triggered.connect(
-                lambda _checked=False, option=value: self._set_comic_direction(option)
-            )
-            direction_group.addAction(action)
-            menu.addAction(action)
+        from .reader_comic_options import build_comic_options_menu
 
-        layout_group = QActionGroup(menu)
-        layout_group.setExclusive(True)
-        menu.add_header(self._t("reader.comic.section_layout"))
-        for value, key in (
-            ("single", "reader.comic.layout_single"),
-            ("double", "reader.comic.layout_double"),
-            ("manga_double", "reader.comic.layout_manga_double"),
-        ):
-            action = QAction(self._t(key), menu)
-            action.setCheckable(True)
-            action.setChecked(self._comic_layout == value)
-            action.setData(("layout", value))
-            action.triggered.connect(
-                lambda _checked=False, option=value: self._set_comic_layout(option)
-            )
-            layout_group.addAction(action)
-            menu.addAction(action)
-
-        fit_group = QActionGroup(menu)
-        fit_group.setExclusive(True)
-        menu.add_header(self._t("reader.comic.section_fit"))
-        for value, key in (
-            ("height", "reader.comic.fit_height"),
-            ("width", "reader.comic.fit_width"),
-            ("original", "reader.comic.fit_original"),
-        ):
-            action = QAction(self._t(key), menu)
-            action.setCheckable(True)
-            action.setChecked(self._comic_fit == value)
-            action.setData(("fit", value))
-            action.triggered.connect(
-                lambda _checked=False, option=value: self._set_comic_fit(option)
-            )
-            fit_group.addAction(action)
-            menu.addAction(action)
-
-        menu.add_header(self._t("reader.comic.section_mode"))
-        webtoon_action = QAction(self._t("reader.comic.webtoon"), menu)
-        webtoon_action.setCheckable(True)
-        webtoon_action.setChecked(self._comic_webtoon)
-        webtoon_action.setData(("webtoon", self._comic_webtoon))
-        webtoon_action.triggered.connect(
-            lambda checked=False: self._set_comic_webtoon(bool(checked))
-        )
-        menu.addAction(webtoon_action)
-        return menu
+        return build_comic_options_menu(self)
 
     def _show_comic_options_menu(self) -> None:
         if not self.is_comic or self._message_kind is not None:
