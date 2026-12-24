@@ -133,6 +133,9 @@ class ReaderViewMixinBase(_MixinBase):
     _pdf_ready: Any
     _pdf_pending_page: Any
     _pdf_pending_ratio: Any
+    _reader_profiles: Any
+    _series_key: Any
+    _item_only_scope: Any
     # -- widgets created in ReaderDialog._build_ui / view builders
     _root: Any
     _root_layout: Any
@@ -213,6 +216,42 @@ class ReaderViewMixinBase(_MixinBase):
         raise NotImplementedError
 
     def _persist_reader_preferences(self) -> None:
+        raise NotImplementedError
+
+    def _persist_comic_preference(self, field: str, value: object) -> None:
+        raise NotImplementedError
+
+    def _set_item_only_scope(self, checked: bool) -> None:
+        raise NotImplementedError
+
+    def _clear_item_reader_profile(self) -> None:
+        raise NotImplementedError
+
+    def _clear_series_reader_profile(self) -> None:
+        raise NotImplementedError
+
+    def _save_comic_settings_as_global_default(self) -> None:
+        raise NotImplementedError
+
+    def _has_item_profile_override(self) -> bool:
+        raise NotImplementedError
+
+    def _has_series_profile_override(self) -> bool:
+        raise NotImplementedError
+
+    def _set_comic_direction(self, value: str, *, persist: bool = True) -> None:
+        raise NotImplementedError
+
+    def _set_comic_layout(self, value: str, *, persist: bool = True) -> None:
+        raise NotImplementedError
+
+    def _set_comic_fit(self, value: str, *, persist: bool = True) -> None:
+        raise NotImplementedError
+
+    def _set_comic_webtoon(self, enabled: bool, *, persist: bool = True) -> None:
+        raise NotImplementedError
+
+    def _on_comic_immersive_toggled(self, checked: bool, *, persist: bool = True) -> None:
         raise NotImplementedError
 
     def _set_toc_visible(self, visible: bool) -> None:

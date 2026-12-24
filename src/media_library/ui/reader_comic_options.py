@@ -105,4 +105,36 @@ def build_comic_options_menu(owner: ReaderComicViewMixin) -> EndfieldMenu:
     webtoon_action.setData(("webtoon", owner._comic_webtoon))
     webtoon_action.triggered.connect(lambda checked=False: owner._set_comic_webtoon(bool(checked)))
     menu.addAction(webtoon_action)
+
+    menu.add_header(owner._t("reader.comic.section_memory"))
+    item_only_action = QAction(owner._t("reader.comic.item_only"), menu)
+    item_only_action.setCheckable(True)
+    item_only_action.setChecked(bool(owner._item_only_scope))
+    item_only_action.setData(("memory", "item_only"))
+    item_only_action.setEnabled(owner._item_id is not None)
+    item_only_action.triggered.connect(
+        lambda checked=False: owner._set_item_only_scope(bool(checked))
+    )
+    menu.addAction(item_only_action)
+
+    clear_item_action = QAction(owner._t("reader.comic.clear_item_profile"), menu)
+    clear_item_action.setData(("memory", "clear_item"))
+    clear_item_action.setEnabled(bool(owner._has_item_profile_override()))
+    clear_item_action.triggered.connect(lambda _checked=False: owner._clear_item_reader_profile())
+    menu.addAction(clear_item_action)
+
+    clear_series_action = QAction(owner._t("reader.comic.clear_series_profile"), menu)
+    clear_series_action.setData(("memory", "clear_series"))
+    clear_series_action.setEnabled(bool(owner._has_series_profile_override()))
+    clear_series_action.triggered.connect(
+        lambda _checked=False: owner._clear_series_reader_profile()
+    )
+    menu.addAction(clear_series_action)
+
+    set_global_action = QAction(owner._t("reader.comic.set_global_default"), menu)
+    set_global_action.setData(("memory", "set_global"))
+    set_global_action.triggered.connect(
+        lambda _checked=False: owner._save_comic_settings_as_global_default()
+    )
+    menu.addAction(set_global_action)
     return menu

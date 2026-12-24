@@ -47,6 +47,7 @@ from ..reader import ReaderError, comic_locator, probe_comic_page_sizes, read_co
 from .endfield import token_color
 from .endfield_menu import EndfieldMenu
 from .paint_kit import ui_font, widget_token
+from .reader_comic_profile import ReaderComicProfileMixin
 from .reader_comic_webtoon import ComicWebtoonView
 from .reader_comic_webtoon_view import ReaderComicWebtoonMixin
 from .reader_view_base import coerce_index
@@ -289,7 +290,7 @@ class _OverlayBar(QWidget):
         super().paintEvent(event)
 
 
-class ReaderComicViewMixin(ReaderComicWebtoonMixin):
+class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
     """Comic page canvas, immersive overlays and page navigation."""
 
     WEBTOON_CACHE_LIMIT = 8
@@ -608,11 +609,12 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
         self._header_widget.hide()
         self._comic_controls.hide()
 
-    def _on_comic_immersive_toggled(self, checked: bool) -> None:
+    def _on_comic_immersive_toggled(self, checked: bool, *, persist: bool = True) -> None:
         self._comic_immersive = bool(checked)
         if self.is_comic and self._message_kind is None:
             self._apply_comic_layout_mode()
-        self._persist_reader_preferences()
+        if persist:
+            self._persist_comic_preference("immersive", self._comic_immersive)
 
     # ------------------------------------------------------------------ options menu
 
@@ -639,34 +641,37 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
         button = self._comic_options_button
         menu.exec(button.mapToGlobal(QPoint(0, button.height())))
 
-    def _set_comic_direction(self, value: str) -> None:
+    def _set_comic_direction(self, value: str, *, persist: bool = True) -> None:
         choice = normalize_comic_choice(value, COMIC_DIRECTIONS, self._comic_direction)
         if choice == self._comic_direction:
             return
         self._comic_direction = choice
         self._update_comic_hint()
-        self._persist_reader_preferences()
+        if persist:
+            self._persist_comic_preference("direction", choice)
         if not self.is_comic or self._message_kind is not None or self._comic_webtoon:
             return
         self._load_comic_page()
 
-    def _set_comic_layout(self, value: str) -> None:
+    def _set_comic_layout(self, value: str, *, persist: bool = True) -> None:
         choice = normalize_comic_choice(value, COMIC_LAYOUTS, self._comic_layout)
         if choice == self._comic_layout:
             return
         self._comic_layout = choice
-        self._persist_reader_preferences()
+        if persist:
+            self._persist_comic_preference("layout", choice)
         if not self.is_comic or self._message_kind is not None or self._comic_webtoon:
             return
         self._rebuild_comic_spreads(preserve_page=self._page_index)
         self._load_comic_page()
 
-    def _set_comic_fit(self, value: str) -> None:
+    def _set_comic_fit(self, value: str, *, persist: bool = True) -> None:
         choice = normalize_comic_choice(value, COMIC_FITS, self._comic_fit)
         if choice == self._comic_fit:
             return
         self._comic_fit = choice
-        self._persist_reader_preferences()
+        if persist:
+            self._persist_comic_preference("fit", choice)
         if not self.is_comic or self._message_kind is not None:
             return
         if self._comic_webtoon:

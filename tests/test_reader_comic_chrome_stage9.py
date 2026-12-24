@@ -12,6 +12,8 @@ from test_reader_dialog import (
     _context,
     _dispose,
     _image_bytes,
+    _library_comic,
+    _profiles,
     _show,
     _wait_comic_loaded,
     _wait_webtoon_page,
@@ -34,14 +36,17 @@ def _pump(qapp, seconds: float) -> None:
     qapp.processEvents()
 
 
-def _six_page_cbz(tmp_path, name: str):
-    pages = {
+def _six_page_pages() -> dict[str, bytes]:
+    return {
         f"page{i:02d}.png": _image_bytes(
             ((i * 37) % 180 + 30, (i * 53) % 180 + 30, (i * 71) % 180 + 30)
         )
         for i in range(1, 7)
     }
-    return _write_cbz(tmp_path / name, pages=pages)
+
+
+def _six_page_cbz(tmp_path, name: str):
+    return _write_cbz(tmp_path / name, pages=_six_page_pages())
 
 
 def _remaining_hint_width(dialog) -> float:
@@ -268,8 +273,10 @@ def test_comic_webtoon_disables_direction_and_layout_actions_with_reason(
         qapp.processEvents()
 
         assert (dialog._comic_direction, dialog._comic_layout) == ("rtl", "double")
+        # N-03: without a library item the changes stay session-only (state above),
+        # so the global defaults are untouched.
         saved = context.settings_store.load()
-        assert (saved.reader_comic_direction, saved.reader_comic_layout) == ("rtl", "double")
+        assert (saved.reader_comic_direction, saved.reader_comic_layout) == ("ltr", "single")
 
         rebuilt = dialog._build_comic_options_menu()
         menus.append(rebuilt)
@@ -280,7 +287,7 @@ def test_comic_webtoon_disables_direction_and_layout_actions_with_reason(
         _wait_webtoon_ready(dialog, qapp)
         _pump(qapp, 0.05)
         assert dialog._comic_fit == "width"
-        assert context.settings_store.load().reader_comic_fit == "width"
+        assert context.settings_store.load().reader_comic_fit == "height"
         assert (dialog._comic_direction, dialog._comic_layout) == ("rtl", "double")
         after_fit = dialog._build_comic_options_menu()
         menus.append(after_fit)
@@ -336,8 +343,17 @@ def test_comic_webtoon_disables_direction_and_layout_actions_with_reason(
 
 def test_comic_webtoon_menu_state_reopens_with_disabled_prefs(qapp, tmp_path) -> None:
     context = _context(tmp_path, "rv31-reopen-home")
-    path = _six_page_cbz(tmp_path, "rv31-reopen.cbz")
-    first = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    home = tmp_path / "rv31-reopen-home"
+    # N-03: reopening memory needs a library item, so the fixture lives in one.
+    item, path, relative = _library_comic(
+        context, home, "rv31-reopen 第1卷", "rv31-reopen.cbz", _six_page_pages()
+    )
+    first = _show(
+        ReaderDialog(context, path, item_id=item.id, relative_path=relative),
+        qapp,
+        width=1100,
+        height=800,
+    )
     menus = []
     try:
         _wait_comic_loaded(first, qapp)
@@ -346,11 +362,23 @@ def test_comic_webtoon_menu_state_reopens_with_disabled_prefs(qapp, tmp_path) ->
         first._set_comic_webtoon(True)
         qapp.processEvents()
         _wait_webtoon_ready(first, qapp)
-        assert context.settings_store.load().reader_comic_webtoon is True
+        assert context.settings_store.load().reader_comic_webtoon is False
+        assert _profiles(context) == [
+            (
+                None,
+                "rv31-reopen",
+                {"direction": "rtl", "layout": "manga_double", "webtoon": True},
+            )
+        ]
     finally:
         _dispose(first, qapp)
 
-    reopened = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    reopened = _show(
+        ReaderDialog(context, path, item_id=item.id, relative_path=relative),
+        qapp,
+        width=1100,
+        height=800,
+    )
     try:
         if reopened._comic_webtoon:
             _wait_webtoon_ready(reopened, qapp)
@@ -368,6 +396,13 @@ def test_comic_webtoon_menu_state_reopens_with_disabled_prefs(qapp, tmp_path) ->
         reopened._set_comic_webtoon(False)
         qapp.processEvents()
         _wait_comic_loaded(reopened, qapp)
+        assert _profiles(context) == [
+            (
+                None,
+                "rv31-reopen",
+                {"direction": "rtl", "layout": "manga_double", "webtoon": False},
+            )
+        ]
         paged_menu = reopened._build_comic_options_menu()
         menus.append(paged_menu)
         actions = _menu_by_data(paged_menu)

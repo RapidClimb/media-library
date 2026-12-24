@@ -23,13 +23,14 @@ logger = logging.getLogger(__name__)
 class ReaderComicWebtoonMixin(ReaderViewMixinBase):
     """Webtoon continuous-scroll mode mixed into the comic reader."""
 
-    def _set_comic_webtoon(self, enabled: bool) -> None:
+    def _set_comic_webtoon(self, enabled: bool, *, persist: bool = True) -> None:
         flag = bool(enabled)
         if flag == self._comic_webtoon:
             return
         self._comic_webtoon = flag
         self._update_comic_hint()
-        self._persist_reader_preferences()
+        if persist:
+            self._persist_comic_preference("webtoon", flag)
         if not self.is_comic or self._message_kind is not None:
             return
         if flag:

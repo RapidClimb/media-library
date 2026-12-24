@@ -203,6 +203,20 @@ def _write_cbz(path: Path, pages: dict[str, bytes] | None = None) -> Path:
     return path
 
 
+def _library_comic(
+    context,
+    home: Path,
+    folder: str,
+    filename: str = "book.cbz",
+    pages: dict[str, bytes] | None = None,
+):
+    """Write a CBZ inside a library folder item and return (item, path, relative)."""
+    path = _write_cbz(home / "图片" / folder / filename, pages)
+    context.library.scan(["images"])
+    item = next(entry for entry in context.library.list_items("images") if entry.name == folder)
+    return item, path, filename
+
+
 _EPUB_PARAGRAPHS = 40
 
 _CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
@@ -431,6 +445,15 @@ def _saved_locator(context, path: Path) -> dict:
     data = json.loads(position.locator)
     assert isinstance(data, dict)
     return data
+
+
+def _profiles(context) -> list[tuple[int | None, str | None, dict]]:
+    """Sparse reader profile rows (N-03) in insertion order."""
+    with context.database.connection() as connection:
+        rows = connection.execute(
+            "SELECT item_id, series_key, profile_json FROM reader_profiles ORDER BY id"
+        ).fetchall()
+    return [(row["item_id"], row["series_key"], json.loads(row["profile_json"])) for row in rows]
 
 
 # --------------------------------------------------------------------- TXT
@@ -917,8 +940,9 @@ def test_comic_immersive_and_standard_layout_ratios_toggle_and_persist(
     qapp, tmp_path: Path
 ) -> None:
     context = _context(tmp_path, "comic-immersive-home")
-    path = _write_cbz(tmp_path / "沉浸漫画.cbz")
-    dialog = ReaderDialog(context, path)
+    home = tmp_path / "comic-immersive-home"
+    item, path, relative = _library_comic(context, home, "沉浸漫画", "沉浸漫画.cbz")
+    dialog = ReaderDialog(context, path, item_id=item.id, relative_path=relative)
     dialog.resize(1100, 800)
     dialog.show()
     qapp.processEvents()
@@ -965,11 +989,13 @@ def test_comic_immersive_and_standard_layout_ratios_toggle_and_persist(
         assert pixmap.width() <= dialog._page_label.width()
         assert pixmap.height() <= dialog._page_label.height()
         assert pixmap.width() / pixmap.height() == pytest.approx(800 / 1200, abs=0.01)
-        assert context.settings_store.load().reader_comic_immersive is False
+        # N-03: a library item remembers the change in the series layer only.
+        assert context.settings_store.load().reader_comic_immersive is True
+        assert _profiles(context) == [(None, "沉浸漫画", {"immersive": False})]
     finally:
         _dispose(dialog, qapp)
 
-    reopened = ReaderDialog(context, path)
+    reopened = ReaderDialog(context, path, item_id=item.id, relative_path=relative)
     reopened.resize(1100, 800)
     reopened.show()
     qapp.processEvents()
@@ -984,6 +1010,7 @@ def test_comic_immersive_and_standard_layout_ratios_toggle_and_persist(
         _wait_comic_loaded(reopened, qapp)
         assert reopened._comic_immersive is True
         assert context.settings_store.load().reader_comic_immersive is True
+        assert _profiles(context) == [(None, "沉浸漫画", {"immersive": True})]
     finally:
         _dispose(reopened, qapp)
 
@@ -1348,7 +1375,8 @@ def test_comic_rtl_reverses_spread_and_arrow_keys(qapp, tmp_path: Path) -> None:
         qapp.processEvents()
         _wait_comic_loaded(dialog, qapp)
         assert dialog._comic_group == (0, 1)
-        assert context.settings_store.load().reader_comic_direction == "rtl"
+        # N-03: a standalone path (no library item) is session-only; the global default stays.
+        assert context.settings_store.load().reader_comic_direction == "ltr"
     finally:
         _dispose(dialog, qapp)
 
@@ -1405,7 +1433,8 @@ def test_comic_fit_width_original_and_wide_height_scroll(qapp, tmp_path: Path) -
         assert dialog._page_image is not None and dialog._page_image.size() == QSize(800, 1200)
         assert dialog._page_label.pixmap().size() == QSize(800, 1200)
         assert dialog._page_label.size() == QSize(800, 1200)
-        assert context.settings_store.load().reader_comic_fit == "original"
+        # N-03: a standalone path (no library item) is session-only; the global default stays.
+        assert context.settings_store.load().reader_comic_fit == "height"
     finally:
         _dispose(dialog, qapp)
 
@@ -1427,8 +1456,14 @@ def test_comic_fit_width_original_and_wide_height_scroll(qapp, tmp_path: Path) -
 
 def test_comic_options_menu_localizes_and_persists(qapp, tmp_path: Path) -> None:
     context = _context(tmp_path, "comic-options-home")
-    path = _write_cbz(tmp_path / "options.cbz")
-    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    home = tmp_path / "comic-options-home"
+    item, path, relative = _library_comic(context, home, "options 第1卷", "options.cbz")
+    dialog = _show(
+        ReaderDialog(context, path, item_id=item.id, relative_path=relative),
+        qapp,
+        width=1100,
+        height=800,
+    )
     try:
         _wait_comic_loaded(dialog, qapp)
         for language in ("zh_CN", "en", "ja"):
@@ -1456,7 +1491,9 @@ def test_comic_options_menu_localizes_and_persists(qapp, tmp_path: Path) -> None
         qapp.processEvents()
         _wait_comic_loaded(dialog, qapp)
         assert dialog._comic_direction == "rtl"
-        assert context.settings_store.load().reader_comic_direction == "rtl"
+        # N-03: the library item writes the series layer, never the global default.
+        assert context.settings_store.load().reader_comic_direction == "ltr"
+        assert _profiles(context) == [(None, "options", {"direction": "rtl"})]
         assert dialog._comic_hint_label.text() == "← / → 翻页（右 → 左）/ Esc 关闭"
 
         menu = dialog._build_comic_options_menu()
@@ -1465,7 +1502,8 @@ def test_comic_options_menu_localizes_and_persists(qapp, tmp_path: Path) -> None
         qapp.processEvents()
         _wait_comic_loaded(dialog, qapp)
         assert dialog._comic_layout == "double"
-        assert context.settings_store.load().reader_comic_layout == "double"
+        assert context.settings_store.load().reader_comic_layout == "single"
+        assert _profiles(context) == [(None, "options", {"direction": "rtl", "layout": "double"})]
         assert dialog._comic_spreads == ((0, 1), (2,))
         assert dialog._page_counter_label.text() == "1-2 / 3"
 
@@ -1477,7 +1515,10 @@ def test_comic_options_menu_localizes_and_persists(qapp, tmp_path: Path) -> None
         _wait_webtoon_page(dialog, qapp, 0)
         assert dialog._comic_webtoon is True
         assert dialog._stack.currentWidget() is dialog._comic_webtoon_view
-        assert context.settings_store.load().reader_comic_webtoon is True
+        assert context.settings_store.load().reader_comic_webtoon is False
+        assert _profiles(context) == [
+            (None, "options", {"direction": "rtl", "layout": "double", "webtoon": True})
+        ]
         assert dialog._comic_hint_label.text() == "滚轮上下滚动 / ← → 跳页 / Esc 关闭"
 
         menu = dialog._build_comic_options_menu()
@@ -1488,6 +1529,9 @@ def test_comic_options_menu_localizes_and_persists(qapp, tmp_path: Path) -> None
         assert dialog._comic_webtoon is False
         assert dialog._stack.currentWidget() is dialog._comic_page
         assert context.settings_store.load().reader_comic_webtoon is False
+        assert _profiles(context) == [
+            (None, "options", {"direction": "rtl", "layout": "double", "webtoon": False})
+        ]
         assert dialog._page_counter_label.text() == "1-2 / 3"
     finally:
         _dispose(dialog, qapp)
@@ -1528,12 +1572,20 @@ def test_comic_webtoon_broken_page_keeps_scrolling(qapp, tmp_path: Path) -> None
 
 def test_comic_webtoon_lazy_scroll_cache_and_position_restore(qapp, tmp_path: Path) -> None:
     context = _context(tmp_path, "comic-webtoon-home")
+    home = tmp_path / "comic-webtoon-home"
     pages = {
         f"{index:02d}.png": _image_bytes((40 + index * 15, 120, 200 - index * 8), size=(360, 1600))
         for index in range(12)
     }
-    path = _write_cbz(tmp_path / "long-strip.cbz", pages)
-    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    item, path, relative = _library_comic(
+        context, home, "long-strip 第1卷", "long-strip.cbz", pages
+    )
+    dialog = _show(
+        ReaderDialog(context, path, item_id=item.id, relative_path=relative),
+        qapp,
+        width=1100,
+        height=800,
+    )
     try:
         _wait_comic_loaded(dialog, qapp)
         dialog._set_comic_fit("width")
@@ -1552,7 +1604,8 @@ def test_comic_webtoon_lazy_scroll_cache_and_position_restore(qapp, tmp_path: Pa
         assert len(view.loaded_indices()) < 12
         assert 0 in view.loaded_indices()
         assert len(dialog._comic_webtoon_cache) <= dialog.WEBTOON_CACHE_LIMIT
-        assert context.settings_store.load().reader_comic_webtoon is True
+        # N-03: a standalone path (no library item) is session-only; the global default stays.
+        assert context.settings_store.load().reader_comic_webtoon is False
         assert dialog._comic_hint_label.text() == "滚轮上下滚动 / ← → 跳页 / Esc 关闭"
 
         for index in range(1, 12):
@@ -1569,6 +1622,8 @@ def test_comic_webtoon_lazy_scroll_cache_and_position_restore(qapp, tmp_path: Pa
         assert dialog._page_counter_label.text() == "12 / 12"
         assert dialog._next_page_button.isEnabled() is False
         assert len(dialog._comic_webtoon_cache) <= dialog.WEBTOON_CACHE_LIMIT
+        # N-03: fit and webtoon landed on the series row, leaving the global defaults alone.
+        assert _profiles(context) == [(None, "long-strip", {"fit": "width", "webtoon": True})]
 
         view.scroll_to_page(6)
         qapp.processEvents()
@@ -1584,7 +1639,12 @@ def test_comic_webtoon_lazy_scroll_cache_and_position_restore(qapp, tmp_path: Pa
         dialog.deleteLater()
         qapp.processEvents()
 
-    restored = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    restored = _show(
+        ReaderDialog(context, path, item_id=item.id, relative_path=relative),
+        qapp,
+        width=1100,
+        height=800,
+    )
     try:
         _wait_webtoon_ready(restored, qapp)
         assert restored._comic_webtoon is True

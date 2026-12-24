@@ -44,15 +44,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..comic_layout import (
-    COMIC_DIRECTIONS,
-    COMIC_FITS,
-    COMIC_LAYOUTS,
-    DEFAULT_COMIC_DIRECTION,
-    DEFAULT_COMIC_FIT,
-    DEFAULT_COMIC_LAYOUT,
-    normalize_comic_choice,
-)
 from ..reader import (
     BookContent,
     ReaderError,
@@ -164,25 +155,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
             if stored_measure in self.MEASURE_WIDTHS:
                 self._measure_index = self.MEASURE_WIDTHS.index(stored_measure)
                 self._measure_width = stored_measure
-        stored_immersive = getattr(settings, "reader_comic_immersive", True)
-        self._comic_immersive = stored_immersive if isinstance(stored_immersive, bool) else True
-        self._comic_direction = normalize_comic_choice(
-            getattr(settings, "reader_comic_direction", DEFAULT_COMIC_DIRECTION),
-            COMIC_DIRECTIONS,
-            DEFAULT_COMIC_DIRECTION,
-        )
-        self._comic_layout = normalize_comic_choice(
-            getattr(settings, "reader_comic_layout", DEFAULT_COMIC_LAYOUT),
-            COMIC_LAYOUTS,
-            DEFAULT_COMIC_LAYOUT,
-        )
-        self._comic_fit = normalize_comic_choice(
-            getattr(settings, "reader_comic_fit", DEFAULT_COMIC_FIT),
-            COMIC_FITS,
-            DEFAULT_COMIC_FIT,
-        )
-        stored_webtoon = getattr(settings, "reader_comic_webtoon", False)
-        self._comic_webtoon = stored_webtoon if isinstance(stored_webtoon, bool) else False
+        self._init_comic_profile()
         self._comic_page_sizes: tuple[tuple[int, int] | None, ...] = ()
         self._comic_spreads: tuple[tuple[int, ...], ...] = ()
         self._comic_group: tuple[int, ...] = ()
@@ -586,10 +559,13 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._show_message(text, kind="error")
 
     def _persist_reader_preferences(self) -> None:
-        """Persist the global reader layout (font size / leading / measure).
+        """Persist the global text reader layout (font size / leading / measure).
 
-        A failing settings write must never interrupt reading, matching the
-        defensive strategy used when saving reading positions.
+        Comic preferences are remembered per series / item by
+        ``ReaderComicProfileMixin._persist_comic_preference`` (N-03) and never
+        write the global settings here.  A failing settings write must never
+        interrupt reading, matching the defensive strategy used when saving
+        reading positions.
         """
         context = self._context
         store = getattr(context, "settings_store", None)
@@ -602,11 +578,6 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
                 reader_font_size=self._font_size,
                 reader_line_height=self._line_height_percent,
                 reader_measure=self._measure_width,
-                reader_comic_immersive=self._comic_immersive,
-                reader_comic_direction=self._comic_direction,
-                reader_comic_layout=self._comic_layout,
-                reader_comic_fit=self._comic_fit,
-                reader_comic_webtoon=self._comic_webtoon,
             )
             if candidate == settings:
                 return
