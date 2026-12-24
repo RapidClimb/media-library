@@ -35,7 +35,7 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
 - **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 **2,028 keys**）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/JAPANESE_UI_TERMINOLOGY.md](docs/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
 - **元数据边界**：provider 只返回候选，不自动绑定、不自动联网、不覆盖手动字段；在线来源遵循 [METADATA.md](docs/METADATA.md) 的限速、代理、缓存与凭据规则。
 - **安全文件操作**：移动 / 删除 / 批量写入先在合成数据上测试；不触碰真实媒体与真实安装目录；不提交 `docs/HANDOFF*.md` 等内部交接文档。
-- **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”。
+- **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”；修改数据库迁移、设置 schema 或 locale 键集合的提交必须通过 `python scripts/check_release.py` 当前事实门禁（锚点清单见 [docs/README.md](docs/README.md) §4）。
 
 ## 版本与发布
 

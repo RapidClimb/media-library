@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+import pytest
 
 from media_library import __version__
 
@@ -71,3 +75,217 @@ def test_check_release_script_rejects_static_pyproject_version(tmp_path: Path) -
     )
     assert result.returncode == 1
     assert "must not hard-code project.version" in result.stderr
+
+
+def _load_check_release_module():
+    spec = importlib.util.spec_from_file_location(
+        "check_release_rv37", PROJECT_ROOT / "scripts" / "check_release.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _prepare_fact_tree(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    rel_files = [
+        "pyproject.toml",
+        "CONTRIBUTING.md",
+        "src/media_library/__init__.py",
+        "src/media_library/database.py",
+        "src/media_library/settings.py",
+        "src/media_library/locales/zh_CN.json",
+        "src/media_library/locales/en.json",
+        "src/media_library/locales/ja.json",
+        "docs/CHANGELOG.md",
+        "docs/ARCHITECTURE.md",
+        "docs/ROADMAP.md",
+        "docs/DESIGN_SYSTEM.md",
+        f"docs/releases/v{__version__}.md",
+    ]
+    for rel in rel_files:
+        src = PROJECT_ROOT / rel
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+    return root
+
+
+def _replace_on_anchor_line(text: str, marker: str, old: str, new: str) -> str:
+    lines = text.splitlines(keepends=True)
+    matched = [i for i, line in enumerate(lines) if marker in line]
+    assert matched, f"anchor marker not found in fixture: {marker!r}"
+    idx = matched[0]
+    assert old in lines[idx], f"{old!r} not in anchor line: {lines[idx]!r}"
+    lines[idx] = lines[idx].replace(old, new, 1)
+    return "".join(lines)
+
+
+def test_current_facts_validator_passes_and_reads_authoritative_values() -> None:
+    module = _load_check_release_module()
+    facts = module.read_authoritative_facts(PROJECT_ROOT)
+    assert facts["db_schema"] >= 1
+    assert facts["settings_schema"] >= 1
+    assert facts["locale_keys"] > 0
+    assert module.check_current_facts(PROJECT_ROOT) == []
+
+
+@pytest.mark.parametrize(
+    ("rel_file", "marker", "field", "old_fmt", "new_fmt"),
+    [
+        (
+            "CONTRIBUTING.md",
+            "当前数据库 schema",
+            "db_schema",
+            "当前数据库 schema **v{n}**",
+            "当前数据库 schema **v{m}**",
+        ),
+        (
+            "CONTRIBUTING.md",
+            "当前数据库 schema",
+            "settings_schema",
+            "设置 schema **v{n}**",
+            "设置 schema **v{m}**",
+        ),
+        (
+            "CONTRIBUTING.md",
+            "当前各",
+            "locale_keys",
+            "当前各 **{n:,} keys**",
+            "当前各 **{m:,} keys**",
+        ),
+        (
+            "docs/DESIGN_SYSTEM.md",
+            "当前各",
+            "locale_keys",
+            "当前各 **{n:,} keys**",
+            "当前各 **{m:,} keys**",
+        ),
+        (
+            "docs/ROADMAP.md",
+            "- 基线：数据库 schema",
+            "db_schema",
+            "- 基线：数据库 schema **v{n}**",
+            "- 基线：数据库 schema **v{m}**",
+        ),
+        (
+            "docs/ROADMAP.md",
+            "- 基线：数据库 schema",
+            "settings_schema",
+            "设置 schema **v{n}**",
+            "设置 schema **v{m}**",
+        ),
+        (
+            "docs/ROADMAP.md",
+            "- 基线：数据库 schema",
+            "locale_keys",
+            "三语各 **{n:,} keys**",
+            "三语各 **{m:,} keys**",
+        ),
+        (
+            "docs/ARCHITECTURE.md",
+            "| 数据库 / 设置 schema |",
+            "db_schema",
+            "| 数据库 / 设置 schema | v{n} /",
+            "| 数据库 / 设置 schema | v{m} /",
+        ),
+        (
+            "docs/ARCHITECTURE.md",
+            "| 数据库 / 设置 schema |",
+            "settings_schema",
+            "/ v{n} |",
+            "/ v{m} |",
+        ),
+        (
+            "docs/ARCHITECTURE.md",
+            "| 翻译 |",
+            "locale_keys",
+            "当前各 {n:,} keys",
+            "当前各 {m:,} keys",
+        ),
+    ],
+    ids=[
+        "contrib-db",
+        "contrib-settings",
+        "contrib-locale",
+        "design-locale",
+        "roadmap-db",
+        "roadmap-settings",
+        "roadmap-locale",
+        "arch-db",
+        "arch-settings",
+        "arch-locale",
+    ],
+)
+def test_current_facts_validator_rejects_anchor_drift(
+    tmp_path, rel_file, marker, field, old_fmt, new_fmt
+) -> None:
+    module = _load_check_release_module()
+    root = _prepare_fact_tree(tmp_path)
+    facts = module.read_authoritative_facts(root)
+    n = facts[field]
+    path = root / rel_file
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        _replace_on_anchor_line(text, marker, old_fmt.format(n=n), new_fmt.format(n=n, m=n + 1)),
+        encoding="utf-8",
+    )
+    errors = module.check_current_facts(root)
+    assert errors, f"{rel_file} anchor drift was not detected"
+    assert any(rel_file.split("/")[-1] in msg for msg in errors)
+    assert module.main(["--root", str(root)]) != 0
+
+
+def test_current_facts_validator_ignores_history_exempts_files_and_requires_anchors(
+    tmp_path, capsys
+) -> None:
+    module = _load_check_release_module()
+    root = _prepare_fact_tree(tmp_path)
+    assert module.main(["--root", str(root)]) == 0
+    assert module.main(["--root", str(PROJECT_ROOT)]) == 0
+    capsys.readouterr()
+
+    historical_block = (
+        "\n历史记录（2026-12-01）：当时数据库 schema **v24**、locale 2,009 keys、"
+        "N-02 基线 2,027 keys 与 1238 passed、9B 1336 passed，均为历史快照不改写。\n"
+    )
+    for rel in (
+        "CONTRIBUTING.md",
+        "docs/ROADMAP.md",
+        "docs/DESIGN_SYSTEM.md",
+        "docs/ARCHITECTURE.md",
+    ):
+        p = root / rel
+        p.write_text(p.read_text(encoding="utf-8") + historical_block, encoding="utf-8")
+    (root / "docs" / "ROADMAP_HISTORY.md").write_text(
+        "- 基线：数据库 schema **v99**、设置 schema **v99**、三语各 **9,999 keys**\n"
+        "当前各 **9,999 keys**\n",
+        encoding="utf-8",
+    )
+    (root / "docs" / "JAPANESE_UI_TERMINOLOGY.md").write_text(
+        "P2-4 口径：当前各 **9,999 keys**\n", encoding="utf-8"
+    )
+    changelog = root / "docs" / "CHANGELOG.md"
+    changelog.write_text(
+        changelog.read_text(encoding="utf-8") + "\n- 历史条目：当前各 **9,999 keys**\n",
+        encoding="utf-8",
+    )
+    assert module.check_current_facts(root) == [], module.check_current_facts(root)
+    assert module.main(["--root", str(root)]) == 0
+
+    contrib = root / "CONTRIBUTING.md"
+    contrib.write_text(
+        "\n".join(
+            line
+            for line in contrib.read_text(encoding="utf-8").splitlines()
+            if "当前数据库 schema" not in line
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    errors = module.check_current_facts(root)
+    assert errors and any("CONTRIBUTING.md" in msg for msg in errors)
+    assert module.main(["--root", str(root)]) == 1
+    assert "current facts" in capsys.readouterr().err

@@ -77,7 +77,7 @@
 ## 打包、脚本与文档
 
 - `packaging/`：`build.ps1`（PyInstaller onedir + libmpv / 许可 / 便携 zip + Inno）、`media_library.spec`、`entry.py`、`MediaLibrary.iss`（UTF-8 BOM）、`verify_install.ps1`、`README-PORTABLE.txt`、`winget/` 与 `scoop/` 清单。
-- `scripts/`：`release.ps1`（校验 / 测试 / 构建 / 可选发布）、`check_release.py`、`benchmark_ui.py`（PF-6 UI / 交互基准与 quick 预算门禁）、`benchmark_search.py`（P2-2 短词索引 vs LIKE）、`coverage_trend.py`（关键服务覆盖率趋势与回退门禁）、`fetch_ci_libmpv.py`（CI 打包冒烟取 libmpv 运行库）、`benchmark_large_library.py`、`benchmark_v1168.py`、`benchmark_v1170.py`、`benchmark_v1170_large.py`、`ui_audit_shots.py`（`shot()` 内嵌 `audit_layout`、支持 `--only` 与 `--strict-audit` 失败非零退出及审计汇总 JSON）、`ui_layout_smoke.py`（默认含 23 个工具对话框 + RV-36 场景，`--dialogs` 可选工具 / 场景名，支持 `--no-show` 原生零弹窗冒烟并输出汇总 JSON）、`generate_package_manifests.py`。
+- `scripts/`：`release.ps1`（校验 / 测试 / 构建 / 可选发布）、`check_release.py`（版本一致性 + RV-37 数据库 / 设置 schema 与三语键数「当前事实」锚点校验）、`benchmark_ui.py`（PF-6 UI / 交互基准与 quick 预算门禁）、`benchmark_search.py`（P2-2 短词索引 vs LIKE）、`coverage_trend.py`（关键服务覆盖率趋势与回退门禁）、`fetch_ci_libmpv.py`（CI 打包冒烟取 libmpv 运行库）、`benchmark_large_library.py`、`benchmark_v1168.py`、`benchmark_v1170.py`、`benchmark_v1170_large.py`、`ui_audit_shots.py`（`shot()` 内嵌 `audit_layout`、支持 `--only` 与 `--strict-audit` 失败非零退出及审计汇总 JSON）、`ui_layout_smoke.py`（默认含 23 个工具对话框 + RV-36 场景，`--dialogs` 可选工具 / 场景名，支持 `--no-show` 原生零弹窗冒烟并输出汇总 JSON）、`generate_package_manifests.py`。
 - 文档索引：
   - 文档总索引与维护约定：[README.md](README.md)（分层、权威顺序、单一事实来源与更新触发条件）
   - 项目思路：[ARCHITECTURE.md](ARCHITECTURE.md)；决策：[DECISIONS.md](DECISIONS.md)；路线：[ROADMAP.md](ROADMAP.md)；已交付历史：[ROADMAP_HISTORY.md](ROADMAP_HISTORY.md)
