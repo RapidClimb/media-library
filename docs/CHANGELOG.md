@@ -11,7 +11,7 @@
 - **界面与入口**：`ui/main_window_chrome.py` 在侧栏「整理」分组下新增智能合集按钮容器（与普通导航同属互斥按钮组）；`ui/main_window_filters.py` 新增 `_reload_saved_filters` 同时加载旧方案 / 智能合集并重建侧栏按钮、`_refresh_smart_collection_counts` 计算每个合集的实时计数与告警并更新按钮文本（`名称 · 计数`）、tooltip 与无障碍名称；`_load_smart_collection` 应用保存的分类、搜索词、标签、匹配模式、收藏、评分、年份、作者 / 声优 / 角色、可用性、完成状态与排序，标题显示合集名，点击普通导航即退出合集；激活合集有失效条件时在结果行追加「失效条件：…」提示；标签被删除的条件会被安全忽略（合集降级为其余条件）并给出告警；损坏 payload 回退默认筛选仍可打开。已保存筛选菜单新增「智能合集」区：打开各合集、将当前条件保存为智能合集…、管理子菜单（用当前条件更新 / 重命名 / 删除）。`ui/main_window_catalog.py` 在每次目录重载时刷新计数与告警，旧 `is_smart = 0` 方案菜单行为不变。
 - **三语**：`locales/{zh_CN,en,ja}.json` 各新增 24 个 `smart.*` key（菜单、侧栏无障碍 / tooltip、告警、错误、激活结果行；各 2,087 → **2,111**），键集合与占位符一致；遵循无中间点 `·` 守卫，日语片假名占比守卫通过。
 - **测试与验证**：新增 `tests/test_smart_collections.py`（5 项）与 `tests/test_smart_collections_ui.py`（5 项，含侧栏实时计数、应用与退出、标签 / 评分变化刷新、标签删除降级告警、损坏 payload、旧方案隔离）。定向 14 套件 **139 passed**（`-W error`）；全仓 Ruff `check .` / `format --check .` **366 files** 全过；CI 同构 `.local/v1.17.1/ci-venv` mypy **191 source files** 零问题；主窗口含智能合集按钮在 1120×680 下布局审计 0 finding。
-- **收口验证（2026-12-24）**：**全量收口基线待验证登记**（干净已提交代码上独立后台全量 pytest、quick UI 与原生 Windows `--no-show` 三档冒烟结果在 `__N05_CLOSEOUT__`）。完成后按「一次只做一个工作项」约定停在 N-05 边界，未自动进入 N-06。
+- **收口验证（2026-12-24，代码 `f2cd08b`）**：**1492 passed / 4 skipped**（`-W error`，631.36s，干净已提交代码，日志 `.local/v1.17.2/n05/full_pytest_n05.log`；较 N-04 基线 1482 增加 10 项新增测试）；Ruff `check` / `format --check` 366 files 全过；CI 同构 `ci-venv` mypy 191 source files 零问题；`check_release.py` 输出 `1.17.1`；quick UI `--quick --check-budgets` → `budgets_ok=true`；原生 Windows `--no-show` 三档冒烟（1 / 1.25 / 1.5 缩放）每档 687、合计 2,061 布局 0 finding（`all_passed=true`，`.local/v1.17.2/n05/smoke_n05/layout_smoke_summary.json`）。完成后按「一次只做一个工作项」约定停在 N-05 边界，未自动进入 N-06。
 
 ### 1B · N-04 有序阅读 / 观看队列（已完成，2026-12-24）
 
