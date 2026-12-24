@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 def build_comic_options_menu(owner: ReaderComicViewMixin) -> EndfieldMenu:
     menu = EndfieldMenu(owner)
     menu.setObjectName("comicOptionsMenu")
+    webtoon_locked = bool(owner._comic_webtoon)
+    fixed_reason = owner._t("reader.comic.webtoon_fixed_tooltip") if webtoon_locked else ""
     direction_group = QActionGroup(menu)
     direction_group.setExclusive(True)
     menu.add_header(owner._t("reader.comic.section_direction"))
@@ -26,6 +28,10 @@ def build_comic_options_menu(owner: ReaderComicViewMixin) -> EndfieldMenu:
         action.setCheckable(True)
         action.setChecked(owner._comic_direction == value)
         action.setData(("direction", value))
+        action.setEnabled(not webtoon_locked)
+        if webtoon_locked:
+            action.setToolTip(fixed_reason)
+            action.setStatusTip(fixed_reason)
         action.triggered.connect(
             lambda _checked=False, option=value: owner._set_comic_direction(option)
         )
@@ -44,6 +50,10 @@ def build_comic_options_menu(owner: ReaderComicViewMixin) -> EndfieldMenu:
         action.setCheckable(True)
         action.setChecked(owner._comic_layout == value)
         action.setData(("layout", value))
+        action.setEnabled(not webtoon_locked)
+        if webtoon_locked:
+            action.setToolTip(fixed_reason)
+            action.setStatusTip(fixed_reason)
         action.triggered.connect(
             lambda _checked=False, option=value: owner._set_comic_layout(option)
         )

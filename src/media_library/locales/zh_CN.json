@@ -1517,6 +1517,7 @@
   "reader.comic.section_layout": "页面布局",
   "reader.comic.section_mode": "滚动模式",
   "reader.comic.webtoon": "Webtoon 连续纵向滚动",
+  "reader.comic.webtoon_fixed_tooltip": "连续纵向滚动固定单列显示，阅读方向与页面布局在切回分页后生效",
   "reader.dialog_title": "打开电子书或漫画",
   "reader.empty": "这本书没有可显示的内容。",
   "reader.error_message": "无法打开这本书：\n{detail}",

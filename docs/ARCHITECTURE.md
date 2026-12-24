@@ -52,7 +52,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin（含会话恢复 `session`、拖放导入 `drop` 与活动入口 `activity`）；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL；大库目录查询经 `CatalogController.query_page` 投递到有界 `JobManager` 后台作业并用信号回主线程，其余后台任务通过 `TaskCenter` / `JobManager` + 信号回到主线程。活动入口只订阅 `TaskCenter.job_event` 并由 `ActivityService` 记录，不另建调度器。漫画阅读器把布局 / 适配纯逻辑放在 `comic_layout.py`，Webtoon 画布与 mixin 分别在 `ui/reader_comic_webtoon.py` / `ui/reader_comic_webtoon_view.py`，分页视图在 `ui/reader_comic_view.py`。
+- **表示层**：`main_window.py` 是门面，按职责拆成 `main_window_*.py` mixin（含会话恢复 `session`、拖放导入 `drop` 与活动入口 `activity`）；重对话框复用 `dialog_scaffold.py`、`list_rows.py` 与 `status_feedback.py`。UI 不直接执行 SQL；大库目录查询经 `CatalogController.query_page` 投递到有界 `JobManager` 后台作业并用信号回主线程，其余后台任务通过 `TaskCenter` / `JobManager` + 信号回到主线程。活动入口只订阅 `TaskCenter.job_event` 并由 `ActivityService` 记录，不另建调度器。漫画阅读器把布局 / 适配纯逻辑放在 `comic_layout.py`，Webtoon 画布与 mixin 分别在 `ui/reader_comic_webtoon.py` / `ui/reader_comic_webtoon_view.py`，分页视图在 `ui/reader_comic_view.py`，选项菜单构建与 Webtoon 方向 / 页型禁用规则在 `ui/reader_comic_options.py`。
 - **应用服务层**：领域逻辑与文件访问集中于此；`media_files.py`、`identity.py`、`path_identity.py`、`filesystem.py` 统一路径身份、排序、目录项与链接判断。只读领域（`images/`、`mixed/`、`storage/`）不提供删除 / 清理能力。
 - **基础设施层**：`database.py` 负责迁移与连接；`paths.py` 决定运行根（冻结态为 exe 上两级，开发态为 `.dev-home/`，可由 `MEDIA_LIBRARY_HOME` 覆盖）；`backup.py` 在迁移前创建并校验快照。
 - **外部适配**：`playback/` 封装 libmpv；`games.py` 用 Windows Job Object 跟踪进程树；`image_plugins.py` 容错注册 AVIF / HEIF；`metadata/` 封装本地解析与在线来源。
@@ -90,8 +90,8 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 |---|---|
 | 版本 / 状态 | 源码 `1.17.1`（2026-12-23 已发布，未签名；annotated tag `v1.17.1`，发布构建基于 `77810d6`）；上一正式发布 `1.17.0`（2026-12-21） |
 | 数据库 / 设置 schema | v25 / v13 |
-| 翻译 | `zh_CN` / `en` / `ja` 各 2,027 keys（P2-4 只改 `ja` 值；片假名占比 14.28%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
-| 源码 / 测试 | 185 个 Python 源文件（`ui/` 102 个；2026-12-23 结构整理 +6，8B-1 新增 `ui/flow_layout.py`，N-02 新增 `comic_layout.py` / `ui/reader_comic_webtoon.py` / `ui/reader_comic_webtoon_view.py`）；121 个 `test_*.py`；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json`；1B 前置基线 **1221 passed / 4 skipped**（`-W error`，453.78s，本地提交 `16cb138`）；N-02 基线 **1238 passed / 4 skipped**（`-W error`，437.22s，本地提交 `0e6e2b5`；Ruff 347 files、mypy 185 source files、`check_release.py` 1.17.1） |
+| 翻译 | `zh_CN` / `en` / `ja` 当前各 2,028 keys（P2-4 片假名优化基线 2,009 keys / 14.28%，N-02 至 2,027，阶段 9B-5 新增 `reader.comic.webtoon_fixed_tooltip`；当前片假名占比 14.31%，见 `docs/JAPANESE_UI_TERMINOLOGY.md`） |
+| 源码 / 测试 | 当前 186 个 Python 源文件（`ui/` 103 个；2026-12-23 结构整理 +6，8B-1 新增 `ui/flow_layout.py`，N-02 新增 `comic_layout.py` / `ui/reader_comic_webtoon.py` / `ui/reader_comic_webtoon_view.py`，阶段 9B-5 N-19 拆出 `ui/reader_comic_options.py`）；当前 123 个 `test_*.py`（N-02 时 121 个，阶段 9B 新增 2 个阅读器测试文件）；阶段 7 基线 1155 passed / 4 skipped（418.52s，覆盖率 85.19%）；1.17.1 早期候选（`5732ee6`）1155 passed / 4 skipped（453.65s，覆盖率 85.16%）；2026-12-23 发布基线 **1167 passed / 4 skipped**（`-W error`，341.51s；分支覆盖率 **85.26%**，175 files，13 个关键服务相对基线均无回退）；关键服务基线见 `docs/coverage_baseline.json`；1B 前置基线 **1221 passed / 4 skipped**（`-W error`，453.78s，本地提交 `16cb138`）；N-02 基线 **1238 passed / 4 skipped**（`-W error`，437.22s，本地提交 `0e6e2b5`；Ruff 347 files、mypy 185 source files、`check_release.py` 1.17.1） |
 | 平台 | Windows 10/11 x64，Python 3.12+，PySide6 6.11.0，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](ROADMAP.md)，发布与构建见 [PACKAGING.md](PACKAGING.md)。

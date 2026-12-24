@@ -1517,6 +1517,7 @@
   "reader.comic.section_layout": "Page layout",
   "reader.comic.section_mode": "Scroll mode",
   "reader.comic.webtoon": "Webtoon continuous scroll",
+  "reader.comic.webtoon_fixed_tooltip": "Fixed to a single column during continuous scroll. Reading direction and page layout apply after switching back to paged mode",
   "reader.dialog_title": "Open a book or comic",
   "reader.empty": "This book has no readable content.",
   "reader.error_message": "Could not open this book:\n{detail}",

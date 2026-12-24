@@ -167,3 +167,200 @@ def test_comic_programmatic_layout_mode_keeps_controls_at_bottom(qapp, tmp_path)
             assert dialog.page_index == 1
     finally:
         _dispose(dialog, qapp)
+
+
+_RV31_REASONS = {
+    "zh_CN": "连续纵向滚动固定单列显示，阅读方向与页面布局在切回分页后生效",
+    "en": (
+        "Fixed to a single column during continuous scroll. Reading direction "
+        "and page layout apply after switching back to paged mode"
+    ),
+    "ja": "連続スクロール中は 1 列に固定されます。読む向きとページ配置は標準に戻ると反映されます",
+}
+
+_RV31_EXPECTED_CHECKED = {
+    ("direction", "ltr"): False,
+    ("direction", "rtl"): True,
+    ("layout", "single"): False,
+    ("layout", "double"): True,
+    ("layout", "manga_double"): False,
+}
+
+
+def _menu_by_data(menu):
+    return {action.data(): action for action in menu.actions() if action.data() is not None}
+
+
+def _assert_webtoon_locked(menu, expected_reason: str, expected_checked: dict) -> None:
+    assert menu.toolTipsVisible() is True
+    assert menu.sizeHint().width() <= 520
+    by_data = _menu_by_data(menu)
+    for data_key, expected_state in expected_checked.items():
+        action = by_data[data_key]
+        assert action.isEnabled() is False
+        assert action.isChecked() is expected_state
+        assert action.toolTip() == expected_reason
+        assert action.statusTip() == expected_reason
+    for fit_value in ("height", "width", "original"):
+        assert by_data[("fit", fit_value)].isEnabled() is True
+
+
+@pytest.mark.parametrize("language", ["zh_CN", "en", "ja"])
+def test_comic_webtoon_disables_direction_and_layout_actions_with_reason(
+    qapp, tmp_path, language: str
+) -> None:
+    context = _context(tmp_path, f"rv31-{language}-home")
+    context.translator.set_language(language)
+    path = _six_page_cbz(tmp_path, f"rv31-{language}.cbz")
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    menus = []
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._t = context.translator.tr
+        reason = _RV31_REASONS[language]
+        assert "·" not in reason
+        assert context.translator.tr("reader.comic.webtoon_fixed_tooltip") == reason
+
+        for key, value in (("direction", "rtl"), ("layout", "double")):
+            menu = dialog._build_comic_options_menu()
+            menus.append(menu)
+            actions = _menu_by_data(menu)
+            assert actions[(key, value)].isEnabled() is True
+            actions[(key, value)].trigger()
+            qapp.processEvents()
+            _wait_comic_loaded(dialog, qapp)
+        assert (dialog._comic_direction, dialog._comic_layout) == ("rtl", "double")
+
+        enter_menu = dialog._build_comic_options_menu()
+        menus.append(enter_menu)
+        _menu_by_data(enter_menu)[("webtoon", False)].trigger()
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        assert dialog._comic_webtoon is True
+
+        menu = dialog._build_comic_options_menu()
+        menus.append(menu)
+        _assert_webtoon_locked(menu, reason, _RV31_EXPECTED_CHECKED)
+        for data_key in _RV31_EXPECTED_CHECKED:
+            _menu_by_data(menu)[data_key].trigger()
+        qapp.processEvents()
+
+        assert (dialog._comic_direction, dialog._comic_layout) == ("rtl", "double")
+        saved = context.settings_store.load()
+        assert (saved.reader_comic_direction, saved.reader_comic_layout) == ("rtl", "double")
+
+        rebuilt = dialog._build_comic_options_menu()
+        menus.append(rebuilt)
+        _assert_webtoon_locked(rebuilt, reason, _RV31_EXPECTED_CHECKED)
+
+        _menu_by_data(rebuilt)[("fit", "width")].trigger()
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _pump(qapp, 0.05)
+        assert dialog._comic_fit == "width"
+        assert context.settings_store.load().reader_comic_fit == "width"
+        assert (dialog._comic_direction, dialog._comic_layout) == ("rtl", "double")
+        after_fit = dialog._build_comic_options_menu()
+        menus.append(after_fit)
+        _assert_webtoon_locked(after_fit, reason, _RV31_EXPECTED_CHECKED)
+        _menu_by_data(after_fit)[("fit", "height")].trigger()
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+
+        exit_menu = dialog._build_comic_options_menu()
+        menus.append(exit_menu)
+        _menu_by_data(exit_menu)[("webtoon", True)].trigger()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_webtoon is False
+        assert dialog._stack.currentWidget() is dialog._comic_page
+        assert dialog._comic_layout == "double"
+        assert dialog._comic_direction == "rtl"
+        assert dialog._comic_spreads == ((0, 1), (2, 3), (4, 5))
+        assert dialog._comic_hint_label.text() == context.translator.tr("reader.hint_rtl")
+
+        paged_after = dialog._build_comic_options_menu()
+        menus.append(paged_after)
+        for data_key in _RV31_EXPECTED_CHECKED:
+            action = _menu_by_data(paged_after)[data_key]
+            assert action.isEnabled() is True
+            assert action.toolTip() == action.text()
+            assert action.statusTip() == ""
+        assert _menu_by_data(paged_after)[("direction", "rtl")].isChecked() is True
+        assert _menu_by_data(paged_after)[("layout", "double")].isChecked() is True
+
+        _menu_by_data(paged_after)[("direction", "ltr")].trigger()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_direction == "ltr"
+        assert context.settings_store.load().reader_comic_direction == "ltr"
+
+        single_menu = dialog._build_comic_options_menu()
+        menus.append(single_menu)
+        _menu_by_data(single_menu)[("layout", "single")].trigger()
+        qapp.processEvents()
+        _wait_comic_loaded(dialog, qapp)
+        assert dialog._comic_layout == "single"
+        assert context.settings_store.load().reader_comic_layout == "single"
+        assert dialog._comic_spreads == ((0,), (1,), (2,), (3,), (4,), (5,))
+    finally:
+        for m in menus:
+            m.close()
+            m.deleteLater()
+        qapp.processEvents()
+        _dispose(dialog, qapp)
+        context.translator.set_language("zh_CN")
+
+
+def test_comic_webtoon_menu_state_reopens_with_disabled_prefs(qapp, tmp_path) -> None:
+    context = _context(tmp_path, "rv31-reopen-home")
+    path = _six_page_cbz(tmp_path, "rv31-reopen.cbz")
+    first = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    menus = []
+    try:
+        _wait_comic_loaded(first, qapp)
+        first._set_comic_direction("rtl")
+        first._set_comic_layout("manga_double")
+        first._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(first, qapp)
+        assert context.settings_store.load().reader_comic_webtoon is True
+    finally:
+        _dispose(first, qapp)
+
+    reopened = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        if reopened._comic_webtoon:
+            _wait_webtoon_ready(reopened, qapp)
+        else:
+            _wait_comic_loaded(reopened, qapp)
+        assert reopened._comic_webtoon is True
+        expected = dict(_RV31_EXPECTED_CHECKED)
+        expected[("layout", "single")] = False
+        expected[("layout", "double")] = False
+        expected[("layout", "manga_double")] = True
+        menu = reopened._build_comic_options_menu()
+        menus.append(menu)
+        _assert_webtoon_locked(menu, _RV31_REASONS["zh_CN"], expected)
+
+        reopened._set_comic_webtoon(False)
+        qapp.processEvents()
+        _wait_comic_loaded(reopened, qapp)
+        paged_menu = reopened._build_comic_options_menu()
+        menus.append(paged_menu)
+        actions = _menu_by_data(paged_menu)
+        for data_key in expected:
+            assert actions[data_key].isEnabled() is True
+            assert actions[data_key].toolTip() == actions[data_key].text()
+            assert actions[data_key].statusTip() == ""
+        assert actions[("direction", "rtl")].isChecked() is True
+        assert actions[("layout", "manga_double")].isChecked() is True
+        assert reopened._comic_layout == "manga_double"
+        assert reopened._comic_spreads == ((0,), (1, 2), (3, 4), (5,))
+    finally:
+        for m in menus:
+            m.close()
+            m.deleteLater()
+        qapp.processEvents()
+        _dispose(reopened, qapp)

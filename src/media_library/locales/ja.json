@@ -1517,6 +1517,7 @@
   "reader.comic.section_layout": "ページ配置",
   "reader.comic.section_mode": "スクロール表示",
   "reader.comic.webtoon": "Webtoon の連続スクロール",
+  "reader.comic.webtoon_fixed_tooltip": "連続スクロール中は 1 列に固定されます。読む向きとページ配置は標準に戻ると反映されます",
   "reader.dialog_title": "書籍または漫画を開く",
   "reader.empty": "この書籍には読める内容がありません。",
   "reader.error_message": "この書籍を開けませんでした：\n{detail}",
