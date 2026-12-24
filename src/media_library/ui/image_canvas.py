@@ -8,11 +8,14 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPen,
     QPixmap,
     QResizeEvent,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
+
+from .paint_kit import widget_token
 
 
 class ImageViewCanvas(QLabel):
@@ -35,6 +38,7 @@ class ImageViewCanvas(QLabel):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._bordered = True
         self._source: QPixmap | None = None
         self._image_size = QSize()
         self._zoom = 0.0
@@ -71,6 +75,16 @@ class ImageViewCanvas(QLabel):
     @property
     def fit_mode(self) -> bool:
         return self._fit_mode
+
+    @property
+    def bordered(self) -> bool:
+        """Whether loaded images get a 1 px ``rule`` frame (for N-10 overlay opt-out)."""
+        return self._bordered
+
+    def set_bordered(self, bordered: bool) -> None:
+        if self._bordered != bool(bordered):
+            self._bordered = bool(bordered)
+            self.update()
 
     @property
     def offset(self) -> QPointF:
@@ -239,6 +253,15 @@ class ImageViewCanvas(QLabel):
             source,
             QRectF(source.rect()),
         )
+        if self._bordered:
+            left_i = int(left + 0.5)
+            top_i = int(top + 0.5)
+            w_i = max(1, int(round(width)))
+            h_i = max(1, int(round(height)))
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            painter.setPen(QPen(widget_token(self, "rule"), 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(left_i, top_i, w_i - 1, h_i - 1)
         painter.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override

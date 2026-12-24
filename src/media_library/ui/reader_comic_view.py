@@ -46,12 +46,44 @@ from ..comic_layout import (
 from ..reader import ReaderError, comic_locator, probe_comic_page_sizes, read_comic_page
 from .endfield import token_color
 from .endfield_menu import EndfieldMenu
-from .paint_kit import ui_font
+from .paint_kit import ui_font, widget_token
 from .reader_comic_webtoon import ComicWebtoonView
 from .reader_comic_webtoon_view import ReaderComicWebtoonMixin
 from .reader_view_base import coerce_index
 
 logger = logging.getLogger(__name__)
+
+
+class _ComicPageLabel(QLabel):
+    """Page label adding a 1 px ``rule`` frame without touching pixmap pixels.
+
+    Loading / error states have a null pixmap and therefore draw no border.
+    """
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().paintEvent(event)
+        pm = self.pixmap()
+        if pm is None or pm.isNull():
+            return
+        rect = self.contentsRect()
+        pm_w, pm_h = pm.width(), pm.height()
+        align = self.alignment()
+        if align & Qt.AlignmentFlag.AlignHCenter:
+            x = rect.left() + (rect.width() - pm_w) // 2
+        elif align & Qt.AlignmentFlag.AlignRight:
+            x = rect.right() - pm_w + 1
+        else:
+            x = rect.left()
+        if align & Qt.AlignmentFlag.AlignVCenter:
+            y = rect.top() + (rect.height() - pm_h) // 2
+        elif align & Qt.AlignmentFlag.AlignBottom:
+            y = rect.bottom() - pm_h + 1
+        else:
+            y = rect.top()
+        painter = QPainter(self)
+        painter.setPen(QPen(widget_token(self, "rule"), 1))
+        painter.drawRect(x, y, pm_w - 1, pm_h - 1)
+        painter.end()
 
 
 class _DecodeToken:
@@ -279,7 +311,7 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
         self._comic_scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._comic_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._comic_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._page_label = QLabel(self._comic_scroll)
+        self._page_label = _ComicPageLabel(self._comic_scroll)
         self._page_label.setObjectName("readerPage")
         self._page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._page_label.setWordWrap(True)

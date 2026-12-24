@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import QFrame, QScrollArea, QWidget
 
 from .endfield import token_color
-from .paint_kit import ui_font
+from .paint_kit import ui_font, widget_token
 
 
 class ComicWebtoonCanvas(QWidget):
@@ -150,9 +150,19 @@ class ComicWebtoonCanvas(QWidget):
             rect = self.page_rect(index)
             image = self._images.get(index)
             if image is not None and not image.isNull():
-                painter.drawImage(
-                    self.target_rect(index), image, QRectF(0.0, 0.0, image.width(), image.height())
-                )
+                target = self.target_rect(index)
+                painter.drawImage(target, image, QRectF(0.0, 0.0, image.width(), image.height()))
+                # Frame the fitted target rect, not the full-width page slot.
+                tx = int(target.left() + 0.5)
+                ty = int(target.top() + 0.5)
+                tw = max(1, int(round(target.width())))
+                th = max(1, int(round(target.height())))
+                painter.save()
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                painter.setPen(QPen(widget_token(self, "rule"), 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(tx, ty, tw - 1, th - 1)
+                painter.restore()
                 continue
             painter.fillRect(rect, panel_color)
             painter.setPen(QPen(border_color, 1))
