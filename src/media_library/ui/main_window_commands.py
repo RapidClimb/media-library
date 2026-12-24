@@ -59,7 +59,7 @@ TOOL_COMMANDS: tuple[ToolCommandMeta, ...] = (
     ToolCommandMeta(
         "manage",
         "library.roots.button",
-        "library.roots.button_tooltip",
+        "settings.roots.title",
         "_open_roots_dialog",
         ("command.keyword.open", "command.keyword.folder"),
     ),

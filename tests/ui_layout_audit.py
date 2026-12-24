@@ -267,9 +267,14 @@ def audit_label_fit(root: QWidget) -> list[LayoutFinding]:
     keys, sidebar brand) without any geometry warning.  ElidedLabel and
     word-wrapped / WrappedLabel copy are excluded: the former elides on
     purpose and the latter is covered by :func:`audit_wrapped_labels`.
+
+    Width is measured with ``QFontMetrics.horizontalAdvance`` (Qt's own layout
+    metric, including letter-spacing and fallback shaping) rather than the
+    conservative per-em CJK budget estimate in ``paint_kit.text_width``: that
+    estimate deliberately over-reserves width for layout budgets and reports
+    false positives on native DirectWrite proportional kana advances.
     """
     from media_library.ui.endfield_widgets import ElidedLabel
-    from media_library.ui.paint_kit import text_width
 
     findings: list[LayoutFinding] = []
     for label in root.findChildren(QLabel):
@@ -288,7 +293,7 @@ def audit_label_fit(root: QWidget) -> list[LayoutFinding]:
         height = label.height()
         if width <= 0 or height <= 0:
             continue
-        needed = text_width(text, label.font())
+        needed = QFontMetrics(label.font()).horizontalAdvance(text)
         if needed > width + _TOLERANCE:
             findings.append(
                 LayoutFinding(

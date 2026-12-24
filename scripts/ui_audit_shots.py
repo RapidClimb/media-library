@@ -13,6 +13,7 @@ capture the same surfaces on the real Windows platform.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -28,12 +29,15 @@ os.environ["MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE"] = "1"
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+if str(ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tests"))
 
 from PIL import Image, ImageDraw  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from ui_layout_audit import audit_layout  # noqa: E402
 
 from media_library.app import bootstrap  # noqa: E402
-from media_library.media_files import discover_media_files  # noqa: E402
+from media_library.media_files import MediaFile, discover_media_files  # noqa: E402
 from media_library.metadata import MetadataCandidate  # noqa: E402
 from media_library.metadata.covers import cover_filename  # noqa: E402
 from media_library.reader import ReadingPositions, text_locator  # noqa: E402
@@ -81,6 +85,24 @@ def _make_image(
     draw.rectangle((0, int(height * 0.82), width, height), fill=tuple(int(c * 0.45) for c in base))
     draw.text((int(width * 0.06), int(height * 0.06)), label, fill=(240, 240, 240))
     img.save(path)
+
+
+def _make_quadrant_image(path: Path, width: int, height: int) -> None:
+    """Four saturated quadrants (red/green/blue/yellow) for crop/order visibility."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGB", (width, height), (220, 30, 30))
+    draw = ImageDraw.Draw(img)
+    mid_x, mid_y = width // 2, height // 2
+    draw.rectangle((0, 0, mid_x - 1, mid_y - 1), fill=(220, 30, 30))
+    draw.rectangle((mid_x, 0, width - 1, mid_y - 1), fill=(30, 190, 50))
+    draw.rectangle((0, mid_y, mid_x - 1, height - 1), fill=(30, 60, 220))
+    draw.rectangle((mid_x, mid_y, width - 1, height - 1), fill=(230, 200, 20))
+    img.save(path)
+
+
+def _make_white_image(path: Path, width: int, height: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (width, height), (255, 255, 255)).save(path)
 
 
 def _seed(home: Path, work: Path) -> None:
@@ -154,13 +176,33 @@ def _seed(home: Path, work: Path) -> None:
     reader.mkdir(parents=True, exist_ok=True)
     (reader / "夜航船.txt").write_text("\n\n".join(chapters), encoding="utf-8")
     comic = reader / "短篇漫画.cbz"
+    # Stage 9C-4 (RV-36): mix quadrants, pure-white pages and wide/narrow pages so
+    # crop, direction and border blending are visible directly in screenshots.
+    page_specs = (
+        ("quad", 900, 1300),
+        ("white", 900, 1300),
+        ("quad_wide", 1800, 900),
+        ("quad_narrow", 500, 1800),
+        ("white_tall", 800, 1400),
+        ("palette", 900, 1300),
+    )
     with zipfile.ZipFile(comic, "w") as archive:
-        for index in range(3):
-            base, accent = PALETTE[index % len(PALETTE)]
+        for index, (kind, pw, ph) in enumerate(page_specs):
             tmp = work / f"_page{index}.png"
-            _make_image(tmp, 900, 1300, base, accent, f"PAGE {index + 1}")
+            if kind.startswith("quad"):
+                _make_quadrant_image(tmp, pw, ph)
+            elif kind.startswith("white"):
+                _make_white_image(tmp, pw, ph)
+            else:
+                base, accent = PALETTE[0]
+                _make_image(tmp, pw, ph, base, accent, f"PAGE {index + 1}")
             archive.write(tmp, f"{index + 1:02d}.png")
             tmp.unlink()
+
+    # Standalone viewer plates live outside library roots so scanning is unaffected.
+    viewer_dir = work / "viewer_fixtures"
+    _make_white_image(viewer_dir / "white_plate.png", 1200, 700)
+    _make_quadrant_image(viewer_dir / "quad_plate.png", 1400, 900)
 
 
 def _seed_metadata(context) -> list:
@@ -282,6 +324,16 @@ def _capture(app: QApplication, argv: list[str]) -> int:
         help="main / settings / reader / fulltext / new dialogs only",
     )
     parser.add_argument("--tag", default="", help="filename suffix, e.g. light / dark / 150")
+    parser.add_argument(
+        "--strict-audit",
+        action="store_true",
+        help="exit with status 1 when any captured shot's audit_layout reports findings",
+    )
+    parser.add_argument(
+        "--only",
+        default="",
+        help="comma-separated shot names to capture (default: all)",
+    )
     args = parser.parse_args(argv)
 
     out = (ROOT / args.output) if not Path(args.output).is_absolute() else Path(args.output)
@@ -327,6 +379,8 @@ def _capture(app: QApplication, argv: list[str]) -> int:
     suffix = f"__{args.lang}__{args.theme}"
     if args.tag:
         suffix += f"__{args.tag}"
+    only_names = {part.strip() for part in args.only.split(",") if part.strip()} or None
+    audit_records: list[dict] = []
 
     def settle(count: int = 20, delay: float = 0.005) -> None:
         for _ in range(count):
@@ -334,12 +388,38 @@ def _capture(app: QApplication, argv: list[str]) -> int:
             time.sleep(delay)
 
     def shot(name: str, widget) -> None:
+        if only_names is not None and name not in only_names:
+            return
         settle(24)
+        findings = list(audit_layout(widget))
         filename = f"{name}{suffix}.png"
         ok = widget.grab().save(str(out / filename))
-        print(f"SHOT {filename} ok={ok} size={widget.width()}x{widget.height()}", flush=True)
+        audit_records.append(
+            {
+                "shot": name,
+                "file": filename,
+                "ok": bool(ok),
+                "width": widget.width(),
+                "height": widget.height(),
+                "finding_count": len(findings),
+                "findings": [str(item) for item in findings],
+            }
+        )
+        print(
+            f"SHOT {filename} ok={ok} size={widget.width()}x{widget.height()} "
+            f"audit_findings={len(findings)}",
+            flush=True,
+        )
+        for finding in findings:
+            print(f"AUDIT_DETAIL {filename} {finding}", flush=True)
 
-    def guard(name: str, factory) -> None:
+    def guard(name: str, factory, *, shot_names: tuple[str, ...] = ()) -> None:
+        if (
+            only_names is not None
+            and name not in only_names
+            and not any(item in only_names for item in shot_names)
+        ):
+            return
         try:
             widget = factory()
         except Exception:
@@ -454,12 +534,77 @@ def _capture(app: QApplication, argv: list[str]) -> int:
         settle(6)
         dialog = ReaderDialog(context, comic, window)
         dialog.show()
-        settle(40)
+        settle(50, 0.01)
         shot("reader_comic", dialog)
         dialog.close()
         settle(6)
 
-    guard("reader", capture_reader)
+        # Stage 9C-4 (RV-36): non-immersive paged + Webtoon wide/narrow/quadrant shots.
+        reader_shot_names = {
+            "reader_comic_standard",
+            "reader_comic_webtoon",
+            "reader_comic_webtoon_wide_narrow",
+        }
+        if only_names is None or (reader_shot_names & only_names):
+            dialog = ReaderDialog(context, comic, window)
+            dialog.show()
+            settle(50, 0.01)
+            dialog._immersive_button.setChecked(False)
+            settle(50, 0.01)
+            shot("reader_comic_standard", dialog)
+            if dialog._comic_fit != "width":
+                dialog._set_comic_fit("width")
+                settle(30, 0.01)
+            dialog._set_comic_webtoon(True)
+            settle(90, 0.01)
+            shot("reader_comic_webtoon", dialog)
+            view = dialog._comic_webtoon_view
+            view.scroll_to_page(2)
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not {2, 3}.issubset(view.loaded_indices()):
+                settle(50, 0.01)
+            settle(80, 0.01)
+            shot("reader_comic_webtoon_wide_narrow", dialog)
+            dialog.close()
+            settle(6)
+
+    guard(
+        "reader",
+        capture_reader,
+        shot_names=(
+            "reader_text",
+            "reader_comic",
+            "reader_comic_standard",
+            "reader_comic_webtoon",
+            "reader_comic_webtoon_wide_narrow",
+        ),
+    )
+
+    def capture_image_viewer() -> None:
+        from media_library.ui.image_viewer import ImageViewerDialog
+
+        viewer_dir = work / "viewer_fixtures"
+        files = [
+            MediaFile(viewer_dir / "white_plate.png", "white_plate.png"),
+            MediaFile(viewer_dir / "quad_plate.png", "quad_plate.png"),
+        ]
+        dialog = ImageViewerDialog(context, None, files, window, title="Audit plates")
+        dialog.show()
+        settle(40, 0.01)
+        dialog.resize(1120, 680)
+        settle(50, 0.01)
+        shot("image_viewer", dialog)
+        dialog.resize(640, 420)
+        settle(50, 0.01)
+        shot("image_viewer_min", dialog)
+        dialog.close()
+        settle(6)
+
+    guard(
+        "image_viewer",
+        capture_image_viewer,
+        shot_names=("image_viewer", "image_viewer_min"),
+    )
 
     from media_library.ui.continue_reading_dialog import ContinueReadingDialog
 
@@ -601,7 +746,28 @@ def _capture(app: QApplication, argv: list[str]) -> int:
         context.close()
     except Exception:
         pass
+    total_findings = sum(record["finding_count"] for record in audit_records)
+    summary = {
+        "lang": args.lang,
+        "theme": args.theme,
+        "tag": args.tag,
+        "platform": app.platformName(),
+        "strict_audit": bool(args.strict_audit),
+        "shots": len(audit_records),
+        "finding_count": total_findings,
+        "shots_with_findings": sum(1 for record in audit_records if record["finding_count"]),
+        "records": audit_records,
+    }
+    summary_path = out / f"audit_summary{suffix}.json"
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(
+        f"AUDIT_SUMMARY file={summary_path.name} shots={len(audit_records)} "
+        f"finding_count={total_findings} strict_audit={int(bool(args.strict_audit))}",
+        flush=True,
+    )
     print("DONE", flush=True)
+    if args.strict_audit and total_findings > 0:
+        return 1
     return 0
 
 

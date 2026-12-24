@@ -20,7 +20,9 @@ With ``--output`` the parent stores screenshots under
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,8 +30,32 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "tests") not in sys.path:
-    sys.path.insert(0, str(ROOT / "tests"))
+for _entry in (str(ROOT / "src"), str(ROOT / "tests")):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
+
+
+def resolve_dialog_targets(dialog_names: list[str]) -> tuple[list[str], list[str]]:
+    """Split CLI ``--dialogs`` into ``(tool_dialogs, audit_scenes)`` and validate.
+
+    Empty *dialog_names* selects all 23 tool dialogs plus all RV-36 scenes.
+    """
+    from ui_layout_audit import AUDIT_DIALOG_NAMES
+    from ui_reader_audit_scenes import DEFAULT_SMOKE_SCENES, SCENE_REGISTRY
+
+    expanded = [part.strip() for raw in dialog_names for part in raw.split(",") if part.strip()]
+    if not expanded:
+        return list(AUDIT_DIALOG_NAMES), list(DEFAULT_SMOKE_SCENES)
+    tools: list[str] = []
+    scenes: list[str] = []
+    for name in expanded:
+        if name in AUDIT_DIALOG_NAMES:
+            tools.append(name)
+        elif name in SCENE_REGISTRY:
+            scenes.append(name)
+        else:
+            raise ValueError(f"unknown dialog or audit scene name: {name!r}")
+    return tools, scenes
 
 
 def _settle(app, budget_ms: int = 30) -> None:
@@ -38,6 +64,32 @@ def _settle(app, budget_ms: int = 30) -> None:
         app.processEvents()
         time.sleep(0.002)
     app.processEvents()
+
+
+def _enable_dont_show_on_screen() -> None:
+    """Set ``Qt.WA_DontShowOnScreen`` on every top-level window before showing.
+
+    Keeps native ``windows`` QPA (DirectWrite font stack and real layout logic)
+    while never popping visible desktop windows or stealing focus.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWidget
+
+    original_show = QWidget.show
+    original_set_visible = QWidget.setVisible
+
+    def silent_show(widget) -> None:
+        if widget.isWindow():
+            widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        original_show(widget)
+
+    def silent_set_visible(widget, visible: bool) -> None:
+        if visible and widget.isWindow():
+            widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        original_set_visible(widget, visible)
+
+    QWidget.show = silent_show
+    QWidget.setVisible = silent_set_visible
 
 
 def _run_child(args: argparse.Namespace) -> int:
@@ -57,6 +109,8 @@ def _run_child(args: argparse.Namespace) -> int:
     from media_library.ui.theme import apply_app_style
 
     app = QApplication.instance() or QApplication([sys.argv[0]])
+    if getattr(args, "no_show", False):
+        _enable_dont_show_on_screen()
     languages = ("zh_CN", "en", "ja") if args.lang == "all" else (args.lang,)
     themes = [theme.strip() for theme in args.themes.split(",") if theme.strip()]
     shots_dir = Path(args.shots_dir) if args.shots_dir else None
@@ -70,6 +124,13 @@ def _run_child(args: argparse.Namespace) -> int:
         env = create_audit_env(home)
         window = create_audit_window(app, env)
         factories = dialog_factories(env, window)
+        tool_names, scene_names = resolve_dialog_targets(args.dialogs)
+        from ui_reader_audit_scenes import (
+            SCENE_REGISTRY,
+            create_scene_dialog,
+            scene_allows_theme,
+        )
+
         failures: list[str] = []
         audited = 0
         try:
@@ -87,7 +148,47 @@ def _run_child(args: argparse.Namespace) -> int:
                 for language in languages:
                     window.set_language(language)
                     _settle(app, 40)
-                    for dialog_name in args.dialogs:
+                    for dialog_name in [*tool_names, *scene_names]:
+                        if dialog_name in SCENE_REGISTRY:
+                            if not scene_allows_theme(dialog_name, theme):
+                                continue
+                            scene = SCENE_REGISTRY[dialog_name]
+                            dialog, cleanup = create_scene_dialog(
+                                env,
+                                window,
+                                app,
+                                dialog_name,
+                                initial_size=scene.sizes[0],
+                            )
+                            try:
+                                for req_width, req_height in scene.sizes:
+                                    dialog.resize(req_width, req_height)
+                                    _settle(app, 40)
+                                    findings = audit_layout(dialog)
+                                    audited += 1
+                                    if findings:
+                                        actual_w, actual_h = dialog.width(), dialog.height()
+                                        size_text = f"{actual_w}x{actual_h}"
+                                        if (actual_w, actual_h) != (req_width, req_height):
+                                            size_text += f" (requested {req_width}x{req_height})"
+                                        label = (
+                                            f"[scale {args.scale}] [theme {theme}] {dialog_name}"
+                                            f" [{language}]"
+                                        )
+                                        failures.append(
+                                            format_findings(f"{label} at {size_text}", findings)
+                                        )
+                                if language == "zh_CN":
+                                    shot_w, shot_h = scene.sizes[-1]
+                                    dialog.resize(shot_w, shot_h)
+                                    _settle(app, 40)
+                                    capture(
+                                        dialog,
+                                        f"{dialog_name}__zh_CN__scale{args.scale}{theme_suffix}.png",
+                                    )
+                            finally:
+                                cleanup()
+                            continue
                         dialog = factories[dialog_name]()
                         try:
                             dialog.show()
@@ -194,6 +295,20 @@ def _run_child(args: argparse.Namespace) -> int:
         (shots_dir / f"layout_smoke_scale{args.scale}.log").write_text(
             "\n".join(failures), encoding="utf-8"
         )
+        scale_summary = {
+            "scale": args.scale,
+            "platform": QApplication.platformName(),
+            "no_show": bool(getattr(args, "no_show", False)),
+            "audited": audited,
+            "finding_groups": len(failures),
+            "tool_dialogs": tool_names,
+            "scenes": scene_names,
+            "failures": failures,
+        }
+        (shots_dir / f"layout_smoke_scale{args.scale}.json").write_text(
+            json.dumps(scale_summary, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     print(
         f"[scale {args.scale}] checked {audited} dialog/window layouts, "
         f"{len(failures)} finding group(s)"
@@ -204,9 +319,11 @@ def _run_child(args: argparse.Namespace) -> int:
 
 
 def _run_parent(args: argparse.Namespace) -> int:
+    resolve_dialog_targets(args.dialogs)
     scales = [scale.strip() for scale in args.scales.split(",") if scale.strip()]
     platform_name = args.platform or ("windows" if sys.platform == "win32" else "offscreen")
     failed_scales: list[str] = []
+    per_scale: dict[str, int] = {}
     for scale in scales:
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
@@ -225,6 +342,8 @@ def _run_parent(args: argparse.Namespace) -> int:
         ]
         if args.themes:
             command.extend(["--themes", args.themes])
+        if args.no_show:
+            command.append("--no-show")
         if args.dialogs:
             command.append("--dialogs")
             command.extend(args.dialogs)
@@ -234,10 +353,41 @@ def _run_parent(args: argparse.Namespace) -> int:
                 output = ROOT / output
             shots_dir = output / f"shots_windows_{scale.replace('.', '_')}"
             command.extend(["--shots-dir", str(shots_dir)])
-        print(f"== layout smoke at QT_SCALE_FACTOR={scale} ({platform_name}) ==")
-        result = subprocess.run(command, env=env, cwd=str(ROOT))
+        print(f"== layout smoke at QT_SCALE_FACTOR={scale} ({platform_name}) ==", flush=True)
+        result = subprocess.run(
+            command,
+            env=env,
+            cwd=str(ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        sys.stdout.write(result.stdout or "")
+        sys.stdout.flush()
+        match = re.search(r"checked (\d+) dialog/window layouts", result.stdout or "")
+        per_scale[scale] = int(match.group(1)) if match else 0
         if result.returncode != 0:
             failed_scales.append(scale)
+    summary = {
+        "platform": platform_name,
+        "no_show": bool(args.no_show),
+        "per_scale": per_scale,
+        "total_layouts": sum(per_scale.values()),
+        "all_passed": not failed_scales,
+        "failed_scales": failed_scales,
+    }
+    if args.output:
+        output = Path(args.output)
+        if not output.is_absolute():
+            output = ROOT / output
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "layout_smoke_summary.json").write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    print(f"layout smoke summary: per-scale {per_scale}, total {summary['total_layouts']} layouts")
     if failed_scales:
         print(f"layout smoke FAILED at scale factor(s): {', '.join(failed_scales)}")
         return 1
@@ -272,22 +422,26 @@ def main(argv: list[str] | None = None) -> int:
         help="Qt platform override (default: windows on Windows, offscreen elsewhere)",
     )
     parser.add_argument(
+        "--no-show",
+        action="store_true",
+        help="set Qt.WA_DontShowOnScreen on windows so native smoke shows no desktop popups",
+    )
+    parser.add_argument(
         "--dialogs",
         nargs="*",
         default=[],
-        help=argparse.SUPPRESS,
+        help=(
+            "optional tool dialog names and/or audit scene names "
+            "(default: 23 tool dialogs plus all RV-36 scenes)"
+        ),
     )
     args = parser.parse_args(argv)
+    try:
+        resolve_dialog_targets(args.dialogs)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.child:
-        if not args.dialogs:
-            from ui_layout_audit import AUDIT_DIALOG_NAMES
-
-            args.dialogs = list(AUDIT_DIALOG_NAMES)
         return _run_child(args)
-    if not args.dialogs:
-        from ui_layout_audit import AUDIT_DIALOG_NAMES
-
-        args.dialogs = list(AUDIT_DIALOG_NAMES)
     return _run_parent(args)
 
 

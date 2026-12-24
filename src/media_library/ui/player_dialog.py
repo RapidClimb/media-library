@@ -586,11 +586,22 @@ class PlayerDialog(CenteredDialog):
         return panel
 
     def _mini_button(
-        self, parent: QWidget, text: str, tooltip: str, slot, width: int
+        self,
+        parent: QWidget,
+        text: str,
+        tooltip: str,
+        slot,
+        width: int,
+        *,
+        fit_text: bool = False,
     ) -> QPushButton:
         button = QPushButton(text, parent)
         button.setObjectName("miniButton")
-        button.setFixedSize(width, 28)
+        # Text-labeled mini buttons never shrink below their own sizeHint:
+        # ChamferButton paints mini labels at 13px, and its sizeHint reserves
+        # text width + 34px (min 58), which leaves ample room for 13px labels.
+        fixed_width = max(width, button.sizeHint().width()) if fit_text else width
+        button.setFixedSize(fixed_width, 28)
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
         button.clicked.connect(slot)
@@ -682,11 +693,14 @@ class PlayerDialog(CenteredDialog):
             t("player.subtitle.delay_reset_tip"),
             self._reset_subtitle_delay,
             46,
+            fit_text=True,
         )
         grid.addWidget(self._subtitle_delay_back, 2, 1)
         grid.addWidget(self._subtitle_delay_value, 2, 2)
         grid.addWidget(self._subtitle_delay_forward, 2, 3)
-        grid.addWidget(self._subtitle_delay_reset, 2, 4)
+        # Put the text reset button on its own row spanning cols 1-3 so it gets
+        # its full sizeHint width without widening the delay column minima.
+        grid.addWidget(self._subtitle_delay_reset, 3, 1, 1, 3, Qt.AlignmentFlag.AlignRight)
         grid.setColumnStretch(5, 1)
         layout.addLayout(grid)
         self._subtitle_value_labels = (
@@ -794,8 +808,6 @@ class PlayerDialog(CenteredDialog):
         self._sleep_button.setVisible(self._audio_playlist)
         self._refresh_sleep_button()
 
-        loop_row = QHBoxLayout()
-        loop_row.setSpacing(8)
         self._loop_label = QLabel(t("player.ab_loop"), panel)
         self._loop_label.setObjectName("optionLabel")
         self._loop_a_button = QPushButton(t("player.ab_a"), panel)
@@ -807,10 +819,17 @@ class PlayerDialog(CenteredDialog):
         self._loop_clear_button = QPushButton(t("player.ab_clear"), panel)
         self._loop_clear_button.setObjectName("playerOptionButton")
         self._loop_clear_button.clicked.connect(self._clear_ab_loop)
-        loop_row.addWidget(self._loop_label)
+        loop_header = QHBoxLayout()
+        loop_header.setSpacing(8)
+        loop_header.addWidget(self._loop_label)
+        loop_header.addStretch(1)
+        layout.addLayout(loop_header)
+        loop_row = QHBoxLayout()
+        loop_row.setSpacing(8)
         loop_row.addWidget(self._loop_a_button)
         loop_row.addWidget(self._loop_b_button)
         loop_row.addWidget(self._loop_clear_button)
+        loop_row.addStretch(1)
         layout.addLayout(loop_row)
         self._loop_status_label = QLabel(t("player.ab_empty"), panel)
         self._loop_status_label.setObjectName("abLoopLabel")

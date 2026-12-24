@@ -12,6 +12,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -110,6 +111,34 @@ def test_audit_helpers_detect_clipped_plain_label(qapp) -> None:
     findings = audit_layout(host)
     assert "label-clipped" in {finding.kind for finding in findings}
     host.close()
+
+
+def test_audit_label_fit_measures_real_font_advance_not_budget_estimate(qapp) -> None:
+    # Plain non-eliding QLabel fit must use the font engine's real advance
+    # (including letter-spacing/kerning), not the conservative CJK per-em budget
+    # estimate in paint_kit.text_width (which over-predicts native DirectWrite
+    # proportional kana, e.g. 33px budget vs 27px real advance for 大きさ).
+    font = ui_font(13, 500)
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, -4.0)
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    label = QLabel("漢字漢字", host)
+    label.setFont(font)
+    layout.addWidget(label)
+    host.resize(200, 60)
+    host.show()
+    try:
+        label.setFixedWidth(40)  # real advance 36px fits inside 40px
+        qapp.processEvents()
+        assert text_width("漢字漢字", font) > 40
+        assert QFontMetrics(font).horizontalAdvance("漢字漢字") <= 40
+        assert "label-clipped" not in {f.kind for f in audit_layout(host)}
+
+        label.setFixedWidth(30)  # narrower than real advance: genuinely clipped
+        qapp.processEvents()
+        assert "label-clipped" in {f.kind for f in audit_layout(host)}
+    finally:
+        host.close()
 
 
 def test_audit_helpers_detect_missing_glyph_boxes(qapp) -> None:
