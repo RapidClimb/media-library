@@ -56,6 +56,7 @@ class FilterMixin(MainWindowMixinBase):
         if state.category in NAV_ENTRIES:
             self._current_category = state.category
         self._selected_tag_ids = list(state.tags)
+        self._excluded_tag_ids = list(state.excluded_tags)
         self._tag_match_mode = state.tag_match
         self._favorites_only = state.favorites_only
         self._rating_min = state.rating_min
@@ -99,6 +100,7 @@ class FilterMixin(MainWindowMixinBase):
         return LibraryFilterState(
             category=self._current_category,
             tags=tuple(self._selected_tag_ids),
+            excluded_tags=tuple(self._excluded_tag_ids),
             tag_match=self._tag_match_mode,
             favorites_only=self._favorites_only,
             rating_min=self._rating_min,
@@ -122,6 +124,11 @@ class FilterMixin(MainWindowMixinBase):
             self._current_category = state.category
         valid_ids = {tag.id for tag in self._tags.list_tags()}
         self._selected_tag_ids = [tag_id for tag_id in state.tags if tag_id in valid_ids]
+        self._excluded_tag_ids = [
+            tag_id
+            for tag_id in state.excluded_tags
+            if tag_id in valid_ids and tag_id not in self._selected_tag_ids
+        ]
         self._tag_match_mode = state.tag_match
         self._favorites_only = state.favorites_only
         self._rating_min = state.rating_min
@@ -189,6 +196,7 @@ class FilterMixin(MainWindowMixinBase):
         state = saved.state
         valid_ids = {tag.id for tag in self._tags.list_tags()}
         tag_ids = [tag_id for tag_id in state.tags if tag_id in valid_ids]
+        excluded_tag_ids = [tag_id for tag_id in state.excluded_tags if tag_id in valid_ids]
         query = saved.query
         if state.category == "inbox":
             return len(self._inbox.library_items(query))
@@ -198,6 +206,7 @@ class FilterMixin(MainWindowMixinBase):
                     query,
                     tag_ids=tag_ids,
                     tag_match=state.tag_match,
+                    excluded_tag_ids=excluded_tag_ids,
                     favorites_only=state.favorites_only,
                     sort="default",
                 )
@@ -207,6 +216,7 @@ class FilterMixin(MainWindowMixinBase):
             category,
             query,
             tag_ids=tag_ids,
+            excluded_tag_ids=excluded_tag_ids,
             tag_match=state.tag_match,
             favorites_only=state.favorites_only,
             sort=state.sort,
@@ -763,14 +773,19 @@ class FilterMixin(MainWindowMixinBase):
         tags = self._tags.list_tags()
         valid = {tag.id: tag for tag in tags}
         self._selected_tag_ids = [tag_id for tag_id in self._selected_tag_ids if tag_id in valid]
+        self._excluded_tag_ids = [
+            tag_id
+            for tag_id in self._excluded_tag_ids
+            if tag_id in valid and tag_id not in self._selected_tag_ids
+        ]
         library_view = self._is_library_view()
         bookmark_view = self._current_category == BOOKMARKS
         filter_view = self._is_filter_view()
         self._apply_chrome_visibility()
         self._favorites_only_button.setChecked(self._favorites_only)
-        tag_filter_active = filter_view and bool(self._selected_tag_ids)
+        tag_filter_active = filter_view and bool(self._selected_tag_ids or self._excluded_tag_ids)
         advanced_active = library_view and self._advanced_filter_active()
-        tag_count = len(self._selected_tag_ids) if filter_view else 0
+        tag_count = len(self._selected_tag_ids) + len(self._excluded_tag_ids) if filter_view else 0
         condition_count = tag_count + (self._advanced_filter_count() if advanced_active else 0)
         self._tag_filter_button.setText(
             t("filter.button_active", count=condition_count)
@@ -779,12 +794,19 @@ class FilterMixin(MainWindowMixinBase):
         )
         self._tag_filter_button.setAccessibleName(t("filter.button_accessible"))
         tooltip = t("filter.button_tooltip")
-        if tag_filter_active:
+        if tag_filter_active and self._selected_tag_ids:
             tooltip = f"{tooltip}\n" + t(
                 "tag.filter.active_summary",
                 mode=t(f"tag.filter.match_{self._tag_match_mode}"),
                 tags=", ".join(
                     valid[tag_id].name for tag_id in self._selected_tag_ids if tag_id in valid
+                ),
+            )
+        if tag_filter_active and self._excluded_tag_ids:
+            tooltip = f"{tooltip}\n" + t(
+                "tag.filter.summary_excluded",
+                tags=", ".join(
+                    valid[tag_id].name for tag_id in self._excluded_tag_ids if tag_id in valid
                 ),
             )
         if advanced_active:
@@ -799,6 +821,12 @@ class FilterMixin(MainWindowMixinBase):
                 tag = valid.get(tag_id)
                 if tag is not None:
                     chips.append((f"tag:{tag_id}", t("filter.chip.tag", name=tag.name)))
+            for tag_id in self._excluded_tag_ids:
+                tag = valid.get(tag_id)
+                if tag is not None:
+                    chips.append(
+                        (f"tag_exclude:{tag_id}", t("filter.chip.tag_exclude", name=tag.name))
+                    )
         if advanced_active:
             chips.extend(self._advanced_filter_chips())
         self._filter_chips_bar.set_translator(t)
@@ -851,6 +879,18 @@ class FilterMixin(MainWindowMixinBase):
 
     def _remove_filter_chip(self, key: str) -> None:
         """Remove exactly one active filter condition from the current view."""
+        if key.startswith("tag_exclude:"):
+            try:
+                excluded_id = int(key[12:])
+            except ValueError:
+                return
+            if excluded_id not in self._excluded_tag_ids:
+                return
+            self._excluded_tag_ids = [
+                excluded for excluded in self._excluded_tag_ids if excluded != excluded_id
+            ]
+            self._after_tag_change()
+            return
         if key.startswith("tag:"):
             try:
                 tag_id = int(key[4:])
@@ -913,9 +953,14 @@ class FilterMixin(MainWindowMixinBase):
         )
 
     def _clear_tag_filter(self) -> None:
-        if not self._selected_tag_ids and not self._advanced_filter_active():
+        if (
+            not self._selected_tag_ids
+            and not self._excluded_tag_ids
+            and not self._advanced_filter_active()
+        ):
             return
         self._selected_tag_ids = []
+        self._excluded_tag_ids = []
         self._reset_advanced_filters()
         self._after_tag_change()
 
@@ -945,11 +990,13 @@ class FilterMixin(MainWindowMixinBase):
             selected_ids=self._selected_tag_ids,
             match_mode=self._tag_match_mode,
             parent=self,
+            excluded_ids=self._excluded_tag_ids,
             advanced=self._advanced_filter_values(),
             advanced_enabled=self._is_library_view(),
         )
         if exec_and_release(dialog):
             self._selected_tag_ids = list(dialog.selected_tag_ids)
+            self._excluded_tag_ids = list(dialog.excluded_tag_ids)
             self._tag_match_mode = dialog.match_mode
             if self._is_library_view():
                 self._rating_min = dialog.rating_min

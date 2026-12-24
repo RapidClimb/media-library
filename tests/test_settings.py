@@ -58,6 +58,7 @@ def test_save_is_atomic_and_round_trips(tmp_path: Path) -> None:
         "view_state": {
             "category": "all",
             "tags": [],
+            "excluded_tags": [],
             "tag_match": "any",
             "favorites_only": False,
             "rating_min": 0,

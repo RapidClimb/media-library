@@ -199,6 +199,7 @@ class MainWindowMixinBase(_MixinBase):
     _search_input: Any
     _section_label: Any
     _selected_tag_ids: Any
+    _excluded_tag_ids: Any
     _selection_sync_pending: Any
     _selection_bar: Any
     _receipt_bar: Any

@@ -163,6 +163,7 @@ class MainWindow(
         self._detail_field_widgets: dict[str, QWidget] = {}
         self._selection_sync_pending = False
         self._selected_tag_ids: list[int] = []
+        self._excluded_tag_ids: list[int] = []
         self._tag_match_mode = "any"
         self._bookmark_map: dict[int, Bookmark] = {}
         self._favorites_only = False

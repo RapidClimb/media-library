@@ -83,6 +83,7 @@ class LibraryFilterState:
 
     category: str = "all"
     tags: tuple[int, ...] = ()
+    excluded_tags: tuple[int, ...] = ()
     tag_match: str = "any"
     favorites_only: bool = False
     rating_min: int = 0
@@ -110,12 +111,13 @@ class LibraryFilterState:
 
     @property
     def active(self) -> bool:
-        return bool(self.tags or self.favorites_only or self.advanced_active)
+        return bool(self.tags or self.excluded_tags or self.favorites_only or self.advanced_active)
 
     def to_dict(self) -> dict[str, object]:
         return {
             "category": self.category,
             "tags": list(self.tags),
+            "excluded_tags": list(self.excluded_tags),
             "tag_match": self.tag_match,
             "favorites_only": self.favorites_only,
             "rating_min": self.rating_min,
@@ -145,6 +147,21 @@ class LibraryFilterState:
                     and value not in tags
                 ):
                     tags.append(value)
+        excluded_raw = raw.get("excluded_tags", ())
+        excluded_tags: list[int] = []
+        if isinstance(excluded_raw, (list, tuple)):
+            for value in excluded_raw:
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value > 0
+                    and value not in excluded_tags
+                ):
+                    excluded_tags.append(value)
+        # An explicit exclusion wins when the same tag appears in both lists.
+        if excluded_tags:
+            excluded_set = set(excluded_tags)
+            tags = [tag_id for tag_id in tags if tag_id not in excluded_set]
         tag_match = raw.get("tag_match", "any")
         # Use a tuple here: malformed JSON can carry an unhashable value
         # (e.g. a list), and membership in a tuple cannot raise TypeError.
@@ -180,6 +197,7 @@ class LibraryFilterState:
         return cls(
             category=category,
             tags=tuple(tags),
+            excluded_tags=tuple(excluded_tags),
             tag_match=tag_match,
             favorites_only=favorites_only,
             rating_min=rating_min,
@@ -428,28 +446,31 @@ class SavedFilterService:
             if not isinstance(payload, dict):
                 return ("corrupt",)
             warnings: list[str] = []
-            tags_raw = payload.get("tags", ())
             invalid = False
-            if not isinstance(tags_raw, (list, tuple)):
-                invalid = True
+            missing_tag = False
+            for key in ("tags", "excluded_tags"):
+                raw_ids = payload.get(key, ())
+                if not isinstance(raw_ids, (list, tuple)):
+                    invalid = True
+                    continue
                 tag_ids: list[int] = []
-            else:
-                tag_ids = []
-                for value in tags_raw:
+                for value in raw_ids:
                     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                         tag_ids.append(value)
                     else:
                         invalid = True
-            if tag_ids:
-                placeholders = ", ".join("?" for _ in tag_ids)
-                existing = {
-                    int(tag_row["id"])
-                    for tag_row in connection.execute(
-                        f"SELECT id FROM tags WHERE id IN ({placeholders})", tag_ids
-                    ).fetchall()
-                }
-                if any(tag_id not in existing for tag_id in tag_ids):
-                    warnings.append("missing_tag")
+                if tag_ids:
+                    placeholders = ", ".join("?" for _ in tag_ids)
+                    existing = {
+                        int(tag_row["id"])
+                        for tag_row in connection.execute(
+                            f"SELECT id FROM tags WHERE id IN ({placeholders})", tag_ids
+                        ).fetchall()
+                    }
+                    if any(tag_id not in existing for tag_id in tag_ids):
+                        missing_tag = True
+            if missing_tag:
+                warnings.append("missing_tag")
         finally:
             connection.close()
         if payload.get("category", "all") not in FILTER_CATEGORIES:

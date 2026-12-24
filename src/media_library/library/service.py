@@ -909,6 +909,7 @@ class LibraryService:
         query: str = "",
         *,
         tag_ids: Sequence[int] = (),
+        excluded_tag_ids: Sequence[int] = (),
         tag_match: str = "any",
         favorites_only: bool = False,
         sort: str = "default",
@@ -934,6 +935,7 @@ class LibraryService:
         query: str = "",
         *,
         tag_ids: Sequence[int] = (),
+        excluded_tag_ids: Sequence[int] = (),
         tag_match: str = "any",
         favorites_only: bool = False,
         sort: str = "default",
@@ -958,6 +960,7 @@ class LibraryService:
         query: str = "",
         *,
         tag_ids: Sequence[int] = (),
+        excluded_tag_ids: Sequence[int] = (),
         tag_match: str = "any",
         favorites_only: bool = False,
         sort: str = "default",
@@ -1018,6 +1021,7 @@ class LibraryService:
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
             raise LibraryError("Query offset must be a non-negative integer")
         selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
+        excluded_ids = list(dict.fromkeys(int(tag_id) for tag_id in excluded_tag_ids))
         roots = {root.id: root for root in self.list_roots()}
         offline_root_ids = tuple(root_id for root_id, root in roots.items() if not root.online)
         clauses: list[str] = []
@@ -1130,6 +1134,22 @@ class LibraryService:
                     parameters.extend(all_ids)
                 else:
                     clauses.append("0")
+        if excluded_ids:
+            with self.database.connection() as connection:
+                excluded_sets = descendant_tag_sets(connection, excluded_ids)
+            excluded_all = (
+                sorted(set().union(*(values for values in excluded_sets.values())))
+                if excluded_sets
+                else []
+            )
+            if excluded_all:
+                placeholders = ", ".join("?" for _ in excluded_all)
+                clauses.append(
+                    "NOT EXISTS (SELECT 1 FROM item_tags "
+                    "WHERE item_tags.item_id = library_items.id "
+                    f"AND item_tags.tag_id IN ({placeholders}))"
+                )
+                parameters.extend(excluded_all)
         if favorites_only:
             clauses.append("library_items.favorite = 1")
         if rating_min > 0:
@@ -1295,6 +1315,7 @@ class LibraryService:
         query: str = "",
         *,
         tag_ids: Sequence[int] = (),
+        excluded_tag_ids: Sequence[int] = (),
         tag_match: str = "any",
         favorites_only: bool = False,
         sort: str = "default",
@@ -1324,6 +1345,7 @@ class LibraryService:
             category,
             query,
             tag_ids=tag_ids,
+            excluded_tag_ids=excluded_tag_ids,
             tag_match=tag_match,
             favorites_only=favorites_only,
             sort=sort,
@@ -1344,6 +1366,7 @@ class LibraryService:
             category,
             query,
             tag_ids=tag_ids,
+            excluded_tag_ids=excluded_tag_ids,
             tag_match=tag_match,
             favorites_only=favorites_only,
             rating_min=rating_min,
@@ -1365,6 +1388,7 @@ class LibraryService:
         query: str = "",
         *,
         tag_ids: Sequence[int] = (),
+        excluded_tag_ids: Sequence[int] = (),
         tag_match: str = "any",
         favorites_only: bool = False,
         rating_min: int = 0,
@@ -1383,6 +1407,7 @@ class LibraryService:
             category,
             query,
             tag_ids=tag_ids,
+            excluded_tag_ids=excluded_tag_ids,
             tag_match=tag_match,
             favorites_only=favorites_only,
             sort="default",

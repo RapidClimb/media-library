@@ -252,6 +252,7 @@ def test_settings_dialog_changes_language_and_theme_live(
             "view_state": {
                 "category": "all",
                 "tags": [],
+                "excluded_tags": [],
                 "tag_match": "any",
                 "favorites_only": False,
                 "rating_min": 0,

@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIntValidator
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIntValidator, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -289,8 +290,33 @@ class TagAssignmentDialog(QDialog):
         self.accept()
 
 
+class _TagFilterCheckBox(QCheckBox):
+    """Tri-state tag checkbox: clicking cycles include → exclude → off."""
+
+    cycleRequested = Signal()
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setTristate(True)
+        self.setCheckState(Qt.CheckState.Unchecked)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.cycleRequested.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.cycleRequested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class TagFilterDialog(QDialog):
-    """Pick tags and choose whether any or all must match."""
+    """Pick included/excluded tags and choose whether any or all must match."""
 
     def __init__(
         self,
@@ -299,6 +325,7 @@ class TagFilterDialog(QDialog):
         match_mode: str = "any",
         parent: QWidget | None = None,
         *,
+        excluded_ids: Sequence[int] = (),
         advanced: dict[str, object] | None = None,
         advanced_enabled: bool = True,
     ) -> None:
@@ -308,8 +335,13 @@ class TagFilterDialog(QDialog):
         self._service = context.tags
         self._tags = self._service.list_tags()
         self._initial_selected = {int(tag_id) for tag_id in selected_ids}
-        self._checks: dict[int, QCheckBox] = {}
+        self._initial_excluded = {int(tag_id) for tag_id in excluded_ids}
+        self._checks: dict[int, _TagFilterCheckBox] = {}
+        self._ordered_tag_ids: list[int] = []
+        self._tag_display: dict[int, str] = {}
+        self._anchor_tag_id: int | None = None
         self.selected_tag_ids: tuple[int, ...] = ()
+        self.excluded_tag_ids: tuple[int, ...] = ()
         self.match_mode = match_mode if match_mode in ("any", "all") else "any"
         self._advanced_enabled = bool(advanced_enabled)
         values = advanced if isinstance(advanced, dict) else {}
@@ -406,16 +438,23 @@ class TagFilterDialog(QDialog):
             groups_layout.addSpacing(4)
             for tag, depth in order_tag_tree(tags):
                 display_name = ("    " * depth + ("└ " if depth else "")) + tag.name
-                checkbox = QCheckBox(display_name, content)
+                checkbox = _TagFilterCheckBox(display_name, content)
                 checkbox.setIcon(make_color_icon(tag.color, 12))
                 checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
-                checkbox.setChecked(tag.id in self._initial_selected)
+                if tag.id in self._initial_excluded:
+                    checkbox.setCheckState(Qt.CheckState.PartiallyChecked)
+                elif tag.id in self._initial_selected:
+                    checkbox.setCheckState(Qt.CheckState.Checked)
                 if tag.aliases:
                     checkbox.setToolTip(
                         t("tag.assign.alias_tooltip", aliases=", ".join(tag.aliases))
                     )
+                checkbox.cycleRequested.connect(lambda tag_id=tag.id: self._on_tag_cycle(tag_id))
                 groups_layout.addWidget(checkbox)
                 self._checks[tag.id] = checkbox
+                self._ordered_tag_ids.append(tag.id)
+                self._tag_display[tag.id] = display_name
+                self._refresh_tag_text(tag.id)
             groups_layout.addSpacing(12)
         groups_layout.addStretch(1)
         self._scroll.setWidget(content)
@@ -546,9 +585,67 @@ class TagFilterDialog(QDialog):
         buttons.addWidget(self._apply_button)
         layout.addLayout(buttons)
 
+    @staticmethod
+    def _next_tag_state(state: Qt.CheckState) -> Qt.CheckState:
+        if state == Qt.CheckState.Unchecked:
+            return Qt.CheckState.Checked
+        if state == Qt.CheckState.Checked:
+            return Qt.CheckState.PartiallyChecked
+        return Qt.CheckState.Unchecked
+
+    def _refresh_tag_text(self, tag_id: int) -> None:
+        checkbox = self._checks.get(tag_id)
+        base = self._tag_display.get(tag_id)
+        if checkbox is None or base is None:
+            return
+        state = checkbox.checkState()
+        if state == Qt.CheckState.Checked:
+            checkbox.setText(base + self._t("tag.filter.state_included"))
+        elif state == Qt.CheckState.PartiallyChecked:
+            checkbox.setText(base + self._t("tag.filter.state_excluded"))
+        else:
+            checkbox.setText(base)
+
+    def _set_tag_state(self, tag_id: int, state: Qt.CheckState) -> None:
+        checkbox = self._checks.get(tag_id)
+        if checkbox is None:
+            return
+        checkbox.setCheckState(state)
+        self._refresh_tag_text(tag_id)
+
+    def _cycle_tag(self, tag_id: int, *, shift: bool = False, ctrl: bool = False) -> None:
+        """Advance one tag's state, or apply a Shift range / Ctrl multi-select."""
+        checkbox = self._checks.get(tag_id)
+        if checkbox is None or tag_id not in self._ordered_tag_ids:
+            return
+        target = self._next_tag_state(checkbox.checkState())
+        anchor = self._anchor_tag_id
+        if (
+            shift
+            and not ctrl
+            and anchor is not None
+            and anchor in self._checks
+            and anchor in self._ordered_tag_ids
+        ):
+            start = self._ordered_tag_ids.index(anchor)
+            end = self._ordered_tag_ids.index(tag_id)
+            low, high = sorted((start, end))
+            for range_tag_id in self._ordered_tag_ids[low : high + 1]:
+                self._set_tag_state(range_tag_id, target)
+        else:
+            self._set_tag_state(tag_id, target)
+        self._anchor_tag_id = tag_id
+
+    def _on_tag_cycle(self, tag_id: int) -> None:
+        modifiers = QApplication.keyboardModifiers()
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        self._cycle_tag(tag_id, shift=shift, ctrl=ctrl)
+
     def _clear_checks(self) -> None:
-        for checkbox in self._checks.values():
-            checkbox.setChecked(False)
+        for tag_id in self._ordered_tag_ids:
+            self._set_tag_state(tag_id, Qt.CheckState.Unchecked)
+        self._anchor_tag_id = None
         if self._advanced_enabled:
             self._rating_filter_combo.setCurrentIndex(0)
             self._year_from_edit.clear()
@@ -563,7 +660,14 @@ class TagFilterDialog(QDialog):
 
     def _apply(self) -> None:
         self.selected_tag_ids = tuple(
-            tag.id for tag in self._tags if self._checks[tag.id].isChecked()
+            tag.id
+            for tag in self._tags
+            if self._checks[tag.id].checkState() == Qt.CheckState.Checked
+        )
+        self.excluded_tag_ids = tuple(
+            tag.id
+            for tag in self._tags
+            if self._checks[tag.id].checkState() == Qt.CheckState.PartiallyChecked
         )
         self.match_mode = "all" if self._all_radio.isChecked() else "any"
         if self._advanced_enabled:

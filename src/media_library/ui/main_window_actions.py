@@ -239,6 +239,7 @@ class ActionsMixin(MainWindowMixinBase):
         if item.category in self._nav_buttons:
             self._nav_buttons[item.category].setChecked(True)
         self._selected_tag_ids = []
+        self._excluded_tag_ids = []
         self._favorites_only = False
         self._reset_advanced_filters()
         self._search_input.blockSignals(True)

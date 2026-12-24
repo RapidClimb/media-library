@@ -21,6 +21,7 @@ class CatalogPageQuery:
     category: str | None
     query: str = ""
     tag_ids: tuple[int, ...] = ()
+    excluded_tag_ids: tuple[int, ...] = ()
     tag_match: str = "any"
     favorites_only: bool = False
     sort: str = "default"
@@ -91,6 +92,7 @@ class CatalogController:
             request.category,
             request.query,
             tag_ids=request.tag_ids,
+            excluded_tag_ids=request.excluded_tag_ids,
             tag_match=request.tag_match,
             favorites_only=request.favorites_only,
             sort=request.sort,

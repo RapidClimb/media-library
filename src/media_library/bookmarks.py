@@ -405,6 +405,7 @@ class BookmarkService:
         *,
         tag_ids: Iterable[int] = (),
         tag_match: str = "any",
+        excluded_tag_ids: Iterable[int] = (),
         favorites_only: bool = False,
         sort: str = "default",
     ) -> list[Bookmark]:
@@ -413,6 +414,7 @@ class BookmarkService:
         if sort not in BOOKMARK_SORTS:
             raise BookmarkError("排序方式无效。", code="bookmark.error.sort")
         selected_tag_ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
+        excluded_ids = list(dict.fromkeys(int(tag_id) for tag_id in excluded_tag_ids))
         clauses: list[str] = []
         parameters: list[object] = []
         text = query.strip()
@@ -471,6 +473,21 @@ class BookmarkService:
                         parameters.extend(all_ids)
                     else:
                         clauses.append("0")
+            if excluded_ids:
+                excluded_sets = descendant_tag_sets(connection, excluded_ids)
+                excluded_all = (
+                    sorted(set().union(*(values for values in excluded_sets.values())))
+                    if excluded_sets
+                    else []
+                )
+                if excluded_all:
+                    placeholders = ", ".join("?" for _ in excluded_all)
+                    clauses.append(
+                        "NOT EXISTS (SELECT 1 FROM bookmark_tags "
+                        "WHERE bookmark_tags.bookmark_id = bookmarks.id "
+                        f"AND bookmark_tags.tag_id IN ({placeholders}))"
+                    )
+                    parameters.extend(excluded_all)
             sql = self._SELECT
             if clauses:
                 sql += " WHERE " + " AND ".join(clauses)

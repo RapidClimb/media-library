@@ -246,6 +246,7 @@ class CatalogMixin(MainWindowMixinBase):
         return not (
             query
             or self._selected_tag_ids
+            or self._excluded_tag_ids
             or self._favorites_only
             or self._advanced_filter_active()
         )
@@ -321,6 +322,7 @@ class CatalogMixin(MainWindowMixinBase):
         selected_id = self._current_item.id if preserve_selection and self._current_item else None
         filter_view = self._is_filter_view()
         tag_ids = self._selected_tag_ids if filter_view else []
+        excluded_tag_ids = self._excluded_tag_ids if filter_view else []
         query_text = self._search_input.text()
         self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
         if self._current_category in ("images", MIXED_VIEW, INBOX_CATEGORY, BOOKMARKS):
@@ -367,6 +369,7 @@ class CatalogMixin(MainWindowMixinBase):
                 query_text,
                 tag_ids=tag_ids,
                 tag_match=self._tag_match_mode,
+                excluded_tag_ids=excluded_tag_ids,
                 favorites_only=self._favorites_only,
                 sort=self._bookmark_sort_key(),
             )
@@ -383,6 +386,7 @@ class CatalogMixin(MainWindowMixinBase):
                 query_text,
                 tag_ids=tag_ids,
                 tag_match=self._tag_match_mode,
+                excluded_tag_ids=excluded_tag_ids,
                 favorites_only=self._favorites_only,
                 sort=self._sort_key,
                 rating_min=self._rating_min,
@@ -407,6 +411,7 @@ class CatalogMixin(MainWindowMixinBase):
             total=len(items),
             query_text=query_text,
             tag_ids=tag_ids,
+            excluded_tag_ids=excluded_tag_ids,
             preserve_selection=preserve_selection,
             selected_id=selected_id,
             scroll_value=None,
@@ -419,6 +424,7 @@ class CatalogMixin(MainWindowMixinBase):
         total: int,
         query_text: str,
         tag_ids: list[int],
+        excluded_tag_ids: list[int] | tuple[int, ...] = (),
         preserve_selection: bool,
         selected_id: int | None,
         scroll_value: int | None,
@@ -430,7 +436,7 @@ class CatalogMixin(MainWindowMixinBase):
             self._catalog_loaded_total += self._model.append_items(items)
             return
         query = query_text.strip()
-        has_tag_filter = filter_view and bool(tag_ids)
+        has_tag_filter = filter_view and bool(tag_ids or excluded_tag_ids)
         favorites_active = filter_view and self._favorites_only
         advanced_active = self._is_library_view() and self._advanced_filter_active()
         self._results_label.setText(
@@ -529,6 +535,7 @@ class CatalogMixin(MainWindowMixinBase):
             category=category,
             query=self._search_input.text(),
             tag_ids=tuple(self._selected_tag_ids) if filter_view else (),
+            excluded_tag_ids=tuple(self._excluded_tag_ids) if filter_view else (),
             tag_match=self._tag_match_mode,
             favorites_only=self._favorites_only,
             sort=self._sort_key,
@@ -654,6 +661,7 @@ class CatalogMixin(MainWindowMixinBase):
                 total=int(total),
                 query_text=request.query,
                 tag_ids=list(request.tag_ids),
+                excluded_tag_ids=list(request.excluded_tag_ids),
                 preserve_selection=True,
                 selected_id=request.selected_id,
                 scroll_value=request.scroll_value,
@@ -675,6 +683,7 @@ class CatalogMixin(MainWindowMixinBase):
             total=int(total),
             query_text=request.query,
             tag_ids=list(request.tag_ids),
+            excluded_tag_ids=list(request.excluded_tag_ids),
             preserve_selection=request.preserve_selection,
             selected_id=request.selected_id,
             scroll_value=request.scroll_value if request.preserve_selection else None,
@@ -729,7 +738,7 @@ class CatalogMixin(MainWindowMixinBase):
         category = self._current_category
         query = self._search_input.text().strip()
         filter_view = self._is_filter_view()
-        tag_filter_active = filter_view and bool(self._selected_tag_ids)
+        tag_filter_active = filter_view and bool(self._selected_tag_ids or self._excluded_tag_ids)
         favorites_active = filter_view and self._favorites_only
         show_roots = True
         description_kwargs: dict[str, object] = {}
