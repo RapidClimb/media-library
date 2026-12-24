@@ -4,6 +4,10 @@
 
 ## 未发布（v1.17.2 开发中）
 
+### 阶段 9C 修复（2026-12-24）
+
+- **9C-1 · RV-33（P1，看图器最小窗口画布溢出与底边留白裁切）**：`ImageViewCanvas` 固有最小尺寸由 `560×380` 下调为 `160×120`（分离可复用画布组件最小尺寸与宿主窗口最小尺寸，`ImageViewerDialog` 最小窗口保持 `640×420` 不变，同时避免 N-10 多图对比小格继承 `560×380` 溢出）。修复前在 640×420 下 `imageStage` 高 362 px、画布被最小高撑到 380 px 溢出 18 px 并压入缩放栏区域（底边留白为 -6 px），三语 × 双主题均报 `child-overflow`；先写 31 项测试（实现前 13 failed / 18 passed），实现后 31 项新增 + `test_image_viewer.py` 共 **49 passed**（`-W error`），640×420 / 800×480 / 1120×680 / 1280×800 × 三语 × default/dark 无过滤 `audit_layout == []`，1200×700 与 300×1600 图上下 / 左右留白 ≥11 px 且对称误差 ≤2 px；Ruff 与 mypy（186 source files）通过。新增测试文件 `tests/test_image_canvas_stage9.py`，全仓测试文件 123 → **124**、Ruff 文件数 350 → **351**；源码版本保持 `1.17.1`。
+
 ### 阶段 9B 修复（2026-12-24）
 
 - **9B-1 · RV-27（P0，Webtoon 目标矩形绘制）**：修复 `ComicWebtoonCanvas.paintEvent` 无视目标槽位尺寸、按原图像素 1:1 从槽位左上画出导致大图只露左上角裁切的问题；新增 `target_rect(index)` 计算槽位内保持比例居中的 `QRectF` 目标框，以浮点居中与 `SmoothPixmapTransform` 调用 `drawImage(target_rect, image, source_rect)` 绘制，`fit="height"` / `"width"` 缩放到目标尺寸、`fit="original"` 按 1:1 居中不超目标框；Webtoon 解码完成上屏改用 worker 已按目标尺寸缩好的 `scaled`（原图引用随回调释放，不驻留内存）。新增 `tests/test_reader_comic_stage9.py`（四象限异色页：横图 / 竖图 / 小图放大 / 大图缩小 / `original` 小图与大图共 6 组画布像素组合 + `fit="height"` / `"width"` 阅读器集成采样，目标框内四角分别为红 / 绿 / 蓝 / 黄、目标框外 2 px 无图像像素；实现前 8 项全红、实现后全绿），连同 `test_reader_dialog.py`（45 项）合计 53 项全过。源码版本保持 `1.17.1`。

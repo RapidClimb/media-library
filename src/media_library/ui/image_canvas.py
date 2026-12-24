@@ -47,7 +47,9 @@ class ImageViewCanvas(QLabel):
         self.setObjectName("imageCanvas")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setWordWrap(True)
-        self.setMinimumSize(560, 380)
+        # Keep component minimum small so host windows (e.g. 640x420 viewer) and
+        # narrow multi-image compare cells control usable minimum size themselves.
+        self.setMinimumSize(160, 120)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
