@@ -312,3 +312,207 @@ def test_webtoon_tiny_pages_idle_has_zero_decode_churn(
     finally:
         _dispose(dialog, qapp)
         apply_app_style(qapp, "default")
+
+
+def _wait_webtoon_condition(
+    dialog, qapp, predicate, *, timeout: float = 8.0, label: str = ""
+) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if predicate():
+            for _ in range(3):
+                qapp.processEvents()
+            return
+        time.sleep(0.005)
+    raise AssertionError(f"webtoon condition timed out: {label or predicate!r}")
+
+
+def _assert_webtoon_cache_invariants(dialog) -> None:
+    cache = dialog._comic_webtoon_cache
+    budget = dialog.WEBTOON_CACHE_BYTE_LIMIT
+    assert len(cache) <= dialog.WEBTOON_CACHE_LIMIT, (len(cache), dialog.WEBTOON_CACHE_LIMIT)
+    assert sum(int(img.sizeInBytes()) for img in cache.values()) <= budget
+    sizes = dialog._comic_webtoon_page_sizes
+    for index, img in cache.items():
+        target = sizes[index]
+        # +-2 px tolerance covers Qt KeepAspectRatio integer rounding vs fit_comic_size.
+        assert abs(img.width() - target.width()) <= 2, (index, img.size(), target)
+        assert abs(img.height() - target.height()) <= 2, (index, img.size(), target)
+
+
+@pytest.mark.parametrize("natural", [(2000, 3000), (3840, 2160)])
+def test_webtoon_cache_byte_budget_holds_for_2k_and_4k(qapp, tmp_path, natural) -> None:
+    context = _context(tmp_path, f"rv29-budget-{natural[0]}-home")
+    pages = {
+        f"{index:02d}.png": _image_bytes(
+            ((index * 47) % 220 + 20, 110, 240 - (index * 31) % 200), size=natural
+        )
+        for index in range(10)
+    }
+    path = _write_cbz(tmp_path / f"large-{natural[0]}.cbz", pages)
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_fit("original")
+        qapp.processEvents()
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        budget = int(dialog.WEBTOON_CACHE_BYTE_LIMIT)
+        view = dialog._comic_webtoon_view
+        for target in (0, 2, 4, 6, 8, 5):
+            view.scroll_to_page(target, top_align=False)
+            _pump(qapp, 0.2)
+            _assert_webtoon_cache_invariants(dialog)
+        cache = dialog._comic_webtoon_cache
+        sample_bytes = int(next(iter(cache.values())).sizeInBytes())
+        expected_byte_cap = max(1, budget // sample_bytes)
+        assert len(cache) <= expected_byte_cap, (len(cache), expected_byte_cap)
+        if expected_byte_cap < dialog.WEBTOON_CACHE_LIMIT:
+            assert len(cache) < dialog.WEBTOON_CACHE_LIMIT, len(cache)
+        # Idle must stay quiet once settled.
+        _pump(qapp, 0.2)
+        _assert_webtoon_cache_invariants(dialog)
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_webtoon_resize_refreshes_cached_images_to_target_size(qapp, tmp_path, monkeypatch) -> None:
+    context = _context(tmp_path, "rv29-resize-home")
+    pages = {
+        f"{index:02d}.png": _image_bytes((150, (index * 60) % 200 + 20, 90), size=(1600, 2400))
+        for index in range(8)
+    }
+    path = _write_cbz(tmp_path / "resize-strip.cbz", pages)
+    dialog = _show(ReaderDialog(context, path), qapp, width=1100, height=800)
+    completions = 0
+    real_handler = dialog._handle_webtoon_decode_finished
+
+    def counting_handler(*args, **kwargs):
+        nonlocal completions
+        completions += 1
+        return real_handler(*args, **kwargs)
+
+    monkeypatch.setattr(dialog, "_handle_webtoon_decode_finished", counting_handler)
+    try:
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_fit("width")
+        qapp.processEvents()
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        _wait_webtoon_condition(
+            dialog, qapp, lambda: 0 in dialog._comic_webtoon_cache, label="p0 cached"
+        )
+        old_width = dialog._comic_webtoon_cache[0].width()
+        _assert_webtoon_cache_invariants(dialog)
+
+        dialog.resize(1360, 860)
+        qapp.processEvents()
+
+        def resized_ready() -> bool:
+            cache = dialog._comic_webtoon_cache
+            sizes = dialog._comic_webtoon_page_sizes
+            if not sizes or sizes[0].width() == old_width:
+                return False
+            anchor = dialog._comic_webtoon_anchor
+            return anchor in cache and abs(cache[anchor].width() - sizes[anchor].width()) <= 2
+
+        _wait_webtoon_condition(dialog, qapp, resized_ready, label="resized p_width images loaded")
+        _assert_webtoon_cache_invariants(dialog)
+
+        dialog._set_comic_fit("height")
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+
+        def fit_height_ready() -> bool:
+            cache = dialog._comic_webtoon_cache
+            sizes = dialog._comic_webtoon_page_sizes
+            if not sizes:
+                return False
+            anchor = dialog._comic_webtoon_anchor
+            return anchor in cache and abs(cache[anchor].height() - sizes[anchor].height()) <= 2
+
+        _wait_webtoon_condition(dialog, qapp, fit_height_ready, label="height-fit images loaded")
+        _assert_webtoon_cache_invariants(dialog)
+
+        c0 = completions
+        _pump(qapp, 0.5)
+        assert completions - c0 == 0, f"post-fit/resize idle decodes: +{completions - c0}"
+        _assert_webtoon_cache_invariants(dialog)
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_webtoon_cache_byte_lru_and_oversized_page_policy(qapp, tmp_path, monkeypatch) -> None:
+    # Part 1: small byte budget caps cache count below page-count limit.
+    context = _context(tmp_path, "rv29-lru-home")
+    pages = {
+        f"{index:02d}.png": _image_bytes((60, 80 + index * 15, 140), size=(1024, 768))
+        for index in range(8)
+    }
+    path = _write_cbz(tmp_path / "mid-strip.cbz", pages)
+    dialog = _show(ReaderDialog(context, path), qapp, width=1000, height=700)
+    try:
+        monkeypatch.setattr(dialog, "WEBTOON_CACHE_BYTE_LIMIT", 10 * 1024 * 1024, raising=False)
+        _wait_comic_loaded(dialog, qapp)
+        dialog._set_comic_fit("original")
+        qapp.processEvents()
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        view = dialog._comic_webtoon_view
+        for target in (0, 2, 4, 6, 4):
+            view.scroll_to_page(target, top_align=False)
+            _pump(qapp, 0.2)
+            _assert_webtoon_cache_invariants(dialog)
+        cache = dialog._comic_webtoon_cache
+        assert len(cache) <= 3, len(cache)  # 3 x 3 MiB <= 10 MiB < 4 x 3 MiB
+        assert len(cache) >= 1
+    finally:
+        _dispose(dialog, qapp)
+
+    # Part 2: a single page larger than the whole byte budget stays on canvas only,
+    # never enters the long-term cache, and never triggers an idle decode loop.
+    context2 = _context(tmp_path, "rv29-oversize-home")
+    big_pages = {
+        f"{index:02d}.png": _image_bytes((80, 120, 60 + index * 40), size=(1024, 1024))
+        for index in range(3)
+    }
+    path2 = _write_cbz(tmp_path / "oversize-strip.cbz", big_pages)
+    dialog2 = _show(ReaderDialog(context2, path2), qapp, width=1000, height=700)
+    completions2 = 0
+    real_handler2 = dialog2._handle_webtoon_decode_finished
+
+    def counting_handler2(*args, **kwargs):
+        nonlocal completions2
+        completions2 += 1
+        return real_handler2(*args, **kwargs)
+
+    monkeypatch.setattr(dialog2, "_handle_webtoon_decode_finished", counting_handler2)
+    try:
+        monkeypatch.setattr(dialog2, "WEBTOON_CACHE_BYTE_LIMIT", 2 * 1024 * 1024, raising=False)
+        _wait_comic_loaded(dialog2, qapp)
+        dialog2._set_comic_fit("original")
+        qapp.processEvents()
+        dialog2._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog2, qapp)
+        _wait_webtoon_page(dialog2, qapp, 0)
+        _pump(qapp, 0.3)
+        assert (
+            sum(int(img.sizeInBytes()) for img in dialog2._comic_webtoon_cache.values())
+            <= 2 * 1024 * 1024
+        )
+        assert 0 in dialog2._comic_webtoon_view.loaded_indices()
+        c0 = completions2
+        _pump(qapp, 0.5)
+        assert completions2 - c0 == 0, (
+            f"oversize visible page re-decoded at idle: +{completions2 - c0}"
+        )
+        assert 0 in dialog2._comic_webtoon_view.loaded_indices()
+    finally:
+        _dispose(dialog2, qapp)

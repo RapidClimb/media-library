@@ -263,6 +263,9 @@ class ReaderComicViewMixin(ReaderComicWebtoonMixin):
     """Comic page canvas, immersive overlays and page navigation."""
 
     WEBTOON_CACHE_LIMIT = 8
+    # Dual cache budget (page count + decoded byte size), mirroring image_viewer's
+    # CACHE_BYTE_LIMIT approach: sum(sizeInBytes) never exceeds this budget.
+    WEBTOON_CACHE_BYTE_LIMIT = 128 * 1024 * 1024
 
     def _build_comic_page(self) -> None:
         t = self._t

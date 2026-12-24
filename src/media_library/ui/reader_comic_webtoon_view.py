@@ -130,6 +130,15 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
         sizes = self._compute_webtoon_page_sizes()
         if not sizes:
             return
+        previous_sizes = self._comic_webtoon_page_sizes
+        if not initial and previous_sizes and previous_sizes != sizes:
+            # Display target size changed (viewport resize, scrollbar appearing):
+            # drop old-sized bitmaps and cancel in-flight decodes so pages reload
+            # at the new target size.  Keep decode-error placeholders untouched.
+            self._cancel_comic_webtoon_decode()
+            self._comic_webtoon_cache.clear()
+            for loaded_index in list(view.loaded_indices()):
+                view.remove_image(loaded_index)
         self._comic_webtoon_last_config = config_key
         self._comic_webtoon_page_sizes = sizes
         view.setHorizontalScrollBarPolicy(
@@ -235,28 +244,42 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
         ):
             self._comic_webtoon_save_timer.start()
 
+    def _webtoon_cache_bytes(self) -> int:
+        return sum(int(image.sizeInBytes()) for image in self._comic_webtoon_cache.values())
+
     def _evict_webtoon_cache(self) -> None:
         cache = self._comic_webtoon_cache
         limit = self.WEBTOON_CACHE_LIMIT
-        if len(cache) <= limit:
-            return
+        byte_limit = self.WEBTOON_CACHE_BYTE_LIMIT
         view = self._comic_webtoon_view
         # Protect strictly visible pages (padding=0) plus the anchor only — never
         # the ±1 screen prefetch window.  Never call _refresh_webtoon_visible()
         # from here: re-requesting evicted offscreen pages causes decode thrash.
         protected = set(view.visible_page_indices(0))
         protected.add(self._comic_webtoon_anchor)
-        for key in list(cache):
-            if len(cache) <= limit:
-                break
-            if key not in protected:
+
+        def over_budget() -> bool:
+            return len(cache) > limit or self._webtoon_cache_bytes() > byte_limit
+
+        if over_budget() or any(key not in cache for key in view.loaded_indices()):
+            # 1. Evict non-protected LRU entries from both cache and canvas.
+            for key in list(cache):
+                if not over_budget():
+                    break
+                if key not in protected:
+                    cache.pop(key, None)
+                    view.remove_image(key)
+            # 2. Protected pages stay painted on canvas, but if their combined
+            # size/count still exceeds the budget they leave the bounded cache
+            # dict (still in loaded_indices, so never auto re-decoded).
+            while over_budget():
+                key = next(iter(cache))
                 cache.pop(key, None)
-                view.remove_image(key)
-        # If protected pages alone exceed the count budget, drop only their cache
-        # entry while keeping them painted on canvas (already loaded, not re-asked).
-        while len(cache) > limit:
-            key = next(iter(cache))
-            cache.pop(key, None)
+            # 3. Release uncached canvas-only images once offscreen so oversize or
+            # spilled bitmaps cannot accumulate memory away from the viewport.
+            for loaded_index in list(view.loaded_indices()):
+                if loaded_index not in cache and loaded_index not in protected:
+                    view.remove_image(loaded_index)
 
     def _cancel_comic_webtoon_decode(self) -> None:
         self._comic_webtoon_generation += 1
@@ -293,7 +316,12 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
             )
             return
         image = scaled
-        self._comic_webtoon_cache[page_index] = image
-        self._comic_webtoon_cache.move_to_end(page_index)
+        if int(image.sizeInBytes()) <= self.WEBTOON_CACHE_BYTE_LIMIT:
+            self._comic_webtoon_cache[page_index] = image
+            self._comic_webtoon_cache.move_to_end(page_index)
+        else:
+            # Single page larger than the whole byte budget: hold on canvas only
+            # (short-term, already in loaded_indices) instead of caching it.
+            self._comic_webtoon_cache.pop(page_index, None)
         self._comic_webtoon_view.set_image(page_index, image)
         self._evict_webtoon_cache()

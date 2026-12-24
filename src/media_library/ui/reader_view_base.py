@@ -66,6 +66,7 @@ class ReaderViewMixinBase(_MixinBase):
     COMIC_HEADER_GAP: int
     COMIC_STACK_GAP: int
     WEBTOON_CACHE_LIMIT: int
+    WEBTOON_CACHE_BYTE_LIMIT: int
 
     # -- dialog state created in ReaderDialog.__init__
     _context: Any
