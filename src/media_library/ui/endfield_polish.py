@@ -159,6 +159,9 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "maintenanceFingerprintStatus": (13, 400),
     "maintenanceStatus": (13, 400),
     "moveHistoryStatus": (13, 400),
+    "queueNextLabel": (13, 600),
+    "queueHintLabel": (13, 400),
+    "queueStatusLabel": (13, 400),
 }
 
 _MUTED = {

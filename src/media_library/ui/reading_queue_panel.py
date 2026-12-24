@@ -121,7 +121,7 @@ class ReadingQueuePanel(QWidget):
         detail = QWidget(self._right_stack)
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(0, 0, 0, 0)
-        detail_layout.setSpacing(6)
+        detail_layout.setSpacing(8)
         self._heading_label = QLabel(detail)
         self._heading_label.setObjectName("playerContext")
         self._next_label = QLabel(detail)
