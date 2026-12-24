@@ -63,7 +63,7 @@
 
 - `assets/branding/` — `catgirl_icon_rounded_dark.ico`、`catgirl_icon_transparent.png`、来源说明 `README.md`。
 - `assets/fonts/` — `Saira.ttf` + `Saira-OFL.txt`。
-- `locales/{zh_CN,en,ja}.json` — 当前各 **2,111 keys**（N-02 新增 18 个漫画 key 至 2,027，阶段 9B-5 新增 `reader.comic.webtoon_fixed_tooltip` 至 2,028，N-03 新增 5 个阅读记忆菜单 key 至 2,033，N-04 新增 54 个队列界面 / 回执 / 撤销 key 至 2,087，N-05 新增 24 个智能合集侧栏 / 菜单 / 告警 key 至 2,111），键集合与占位符一致；日语用字见 `docs/JAPANESE_UI_TERMINOLOGY.md`（废弃写法 0 命中、片假名字符占比当前 14.31%，P2-4 口径基线 14.28%）。
+- `locales/{zh_CN,en,ja}.json` — 当前各 **2,115 keys**（N-02 新增 18 个漫画 key 至 2,027，阶段 9B-5 新增 `reader.comic.webtoon_fixed_tooltip` 至 2,028，N-03 新增 5 个阅读记忆菜单 key 至 2,033，N-04 新增 54 个队列界面 / 回执 / 撤销 key 至 2,087，N-05 新增 24 个智能合集侧栏 / 菜单 / 告警 key 至 2,111，N-06 新增 4 个标签三态 / 排除摘要 key 至 2,115），键集合与占位符一致；日语用字见 `docs/JAPANESE_UI_TERMINOLOGY.md`（废弃写法 0 命中、片假名字符占比当前 14.31%，P2-4 口径基线 14.28%）。
 
 ## 测试地图 `tests/`
 
