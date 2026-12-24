@@ -129,7 +129,7 @@
 | 编号 | 工作项 | 级别 | 状态 | 前置 | 阶段 | 来源 |
 |---|---|---|---|---|---|---|
 | RV-27 | Webtoon 未按目标矩形绘制（按原图像素 1:1 画出，高分辨率页只见左上裁切） | P0 | 已完成（2026-12-24） | — | 9B-1 | 2026-12-23 第三轮 UI 审阅 |
-| RV-28 | Webtoon 预取窗口大于缓存上限引发静止态无限逐出 / 重解码抖动 | P1 | 待办 | RV-27（同一管线串行） | 9B-2 | 同上 |
+| RV-28 | Webtoon 预取窗口大于缓存上限引发静止态无限逐出 / 重解码抖动 | P1 | 已完成（2026-12-24） | RV-27（同一管线串行） | 9B-2 | 同上 |
 | RV-29 | Webtoon 缓存未缩放原图且无字节预算（8 页 2000×3000 约 183.1 MiB） | P1 | 待办 | RV-27、RV-28 | 9B-3 | 同上 |
 | RV-30 | 非沉浸漫画控制条位于画布上方，进出沉浸控制条上下跳变 | P1 | 待办 | — | 9B-4 | 同上 |
 | RV-31 | Webtoon 下选项菜单方向 / 页型仍勾选可改、写入设置但不作用于当前画面 | P1 | 待办 | 口径已拍板（2026-12-23：禁用 + 原因 tooltip，目标规则已入 DECISIONS / DESIGN_SYSTEM） | 9B-5 | 同上 |
@@ -161,7 +161,7 @@
 - **9A · 文档登记与当前事实同步（2026-12-23 已完成）**：在 ROADMAP 登记 RV-27–RV-37、阶段 9 批次与依赖边界，同步 `DECISIONS.md` §9（注明非执行授权）、本地 `HANDOFF.md`（忽略文件，不提交）与 `CHANGELOG.md` 未发布小节；顺手修正 `CONTRIBUTING.md`（schema v25 / 2,027 keys）、`DESIGN_SYSTEM.md` §5（2,027 keys）与 `docs/README.md` 单一事实同步清单，不改历史归档数字；同时把 N-03 / N-04 / N-05 / N-12 规格段残留的「建议新增表 / 列并迁移到 v25」过时表述对齐已落地的 schema v25（撤销 N-05 与一次性迁移冲突的 `smart_collections` 新表备选、标出 N-04 会话内撤销与 `DESIGN_SYSTEM.md` §7.5 撤销白名单的前置约定）。详细规格见下方「复审发现（2026-12-23 第三轮，UI 审阅 RV-27–RV-37）」。
 - **9B · 阅读器 P0 与核心 P1（已拍板先于 N-03，按序执行，每项先写失败测试）**：
   - 9B-1 · **RV-27（P0）**：Webtoon 按目标矩形绘制（`QRectF` 目标区域），四象限异色页像素断言先红后绿；本项落地时上屏优先使用与目标尺寸匹配的解码结果。**（2026-12-24 已完成，9B-1 本地提交）**：`ComicWebtoonCanvas` 新增 `target_rect(index)`，`paintEvent` 改为按 `QRectF` 目标矩形绘制并开 `SmoothPixmapTransform`；`_handle_webtoon_decode_finished` 上屏改取缩放解码结果 `scaled`。新增 `tests/test_reader_comic_stage9.py` 四象限单元 6 组合 + 阅读器 `fit="height"` / `"width"` 像素断言（先红 8 败后绿），`test_reader_dialog.py` 全部 53 项通过。
-  - 9B-2 · **RV-28（P1）**：解耦预取集合与缓存保护集合，消除静置态无限逐出 / 重解码抖动；断言静置 500 ms 真实解码回调增量为 0。
+  - 9B-2 · **RV-28（P1）**：解耦预取集合与缓存保护集合，消除静置态无限逐出 / 重解码抖动；断言静置 500 ms 真实解码回调增量为 0。**（2026-12-24 已完成，9B-2 本地提交）**：`visible_indices` 改为像素闭区间（`padding=0` 不含恰好在视口下边界起算的下一页）；`ComicWebtoonView` 新增 `MAX_PREFETCH_PAGES = 8` 与 `prefetch_page_indices()`（严格可见页全保留优先，其余 ±1 屏邻居按距锚点距离补齐至上限），`request_visible()` 与 `_refresh_webtoon_visible()` 统一走该候选集；`_evict_webtoon_cache` 保护集改为 `visible_page_indices(0) | {anchor}`（受保护页超限只摘缓存字典不撤画布图），**删除末尾 `_refresh_webtoon_visible()`**。测试（20 页 320×120 小页、`fit="original"`、1000×700，标准/沉浸 × 默认/深色四组合）在实现前静置 500 ms 实测回调 +219～+266 / worker 解码 +219～+266，实现后静置与连续滚动后静置增量均为 0。
   - 9B-3 · **RV-29（P1）**：Webtoon 缓存改存显示所需尺寸并引入 `sizeInBytes()` 字节预算（参照 `image_viewer.py` 的 `CACHE_BYTE_LIMIT` 模式），覆盖 `fit="original"` 大图；与 RV-27 / RV-28 串行，避免缓存语义反复返工。
   - 9B-4 · **RV-30（P1）**：非沉浸漫画 `_comic_controls` 移到 `_stack` 之后形成底部单行控制，进出沉浸不上下跳变（恢复既有「底部控制行」规则，无需改 DECISIONS）。
   - 9B-5 · **RV-31（P1，口径已拍板）**：修复 Webtoon 下方向 / 页型菜单「勾选态与画面不符、可点但不生效」。**拍板口径（2026-12-23）**：Webtoon 激活时禁用方向与页型 `QAction` 并附三语禁用原因 tooltip（如「连续纵向滚动固定单列，方向与页型在切回分页后生效」），其勾选值保留为对应的分页偏好不被误写，切回分页后按该偏好生效；`fit` 与 Webtoon 开关在 Webtoon 下保持可用。目标规则已写入 `DECISIONS.md` §5 第 49 条与 `DESIGN_SYSTEM.md` §7（带「阶段 9B-5 待落地」注记）；实现时先写失败测试与三语 tooltip 文案（若新增 key 三语同步并更新 2,027 基线相关文档），代码验证通过后去除约定文档上的待落地注记并同步本 ROADMAP 状态。

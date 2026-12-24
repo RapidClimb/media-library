@@ -7,6 +7,7 @@
 ### 阶段 9B 修复（2026-12-24）
 
 - **9B-1 · RV-27（P0，Webtoon 目标矩形绘制）**：修复 `ComicWebtoonCanvas.paintEvent` 无视目标槽位尺寸、按原图像素 1:1 从槽位左上画出导致大图只露左上角裁切的问题；新增 `target_rect(index)` 计算槽位内保持比例居中的 `QRectF` 目标框，以浮点居中与 `SmoothPixmapTransform` 调用 `drawImage(target_rect, image, source_rect)` 绘制，`fit="height"` / `"width"` 缩放到目标尺寸、`fit="original"` 按 1:1 居中不超目标框；Webtoon 解码完成上屏改用 worker 已按目标尺寸缩好的 `scaled`（原图引用随回调释放，不驻留内存）。新增 `tests/test_reader_comic_stage9.py`（四象限异色页：横图 / 竖图 / 小图放大 / 大图缩小 / `original` 小图与大图共 6 组画布像素组合 + `fit="height"` / `"width"` 阅读器集成采样，目标框内四角分别为红 / 绿 / 蓝 / 黄、目标框外 2 px 无图像像素；实现前 8 项全红、实现后全绿），`test_reader_dialog.py` 53 项全过。源码版本保持 `1.17.1`。
+- **9B-2 · RV-28（P1，Webtoon 静置态解码抖动）**：解耦「预取候选集」与「缓存保护集」，修复小页一屏 / 预取窗口大于 8 页缓存上限时逐出受保护可见页又立即 `_refresh_webtoon_visible()` 重请导致的无限逐出 / 重解码死循环。① `ComicWebtoonCanvas.visible_indices` 改用像素闭区间终点（`top + height - 1 + padding`），`padding=0` 严格返回真实可见页；② 新增 `ComicWebtoonView.MAX_PREFETCH_PAGES = 8` 与 `prefetch_page_indices()`（严格可见页全部优先，邻页按距锚点距离补齐至上限），`request_visible()` 与 `_refresh_webtoon_visible()` 统一走该有界候选列表；③ `_evict_webtoon_cache` 仅保护 `visible_page_indices(0) | {anchor}`（不保护预取页；受保护页自身超上限时只移出缓存字典、保留画布图与已加载标记，绝不触发重解码），普通预取页 LRU 逐出时同步从缓存与画布移除，并删除逐出末尾的 `_refresh_webtoon_visible()`。验证：新增测试在 20 页 320×120 小页、`fit="original"`、1000×700 窗口、标准/沉浸 × 默认/深色四组合下同时包装 `read_comic_page` 与 `_handle_webtoon_decode_finished` 双计数，实现前静置 500 ms 实测 +219～+266 次（红），实现后初始静置与连续滚动后静置 500 ms 双计数增量均为 0，锚点、`scroll_ratio`、可见页驻留与缓存有界断言全过；连同既有 `test_reader_dialog.py` 共 57 项通过。
 
 ### 阶段 9 执行顺序与口径拍板（2026-12-23）
 

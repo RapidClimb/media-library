@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 from io import BytesIO
 
 import pytest
@@ -10,6 +12,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from test_reader_dialog import (
     _context,
     _dispose,
+    _image_bytes,
     _show,
     _wait_comic_loaded,
     _wait_webtoon_page,
@@ -18,8 +21,10 @@ from test_reader_dialog import (
 )
 
 from media_library.comic_layout import fit_comic_size
+from media_library.ui import reader_comic_view as reader_comic_module
 from media_library.ui.reader_comic_webtoon import ComicWebtoonCanvas
 from media_library.ui.reader_dialog import ReaderDialog
+from media_library.ui.theme import apply_app_style
 
 # Distinct saturated quadrants far from paper / panel tokens and from each other.
 QUAD_RGB = (
@@ -196,3 +201,114 @@ def test_webtoon_reader_renders_quadrant_pages_by_fit(qapp, tmp_path, fit: str) 
                     assert _quad_index_at(rendered, right + 1, y) == -1, ("right-2px", fit, index)
     finally:
         _dispose(dialog, qapp)
+
+
+def _pump(qapp, seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    qapp.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("theme", "immersive"),
+    [("default", True), ("default", False), ("dark", True), ("dark", False)],
+)
+def test_webtoon_tiny_pages_idle_has_zero_decode_churn(
+    qapp, tmp_path, monkeypatch, theme: str, immersive: bool
+) -> None:
+    context = _context(tmp_path, f"rv28-{theme}-{immersive}-home")
+    pages = {
+        f"{index:02d}.png": _image_bytes((30 + index * 10, 120, 210 - index * 7), size=(320, 120))
+        for index in range(20)
+    }
+    path = _write_cbz(tmp_path / "tiny-strip.cbz", pages)
+
+    real_read = reader_comic_module.read_comic_page
+    lock = threading.Lock()
+    worker_calls = 0
+
+    def counting_read(read_path, name):
+        nonlocal worker_calls
+        with lock:
+            worker_calls += 1
+        return real_read(read_path, name)
+
+    monkeypatch.setattr(reader_comic_module, "read_comic_page", counting_read)
+    dialog = _show(ReaderDialog(context, path), qapp, width=1000, height=700)
+    completions = 0
+    real_handler = dialog._handle_webtoon_decode_finished
+
+    def counting_handler(*args, **kwargs):
+        nonlocal completions
+        completions += 1
+        return real_handler(*args, **kwargs)
+
+    monkeypatch.setattr(dialog, "_handle_webtoon_decode_finished", counting_handler)
+    try:
+        apply_app_style(qapp, theme)
+        _wait_comic_loaded(dialog, qapp)
+        dialog._immersive_button.setChecked(immersive)
+        qapp.processEvents()
+        dialog._set_comic_fit("original")
+        qapp.processEvents()
+        dialog._set_comic_webtoon(True)
+        qapp.processEvents()
+        _wait_webtoon_ready(dialog, qapp)
+        _wait_webtoon_page(dialog, qapp, 0)
+        _pump(qapp, 0.25)
+
+        view = dialog._comic_webtoon_view
+        strict_visible = set(view.visible_page_indices(0))
+        assert len(strict_visible) >= 5, strict_visible
+
+        c0 = completions
+        with lock:
+            w0 = worker_calls
+        anchor0 = dialog._comic_webtoon_anchor
+        ratio0 = view.scroll_ratio()
+        _pump(qapp, 0.5)
+        with lock:
+            w1 = worker_calls
+        delta_cb = completions - c0
+        delta_worker = w1 - w0
+        assert delta_cb == 0 and delta_worker == 0, (
+            f"idle decode churn in {theme}/immersive={immersive}: "
+            f"completions +{delta_cb}, worker decodes +{delta_worker} in 500 ms"
+        )
+        assert len(dialog._comic_webtoon_cache) <= dialog.WEBTOON_CACHE_LIMIT
+        assert not dialog._comic_webtoon_pending
+        assert dialog._comic_webtoon_anchor == anchor0
+        assert view.scroll_ratio() == pytest.approx(ratio0, abs=1e-4)
+        assert strict_visible <= view.loaded_indices(), "strictly visible pages must stay on canvas"
+
+        # Continuous scrolling across the archive, then settling on a middle page.
+        for target in (5, 12, 18, 9, 6):
+            view.scroll_to_page(target, top_align=False)
+            _pump(qapp, 0.06)
+        view.scroll_to_page(6)
+        qapp.processEvents()
+        settled = view.current_page_index()
+        _wait_webtoon_page(dialog, qapp, settled)
+        _pump(qapp, 0.15)
+
+        c1 = completions
+        with lock:
+            w1 = worker_calls
+        anchor_settled = dialog._comic_webtoon_anchor
+        ratio_settled = view.scroll_ratio()
+        _pump(qapp, 0.5)
+        with lock:
+            w2 = worker_calls
+        assert completions - c1 == 0 and w2 - w1 == 0, (
+            f"post-scroll idle churn: completions +{completions - c1}, worker +{w2 - w1}"
+        )
+        assert dialog._comic_webtoon_anchor == anchor_settled
+        assert view.scroll_ratio() == pytest.approx(ratio_settled, abs=1e-4)
+        assert anchor_settled in view.loaded_indices()
+        assert len(dialog._comic_webtoon_cache) <= dialog.WEBTOON_CACHE_LIMIT
+        assert len(dialog._comic_webtoon_cache) == len(view.loaded_indices())
+    finally:
+        _dispose(dialog, qapp)
+        apply_app_style(qapp, "default")

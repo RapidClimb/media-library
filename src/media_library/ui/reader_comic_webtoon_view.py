@@ -173,7 +173,7 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
     def _refresh_webtoon_visible(self) -> None:
         if not self._comic_webtoon or not self._comic_webtoon_layout_ready:
             return
-        for index in self._comic_webtoon_view.visible_page_indices():
+        for index in self._comic_webtoon_view.prefetch_page_indices():
             self._on_webtoon_page_requested(index)
 
     def _on_webtoon_page_requested(self, index: int) -> None:
@@ -237,24 +237,26 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
 
     def _evict_webtoon_cache(self) -> None:
         cache = self._comic_webtoon_cache
-        if len(cache) <= self.WEBTOON_CACHE_LIMIT:
+        limit = self.WEBTOON_CACHE_LIMIT
+        if len(cache) <= limit:
             return
         view = self._comic_webtoon_view
-        visible = set(view.visible_page_indices())
-        while len(cache) > self.WEBTOON_CACHE_LIMIT:
-            evicted = False
-            for key in list(cache):
-                if key not in visible and key != self._comic_webtoon_anchor:
-                    cache.pop(key, None)
-                    view.remove_image(key)
-                    evicted = True
-                    break
-            if not evicted:
-                key = next(iter(cache))
+        # Protect strictly visible pages (padding=0) plus the anchor only — never
+        # the ±1 screen prefetch window.  Never call _refresh_webtoon_visible()
+        # from here: re-requesting evicted offscreen pages causes decode thrash.
+        protected = set(view.visible_page_indices(0))
+        protected.add(self._comic_webtoon_anchor)
+        for key in list(cache):
+            if len(cache) <= limit:
+                break
+            if key not in protected:
                 cache.pop(key, None)
                 view.remove_image(key)
-                break
-        self._refresh_webtoon_visible()
+        # If protected pages alone exceed the count budget, drop only their cache
+        # entry while keeping them painted on canvas (already loaded, not re-asked).
+        while len(cache) > limit:
+            key = next(iter(cache))
+            cache.pop(key, None)
 
     def _cancel_comic_webtoon_decode(self) -> None:
         self._comic_webtoon_generation += 1

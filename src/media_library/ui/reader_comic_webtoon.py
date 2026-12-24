@@ -123,8 +123,11 @@ class ComicWebtoonCanvas(QWidget):
     def visible_indices(self, top: int, height: int, padding: int) -> list[int]:
         if not self._heights:
             return []
-        start_y = max(0, int(top) - max(0, int(padding)))
-        end_y = max(0, int(top) + max(1, int(height)) + max(0, int(padding)))
+        pad = max(0, int(padding))
+        start_y = max(0, int(top) - pad)
+        # Inclusive last pixel inside the window so padding=0 never includes the
+        # next slot that starts exactly at the viewport's bottom edge.
+        end_y = max(start_y, int(top) + max(1, int(height)) - 1 + pad)
         first = self.page_at(start_y)
         last = self.page_at(end_y)
         return list(range(first, last + 1))
@@ -177,6 +180,8 @@ class ComicWebtoonCanvas(QWidget):
 
 class ComicWebtoonView(QScrollArea):
     """Scroll area around :class:`ComicWebtoonCanvas` with lazy page signals."""
+
+    MAX_PREFETCH_PAGES = 8
 
     pageRequested = Signal(int)
     anchorChanged = Signal(int)
@@ -258,8 +263,22 @@ class ComicWebtoonView(QScrollArea):
     def error_indices(self) -> set[int]:
         return self._canvas.error_indices()
 
+    def prefetch_page_indices(self) -> list[int]:
+        """Strictly visible pages first, then nearest ±1 screen pages up to the cap."""
+        visible = self.visible_page_indices(0)
+        if not visible:
+            return []
+        visible_set = set(visible)
+        anchor = self.current_page_index()
+        neighbors = sorted(
+            (index for index in self.visible_page_indices() if index not in visible_set),
+            key=lambda index: abs(index - anchor),
+        )
+        room = max(0, self.MAX_PREFETCH_PAGES - len(visible))
+        return [*visible, *neighbors[:room]]
+
     def request_visible(self) -> None:
-        for index in self.visible_page_indices():
+        for index in self.prefetch_page_indices():
             self.pageRequested.emit(index)
 
     def _on_scroll(self, _value: int) -> None:
