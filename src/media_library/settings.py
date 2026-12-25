@@ -317,18 +317,26 @@ class SettingsStore:
             return migrated_value
         return self._stored_api_key()
 
+    def _fallback_settings(self) -> AppSettings:
+        """Defaults for a missing or unreadable config that keep the stored TMDB key.
+
+        A broken config must not look like "no API key": saving the fallback
+        settings would otherwise delete the credential the user already stored.
+        """
+        return AppSettings(tmdb_api_key=self._stored_api_key())
+
     def load(self) -> AppSettings:
         if not self.path.exists():
-            return AppSettings(tmdb_api_key=self._stored_api_key())
+            return self._fallback_settings()
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
         except (OSError, json.JSONDecodeError):
             logger.exception("Could not read settings at %s; using defaults", self.path)
-            return AppSettings()
+            return self._fallback_settings()
         if not isinstance(raw, dict):
             logger.warning("Ignoring settings file with unexpected root type: %s", self.path)
-            return AppSettings()
+            return self._fallback_settings()
         language = _read_choice(
             raw,
             "language",

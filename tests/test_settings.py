@@ -297,6 +297,28 @@ def test_invalid_stored_tmdb_credential_is_ignored(tmp_path: Path) -> None:
     assert store.load().tmdb_api_key == ""
 
 
+def test_corrupt_settings_keep_stored_tmdb_credential(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    memory = MemoryCredentialStore()
+    memory.set(TMDB_CREDENTIAL_NAME, "stored-key.value-value")
+    store = SettingsStore(path, credential_store=memory)
+
+    path.write_text("{not json", encoding="utf-8")
+    loaded = store.load()
+    assert loaded.tmdb_api_key == "stored-key.value-value"
+    # Saving the fallback settings afterward must not wipe the stored credential.
+    store.save(loaded)
+    assert memory.get(TMDB_CREDENTIAL_NAME) == "stored-key.value-value"
+
+    path.write_text('["unexpected"]', encoding="utf-8")
+    assert store.load().tmdb_api_key == "stored-key.value-value"
+
+    unreadable = tmp_path / "config-dir"
+    unreadable.mkdir()
+    fallback = SettingsStore(unreadable, credential_store=memory).load()
+    assert fallback.tmdb_api_key == "stored-key.value-value"
+
+
 def test_credential_failure_is_reported_and_config_is_not_written(tmp_path: Path) -> None:
     class FailingStore:
         def get(self, name: str) -> str | None:
