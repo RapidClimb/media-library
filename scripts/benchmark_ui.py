@@ -4,6 +4,10 @@ Usage (from the project root):
     # Quick regression used by CI (small synthetic library, budget checked)
     .\\.venv\\Scripts\\python.exe scripts\\benchmark_ui.py --quick --check-budgets
 
+    # Mid-size 5,000-item tier (recorded separately; writes benchmark_ui_5000.json)
+    .\\.venv\\Scripts\\python.exe scripts\\benchmark_ui.py --mid ^
+        --output .local/ui_bench/benchmark_ui_5000.json
+
     # Full 50k baseline run (writes .local/ui_bench/benchmark_ui_50000.json)
     .\\.venv\\Scripts\\python.exe scripts\\benchmark_ui.py --items 50000 --repeat 2
 
@@ -12,7 +16,9 @@ service layer, then measures Qt-side paths on an offscreen QApplication:
 cold / warm process start to first frame, main-window construction, model
 reset and filter submission on a large list, incremental search input
 latency, card painting (cold / warm cover cache), thumbnail creation
-(cold / warm), image viewer page flips and memory / cover-cache footprint.
+(cold / warm), image viewer page flips, comic reader page turns (paged and
+webtoon jumps), search preview open / result switch, multi-image compare
+mode switches and memory / cover-cache footprint.
 
 It never touches real media, the real installation or the user's data folder.
 Each result records the environment, item counts and repeat counts; JSON goes
@@ -74,9 +80,23 @@ QUICK_BUDGETS: dict[str, float] = {
     "thumbnail_cold_ms": 800.0,
     "thumbnail_warm_ms": 50.0,
     "image_viewer_flip_ms": 500.0,
+    "comic_page_turn_ms": 3000.0,
+    "comic_webtoon_jump_ms": 3000.0,
+    "search_preview_open_ms": 1500.0,
+    "search_preview_switch_ms": 1000.0,
+    "image_compare_open_ms": 5000.0,
+    "image_compare_switch_ms": 2000.0,
     "compact_view_switch_ms": 500.0,
     "compact_sort_main_thread_max_ms": 500.0,
     "compact_filter_main_thread_max_ms": 500.0,
+}
+
+# Profile defaults; ``--mid`` is the 5,000-item tier recorded separately from
+# the quick regression and the 50,000-item baseline.
+PROFILE_DEFAULTS: dict[str, dict[str, int]] = {
+    "quick": {"items": 300, "repeat": 3, "startup_samples": 2, "cover_count": 12},
+    "mid": {"items": 5000, "repeat": 2, "startup_samples": 2, "cover_count": 24},
+    "full": {"items": 50000, "repeat": 2, "startup_samples": 3, "cover_count": 48},
 }
 
 # Metrics measured in milliseconds (for budget evaluation / summary only).
@@ -197,6 +217,22 @@ def evaluate_budgets(
             "ok": float(value) <= float(limit),
         }
     return results
+
+
+def missing_budget_metrics(metrics: dict[str, object], budgets: dict[str, float]) -> list[str]:
+    """Return budget keys that have no numeric measurement in ``metrics``."""
+    return sorted(key for key in budgets if not isinstance(metrics.get(key), (int, float)))
+
+
+def resolve_profile(args: argparse.Namespace) -> tuple[str, int, int, int, int]:
+    """Map CLI profile flags / overrides to ``(profile, items, repeat, ...)``."""
+    profile = "quick" if args.quick else ("mid" if args.mid else "full")
+    defaults = PROFILE_DEFAULTS[profile]
+    items = max(1, args.items or defaults["items"])
+    repeat = max(1, args.repeat or defaults["repeat"])
+    startup_samples = max(1, args.startup_samples or defaults["startup_samples"])
+    cover_count = max(1, args.cover_count or defaults["cover_count"])
+    return profile, items, repeat, startup_samples, cover_count
 
 
 def _write_fixtures(home: Path, items: int) -> dict[str, int]:
@@ -605,6 +641,201 @@ def _measure_image_viewer(app, context, work_dir: Path, count: int = 4) -> dict[
     }
 
 
+def _write_bench_comic(path: Path, pages: int = 12) -> Path:
+    import io
+    import zipfile
+
+    from PIL import Image
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
+        for index in range(pages):
+            color = (40 + index * 17 % 80, 70 + index * 11 % 70, 110 + index * 13 % 60)
+            image = Image.new("RGB", (760, 1100), color)
+            buffer = io.BytesIO()
+            image.save(buffer, "PNG", compress_level=1)
+            archive.writestr(f"{index + 1:03d}.png", buffer.getvalue())
+    return path
+
+
+def _wait_comic_page_ready(app, dialog, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if (
+            dialog._comic_page_token is None
+            and dialog._comic_scale_token is None
+            and dialog._comic_scale_target is None
+            and (dialog._page_pixmap is not None or dialog._page_load_error is not None)
+        ):
+            app.processEvents()
+            return True
+        time.sleep(0.004)
+    app.processEvents()
+    return False
+
+
+def _wait_webtoon_ready(app, dialog, index: int, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if (
+            dialog._comic_webtoon_layout_ready
+            and index in dialog._comic_webtoon_view.loaded_indices()
+            and index not in dialog._comic_webtoon_pending
+        ):
+            for _ in range(2):
+                app.processEvents()
+            return True
+        time.sleep(0.004)
+    app.processEvents()
+    return False
+
+
+def _measure_comic_reader(app, context, work_dir: Path, repeat: int) -> dict[str, object]:
+    """Measure paged comic turns and webtoon jumps on a synthetic CBZ."""
+    from media_library.ui.reader_dialog import ReaderDialog
+
+    archive = _write_bench_comic(work_dir / "comic_bench.cbz", pages=12)
+    dialog = ReaderDialog(context, archive)
+    dialog.resize(1100, 800)
+    dialog.show()
+    for _ in range(3):
+        app.processEvents()
+    ready = _wait_comic_page_ready(app, dialog) and bool(getattr(dialog, "is_comic", False))
+    turns: list[float] = []
+    webtoon_jumps: list[float] = []
+    try:
+        if ready:
+            forward = max(1, repeat)
+            for index in range(max(2, repeat * 2)):
+                started = time.perf_counter()
+                dialog._go_page(1 if index < forward else -1)
+                _wait_comic_page_ready(app, dialog)
+                turns.append(time.perf_counter() - started)
+            dialog._set_comic_webtoon(True, persist=False)
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                app.processEvents()
+                if dialog._comic_webtoon_layout_ready and dialog._comic_webtoon_page_sizes:
+                    break
+                time.sleep(0.004)
+            _wait_webtoon_ready(app, dialog, 0)
+            page_count = len(dialog._content.pages) if dialog._content is not None else 0
+            for index in range(max(2, repeat * 2)):
+                target = min(4 + index % 5, max(0, page_count - 1))
+                started = time.perf_counter()
+                dialog._go_page_to(target)
+                _wait_webtoon_ready(app, dialog, target)
+                webtoon_jumps.append(time.perf_counter() - started)
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        app.processEvents()
+    return {
+        "comic_reader_ready": bool(ready),
+        "comic_page_turn_ms": _ms(statistics.median(turns)) if turns else 0.0,
+        "comic_page_turn_samples": len(turns),
+        "comic_webtoon_jump_ms": _ms(statistics.median(webtoon_jumps)) if webtoon_jumps else 0.0,
+        "comic_webtoon_jump_samples": len(webtoon_jumps),
+    }
+
+
+def _preview_sample(index: int):
+    from media_library.ui.search_preview import PreviewData
+
+    snippet = (
+        f"雾港档案 第 {index + 1} 章：夜班记录里反复出现同一个名字，"
+        "值班员在码头仓库发现了第二批未登记的箱子。"
+    ) * 6
+    return PreviewData(
+        kind="fulltext",
+        title=f"作品 {index + 1:05d}",
+        meta="番剧 │ 2.1 MB",
+        path=f"D:\\Library\\anime\\work_{index + 1:05d}\\story.txt",
+        snippet=snippet,
+        can_reveal=True,
+        can_locate=True,
+    )
+
+
+def _measure_search_preview(app, context, repeat: int) -> dict[str, object]:
+    """Measure preview pane first open and switching between results."""
+    from media_library.ui.search_preview import SearchPreviewPane
+
+    query = "雾港档案"
+    samples = [_preview_sample(index) for index in range(6)]
+    started = time.perf_counter()
+    pane = SearchPreviewPane(context.translator.tr)
+    pane.resize(420, 640)
+    pane.set_result(samples[0], query)
+    pane.show()
+    app.processEvents()
+    open_ms = _ms(time.perf_counter() - started)
+    switches: list[float] = []
+    try:
+        for index in range(max(2, repeat * 2)):
+            data = samples[(index + 1) % len(samples)]
+            started = time.perf_counter()
+            pane.set_result(data, query)
+            app.processEvents()
+            switches.append(time.perf_counter() - started)
+    finally:
+        pane.close()
+        pane.deleteLater()
+        app.processEvents()
+    return {
+        "search_preview_open_ms": open_ms,
+        "search_preview_switch_ms": _ms(statistics.median(switches)),
+        "search_preview_switch_samples": len(switches),
+    }
+
+
+def _measure_image_compare(
+    app, context, work_dir: Path, repeat: int, count: int = 4
+) -> dict[str, object]:
+    """Measure multi-image compare open (incl. decode) and mode switches."""
+    from media_library.media_files import MediaFile
+    from media_library.ui.image_compare import ImageCompareDialog
+    from media_library.ui.image_compare_parts import MODE_DIFF, MODE_OVERLAY, MODE_SIDE
+
+    files = []
+    for index in range(count):
+        path = work_dir / f"compare_source_{index:02d}.png"
+        _make_png(path, index)
+        files.append(MediaFile(path=path, relative_path=path.name))
+    started = time.perf_counter()
+    dialog = ImageCompareDialog(context, files)
+    dialog.resize(960, 640)
+    dialog.show()
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if dialog._decode_inflight == 0 and len(dialog._images) >= len(files):
+            break
+        time.sleep(0.004)
+    for _ in range(3):
+        app.processEvents()
+    open_ms = _ms(time.perf_counter() - started)
+    switches: list[float] = []
+    try:
+        modes = (MODE_OVERLAY, MODE_DIFF, MODE_SIDE)
+        for index in range(max(3, repeat * 3)):
+            mode = modes[index % len(modes)]
+            started = time.perf_counter()
+            dialog.set_mode(mode)
+            app.processEvents()
+            switches.append(time.perf_counter() - started)
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        app.processEvents()
+    return {
+        "image_compare_open_ms": open_ms,
+        "image_compare_switch_ms": _ms(statistics.median(switches)),
+        "image_compare_switch_samples": len(switches),
+    }
+
+
 def _measure_compact_view(app, window, repeat: int) -> dict[str, object]:
     """Measure cards <-> compact switching, header sorting and filtering."""
     previous_mode = getattr(window, "_catalog_view_mode", "cards")
@@ -915,12 +1146,10 @@ def run_benchmark(
             )
         )
         result.update(_measure_image_viewer(app, context_inproc, work_dir))
+        result.update(_measure_comic_reader(app, context_inproc, work_dir, repeat))
+        result.update(_measure_search_preview(app, context_inproc, repeat))
+        result.update(_measure_image_compare(app, context_inproc, work_dir, repeat))
         result["memory_after"] = _memory_mb()
-
-        # Future surfaces are explicitly reported as not available at baseline.
-        result["not_available"] = {
-            "comic_page_turn_ms": "not implemented yet (work item G4, stage 5)",
-        }
 
         window.close()
         window.deleteLater()
@@ -944,12 +1173,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="subprocess startup samples (first = cold, rest = warm)",
     )
     parser.add_argument(
-        "--cover-count",
-        type=int,
-        default=0,
-        help="cards painted in the card-paint benchmark",
+        "--cover-count", type=int, default=0, help="cards painted in the card-paint benchmark"
     )
-    parser.add_argument("--quick", action="store_true", help="small CI regression profile")
+    profile_group = parser.add_mutually_exclusive_group()
+    profile_group.add_argument("--quick", action="store_true", help="small CI regression profile")
+    profile_group.add_argument(
+        "--mid", action="store_true", help="mid-size 5,000-item profile (recorded separately)"
+    )
     parser.add_argument("--theme", default="default", choices=("default", "dark"))
     parser.add_argument("--lang", default="zh_CN", choices=("zh_CN", "en", "ja"))
     parser.add_argument("--output", default="", help="path for the JSON report")
@@ -965,20 +1195,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.startup_probe:
         return _run_startup_probe(Path(args.home), args.theme, args.lang)
 
-    if args.quick:
-        items = args.items or 300
-        repeat = args.repeat or 3
-        startup_samples = args.startup_samples or 2
-        cover_count = args.cover_count or 12
-    else:
-        items = args.items or 50000
-        repeat = args.repeat or 2
-        startup_samples = args.startup_samples or 3
-        cover_count = args.cover_count or 48
-    items = max(1, items)
-    repeat = max(1, repeat)
-    startup_samples = max(1, startup_samples)
-    cover_count = max(1, cover_count)
+    profile, items, repeat, startup_samples, cover_count = resolve_profile(args)
 
     result = run_benchmark(
         items=items,
@@ -989,12 +1206,14 @@ def main(argv: list[str] | None = None) -> int:
         language=args.lang,
         keep_home=args.keep_home,
     )
-    result["profile"] = "quick" if args.quick else "full"
+    result["profile"] = profile
     if args.check_budgets:
         evaluation = evaluate_budgets(result, QUICK_BUDGETS)
         result["budgets"] = evaluation
+        missing = missing_budget_metrics(result, QUICK_BUDGETS)
+        result["budgets_missing"] = missing
         failed = {key: detail for key, detail in evaluation.items() if not detail["ok"]}
-        result["budgets_ok"] = not failed
+        result["budgets_ok"] = not failed and not missing
     output = args.output
     if not output:
         output = str(ROOT / ".local" / "ui_bench" / f"benchmark_ui_{items}.json")
@@ -1024,7 +1243,12 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "UI benchmark budget exceeded: "
             + json.dumps(
-                {key: detail for key, detail in result["budgets"].items() if not detail["ok"]},
+                {
+                    "failed": {
+                        key: detail for key, detail in result["budgets"].items() if not detail["ok"]
+                    },
+                    "missing": result.get("budgets_missing", []),
+                },
                 ensure_ascii=False,
             ),
             file=sys.stderr,

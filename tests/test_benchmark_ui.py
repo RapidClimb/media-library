@@ -36,6 +36,45 @@ def test_evaluate_budgets_flags_regressions_and_ignores_missing() -> None:
     assert "unknown_ms" not in evaluation
 
 
+def test_missing_budget_metrics_and_new_budget_entries() -> None:
+    module = _load_module()
+    for key in (
+        "comic_page_turn_ms",
+        "comic_webtoon_jump_ms",
+        "search_preview_open_ms",
+        "search_preview_switch_ms",
+        "image_compare_open_ms",
+        "image_compare_switch_ms",
+    ):
+        assert key in module.QUICK_BUDGETS
+    metrics = {"model_reset_ms": 10.0, "comic_page_turn_ms": 42.0}
+    budgets = {
+        "model_reset_ms": 100.0,
+        "comic_page_turn_ms": 100.0,
+        "image_compare_switch_ms": 50.0,
+    }
+    assert module.missing_budget_metrics(metrics, budgets) == ["image_compare_switch_ms"]
+    assert module.missing_budget_metrics(metrics, {"model_reset_ms": 100.0}) == []
+    # Missing metrics are not evaluated by evaluate_budgets; they are flagged separately.
+    assert "image_compare_switch_ms" not in module.evaluate_budgets(metrics, budgets)
+
+
+def test_resolve_profile_quick_mid_full_defaults() -> None:
+    module = _load_module()
+    parser = module._build_parser()
+
+    quick = module.resolve_profile(parser.parse_args(["--quick"]))
+    assert quick == ("quick", 300, 3, 2, 12)
+    mid = module.resolve_profile(parser.parse_args(["--mid"]))
+    assert mid == ("mid", 5000, 2, 2, 24)
+    full = module.resolve_profile(parser.parse_args([]))
+    assert full == ("full", 50000, 2, 3, 48)
+    overridden = module.resolve_profile(
+        parser.parse_args(["--mid", "--items", "60", "--repeat", "1"])
+    )
+    assert overridden == ("mid", 60, 1, 2, 24)
+
+
 def test_benchmark_ui_quick_smoke_writes_report_and_meets_budgets(tmp_path: Path) -> None:
     output = tmp_path / "benchmark_ui.json"
     env = os.environ.copy()
@@ -93,6 +132,12 @@ def test_benchmark_ui_quick_smoke_writes_report_and_meets_budgets(tmp_path: Path
         "thumbnail_cold_ms",
         "thumbnail_warm_ms",
         "image_viewer_flip_ms",
+        "comic_page_turn_ms",
+        "comic_webtoon_jump_ms",
+        "search_preview_open_ms",
+        "search_preview_switch_ms",
+        "image_compare_open_ms",
+        "image_compare_switch_ms",
         "compact_view_switch_ms",
         "compact_sort_main_thread_max_ms",
         "compact_filter_main_thread_max_ms",
@@ -109,3 +154,21 @@ def test_benchmark_ui_quick_smoke_writes_report_and_meets_budgets(tmp_path: Path
     assert report["startup_segments_warm_median"]["startup_shown_to_first_frame_ms"] >= 0
     assert "background_start_delay_ms" in report["startup_inprocess_segments"]
     assert report["environment"]["qt_platform"] == "offscreen"
+    assert report["budgets_ok"] is True
+    assert report["budgets_missing"] == []
+    assert "not_available" not in report
+    assert report["comic_reader_ready"] is True
+    assert report["comic_page_turn_samples"] >= 2
+    assert report["comic_webtoon_jump_samples"] >= 2
+    assert report["search_preview_switch_samples"] >= 2
+    assert report["image_compare_switch_samples"] >= 3
+    for key in (
+        "comic_page_turn_ms",
+        "comic_webtoon_jump_ms",
+        "search_preview_open_ms",
+        "search_preview_switch_ms",
+        "image_compare_open_ms",
+        "image_compare_switch_ms",
+    ):
+        assert key in report["budgets"]
+        assert report["budgets"][key]["ok"] is True

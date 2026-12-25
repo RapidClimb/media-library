@@ -50,9 +50,42 @@ CI 快速回归使用 `--quick --check-budgets`（300 条、重复 3 次、启�
 | 卡片 paint 冷 / 热 | 25 ms / 25 ms |
 | 缩略图冷 / 热 | 800 ms / 50 ms |
 | 图片查看器翻页 | 500 ms |
+| 漫画分页翻页（N-18） | 3,000 ms |
+| Webtoon 跳页（N-18） | 3,000 ms |
+| 搜索预览打开（N-18） | 1,500 ms |
+| 搜索预览切换结果（N-18） | 1,000 ms |
+| 多图对比打开（含解码，N-18） | 5,000 ms |
+| 多图对比模式切换（N-18） | 2,000 ms |
 | 卡片 ↔ 紧凑列表切换 | 500 ms |
 | 紧凑表头排序主线程最长切片 | 500 ms |
 | 紧凑视图筛选主线程最长切片 | 500 ms |
+
+`--check-budgets` 同时做缺项判定：预算表里的任一指标在 JSON 中没有数值时记入 `budgets_missing`，`budgets_ok=false` 并退出码 1（不会把缺项静默当成通过）。
+
+### N-18 基准缺口补齐（quick 与 5,000 条中档，2026-12-25）
+
+脚本：`scripts/benchmark_ui.py --quick --check-budgets --output .local\v1.17.2\n18\quick_ui_n18.json`（300 条、重复 3、启动采样 2、12 张卡片）与 `scripts/benchmark_ui.py --mid --check-budgets --output .local\v1.17.2\n18\mid_5000_n18.json`（5,000 条、重复 2、启动采样 2、24 张卡片；进程总耗时 45.57 s）；原始 JSON 与日志保留在 `.local/v1.17.2/n18/`（不提交）。环境：Windows 11 AMD64（32 逻辑处理器）、`.venv` Python 3.14.11、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。`not_available.comic_page_turn_ms` 占位已移除，漫画翻页改为真实 CBZ 夹具测量（12 页 760×1100 PNG）；搜索预览使用 6 条合成命中结果（`PreviewData`），对比视图使用 4 张 640×420 PNG。`--mid` 与 `--quick` / 全量 50k 分开记录，互不复用档位默认值。
+
+| 指标 | quick 300 条 | 5,000 条中档 | 说明 |
+|---|---:|---:|---|
+| 冷启动到首帧 | 2,154.5 ms | 3,863.6 ms | 首个探针子进程墙钟 |
+| 热启动到首帧 | 2,069.6 ms | 3,174.4 ms | 后续探针子进程取最快 |
+| 主窗口构造 | 499.4 ms | 734.9 ms | 含首次目录查询与列表装载 |
+| 模型重置 | 6.7 ms | 47.4 ms | `LibraryListModel.set_items` |
+| 筛选提交（空查询） | 88.1 ms | 156.5 ms | `_reload_items` 全流程 |
+| 输入到结果 p95 | 126.2 ms | 776.6 ms | 输入「作品 00」逐前缀，中档含异步查询 |
+| 卡片 paint 冷 / 热 | 0.585 / 0.434 ms | 1.335 / 0.876 ms | 单张卡片均值 |
+| 缩略图冷 / 热 | 7.836 / 0.618 ms | 12.859 / 1.113 ms | 560×420 JPEG → 缓存 |
+| 图片查看器翻页 | 1.685 ms | 3.081 ms | 4 张 PNG 中位 |
+| 分页漫画翻页（`comic_page_turn_ms`） | 13.929 ms | 25.851 ms | 6 / 4 次翻页中位，含后台解码与缩放等待 |
+| Webtoon 跳页（`comic_webtoon_jump_ms`） | 6.456 ms | 12.655 ms | 跳至目标页并等待解码完成（缓存 / 懒加载） |
+| 搜索预览打开（`search_preview_open_ms`） | 12.929 ms | 37.696 ms | 构造 + 首次渲染 + 显示 |
+| 搜索预览切换结果（`search_preview_switch_ms`） | 1.247 ms | 3.128 ms | `set_result` 切换另一条命中并高亮 |
+| 多图对比打开（`image_compare_open_ms`） | 42.223 ms | 95.749 ms | 4 图构造 + 显示 + 等 4 张解码完成 |
+| 多图对比模式切换（`image_compare_switch_ms`） | 1.995 ms | 4.742 ms | 并排 / 叠加 / 差异循环切换中位 |
+| 内存（绘制与各视图测量后 RSS） | 见 JSON `memory_after` | 见 JSON `memory_after` | 仅本次进程读数，不作真机结论 |
+
+两次运行均 `budgets_ok=true`、`budgets_missing=[]`；JSON 记录 `profile`（`quick` / `mid` / `full`）、环境（平台、CPU、Python、PySide6、Qt 平台、缩放、时间戳）、`repeat` 与各测量样本数。以上均为合成数据 + 离屏 Qt 的趋势读数，不外推真实馆藏、真实磁盘或真实显示器的性能结论。
 
 ### 阶段 2 改后（P1-2 / P1-3 / PF-1 / PF-2 / PF-3 / PF-4，2026-12-21）
 
