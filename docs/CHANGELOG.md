@@ -1,8 +1,14 @@
 # 更新日志
 
-> 当前源码版本为 **1.17.1**（2026-12-23 已发布，未签名；上一正式发布为 2026-12-21 的 **1.17.0**）。更早的逐版本实测记录已精简为里程碑摘要；当前发布产物哈希与验证证据见 [PACKAGING.md](PACKAGING.md) 与 [releases/v1.17.1.md](releases/v1.17.1.md)、[releases/v1.17.0.md](releases/v1.17.0.md)。
+> 当前源码版本为 **1.17.2**（2026-12-25 本地测试候选，未发布、未签名；最近正式发布为 2026-12-23 的 **1.17.1**，上一正式发布为 2026-12-21 的 **1.17.0**）。更早的逐版本实测记录已精简为里程碑摘要；1.17.1 及更早的发布产物哈希与验证证据见 [PACKAGING.md](PACKAGING.md) 与 [releases/v1.17.1.md](releases/v1.17.1.md)、[releases/v1.17.0.md](releases/v1.17.0.md)，1.17.2 测试候选见 [releases/v1.17.2.md](releases/v1.17.2.md)。
 
-## 未发布（v1.17.2 开发中）
+## v1.17.2（2026-12-25，本地测试候选，未发布）
+
+### v1.17.2 测试候选（2026-12-25）
+
+- 将 v1.17.1 之后的 N-02–N-19 功能、阶段 8 / 9 审阅修复与 RV-38–RV-42 代码健康审查汇总命名为 **1.17.2**，仅用于本地打包测试；版本号唯一来源仍为 `src/media_library/__init__.py`。本候选**未 push / tag / GitHub Release**，未刷新 winget / Scoop 清单，继续**不签名**。
+- 范围与验证基线见下方各小节：全量 pytest **1636 passed / 4 skipped**（`-W error`，736.73s，代码 `7df21fb`，`.local/v1.17.2/rv42/full_pytest.log`）、Ruff check / format 463 files、ci-venv mypy `--check-untyped-defs` 267 source files 零问题、quick UI `budgets_ok=true`、原生 `windows --no-show` 三档各 687 / 合计 2,061 布局 0 finding；数据库 schema v25、设置 schema v13、界面状态 schema v2、三语各 2,371 keys 不变；源文件 267（`ui/` 152）、测试文件 152。
+- 本地测试包输出到 `.local/v1.17.2/test-dist/`：`MediaLibrary-Setup-1.17.2.exe`（95,202,793 B，SHA-256 `44cc8f943850b7a8766067ea5dd4f55652e7b839a4467c74c3d4e2860b36b215`）、`MediaLibrary-1.17.2-portable.zip`（133,776,433 B，SHA-256 `d31e5308c9c32f90fd1dbf8b21404f55a1e09818ff239709ae97c79a7bdf1252`）与 `SHA256SUMS.txt`。冻结 `--self-check` 退出码 0：`ok=true`、`frozen=true`、`app_version=1.17.2`、schema 25、settings 13、2,371 keys、libmpv / AVIF / HEIF / PDF 与数据库完整性通过；`check_release.py` 1.17.2、`test_version.py` 18 passed、Ruff 464 files、安装器与 `MediaLibrary.exe` 均为 `NotSigned`。正式发布前仍需按 [PACKAGING.md](PACKAGING.md) 的硬门禁完成 CI、全量与隔离安装验证。
 
 ### 代码健康审查修复（RV-38–RV-42，已完成，2026-12-25）
 

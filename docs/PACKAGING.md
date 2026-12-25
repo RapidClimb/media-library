@@ -1,6 +1,6 @@
 # 打包、安装、自检与发布
 
-本文是 Windows 发行版的当前操作说明（v1.17.1 已发布；上一正式发布 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
+本文是 Windows 发行版的当前操作说明（当前源码 **v1.17.2 本地测试候选，未发布、未签名**；最近正式发布 v1.17.1，上一正式发布 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
 
 ## 1. 安装布局
 
@@ -116,7 +116,17 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 3. 清理生成物（`installer/`、`final-install-verify/`、临时 home），保留日志与两个脚本。
 4. v1.17.1 发布构建验证使用新的唯一 AppId（`Media Library 1171 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.1/final-verify-variant/`，测试根 `.local/v1.17.1/install-verify-release/`，日志 `.local/v1.17.1/final_install_verify.log`（`INSTALL VERIFY: PASS`）。2026-12-22 早期候选的 `verify-variant/` 与 `install-verify/` 保留为历史证据。
 
-## 6. 当前发布（v1.17.1，2026-12-23，已发布，未签名）
+## 6. 当前发布（最近正式发布 v1.17.1，2026-12-23，已发布，未签名）
+
+### v1.17.2 测试候选（2026-12-25，本地打包，未发布，未签名）
+
+- **状态**：仅按维护者要求把当前源码命名为 `1.17.2` 并本地打包供测试；**未 commit tag / 未 push / 未发布 GitHub Release / 未刷新 winget 与 Scoop 清单**，安装器与 `MediaLibrary.exe` 仍为 `NotSigned`。
+- **范围**：v1.17.1 之后全部内容（N-02–N-19、阶段 8 / 9 审阅修复、RV-38–RV-42 代码健康审查）；数据库 schema v25、设置 schema v13、界面状态 schema v2、三语各 2,371 keys。
+- **打包输出**：`.local/v1.17.2/test-dist/`（`MediaLibrary/` 冻结目录、`MediaLibrary-1.17.2-portable.zip`、`installer/MediaLibrary-Setup-1.17.2.exe`、`SHA256SUMS.txt`）；该目录为本地测试产物，不进入仓库，也不替代正式发布证据。
+- **验证**：版本变更前代码基线全量 pytest **1636 passed / 4 skipped**（`-W error`，736.73s，代码 `7df21fb`，`.local/v1.17.2/rv42/full_pytest.log`）、Ruff check / format 463 files、ci-venv mypy `--check-untyped-defs` 267 source files 零问题、quick UI `budgets_ok=true`、原生 `windows --no-show` 三档各 687 / 合计 2,061 布局 0 finding；版本变更后 `check_release.py` → `1.17.2`、`test_version.py` 18 passed、Ruff check / format 464 files、冻结 `--self-check` 退出码 0（`ok=true`、`frozen=true`、`app_version=1.17.2`、schema 25、settings 13、2,371 keys、libmpv / AVIF / HEIF / PDF 与数据库完整性通过；报告 `.local/v1.17.2/test-dist/frozen-home/data/self-check.json`）。安装器 `MediaLibrary-Setup-1.17.2.exe`（95,202,793 B，SHA-256 `44cc8f943850b7a8766067ea5dd4f55652e7b839a4467c74c3d4e2860b36b215`）与便携包 `MediaLibrary-1.17.2-portable.zip`（133,776,433 B，SHA-256 `d31e5308c9c32f90fd1dbf8b21404f55a1e09818ff239709ae97c79a7bdf1252`）位于 `.local/v1.17.2/test-dist/`；`SHA256SUMS.txt` 已回读校验，详见 [releases/v1.17.2.md](releases/v1.17.2.md)。
+- **正式发布前**：仍需按本文「发布复盘与硬门禁」完成 CI、同构 mypy、全量测试与隔离安装验证；本测试包不可直接当作正式发布资产。
+
+### v1.17.1 正式发布（2026-12-23，已发布，未签名）
 
 - 发布：安装器、便携包与 `SHA256SUMS.txt` 已上传至 [v1.17.1 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.1)；`.local/v1.17.1/final-dist-release/` 保留发布产物的原样副本。
 - 安装器 `MediaLibrary-Setup-1.17.1.exe`：**94,710,538 B**，SHA-256 `7d4b44831837aacef427e82934e01a271c0caad1c696396bb8d6188483f350e5`。
