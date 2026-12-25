@@ -67,14 +67,14 @@ class BadgeLabel(QLabel):
         "error",
     }
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         extra = 14 if str(self.property("state") or "") in self._FLAG_STATES else 0
         return QSize(max(40, text_width(self.text(), self.font()) + 22 + extra), 24)
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def minimumSizeHint(self) -> QSize:  # Qt override
         return self.sizeHint()
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -117,7 +117,7 @@ class BadgeLabel(QLabel):
 class CoverLabel(QLabel):
     """Hatched chip surface drawn before its pixmap or placeholder text."""
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -160,22 +160,22 @@ class ElidedLabel(QLabel):
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+    def setText(self, text: str) -> None:  # Qt override
         self._full_text = str(text)
         self._apply_elision()
 
     def text(self) -> str:
         return self._full_text
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def minimumSizeHint(self) -> QSize:  # Qt override
         hint = super().minimumSizeHint()
         return QSize(0, hint.height())
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._apply_elision()
 
-    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange:
             self._apply_elision()
@@ -205,7 +205,7 @@ class ThemedFrame(QFrame):
         "readerToc": ("panel", "right", "rule"),
     }
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         surface = self._SURFACES.get(self.objectName())
         if surface is None:
             super().paintEvent(event)
@@ -235,7 +235,7 @@ class ThemedFrame(QFrame):
 class VideoSurface(QWidget):
     """Always-black viewing surface behind the native mpv window."""
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.fillRect(self.rect(), _widget_token(self, "command"))

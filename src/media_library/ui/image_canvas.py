@@ -240,7 +240,7 @@ class ImageViewCanvas(QLabel):
             self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     # ------------------------------------------------------------------ events
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         if not self.has_image:
             return
@@ -257,7 +257,7 @@ class ImageViewCanvas(QLabel):
         self._update_cursor()
         self.update()
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         source = self._source
         if source is None or source.isNull():
             super().paintEvent(event)
@@ -284,7 +284,7 @@ class ImageViewCanvas(QLabel):
             painter.drawRect(left_i, top_i, w_i - 1, h_i - 1)
         painter.end()
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # Qt override
         self.pointer_moved.emit()
         if event.button() == Qt.MouseButton.LeftButton and self.can_pan:
             self._dragging = True
@@ -295,7 +295,7 @@ class ImageViewCanvas(QLabel):
             return
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # Qt override
         self.pointer_moved.emit()
         if self._dragging and event.buttons() & Qt.MouseButton.LeftButton:
             delta = event.position() - self._drag_start
@@ -310,7 +310,7 @@ class ImageViewCanvas(QLabel):
             return
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # Qt override
         if event.button() == Qt.MouseButton.LeftButton and self._dragging:
             self._dragging = False
             self._update_cursor()
@@ -318,7 +318,7 @@ class ImageViewCanvas(QLabel):
             return
         super().mouseReleaseEvent(event)
 
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # Qt override
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = False
             self._update_cursor()
@@ -327,7 +327,7 @@ class ImageViewCanvas(QLabel):
             return
         super().mouseDoubleClickEvent(event)
 
-    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
+    def wheelEvent(self, event: QWheelEvent) -> None:  # Qt override
         if (
             self.has_image
             and event.modifiers() & Qt.KeyboardModifier.ControlModifier

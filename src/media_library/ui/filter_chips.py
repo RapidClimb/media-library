@@ -138,16 +138,16 @@ class FilterChipsBar(QWidget):
             self.setFixedHeight(required)
             self.updateGeometry()
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         if not self._chips:
             return QSize(0, 0)
         return QSize(self.width(), max(self.height(), _CHIP_HEIGHT))
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._relayout()
 
-    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def changeEvent(self, event) -> None:  # Qt override
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange:
             self._relayout()

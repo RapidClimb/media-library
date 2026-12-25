@@ -448,7 +448,7 @@ class _Resolver:
     def __init__(self, mounts: dict[str, Path]) -> None:
         self.mounts = {key: Path(value).resolve() for key, value in mounts.items()}
 
-    def identify(self, path: Path):  # noqa: ANN201 - test double
+    def identify(self, path: Path):  # test double
         from media_library.library import VolumeIdentity
 
         resolved = Path(path).resolve()

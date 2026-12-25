@@ -104,10 +104,6 @@ class MixedCollection:
     def is_manual_order(self) -> bool:
         return self.ordering_mode == "manual"
 
-    @property
-    def is_folder_backed(self) -> bool:
-        return self.source_kind == "folder"
-
 
 @dataclass(frozen=True, slots=True)
 class MixedIgnoredPath:
@@ -126,7 +122,6 @@ class MixedScanReport:
     updated: int = 0
     ignored: int = 0
     errors: tuple[str, ...] = ()
-    changed_collection_ids: tuple[int, ...] = ()
 
     @property
     def changed(self) -> bool:

@@ -280,7 +280,7 @@ class PlaybackLabWindow(QMainWindow):
         self._detail_values[field] = value_label
 
     # ------------------------------------------------------------------ playback actions
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         if not self._initial_load_scheduled:
             self._initial_load_scheduled = True
@@ -449,7 +449,7 @@ class PlaybackLabWindow(QMainWindow):
         return "\n".join(lines) if lines else t("lab.tracks.empty")
 
     # ------------------------------------------------------------------ lifecycle
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         if hasattr(self, "_timer"):
             self._timer.stop()
         if self._engine is not None:

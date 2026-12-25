@@ -43,6 +43,8 @@ import stat
 from dataclasses import dataclass
 from typing import BinaryIO
 
+from .filesystem import is_link_or_reparse
+
 FILE_ALGO = "file-v1"
 TREE_ALGO = "tree-v1"
 SAMPLE_BYTES = 64 * 1024
@@ -53,7 +55,6 @@ _DIGEST_SIZE = 32
 _READ_CHUNK_BYTES = 1024 * 1024
 _FILE_DOMAIN = b"media-library/file-v1\0"
 _TREE_DOMAIN = b"media-library/tree-v1\0"
-_REPARSE_POINT_ATTRIBUTE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 __all__ = [
     "FILE_ALGO",
@@ -113,18 +114,12 @@ def _io_path(path: str | os.PathLike[str]) -> str:
     return "\\\\?\\" + normalized
 
 
-def _is_link_or_reparse(info: os.stat_result) -> bool:
-    if stat.S_ISLNK(info.st_mode):
-        return True
-    return bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT_ATTRIBUTE)
-
-
 def _lstat_without_links(io_path: str, display: str, noun: str) -> os.stat_result:
     try:
         info = os.lstat(io_path)
     except OSError as exc:
         raise FingerprintError(f"Cannot access {noun}: {display}") from exc
-    if _is_link_or_reparse(info):
+    if is_link_or_reparse(info):
         raise FingerprintError(f"Refusing to follow a symlink or reparse point: {display}")
     return info
 
@@ -227,7 +222,7 @@ def fingerprint_directory(path: str | os.PathLike[str]) -> Fingerprint:
                         raise FingerprintError(
                             f"Cannot inspect path: {_join_display(display, relative)}"
                         ) from exc
-                    if _is_link_or_reparse(child):
+                    if is_link_or_reparse(child):
                         continue
                     if stat.S_ISDIR(child.st_mode):
                         pending.append((entry.path, relative))

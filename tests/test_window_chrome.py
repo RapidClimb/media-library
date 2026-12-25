@@ -162,7 +162,7 @@ def test_chamfer_button_focus_draws_inset_keyline(qapp):
     class FocusedButton(ChamferButton):
         # Offscreen windows cannot always be activated; paint the focus state
         # directly so the keyline geometry is still covered by a unit test.
-        def hasFocus(self) -> bool:  # noqa: N802 - Qt override
+        def hasFocus(self) -> bool:  # Qt override
             return True
 
     def render(button: ChamferButton) -> QImage:

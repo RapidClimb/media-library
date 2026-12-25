@@ -571,7 +571,7 @@ class MetadataBatchDialog(QDialog):
             return
         super().reject()
 
-    def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event) -> None:  # Qt override
         if self._running:
             self._stop_batch()
             event.ignore()

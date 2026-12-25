@@ -583,9 +583,6 @@ class DetailMixin(MainWindowMixinBase):
             return
         self._command_open_folder(CommandContext(item=item, source="detail"))
 
-    def _open_item_folder(self, item: LibraryItem) -> None:
-        self._command_open_folder(CommandContext(item=item, source="detail"))
-
     def _populate_detail_rating(self, item: LibraryItem) -> None:
         show = item.category in FOLDER_CATEGORIES
         self._rating_row_widget.setVisible(show)

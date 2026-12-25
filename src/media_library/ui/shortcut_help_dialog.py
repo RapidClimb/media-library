@@ -162,7 +162,7 @@ class ShortcutHelpDialog(CenteredDialog):
     def rendered_shortcuts(self) -> list[str]:
         return [row[2] for row in self._rows]
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:  # Qt override
         super().showEvent(event)
         self._tree.setFocus(Qt.FocusReason.PopupFocusReason)
 

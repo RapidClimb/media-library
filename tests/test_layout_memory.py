@@ -415,7 +415,7 @@ def test_column_widths_survive_window_resize_and_screen_clamp(
         def name(self) -> str:
             return self._name
 
-        def availableGeometry(self) -> QRect:  # noqa: N802 - Qt API
+        def availableGeometry(self) -> QRect:  # Qt API
             return self._geometry
 
     fake = FakeScreen("FakeScreen", QRect(100, 50, 1600, 900))

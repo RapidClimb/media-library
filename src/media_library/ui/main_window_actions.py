@@ -399,7 +399,7 @@ class ActionsMixin(MainWindowMixinBase):
         y = max(available.top(), min(frame.top(), available.bottom() - frame.height() + 1))
         self.move(x, y)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         # Before the first show the native frame did not exist yet, so the
         # constructor's clamp could not account for its margins. Re-centre

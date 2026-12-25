@@ -64,7 +64,7 @@ class RowWidgetDelegate(QStyledItemDelegate):
     the row widget whether the row is selected before painting its panel.
     """
 
-    def paint(self, painter, option, index) -> None:  # noqa: ANN001 - Qt override
+    def paint(self, painter, option, index) -> None:  # Qt override
         if not index.data(ROW_WIDGET_ROLE):
             super().paint(painter, option, index)
             return

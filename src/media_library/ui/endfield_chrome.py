@@ -45,7 +45,7 @@ class ToneFrame(QFrame):
     def is_alert(self) -> bool:
         return self._alert
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -72,7 +72,7 @@ class SearchLineEdit(QLineEdit):
         super().__init__(parent)
         self.setTextMargins(28, 0, 4, 0)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -125,19 +125,19 @@ class StarRating(QWidget):
         index = int(max(0.0, x) // step) + 1
         return max(1, min(5, index))
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mouseMoveEvent(self, event) -> None:  # Qt override
         hover = self._index_at(event.position().x())
         if hover != self._hover:
             self._hover = hover
             self.update()
         super().mouseMoveEvent(event)
 
-    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def leaveEvent(self, event: QEvent) -> None:  # Qt override
         self._hover = -1
         self.update()
         super().leaveEvent(event)
 
-    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event) -> None:  # Qt override
         if event.button() == Qt.MouseButton.LeftButton:
             index = self._index_at(event.position().x())
             self._set_from_user(0 if index == self._value else index)
@@ -145,7 +145,7 @@ class StarRating(QWidget):
             return
         super().mousePressEvent(event)
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event) -> None:  # Qt override
         key = event.key()
         if key in {Qt.Key.Key_Delete, Qt.Key.Key_Backspace}:
             self._set_from_user(0)
@@ -188,7 +188,7 @@ class StarRating(QWidget):
         path.closeSubpath()
         return path
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -226,7 +226,7 @@ class CommandRail(QFrame):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         rect = self.rect()
@@ -263,7 +263,7 @@ class TechBackdrop(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -312,7 +312,7 @@ class CornerPanel(QFrame):
         self._cut = cut
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -344,7 +344,7 @@ class EmptyCanvas(QFrame):
     it only existed in code.
     """
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -389,7 +389,7 @@ class RailNote(QFrame):
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         layout = self.layout()
         if layout is None:
             return super().sizeHint()
@@ -399,7 +399,7 @@ class RailNote(QFrame):
         width = self.width() if self.width() > 1 else hint.width()
         return QSize(hint.width(), layout.heightForWidth(width))
 
-    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt override
+    def heightForWidth(self, width: int) -> int:  # Qt override
         layout = self.layout()
         if layout is None:
             return super().heightForWidth(width)
@@ -407,10 +407,10 @@ class RailNote(QFrame):
             return layout.heightForWidth(width)
         return layout.sizeHint().height()
 
-    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt override
+    def hasHeightForWidth(self) -> bool:  # Qt override
         return True
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

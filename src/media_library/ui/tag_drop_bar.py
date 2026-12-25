@@ -66,7 +66,7 @@ class TagDropChip(ChamferButton):
         )
         self.setToolTip(t(tooltip_key, tag=self.tag.name))
 
-    def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802 - Qt override
+    def focusInEvent(self, event: QFocusEvent) -> None:  # Qt override
         super().focusInEvent(event)
         if self._on_focus is not None:
             self._on_focus(self)
@@ -76,7 +76,7 @@ class TagDropChip(ChamferButton):
             return ()
         return decode_item_ids(bytes(mime.data(ITEM_IDS_MIME)))
 
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802 - Qt override
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # Qt override
         if not self._payload(event.mimeData()):
             self.setDown(False)
             event.ignore()
@@ -85,7 +85,7 @@ class TagDropChip(ChamferButton):
         event.setDropAction(Qt.DropAction.CopyAction)
         event.acceptProposedAction()
 
-    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def dragMoveEvent(self, event) -> None:  # Qt override
         if not self._payload(event.mimeData()):
             event.ignore()
             return
@@ -93,11 +93,11 @@ class TagDropChip(ChamferButton):
         event.setDropAction(Qt.DropAction.CopyAction)
         event.acceptProposedAction()
 
-    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # noqa: N802 - Qt override
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # Qt override
         self.setDown(False)
         event.accept()
 
-    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802 - Qt override
+    def dropEvent(self, event: QDropEvent) -> None:  # Qt override
         self.setDown(False)
         item_ids = self._payload(event.mimeData())
         if not item_ids:
@@ -257,7 +257,7 @@ class TagDropBar(ToneFrame):
             return
         self.action_requested.emit(int(tag_id), self.mode, tuple(values))
 
-    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
+    def wheelEvent(self, event: QWheelEvent) -> None:  # Qt override
         bar = self._scroll.horizontalScrollBar()
         delta = event.angleDelta().y()
         if delta and bar.maximum() > 0:

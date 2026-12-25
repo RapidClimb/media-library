@@ -193,21 +193,6 @@ def register_sql_functions(connection: sqlite3.Connection) -> None:
     connection.create_function(_BIGRAM_SQL_FUNCTION, 1, bigram_tokens, deterministic=True)
 
 
-def _matches(connection: sqlite3.Connection, table: str, name: str) -> bool:
-    row = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
-    ).fetchone()
-    if row is None:
-        return False
-    # sqlite_master sees virtual tables under type='table'; verify the
-    # companion is actually queryable as an FTS table as well.
-    try:
-        connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
-    except sqlite3.Error:
-        return False
-    return True
-
-
 def _create_short_table(connection: sqlite3.Connection) -> None:
     connection.execute(_CREATE_SHORT_TABLE_SQL)
 
@@ -240,25 +225,6 @@ def _expected_entity_count(connection: sqlite3.Connection) -> int:
                  + (SELECT COUNT(*) FROM saved_filters)
             """
         ).fetchone()[0]
-    )
-
-
-def _metadata_index_populated(connection: sqlite3.Connection) -> bool:
-    """Cheap self-heal probe used only after an empty metadata query result."""
-    try:
-        if connection.execute(f"SELECT 1 FROM {SHORT_TABLE} LIMIT 1").fetchone() is not None:
-            return True
-        if connection.execute("SELECT 1 FROM library_search LIMIT 1").fetchone() is not None:
-            return True
-        return _expected_entity_count(connection) == 0
-    except sqlite3.Error:
-        return False
-
-
-def _delete_item(connection: sqlite3.Connection, item_id: int) -> None:
-    connection.execute(
-        "DELETE FROM library_search WHERE entity_type = 'item' AND entity_id = ?",
-        (str(int(item_id)),),
     )
 
 
@@ -513,19 +479,6 @@ def ensure(connection: sqlite3.Connection) -> bool:
     except sqlite3.Error:
         logger.exception("Full-text index unavailable; falling back to LIKE search")
         return False
-
-
-def match_query(text: str) -> str | None:
-    """Return a trigram FTS5 MATCH expression, or None when LIKE is required.
-
-    The trigram tokenizer only indexes 3+ character sequences, so any shorter
-    whitespace token returns None.  :func:`query_plan` additionally routes
-    two-character CJK tokens through the bigram companions.
-    """
-    tokens = text.split()
-    if not tokens or any(len(token) < 3 for token in tokens):
-        return None
-    return " ".join('"' + token.replace('"', '""') + '"' for token in tokens)
 
 
 def query_plan(text: str) -> SearchPlan | None:

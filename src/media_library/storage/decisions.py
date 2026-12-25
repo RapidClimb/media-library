@@ -123,22 +123,28 @@ class DecisionSession:
     def group_keys(self) -> tuple[str, ...]:
         return tuple(self._order)
 
+    def _require_group(self, key: str) -> DecisionGroupSpec:
+        group = self._groups.get(key)
+        if group is None:
+            raise KeyError(key)
+        return group
+
     def group(self, key: str) -> DecisionGroupSpec:
-        return self._groups[key]
+        return self._require_group(key)
 
     def files(self, key: str) -> tuple[DecisionFile, ...]:
-        return self._groups[key].files
+        return self._require_group(key).files
 
     def primary(self, key: str) -> str | None:
-        self._groups[key]
+        self._require_group(key)
         return self._primary.get(key)
 
     def marks(self, key: str) -> dict[str, str]:
-        self._groups[key]
+        self._require_group(key)
         return dict(self._marks.get(key, {}))
 
     def mark_of(self, key: str, path: str) -> str:
-        self._groups[key]
+        self._require_group(key)
         return self._marks.get(key, {}).get(path, "")
 
     def role_of(self, key: str, path: str) -> str:
@@ -148,7 +154,7 @@ class DecisionSession:
         return self.mark_of(key, path) or ROLE_UNMARKED
 
     def is_processed(self, key: str) -> bool:
-        self._groups[key]
+        self._require_group(key)
         return key in self._primary or bool(self._marks.get(key))
 
     def unprocessed_keys(self) -> tuple[str, ...]:
@@ -189,15 +195,6 @@ class DecisionSession:
             unrelated=unrelated,
             unmarked=unmarked,
         )
-
-    def count_marks(self, mark: str) -> int:
-        if mark == MARK_DUPLICATE:
-            return self.counts().duplicate
-        if mark == MARK_ALTERNATIVE:
-            return self.counts().alternative
-        if mark == MARK_UNRELATED:
-            return self.counts().unrelated
-        raise ValueError(f"unknown decision mark: {mark!r}")
 
     def cleanup_candidates(self, *, check_exists: bool = True) -> tuple[CleanupEntry, ...]:
         """Files marked as duplicate candidates, in group order.

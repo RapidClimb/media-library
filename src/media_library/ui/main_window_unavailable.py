@@ -8,7 +8,7 @@ a root comes back so entries return to their normal views automatically.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QTimer
 
@@ -157,7 +157,3 @@ class UnavailableMixin(MainWindowMixinBase):
             self._reload_items(preserve_selection=True)
         else:
             self._apply_catalog_stats()
-
-    def unavailable_snapshot(self) -> Any:
-        """Convenience accessor used by tests and the command palette."""
-        return self._unavailable_page.refresh()

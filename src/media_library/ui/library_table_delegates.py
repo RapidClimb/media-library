@@ -58,7 +58,7 @@ class LibraryTableHeader(QHeaderView):
     def clear_sort_indicator(self) -> None:
         self.set_sort_indicator(-1, True)
 
-    def paintSection(  # noqa: N802 - Qt override
+    def paintSection(  # Qt override
         self, painter: QPainter, rect, logicalIndex: int
     ) -> None:
         painter.save()

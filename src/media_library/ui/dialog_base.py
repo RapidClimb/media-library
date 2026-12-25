@@ -126,11 +126,11 @@ class WrappedListDialog(CenteredDialog):
             if item is not None:
                 item.setSizeHint(QSize(0, self._wrapped_item_height(item.text())))
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._refresh_item_heights()
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._refresh_item_heights()
 
@@ -150,7 +150,7 @@ class ToolDialog(CenteredDialog):
         """Fit this dialog to the screen that currently owns it (see helper)."""
         return fit_dialog_to_screen(self, available=available)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         # Re-fit on the actual screen when the dialog becomes visible (it may
         # have been constructed on another monitor than the one showing it).

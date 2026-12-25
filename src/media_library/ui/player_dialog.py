@@ -452,6 +452,6 @@ class PlayerDialog(
         self._shutdown()
         super().done(result)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._shutdown()
         super().closeEvent(event)

@@ -64,7 +64,7 @@ class ItemDragMixin:
         mime.setData(ITEM_IDS_MIME, encode_item_ids(values))
         return mime
 
-    def startDrag(self, supportedActions: Qt.DropAction) -> None:  # noqa: N802 - Qt override
+    def startDrag(self, supportedActions: Qt.DropAction) -> None:  # Qt override
         mime = self.drag_mime_data()
         if mime is None:
             return

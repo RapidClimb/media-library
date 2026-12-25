@@ -69,7 +69,7 @@ def _probe_image_size(data: bytes) -> tuple[int, int] | None:
     try:
         with Image.open(BytesIO(data)) as image:
             width, height = image.size
-    except Exception:  # noqa: BLE001 - corrupt/unsupported pages stay unknown
+    except Exception:  # corrupt/unsupported pages stay unknown
         return None
     if width <= 0 or height <= 0:
         return None

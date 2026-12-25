@@ -314,11 +314,11 @@ class MetadataDerivationDialog(CenteredDialog):
             bounds = metrics.boundingRect(QRect(0, 0, avail, 10000), wrap_flags, item.text())
             item.setSizeHint(QSize(0, max(58, bounds.height() + 16)))
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._fit_rule_heights()
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._fit_rule_heights()
 

@@ -206,11 +206,11 @@ class SettingsDialog(
         self._about_update_hint.setText(t("settings.about.update_hint"))
         self._footer_hint.setText(t("settings.footer_hint"))
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._detach_translator()
         self._disk_usage_panel.shutdown()
         super().closeEvent(event)

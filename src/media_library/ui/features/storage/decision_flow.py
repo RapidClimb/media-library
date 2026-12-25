@@ -400,7 +400,7 @@ class GroupDecisionPanel(QWidget):
             self.files_title.setText(self._default_files_title)
         self.checkedChanged.emit()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         for row in range(self.files_list.count()):
             item = self.files_list.item(row)

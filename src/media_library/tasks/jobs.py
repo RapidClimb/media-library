@@ -382,16 +382,10 @@ class JobManager(QObject):
             QThreadPool.globalInstance().waitForDone(timeout_ms)
 
 
-def global_gate_snapshot() -> dict[str, int]:
-    """Return currently active jobs per globally limited group (for diagnostics)."""
-    return _GLOBAL_GATE.active()
-
-
 __all__ = [
     "CancelToken",
     "JobContext",
     "JobEvent",
     "JobManager",
     "JobSpec",
-    "global_gate_snapshot",
 ]

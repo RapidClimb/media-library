@@ -179,10 +179,10 @@ class CleanupListDialog(QDialog):
     def _refresh_item_heights(self) -> None:
         refresh_wrapped_heights(self.list_widget, min_height=40)
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:  # Qt override
         super().showEvent(event)
         self._refresh_item_heights()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._refresh_item_heights()

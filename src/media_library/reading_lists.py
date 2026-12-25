@@ -302,11 +302,6 @@ class ReadingListsService:
             rows = connection.execute(_LIST_SELECT + " ORDER BY q.created_at, q.id").fetchall()
         return [self._list_from_row(row) for row in rows]
 
-    def get_list(self, list_id: int) -> ReadingListRecord:
-        key = _coerce_id(list_id, "Queue id")
-        with self.database.connection() as connection:
-            return self._list_from_row(self._require_list(connection, key))
-
     def create_list(self, name: str) -> ReadingListRecord:
         cleaned = _validate_name(name)
         key = _name_key(cleaned)

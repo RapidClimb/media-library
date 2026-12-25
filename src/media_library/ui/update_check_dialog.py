@@ -197,7 +197,7 @@ class UpdateCheckDialog(CenteredDialog):
         layout.addLayout(footer)
 
     # ------------------------------------------------------------------ lifecycle / state
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
         if not self._started:
@@ -215,11 +215,11 @@ class UpdateCheckDialog(CenteredDialog):
     def _on_finished(self, _result: int) -> None:
         self._detach()
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._detach()
         super().closeEvent(event)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._refresh_row_heights()
 

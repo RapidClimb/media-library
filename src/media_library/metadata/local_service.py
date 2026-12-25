@@ -86,7 +86,7 @@ class LocalMetadataService:
             logger.exception("Could not read local metadata setting; keeping it enabled")
             return True
 
-    def probe(self, item) -> LocalProbeResult:  # noqa: ANN001 - LibraryItem-like object
+    def probe(self, item) -> LocalProbeResult:  # LibraryItem-like object
         """Read local metadata and cover candidates for one item (read-only)."""
         if not self.is_enabled():
             return LocalProbeResult(enabled=False, availability="disabled")
@@ -181,7 +181,7 @@ class LocalMetadataService:
         self,
         item,
         item_path: Path,
-        is_folder: bool,  # noqa: ANN001
+        is_folder: bool,
     ) -> list[LocalMetadataCandidate]:
         candidates: list[LocalMetadataCandidate] = []
         parent_path = item_path if is_folder else item_path.parent
@@ -316,17 +316,6 @@ class LocalMetadataService:
         return self.metadata.apply_local_fields(
             int(item_id), selected, source_detail=detail, overwrite=overwrite
         )
-
-    def local_cover_path(self, item) -> Path | None:  # noqa: ANN001 - LibraryItem-like object
-        """Resolve the stored local cover path for an item if it is readable."""
-        relative = self.local_cover_relative(int(item.id))
-        if relative is None or str(getattr(item, "availability", "available")) != "available":
-            return None
-        item_path = Path(str(item.full_path))
-        candidate = resolve_local_cover_path(
-            item_path, is_folder=str(item.kind) == "folder", relative=relative
-        )
-        return candidate if candidate.is_file() else None
 
 
 __all__ = ["LocalMetadataService", "LocalProbeResult", "SOURCE_ORDER"]

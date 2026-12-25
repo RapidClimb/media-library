@@ -65,21 +65,21 @@ class _FolderDropZone(ToneFrame):
         self.drop_rejected.emit(reason or "drop.import.reject.unsupported")
         return False
 
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802 - Qt override
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # Qt override
         path, _reason = validate_folder_drop(event.mimeData())
         if path is not None:
             event.acceptProposedAction()
         else:
             event.ignore()
 
-    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802 - Qt override
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # Qt override
         path, _reason = validate_folder_drop(event.mimeData())
         if path is not None:
             event.acceptProposedAction()
         else:
             event.ignore()
 
-    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802 - Qt override
+    def dropEvent(self, event: QDropEvent) -> None:  # Qt override
         if self.handle_mime(event.mimeData()):
             event.acceptProposedAction()
         else:

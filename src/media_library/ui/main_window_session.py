@@ -310,6 +310,6 @@ class SessionStateMixin(MainWindowMixinBase):
             self._save_session_state_now()
         return True
 
-    def moveEvent(self, event: QMoveEvent) -> None:  # noqa: N802 - Qt override
+    def moveEvent(self, event: QMoveEvent) -> None:  # Qt override
         super().moveEvent(event)
         self._on_session_geometry_changed()

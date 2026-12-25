@@ -228,7 +228,7 @@ def test_f3_detail_button_opens_fullscreen_dialog_with_all_games(
             self.executed = False
             instances.append(self)
 
-        def showFullScreen(self):  # noqa: N802 - Qt method name
+        def showFullScreen(self):  # Qt method name
             self.shown_fullscreen = True
 
         def exec(self):

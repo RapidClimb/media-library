@@ -92,14 +92,6 @@ class UndoService(QObject):
     def latest(self) -> UndoToken | None:
         return self._tokens[-1] if self._tokens else None
 
-    def latest_for(self, undo_id: str | None) -> UndoToken | None:
-        if not undo_id:
-            return None
-        token = self.latest()
-        if token is not None and token.id == undo_id:
-            return token
-        return None
-
     def clear(self) -> None:
         if not self._tokens:
             return

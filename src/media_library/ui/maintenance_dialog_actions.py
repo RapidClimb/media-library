@@ -466,7 +466,7 @@ class MaintenanceDialogActionsMixin(ToolDialog):
         self._request_fingerprint_cancel()
         super().reject()
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._closing = True
         self._request_fingerprint_cancel()
         super().closeEvent(event)

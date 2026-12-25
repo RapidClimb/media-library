@@ -135,14 +135,10 @@ class LibraryListModel(QAbstractTableModel):
         self._unrated_accessible = "Unrated"
         self._sort_tooltip = ""
 
-    def rowCount(  # noqa: N802
-        self, parent: QModelIndex | QPersistentModelIndex = _NO_PARENT
-    ) -> int:
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = _NO_PARENT) -> int:
         return 0 if parent.isValid() else len(self._items)
 
-    def columnCount(  # noqa: N802
-        self, parent: QModelIndex | QPersistentModelIndex = _NO_PARENT
-    ) -> int:
+    def columnCount(self, parent: QModelIndex | QPersistentModelIndex = _NO_PARENT) -> int:
         return 0 if parent.isValid() else len(TABLE_COLUMNS)
 
     def set_texts(
@@ -180,7 +176,7 @@ class LibraryListModel(QAbstractTableModel):
             self.dataChanged.emit(top_left, bottom_right)
         self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(TABLE_COLUMNS) - 1)
 
-    def headerData(  # noqa: N802 - Qt override
+    def headerData(  # Qt override
         self,
         section: int,
         orientation: Qt.Orientation,
@@ -226,7 +222,7 @@ class LibraryListModel(QAbstractTableModel):
         self,
         index: QModelIndex | QPersistentModelIndex,
         role: int = Qt.ItemDataRole.DisplayRole,
-    ):  # noqa: ANN201
+    ):
         if not index.isValid() or not 0 <= index.row() < len(self._items):
             return None
         item = self._items[index.row()]
@@ -352,7 +348,7 @@ class LibraryTableView(ItemDragMixin, QTableView):
         self._applying_widths = False
         self.viewport().installEventFilter(self)
 
-    def setModel(self, model) -> None:  # noqa: N802 - Qt override
+    def setModel(self, model) -> None:  # Qt override
         previous = self._bound_model
         if previous is not None:
             try:
@@ -371,21 +367,17 @@ class LibraryTableView(ItemDragMixin, QTableView):
         self.fit_columns(force=True)
         self._header.viewport().update()
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         if watched is self.viewport() and event.type() == QEvent.Type.Resize:
             self.fit_columns()
         return super().eventFilter(watched, event)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self.fit_columns()
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:  # Qt override
         super().showEvent(event)
-        self.fit_columns(force=True)
-
-    def refresh_columns(self) -> None:
-        self._last_fit_width = -1
         self.fit_columns(force=True)
 
     def column_widths_snapshot(self) -> tuple[int, ...]:

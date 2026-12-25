@@ -336,11 +336,11 @@ class MetadataHealthDialog(QDialog):
             if item is not None:
                 item.setSizeHint(QSize(0, self._row_height(item.text())))
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._refresh_item_heights()
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._refresh_item_heights()
 

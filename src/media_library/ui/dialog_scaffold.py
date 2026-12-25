@@ -47,7 +47,7 @@ class _CenteredWrappedLabel(QLabel):
         )
         return max(1, rect.height())
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         return QSize(DIALOG_DESCRIPTION_WIDTH, self._needed_height(DIALOG_DESCRIPTION_WIDTH))
 
     def sync_height(self) -> None:
@@ -57,11 +57,11 @@ class _CenteredWrappedLabel(QLabel):
             if self.minimumHeight() != needed or self.maximumHeight() != needed:
                 self.setFixedHeight(needed)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self.sync_height()
 
-    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange:
             self.updateGeometry()
@@ -92,7 +92,7 @@ class WrappedLabel(QLabel):
         self.setWordWrap(True)
         self.setMaximumWidth(max_width)
 
-    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt override
+    def heightForWidth(self, width: int) -> int:  # Qt override
         capped = max(1, min(int(width), self.maximumWidth()))
         return super().heightForWidth(capped)
 

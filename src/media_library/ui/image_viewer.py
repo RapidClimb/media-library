@@ -149,7 +149,7 @@ class _ImageDecodeTask(QRunnable):
             )
         )
 
-    def run(self) -> None:  # noqa: D401 - QRunnable override
+    def run(self) -> None:  # QRunnable override
         if self._token.cancelled:
             self._emit(self._purpose, None, "", True)
             return
@@ -167,7 +167,7 @@ class _ImageDecodeTask(QRunnable):
             image = load_qimage(self._path)
             if image is None or image.isNull():
                 raise ValueError("decoded image is empty")
-        except Exception as exc:  # noqa: BLE001 - reported to the viewer UI
+        except Exception as exc:  # reported to the viewer UI
             error = str(exc)
             self._emit(self._purpose, None, error, True)
             return
@@ -180,7 +180,7 @@ class _ImageDecodeTask(QRunnable):
 class _OverlayPanel(QWidget):
     """Cut-corner plaque that keeps overlay labels legible over any image."""
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter = QPainter(self)
@@ -203,7 +203,7 @@ class _BottomBar(QWidget):
         self.setFixedHeight(self.HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.fillRect(self.rect(), widget_token(self, "panel"))
@@ -286,7 +286,7 @@ class ImageViewerDialog(CenteredDialog):
     def fullscreen(self) -> bool:
         return self._fullscreen
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
         self._position_overlays()
@@ -423,7 +423,7 @@ class ImageViewerDialog(CenteredDialog):
         self._position_overlays()
 
     # ------------------------------------------------------------------ overlay layout
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # Qt override
         if watched is getattr(self, "_stage", None) and event.type() == QEvent.Type.Resize:
             self._position_overlays()
         elif self._fullscreen and event.type() in (
@@ -779,7 +779,7 @@ class ImageViewerDialog(CenteredDialog):
         icon = ICON_EXIT_FULLSCREEN if self._fullscreen else ICON_FULLSCREEN
         self._fullscreen_button.set_content(icon, text, text)
 
-    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "_fullscreen_button"):
             actual = self.isFullScreen()
@@ -791,7 +791,7 @@ class ImageViewerDialog(CenteredDialog):
                 self._set_chrome_visible(True)
 
     # ------------------------------------------------------------------ keyboard
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # Qt override
         self._reveal_controls()
         if event.key() == Qt.Key.Key_Escape and self._fullscreen:
             self._set_fullscreen(False)
@@ -817,6 +817,6 @@ class ImageViewerDialog(CenteredDialog):
         self._shutdown()
         super().done(result)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._shutdown()
         super().closeEvent(event)

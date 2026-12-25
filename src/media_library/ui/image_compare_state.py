@@ -65,7 +65,7 @@ class _DecodeTask(QRunnable):
             image = load_qimage(self._path)
             if image is None or image.isNull():
                 raise ValueError("decoded image is empty")
-        except Exception as exc:  # noqa: BLE001 - surface any decoder error in-cell
+        except Exception as exc:  # surface any decoder error in-cell
             logger.debug("Compare decode failed for %s: %s", self._path, exc)
             self._bridge.finished.emit(self._path, None, str(exc) or "decode failed")
             return

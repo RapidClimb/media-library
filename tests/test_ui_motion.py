@@ -259,7 +259,7 @@ def test_reenabled_button_under_the_pointer_restores_the_hover_face(
     qapp, reduce_motion_off, make_button
 ):
     class HoverButton(ChamferButton):
-        def underMouse(self) -> bool:  # noqa: N802 - Qt override
+        def underMouse(self) -> bool:  # Qt override
             return True
 
     button = HoverButton("HOVER TEST")
@@ -297,7 +297,7 @@ def test_mouse_click_on_checkable_button_settles_the_wipe_state(
     qapp, reduce_motion_off, make_button
 ):
     class HoverButton(ChamferButton):
-        def underMouse(self) -> bool:  # noqa: N802 - Qt override
+        def underMouse(self) -> bool:  # Qt override
             return True
 
     button = HoverButton("HOVER TEST")

@@ -50,7 +50,7 @@ class SignalBar(QWidget):
         self.setFixedHeight(self.HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -119,7 +119,7 @@ class TelemetryBar(QWidget):
     def cells(self) -> tuple[tuple[str, str], ...]:
         return tuple(self._cells)
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         return QSize(520, self.PREFERRED_HEIGHT)
 
     @staticmethod
@@ -208,7 +208,7 @@ class TelemetryBar(QWidget):
             for col in self._compute_columns(target)
         ]
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         columns = self._compute_columns(float(self.width()))
         if not columns:
@@ -280,7 +280,7 @@ class Hairline(QWidget):
             self.setFixedHeight(1)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(_widget_token(self, "rule")))

@@ -72,10 +72,10 @@ class GameFullscreenCard(QAbstractButton):
         self.setToolTip(accessible_text)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         return QSize(CARD_MIN_WIDTH, CARD_MIN_HEIGHT)
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def minimumSizeHint(self) -> QSize:  # Qt override
         return QSize(CARD_MIN_WIDTH, CARD_MIN_HEIGHT)
 
     @property
@@ -94,21 +94,21 @@ class GameFullscreenCard(QAbstractButton):
         self._active = active
         self.update()
 
-    def focusInEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+    def focusInEvent(self, event: Any) -> None:  # Qt override
         super().focusInEvent(event)
         self.cardFocused.emit(self.index)
         self.update()
 
-    def focusOutEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+    def focusOutEvent(self, event: Any) -> None:  # Qt override
         super().focusOutEvent(event)
         self.update()
 
-    def enterEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+    def enterEvent(self, event: Any) -> None:  # Qt override
         self._hovered = True
         self.update()
         super().enterEvent(event)
 
-    def leaveEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+    def leaveEvent(self, event: Any) -> None:  # Qt override
         self._hovered = False
         self.update()
         super().leaveEvent(event)
@@ -126,7 +126,7 @@ class GameFullscreenCard(QAbstractButton):
             self._cover_cache_size = (width, height)
         return self._cover_cache
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         palette = card_palette(widget_theme(self))
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -255,7 +255,7 @@ class GameCardGrid(QWidget):
     def columns(self) -> int:
         return self._columns or 1
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._relayout()
 

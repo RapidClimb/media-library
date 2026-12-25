@@ -163,7 +163,7 @@ def resolve_cover_source(
 class CoverService:
     """Store manual covers and describe which cover source an item uses."""
 
-    def __init__(self, database, paths) -> None:  # noqa: ANN001 - shared app services
+    def __init__(self, database, paths) -> None:  # shared app services
         self.database = database
         self.paths = paths
 
@@ -231,7 +231,7 @@ class CoverService:
         logger.info("Manual cover cleared for item %s", item_id)
         return True
 
-    def describe(self, item) -> CoverState:  # noqa: ANN001 - LibraryItem-like object
+    def describe(self, item) -> CoverState:  # LibraryItem-like object
         """Describe the active cover for ``item`` without modifying anything."""
         manual = self.manual_cover_record(int(item.id))
         local_row = None

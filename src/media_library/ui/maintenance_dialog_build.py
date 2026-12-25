@@ -311,10 +311,10 @@ class MaintenanceDialogBuildMixin(ToolDialog):
             if view is not None:
                 self._fit_list_rows(view)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._fit_all_list_rows()
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._fit_all_list_rows()

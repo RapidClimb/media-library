@@ -96,7 +96,7 @@ class DropImportMixin(MainWindowMixinBase):
     def _drop_rejection_text(self, reason_key: str | None) -> str:
         return self._t(reason_key or "drop.import.reject.unsupported")
 
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802 - Qt override
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # Qt override
         path, reason = validate_folder_drop(event.mimeData())
         if path is None:
             self._pending_drop_source = None
@@ -112,18 +112,18 @@ class DropImportMixin(MainWindowMixinBase):
         event.acceptProposedAction()
         self._show_drop_hint(self._t("drop.import.accept"), error=False)
 
-    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802 - Qt override
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # Qt override
         pending = getattr(self, "_pending_drop_source", None)
         if pending is not None and not getattr(self, "_scanning", False):
             event.acceptProposedAction()
         else:
             event.ignore()
 
-    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # noqa: N802 - Qt override
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # Qt override
         self._hide_drop_hint()
         event.accept()
 
-    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802 - Qt override
+    def dropEvent(self, event: QDropEvent) -> None:  # Qt override
         path, reason = validate_folder_drop(event.mimeData())
         self._pending_drop_source = None
         self._hide_drop_hint()

@@ -364,17 +364,17 @@ class SelectionActionBar(ToneFrame):
         menu.exec(self.more_button.mapToGlobal(QPoint(0, self.more_button.height() + S["xs"])))
         menu.deleteLater()
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         width = self.width()
         if width <= 0:
             width = sum(item_width + _GAP_X for _w, item_width in self._legacy_items()) + _MARGIN_X
         return QSize(width, self._height)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._relayout()
 
-    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def changeEvent(self, event) -> None:  # Qt override
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange:
             self._relayout()

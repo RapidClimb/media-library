@@ -285,7 +285,7 @@ class DuplicatePageScanner:
             except _FileIssue as issue:
                 issues.append(DuplicatePageIssue(target.path, issue.kind))
                 continue
-            except Exception as error:  # noqa: BLE001 - one failed file must not stop the scan
+            except Exception as error:  # one failed file must not stop the scan
                 logger.exception("Duplicate page scan failed for %s", target.path)
                 issues.append(DuplicatePageIssue(target.path, ISSUE_UNREADABLE, str(error)))
                 continue

@@ -61,7 +61,7 @@ class _ComicPageLabel(QLabel):
     Loading / error states have a null pixmap and therefore draw no border.
     """
 
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event) -> None:  # Qt override
         super().paintEvent(event)
         pm = self.pixmap()
         if pm is None or pm.isNull():
@@ -178,7 +178,7 @@ class _ComicDecodeTask(QRunnable):
         self._viewport = QSize(viewport) if viewport is not None else QSize()
         self._source_image = source_image
 
-    def run(self) -> None:  # noqa: D401 - QRunnable override
+    def run(self) -> None:  # QRunnable override
         original: QImage | None = None
         image: QImage | None = None
         failed_name = ""
@@ -253,7 +253,7 @@ class _ComicDecodeTask(QRunnable):
                 "",
                 failed_name,
             )
-        except Exception as exc:  # noqa: BLE001 - reported to the page UI
+        except Exception as exc:  # reported to the page UI
             if self._token.cancelled:
                 return
             payload = (
@@ -280,7 +280,7 @@ class _OverlayBar(QWidget):
         self.overlay = bool(overlay)
         self.update()
 
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event) -> None:  # Qt override
         if self.overlay:
             painter = QPainter(self)
             painter.fillRect(self.rect(), QColor(token_color("panel")))

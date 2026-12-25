@@ -256,7 +256,7 @@ class MainWindowCatalogEmptyMixin(MainWindowMixinBase):
                 needed = label.sizeHint().height()
             label.setFixedHeight(max(1, needed))
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._fit_empty_state_text()
         self._update_sidebar_compact()

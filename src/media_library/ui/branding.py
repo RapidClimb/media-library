@@ -89,7 +89,7 @@ class BrandMark(QWidget):
         self.setAccessibleName("")
         self._pixmap = QPixmap(str(BRAND_MARK_FILE)) if BRAND_MARK_FILE.is_file() else QPixmap()
 
-    def paintEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
+    def paintEvent(self, event) -> None:  # Qt override
         del event
         painter = QPainter(self)
         if self._pixmap.isNull():

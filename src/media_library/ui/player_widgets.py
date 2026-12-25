@@ -204,14 +204,14 @@ class SeekBar(QSlider):
         span = self.maximum() - self.minimum()
         return int(round(self.minimum() + ratio * span))
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         return QSize(480, 22)
 
     # ------------------------------------------------------------------ input
     def _scrubbable(self) -> bool:
         return self.isEnabled() and self._duration > 0
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # Qt override
         if event.button() == Qt.MouseButton.LeftButton and self._scrubbable():
             self._dragging = True
             self.setSliderDown(True)
@@ -223,7 +223,7 @@ class SeekBar(QSlider):
             return
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # Qt override
         if self._dragging:
             value = self.value_at_x(event.position().x())
             if value != self.value():
@@ -237,7 +237,7 @@ class SeekBar(QSlider):
             self.update()
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # Qt override
         if event.button() == Qt.MouseButton.LeftButton and self._dragging:
             value = self.value_at_x(event.position().x())
             self.setValue(value)
@@ -250,13 +250,13 @@ class SeekBar(QSlider):
             return
         super().mouseReleaseEvent(event)
 
-    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def leaveEvent(self, event) -> None:  # Qt override
         self._hover_value = None
         self.update()
         super().leaveEvent(event)
 
     # ------------------------------------------------------------------ painting
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         left, right = self._track_bounds()

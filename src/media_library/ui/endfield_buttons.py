@@ -83,7 +83,7 @@ class ChamferButton(QPushButton):
             return button_font(text, size=11, weight=600)
         return button_font(text, size=13, weight=700)
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:  # Qt override
         kind = self._kind()
         if kind == "nav":
             return QSize(196, 42 if self.objectName() != "navButton" else 44)
@@ -100,7 +100,7 @@ class ChamferButton(QPushButton):
             return QSize(width, 29)
         return QSize(width, 34)
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def minimumSizeHint(self) -> QSize:  # Qt override
         return self.sizeHint()
 
     def set_nav_count(self, count: int | None) -> None:
@@ -112,23 +112,23 @@ class ChamferButton(QPushButton):
         return self._nav_count
 
     # ------------------------------------------------------------------ motion
-    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802 - Qt override
+    def enterEvent(self, event: QEnterEvent) -> None:  # Qt override
         self._animate_wipe(1.0)
         super().enterEvent(event)
 
-    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def leaveEvent(self, event: QEvent) -> None:  # Qt override
         self._animate_wipe(0.0)
         super().leaveEvent(event)
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # Qt override
         super().mousePressEvent(event)
         self.update()
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # Qt override
         super().mouseReleaseEvent(event)
         self.update()
 
-    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
         super().changeEvent(event)
         if event.type() == QEvent.Type.EnabledChange:
             self._wipe_animation.stop()
@@ -146,11 +146,11 @@ class ChamferButton(QPushButton):
             self._wipe_progress = 1.0 if self.underMouse() else 0.0
             self.update()
 
-    def checkStateSet(self) -> None:  # noqa: N802 - Qt override
+    def checkStateSet(self) -> None:  # Qt override
         super().checkStateSet()
         self._settle_toggled_face()
 
-    def nextCheckState(self) -> None:  # noqa: N802 - Qt override
+    def nextCheckState(self) -> None:  # Qt override
         # QAbstractButton toggles user clicks / Space through nextCheckState,
         # not checkStateSet; settle the wipe here as well.
         super().nextCheckState()
@@ -248,7 +248,7 @@ class ChamferButton(QPushButton):
             return tok("signal"), tok("on_signal"), tok("signal"), 5.0
         return tok("chip"), tok("ink"), tok("rule"), 7.0 if kind == "secondary" else 5.0
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

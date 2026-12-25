@@ -49,7 +49,7 @@ class _QueueMemberList(QListWidget):
 
     orderChanged = Signal()
 
-    def dropEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def dropEvent(self, event) -> None:  # Qt override
         super().dropEvent(event)
         self.orderChanged.emit()
 

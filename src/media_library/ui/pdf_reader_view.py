@@ -118,10 +118,6 @@ class PdfReaderView(QWidget):
         return self._view
 
     @property
-    def is_ready(self) -> bool:
-        return self._ready
-
-    @property
     def page_count(self) -> int:
         if not self._ready:
             return 0
@@ -219,7 +215,7 @@ class PdfReaderView(QWidget):
         button.setDefault(False)
         return button
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         if watched is self._view.viewport() and event.type() in (
             QEvent.Type.MouseButtonPress,
             QEvent.Type.MouseButtonRelease,
@@ -231,12 +227,12 @@ class PdfReaderView(QWidget):
                 return True
         return super().eventFilter(watched, event)
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:  # Qt override
         super().showEvent(event)
         if self._restore_pending:
             self._apply_restore()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         if self._restore_pending:
             self._apply_restore()

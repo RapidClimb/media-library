@@ -149,12 +149,6 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._view = view
         self._render_album()
 
-    def show_folder_at(self, folder_path: str | Path, title: str | None, image_path: str) -> None:
-        self.show_folder(folder_path, title=title)
-        view = self.current_album
-        if view is not None:
-            self._show_viewer(view, image_path)
-
     def refresh(self, query: str = "") -> None:
         if self._album_stack:
             current = self._album_stack[-1]
@@ -714,6 +708,6 @@ class AlbumBrowserDialog(QDialog):
             self.browser.show_root()
         fit_dialog_to_screen(self)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)

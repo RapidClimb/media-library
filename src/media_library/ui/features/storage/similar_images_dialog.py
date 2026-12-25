@@ -482,20 +482,20 @@ class SimilarImagesDialog(QDialog):
             icon_space=_GROUP_ICON_SPACE,
         )
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         if watched is self.results_list.viewport() and event.type() == QEvent.Type.Resize:
             self._refresh_item_heights()
         return super().eventFilter(watched, event)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._refresh_item_heights()
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._refresh_item_heights()
 
-    def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event) -> None:  # Qt override
         self._jobs.shutdown(500)
         super().closeEvent(event)
 

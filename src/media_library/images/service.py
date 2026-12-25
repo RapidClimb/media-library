@@ -421,9 +421,3 @@ class ImageCatalogService:
         if availability != "available":
             ref = AlbumRef(kind="folder", path=str(folder), item_id=item_id)
         return AlbumView(ref=ref, title=title, images=tuple(images), folders=tuple(folders))
-
-    def nested_folder(self, view: AlbumView, folder_name: str) -> AlbumFolder | None:
-        for folder in view.folders:
-            if folder.name == folder_name:
-                return folder
-        return None

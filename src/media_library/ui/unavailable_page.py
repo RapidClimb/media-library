@@ -340,7 +340,7 @@ class UnavailablePage(QWidget):
                     )
                 )
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._resize_rows()
 

@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .library import (
-    CATEGORY_FOLDER_NAMES,
     LibraryError,
     RootScanResult,
 )
@@ -268,11 +267,6 @@ class ImportPreview:
     @property
     def no_exe_count(self) -> int:
         return sum(root.no_exe_count for root in self.roots)
-
-    @property
-    def category_folder_name(self) -> str:
-        """Localised default folder name for the category (display helper)."""
-        return CATEGORY_FOLDER_NAMES[self.category]
 
 
 @dataclass(frozen=True, slots=True)

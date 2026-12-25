@@ -374,7 +374,7 @@ class MainWindow(
                 self._current_item, self._current_category == BOOKMARKS
             )
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         if watched is getattr(self, "_stack", None) and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.Show,
@@ -480,8 +480,6 @@ class MainWindow(
         language = self._translator.language
         font_changed = getattr(self, "_font_language", None) != language
         if font_changed:
-            from PySide6.QtWidgets import QApplication
-
             from .theme import apply_app_language
 
             app = QApplication.instance()
@@ -648,7 +646,7 @@ class MainWindow(
         self._update_sidebar_compact()
         self._reload_items(preserve_selection=True)
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:  # Qt override
         super().showEvent(event)
         if self._startup_phase != 0:
             self._sync_unavailable_timer()
@@ -692,7 +690,7 @@ class MainWindow(
             first_frame - process,
         )
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         if self._active_games:
             answer = QMessageBox.question(
                 self,

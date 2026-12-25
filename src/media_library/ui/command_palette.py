@@ -44,7 +44,7 @@ KIND_EMPTY = "empty"
 class CommandPaletteDelegate(QStyledItemDelegate):
     """Paint grouped headers and command rows with token colours."""
 
-    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:  # noqa: N802
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
         del option
         kind = index.data(ROLE_KIND)
         if kind == KIND_HEADER:
@@ -253,16 +253,12 @@ class CommandPaletteDialog(CenteredDialog):
         layout.addWidget(self._status_label)
 
     # ------------------------------------------------------------------ lifecycle
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:  # Qt override
         super().showEvent(event)
         self._search.setFocus(Qt.FocusReason.PopupFocusReason)
         self._search.selectAll()
 
     # ------------------------------------------------------------------ data
-    @property
-    def search_field(self) -> SearchLineEdit:
-        return self._search
-
     @property
     def list_widget(self) -> QListWidget:
         return self._list
@@ -403,7 +399,7 @@ class CommandPaletteDialog(CenteredDialog):
             self._on_execute(resolution, self._context)
         return True
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         if event.type() == QEvent.Type.KeyPress:
             key = event.key()
             if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):

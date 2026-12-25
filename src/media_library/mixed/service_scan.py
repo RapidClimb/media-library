@@ -197,7 +197,6 @@ class MixedScanMixin:
         now = _utc_now()
         created = removed = updated = ignored_count = scanned = 0
         errors: list[str] = []
-        changed_ids: list[int] = []
         with self._transaction() as connection:
             ignored = self._read_ignored(connection)
             existing_rows = connection.execute(
@@ -238,7 +237,6 @@ class MixedScanMixin:
                 connection.execute("DELETE FROM mixed_collections WHERE id = ?", (collection_id,))
                 existing_by_key.pop(key, None)
                 removed += 1
-                changed_ids.append(collection_id)
 
             for key, entry in discovered.items():
                 if is_cancelled is not None and is_cancelled():
@@ -275,7 +273,6 @@ class MixedScanMixin:
                         "SELECT * FROM mixed_collections WHERE id = ?", (collection_id,)
                     ).fetchone()
                     existing_by_key[key] = existing
-                    changed_ids.append(collection_id)
                 else:
                     collection_id = int(existing["id"])
                     changed = False
@@ -489,9 +486,6 @@ class MixedScanMixin:
                     (now, collection_id),
                 )
 
-        if changed_ids:
-            # Preserve first-seen order while keeping ids unique.
-            changed_ids = list(dict.fromkeys(changed_ids))
         report = MixedScanReport(
             root=str(root),
             scanned=scanned,
@@ -500,7 +494,6 @@ class MixedScanMixin:
             updated=updated,
             ignored=ignored_count,
             errors=tuple(errors),
-            changed_collection_ids=tuple(changed_ids),
         )
         logger.info(
             "Mixed collection scan finished: %s scanned, %s created, %s updated, %s removed",

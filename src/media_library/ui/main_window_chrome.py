@@ -143,7 +143,7 @@ class _EmptyRootsLabel(ElidedLabel):
         if QLabel.text(self) != shown:
             QLabel.setText(self, shown)
 
-    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt override
+    def heightForWidth(self, width: int) -> int:  # Qt override
         # Compute directly from the visible line count rather than QLabel's
         # cached sizeHint, which is clamped by our previous setFixedHeight.
         lines = len(self._full_text.split("\n")) if self._full_text else 1

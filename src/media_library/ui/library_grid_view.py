@@ -124,7 +124,7 @@ class LibraryGridView(ItemDragMixin, QListView):
             animation.deleteLater()
         self._update_row(row)
 
-    def currentChanged(  # noqa: N802 - Qt override
+    def currentChanged(  # Qt override
         self,
         current: QModelIndex | QPersistentModelIndex,
         previous: QModelIndex | QPersistentModelIndex,
@@ -157,17 +157,17 @@ class LibraryGridView(ItemDragMixin, QListView):
         animation.start()
         self.viewport().update()
 
-    def reset(self) -> None:  # noqa: N802 - Qt override
+    def reset(self) -> None:  # Qt override
         """Drop a running landing animation when the model is replaced."""
         self._stop_selection_animation()
         super().reset()
         self.viewport().update()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:  # Qt override
         super().resizeEvent(event)
         self._fit_columns()
 
-    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
+    def wheelEvent(self, event: QWheelEvent) -> None:  # Qt override
         """Use a steady, slower pixel step for mouse-wheel scrolling.
 
         Qt's icon-mode default can skip a large part of a dense grid per notch.
@@ -183,7 +183,7 @@ class LibraryGridView(ItemDragMixin, QListView):
             return
         super().wheelEvent(event)
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:  # Qt override
         super().showEvent(event)
         self._fit_columns()
 
@@ -258,7 +258,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         self.status_labels = status_labels
         self.folder_label = folder_label
 
-    def sizeHint(  # noqa: N802
+    def sizeHint(
         self,
         option: QStyleOptionViewItem,
         index: QModelIndex | QPersistentModelIndex,

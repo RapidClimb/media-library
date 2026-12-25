@@ -359,16 +359,16 @@ class DuplicatePagesDialog(QDialog):
                 )
             )
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         if watched is self.results_list.viewport() and event.type() == QEvent.Type.Resize:
             self._refresh_item_heights()
         return super().eventFilter(watched, event)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._refresh_item_heights()
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._refresh_item_heights()
 
@@ -378,7 +378,7 @@ class DuplicatePagesDialog(QDialog):
             self._task_center.cancel_job(COMIC_PAGES_JOB_KEY)
         self._running = False
 
-    def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event) -> None:  # Qt override
         self._prepare_close()
         super().closeEvent(event)
 

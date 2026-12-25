@@ -26,7 +26,7 @@ class FakeScreen:
     def name(self) -> str:
         return self._name
 
-    def availableGeometry(self) -> QRect:  # noqa: N802 - Qt API
+    def availableGeometry(self) -> QRect:  # Qt API
         return self._geometry
 
 

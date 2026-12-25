@@ -409,11 +409,11 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
         self._overlay_stage.set_ratio(self._overlay_stage.ratio + delta)
 
     # ------------------------------------------------------------------ Qt events
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._shutdown()
         super().closeEvent(event)
 

@@ -66,7 +66,7 @@ class _BodySearchThread(QThread):
     def is_cancelled(self) -> bool:
         return self._cancel_requested
 
-    def run(self) -> None:  # noqa: D401 - QThread entry point
+    def run(self) -> None:  # QThread entry point
         try:
             hits = self._text_index.search_hits(
                 self._query, limit=self._limit, cancel=self.is_cancelled
@@ -531,7 +531,7 @@ class FullTextSearchDialog(CenteredDialog):
         self._cancel_all_searches()
         super().done(result)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._cancel_all_searches()
         super().closeEvent(event)
 
@@ -875,12 +875,12 @@ class FullTextSearchDialog(CenteredDialog):
                 height += max(metrics.lineSpacing(), bounds.height())
             item.setSizeHint(QSize(0, height + 20))
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._apply_preview_orientation()
         self._refresh_row_heights()
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._apply_preview_orientation()
         if self._preview_visible and not self._body_splitter.isHidden():

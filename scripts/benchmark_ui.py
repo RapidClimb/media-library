@@ -360,7 +360,7 @@ def _run_startup_probe(home: Path, theme: str, language: str) -> int:
                 super().__init__()
                 self.painted_at: float | None = None
 
-            def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+            def eventFilter(self, watched, event) -> bool:  # Qt override
                 if event.type() == QEvent.Type.Paint and self.painted_at is None:
                     self.painted_at = time.perf_counter()
                 return False
@@ -1012,10 +1012,10 @@ def run_benchmark(
 
         badge_ctl = CatalogController(context_inproc)
         started = time.perf_counter()
-        badge_ctl._badge_sets()  # noqa: SLF001 - benchmark internal cache path
+        badge_ctl._badge_sets()  # benchmark internal cache path
         result["catalog_badge_query_cold_ms"] = _ms(time.perf_counter() - started)
         started = time.perf_counter()
-        badge_ctl._badge_sets()  # noqa: SLF001
+        badge_ctl._badge_sets()
         result["catalog_badge_query_cached_ms"] = _ms(time.perf_counter() - started)
         page_items = list(window._model.items())[:300]
         started = time.perf_counter()

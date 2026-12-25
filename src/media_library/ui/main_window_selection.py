@@ -122,10 +122,6 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
                 items.append(item)
         return items
 
-    def _update_bulk_tags_button(self) -> None:
-        """Legacy alias kept for callers; refreshes the selection action bar."""
-        self._update_selection_bar()
-
     def _update_selection_bar(self) -> None:
         if not hasattr(self, "_selection_bar"):
             return

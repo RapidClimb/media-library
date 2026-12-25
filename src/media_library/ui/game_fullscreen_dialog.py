@@ -509,13 +509,13 @@ class GameFullscreenDialog(QDialog):
             return True
         return False
 
-    def eventFilter(self, watched: Any, event: QEvent) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched: Any, event: QEvent) -> bool:  # Qt override
         if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_key(event):
                 return True
         return super().eventFilter(watched, event)
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # Qt override
         if self._handle_key(event):
             event.accept()
             return
@@ -528,16 +528,16 @@ class GameFullscreenDialog(QDialog):
         else:
             self._focus_widget(self._close_button)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._gamepad_timer.start()
         QTimer.singleShot(0, self._focus_initial)
 
-    def hideEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+    def hideEvent(self, event: Any) -> None:  # Qt override
         self._gamepad_timer.stop()
         super().hideEvent(event)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._gamepad_timer.stop()
         super().closeEvent(event)
 

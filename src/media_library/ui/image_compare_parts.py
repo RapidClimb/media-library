@@ -155,7 +155,7 @@ class OverlayDivider(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self._dragging = False
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -181,7 +181,7 @@ class OverlayDivider(QWidget):
             )
         painter.end()
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # Qt override
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
             self._request_ratio(event)
@@ -189,14 +189,14 @@ class OverlayDivider(QWidget):
             return
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # Qt override
         if self._dragging and event.buttons() & Qt.MouseButton.LeftButton:
             self._request_ratio(event)
             event.accept()
             return
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # Qt override
         if event.button() == Qt.MouseButton.LeftButton and self._dragging:
             self._dragging = False
             event.accept()
@@ -249,7 +249,7 @@ class OverlayStage(QWidget):
         self._ratio = clamped
         self._relayout()
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         self._relayout()
 

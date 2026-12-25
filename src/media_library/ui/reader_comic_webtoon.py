@@ -100,11 +100,6 @@ class ComicWebtoonCanvas(QWidget):
         self._errors[index] = message
         self.update(self.page_rect(index).adjusted(0, 0, 1, 1))
 
-    def clear_images(self) -> None:
-        self._images.clear()
-        self._errors.clear()
-        self.update()
-
     def clear_all(self) -> None:
         self._widths = []
         self._heights = []
@@ -136,7 +131,7 @@ class ComicWebtoonCanvas(QWidget):
         self._loading_text = text
         self.update()
 
-    def paintEvent(self, event) -> None:  # noqa: ANN001 - Qt virtual
+    def paintEvent(self, event) -> None:  # Qt virtual
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(token_color("paper")))
         if not self._heights:
@@ -299,11 +294,11 @@ class ComicWebtoonView(QScrollArea):
         self.request_visible()
         self.userScrolled.emit()
 
-    def resizeEvent(self, event) -> None:  # noqa: ANN001 - Qt virtual
+    def resizeEvent(self, event) -> None:  # Qt virtual
         super().resizeEvent(event)
         self._maybe_emit_width()
 
-    def showEvent(self, event) -> None:  # noqa: ANN001 - Qt virtual
+    def showEvent(self, event) -> None:  # Qt virtual
         super().showEvent(event)
         self._maybe_emit_width()
         if not self._layout_pending:

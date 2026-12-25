@@ -38,7 +38,6 @@ class MetadataController(QObject):
         self._updated = 0
         self._failed = 0
         self._stop_reason: str | None = None
-        self._summary_visible = False
         self._current_rj = ""
         self._active_targets: dict[int, DlsiteSyncTarget] = {}
         task_center.metadata_started.connect(self._on_started)
@@ -74,10 +73,6 @@ class MetadataController(QObject):
     @property
     def stop_reason(self) -> str | None:
         return self._stop_reason
-
-    @property
-    def summary_visible(self) -> bool:
-        return self._summary_visible
 
     @property
     def current_rj(self) -> str:
@@ -143,9 +138,6 @@ class MetadataController(QObject):
     def cancel(self) -> None:
         self._task_center.cancel_metadata()
 
-    def clear_summary(self) -> None:
-        self._summary_visible = False
-
     # ------------------------------------------------------------------ task callbacks
     def _on_started(self, total: int) -> None:
         self._active = True
@@ -154,7 +146,6 @@ class MetadataController(QObject):
         self._updated = 0
         self._failed = 0
         self._stop_reason = None
-        self._summary_visible = False
         self._current_rj = ""
         self.state_changed.emit()
         self.progress_changed.emit()
@@ -183,12 +174,10 @@ class MetadataController(QObject):
             self._updated = len(report.updated)
             self._failed = len(report.failed)
             self._stop_reason = report.stop_reason
-            self._summary_visible = bool(report.updated or report.failed or report.stop_reason)
             self._persist_failures(report)
         else:
             logger.warning("Unexpected DLsite metadata sync result: %r", report)
             self._stop_reason = "error"
-            self._summary_visible = True
         self._active_targets = {}
         self.state_changed.emit()
         self.finished.emit(report)

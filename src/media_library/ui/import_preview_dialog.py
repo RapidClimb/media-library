@@ -353,12 +353,12 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
             if item is not None:
                 self._apply_item_height(self._candidates_list, item)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         if hasattr(self, "_roots_list"):
             self._refresh_item_heights()
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         if hasattr(self, "_roots_list"):
             self._refresh_item_heights()
@@ -762,7 +762,7 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self._cancel_background_work()
         super().reject()
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         if self._importing and not self._import_applied:
             self._show_status(self._t("import_preview.importing"))
             event.ignore()

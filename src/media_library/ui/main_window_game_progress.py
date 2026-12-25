@@ -113,7 +113,3 @@ class GameProgressMixin(MainWindowMixinBase):
             self._after_tag_change()
         finally:
             self._syncing_game_progress = False
-
-    def _set_game_progress_from_controls(self, item: LibraryItem, status: str | None) -> None:
-        """Programmatic entry used by tests and keyboard flows."""
-        self._set_game_progress_status(item, status)

@@ -121,9 +121,6 @@ class ScanReceiptBar(ToneFrame):
         button.setAutoDefault(False)
         return button
 
-    def summary_text(self) -> str:
-        return self.summary_label.text()
-
     def height_for_width(self, width: int) -> int:
         """Overlay height for a stack-width budget, including wrapped rows."""
         margins = self._content_layout.contentsMargins()
@@ -141,7 +138,7 @@ class ScanReceiptBar(ToneFrame):
             total += gap + _wrapped_height(self.error_label, inner)
         return max(48, total)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         height = self.height_for_width(self.width())
         if height != self.height():

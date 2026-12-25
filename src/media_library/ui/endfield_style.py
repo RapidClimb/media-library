@@ -105,7 +105,7 @@ class EndfieldStyle(QProxyStyle):
         return bool(option is not None and option.state & flag)
 
     # ------------------------------------------------------------------ metrics
-    def pixelMetric(  # noqa: N802 - Qt override
+    def pixelMetric(  # Qt override
         self,
         metric: QStyle.PixelMetric,
         option: QStyleOption | None = None,
@@ -122,7 +122,7 @@ class EndfieldStyle(QProxyStyle):
             return 0
         return super().pixelMetric(metric, option, widget)
 
-    def sizeFromContents(  # noqa: N802 - Qt override
+    def sizeFromContents(  # Qt override
         self,
         contents_type: QStyle.ContentsType,
         option: QStyleOption,
@@ -210,7 +210,7 @@ class EndfieldStyle(QProxyStyle):
             return self.baseStyle().sizeFromContents(contents_type, option, size, widget)
         return size
 
-    def subElementRect(  # noqa: N802 - Qt override
+    def subElementRect(  # Qt override
         self,
         element: QStyle.SubElement,
         option: QStyleOption,
@@ -237,7 +237,7 @@ class EndfieldStyle(QProxyStyle):
         return rect
 
     # ------------------------------------------------------------------ primitives
-    def drawPrimitive(  # noqa: N802 - Qt override
+    def drawPrimitive(  # Qt override
         self,
         element: QStyle.PrimitiveElement,
         option: QStyleOption,
@@ -623,7 +623,7 @@ class EndfieldStyle(QProxyStyle):
             )
         painter.restore()
 
-    def drawControl(  # noqa: N802 - Qt override
+    def drawControl(  # Qt override
         self,
         element: QStyle.ControlElement,
         option: QStyleOption,
@@ -735,7 +735,7 @@ class EndfieldStyle(QProxyStyle):
         painter.restore()
 
     # ------------------------------------------------------------------ complex controls
-    def drawComplexControl(  # noqa: N802 - Qt override
+    def drawComplexControl(  # Qt override
         self,
         control: QStyle.ComplexControl,
         option: QStyleOption,

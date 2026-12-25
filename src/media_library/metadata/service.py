@@ -172,27 +172,6 @@ class MetadataService:
             field_name: values[field_name] for field_name in METADATA_FIELDS if field_name in values
         }
 
-    def field_values_by_origin(self, item_id: int) -> dict[str, dict[str, str]]:
-        """Return ``{field: {origin: value}}`` for conflict comparison views."""
-        with self.database.connection() as connection:
-            rows = connection.execute(
-                """
-                SELECT field, origin, value FROM item_metadata_fields
-                WHERE item_id = ?
-                """,
-                (int(item_id),),
-            ).fetchall()
-        result: dict[str, dict[str, str]] = {}
-        for field_name in METADATA_FIELDS:
-            bucket = {
-                str(row["origin"]): str(row["value"])
-                for row in rows
-                if str(row["field"]) == field_name
-            }
-            if bucket:
-                result[field_name] = bucket
-        return result
-
     def set_manual_fields(self, item_id: int, values: Mapping[str, str | None]) -> dict[str, str]:
         """Upsert non-empty manual fields; empty/None values remove that override.
 

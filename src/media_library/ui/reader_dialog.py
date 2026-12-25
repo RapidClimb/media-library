@@ -453,7 +453,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         label.setAccessibleName(self._t("reader.progress_accessible"))
         return label
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         page_label = getattr(self, "_page_label", None)
         if watched is page_label and event.type() == QEvent.Type.Resize:
             self._rescale_page()
@@ -647,7 +647,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
 
     # ------------------------------------------------------------------ window events
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         if self._pending_text_char is not None and not self._restore_scheduled:
             self._restore_scheduled = True
@@ -661,7 +661,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
             else:
                 QTimer.singleShot(0, self._rescale_page)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
         if self.is_comic and self._message_kind is None:
             self._update_comic_hint_visibility()
@@ -672,17 +672,17 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
             else:
                 self._rescale_page()
 
-    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event) -> None:  # Qt override
         if self.is_comic and self._message_kind is None and self._comic_immersive:
             self._show_comic_overlays()
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mouseMoveEvent(self, event) -> None:  # Qt override
         if self.is_comic and self._message_kind is None and self._comic_immersive:
             self._show_comic_overlays()
         super().mouseMoveEvent(event)
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event) -> None:  # Qt override
         if self._message_kind is None:
             if self._is_pdf:
                 if self._has_blocking_modifier(event):
@@ -760,7 +760,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._shutdown()
         super().done(result)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._save_position()
         self._shutdown()
         super().closeEvent(event)

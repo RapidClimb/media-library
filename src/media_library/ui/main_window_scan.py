@@ -96,8 +96,6 @@ class ScanMixin(MainWindowMixinBase):
         self._scan_started_once = True
         self._pending_rescan = False
         self._scan_error = None
-        if not self._metadata_ctl.active:
-            self._metadata_ctl.clear_summary()
         self._update_scan_button()
         self._update_scan_status_label()
         if self._current_item is None:

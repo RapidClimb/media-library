@@ -256,7 +256,7 @@ class _XhtmlTextExtractor(HTMLParser):
         self._skip_depth = 0
         self._parts: list[str] = []
 
-    def handle_starttag(self, tag: str, attrs) -> None:  # noqa: ANN001 - HTMLParser hook
+    def handle_starttag(self, tag: str, attrs) -> None:  # HTMLParser hook
         del attrs
         name = tag.casefold()
         if name in self._SKIP:
@@ -276,7 +276,7 @@ class _XhtmlTextExtractor(HTMLParser):
         }:
             self._parts.append("\n")
 
-    def handle_startendtag(self, tag: str, attrs) -> None:  # noqa: ANN001 - HTMLParser hook
+    def handle_startendtag(self, tag: str, attrs) -> None:  # HTMLParser hook
         name = tag.casefold()
         if self._skip_depth == 0 and name in {"br", "hr"}:
             self._parts.append("\n")

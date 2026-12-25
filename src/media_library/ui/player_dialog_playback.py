@@ -113,7 +113,7 @@ class PlayerDialogPlaybackMixin(CenteredDialog):
         else:
             self.close()
 
-    def event(self, event) -> bool:  # noqa: ANN001, N802 - Qt override
+    def event(self, event) -> bool:  # Qt override
         # Window shortcuts fire before the focused widget sees the key. Accept
         # ShortcutOverride for the interactive controls so arrows/space/letter
         # search navigate the track/audio/subtitle/chapter lists instead of
@@ -130,7 +130,7 @@ class PlayerDialogPlaybackMixin(CenteredDialog):
                 return True
         return super().event(event)
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # Qt override
         if event.modifiers() & (
             Qt.KeyboardModifier.ControlModifier
             | Qt.KeyboardModifier.AltModifier
@@ -168,7 +168,7 @@ class PlayerDialogPlaybackMixin(CenteredDialog):
             return
         event.accept()
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, watched, event) -> bool:  # Qt override
         event_type = event.type()
         if watched is self._surface:
             if (
@@ -189,7 +189,7 @@ class PlayerDialogPlaybackMixin(CenteredDialog):
                 self._show_fullscreen_controls()
         return super().eventFilter(watched, event)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         if not self._initial_load_scheduled and self._files:
             self._initial_load_scheduled = True
