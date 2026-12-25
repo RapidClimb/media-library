@@ -101,7 +101,7 @@ class SimilarImagesDialog(QDialog):
         self.files_panel.setMinimumWidth(220)
         files_layout = QVBoxLayout(self.files_panel)
         files_layout.setContentsMargins(0, 0, 0, 0)
-        files_layout.setSpacing(6)
+        files_layout.setSpacing(8)
         self.files_title = QLabel(t("similar.files_title"), self.files_panel)
         self.files_title.setObjectName("settingsHint")
         self.files_title.setWordWrap(True)

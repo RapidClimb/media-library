@@ -164,8 +164,8 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
         t = self._t
 
         self._close_button = ViewerIconButton(
