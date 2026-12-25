@@ -38,6 +38,7 @@ __all__ = [
     "FingerprintIndexError",
     "FingerprintRefreshFailure",
     "FingerprintRefreshReport",
+    "FingerprintStatus",
     "StoredFingerprint",
 ]
 
@@ -105,8 +106,47 @@ class FingerprintRefreshReport:
     failures: tuple[FingerprintRefreshFailure, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class FingerprintStatus:
+    """How many catalog items have stored or current fingerprints.
+
+    ``stored`` counts items with a fingerprint row. ``pending`` is exactly the
+    number of candidates :meth:`FingerprintIndex.refresh_missing_fingerprints`
+    would attempt right now: non-missing items on a resolvable root whose
+    fingerprint is absent, uses a different algorithm, or has a stale
+    freshness snapshot.
+    """
+
+    stored: int
+    total: int
+    pending: int
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+_STATUS_ROWS_SQL = """
+    SELECT li.id AS item_id,
+           li.root_id AS root_id,
+           li.relative_path AS item_relative_path,
+           li.kind AS item_kind,
+           li.is_missing AS item_is_missing,
+           li.missing_at AS item_missing_at,
+           lr.volume_serial AS root_volume_serial,
+           lr.relative_path AS root_relative_path,
+           lr.last_known_path AS root_last_known_path,
+           f.item_id AS fingerprint_item_id,
+           f.algo AS fingerprint_algo,
+           f.source_size_bytes AS fp_source_size_bytes,
+           f.source_modified_ns AS fp_source_modified_ns,
+           li.size_bytes AS item_size_bytes,
+           li.modified_ns AS item_modified_ns
+    FROM library_items AS li
+    JOIN library_roots AS lr
+        ON lr.id = li.root_id AND lr.removed_at IS NULL
+    LEFT JOIN library_item_fingerprints AS f ON f.item_id = li.id
+"""
 
 
 def _row_to_stored(row: sqlite3.Row) -> StoredFingerprint:
@@ -346,7 +386,73 @@ class FingerprintIndex:
             )
         return base / str(row["item_relative_path"])
 
-    # ------------------------------------------------------------------ batch refresh
+    # ------------------------------------------------------------------ status / batch refresh
+    def _load_status_rows(self, *, item_ids: Sequence[int] | None = None) -> list[sqlite3.Row]:
+        """Read the catalog rows used to classify fingerprints, ordered by item id."""
+        rows: list[sqlite3.Row] = []
+        with self.database.connection() as connection:
+            try:
+                if item_ids is None:
+                    return list(connection.execute(_STATUS_ROWS_SQL + " ORDER BY li.id").fetchall())
+                for offset in range(0, len(item_ids), 500):
+                    chunk = item_ids[offset : offset + 500]
+                    placeholders = ", ".join("?" for _ in chunk)
+                    rows.extend(
+                        connection.execute(
+                            _STATUS_ROWS_SQL + f" WHERE li.id IN ({placeholders}) ORDER BY li.id",
+                            chunk,
+                        ).fetchall()
+                    )
+            except sqlite3.Error as exc:
+                raise FingerprintIndexError(f"Could not read the library items: {exc}") from exc
+        rows.sort(key=lambda row: int(row["item_id"]))
+        return rows
+
+    def _plan_candidates(self, rows: Sequence[sqlite3.Row]) -> list[tuple[int, Path]]:
+        """Return ``(item_id, path)`` for every row a refresh would attempt."""
+        candidates: list[tuple[int, Path]] = []
+        root_bases: dict[int, Path | None] = {}
+        resolver: VolumeResolver | None = None
+        for row in rows:
+            if item_is_missing(row["item_is_missing"], row["item_missing_at"]):
+                continue
+            expected_algo = TREE_ALGO if str(row["item_kind"]) == "folder" else FILE_ALGO
+            algo_current = str(row["fingerprint_algo"] or "") == expected_algo
+            snapshot_current = (
+                row["fp_source_size_bytes"] == row["item_size_bytes"]
+                and row["fp_source_modified_ns"] == row["item_modified_ns"]
+            )
+            if algo_current and snapshot_current:
+                continue
+            root_id = int(row["root_id"])
+            if root_id not in root_bases:
+                if resolver is None:
+                    resolver = self._resolver_for_paths()
+                root_bases[root_id] = self._root_base_path(
+                    resolver,
+                    serial=str(row["root_volume_serial"] or ""),
+                    relative_path=str(row["root_relative_path"] or ""),
+                    last_known_path=str(row["root_last_known_path"]),
+                )
+            base = root_bases[root_id]
+            if base is None:
+                continue
+            candidates.append((int(row["item_id"]), base / str(row["item_relative_path"])))
+        return candidates
+
+    def count_status(self) -> FingerprintStatus:
+        """Return stored / total / pending fingerprint counts for the whole catalog.
+
+        Uses the same catalog rows and candidate rule as
+        :meth:`refresh_missing_fingerprints`, so ``pending`` is the exact number
+        of items a refresh would attempt now (including the offline-root and
+        missing-item exclusions).
+        """
+        rows = self._load_status_rows()
+        stored = sum(1 for row in rows if row["fingerprint_item_id"] is not None)
+        pending = len(self._plan_candidates(rows))
+        return FingerprintStatus(stored=stored, total=len(rows), pending=pending)
+
     def refresh_missing_fingerprints(
         self,
         *,
@@ -379,73 +485,10 @@ class FingerprintIndex:
             selected_ids = list(dict.fromkeys(self._coerce_item_id(value) for value in item_ids))
         rows: list[sqlite3.Row] = []
         if selected_ids is None or selected_ids:
-            base_sql = """
-                SELECT li.id AS item_id,
-                       li.root_id AS root_id,
-                       li.relative_path AS item_relative_path,
-                       li.kind AS item_kind,
-                       li.is_missing AS item_is_missing,
-                       li.missing_at AS item_missing_at,
-                       lr.volume_serial AS root_volume_serial,
-                       lr.relative_path AS root_relative_path,
-                       lr.last_known_path AS root_last_known_path,
-                       f.algo AS fingerprint_algo,
-                       f.source_size_bytes AS fp_source_size_bytes,
-                       f.source_modified_ns AS fp_source_modified_ns,
-                       li.size_bytes AS item_size_bytes,
-                       li.modified_ns AS item_modified_ns
-                FROM library_items AS li
-                JOIN library_roots AS lr
-                    ON lr.id = li.root_id AND lr.removed_at IS NULL
-                LEFT JOIN library_item_fingerprints AS f ON f.item_id = li.id
-            """
-            with self.database.connection() as connection:
-                try:
-                    if selected_ids is None:
-                        rows = connection.execute(base_sql + " ORDER BY li.id").fetchall()
-                    else:
-                        for offset in range(0, len(selected_ids), 500):
-                            chunk = selected_ids[offset : offset + 500]
-                            placeholders = ", ".join("?" for _ in chunk)
-                            rows.extend(
-                                connection.execute(
-                                    base_sql + f" WHERE li.id IN ({placeholders}) ORDER BY li.id",
-                                    chunk,
-                                ).fetchall()
-                            )
-                        rows.sort(key=lambda row: int(row["item_id"]))
-                except sqlite3.Error as exc:
-                    raise FingerprintIndexError(f"Could not read the library items: {exc}") from exc
+            rows = self._load_status_rows(item_ids=selected_ids)
 
         total = len(rows)
-        candidates: list[tuple[int, Path]] = []
-        root_bases: dict[int, Path | None] = {}
-        resolver: VolumeResolver | None = None
-        for row in rows:
-            if item_is_missing(row["item_is_missing"], row["item_missing_at"]):
-                continue
-            expected_algo = TREE_ALGO if str(row["item_kind"]) == "folder" else FILE_ALGO
-            algo_current = str(row["fingerprint_algo"] or "") == expected_algo
-            snapshot_current = (
-                row["fp_source_size_bytes"] == row["item_size_bytes"]
-                and row["fp_source_modified_ns"] == row["item_modified_ns"]
-            )
-            if algo_current and snapshot_current:
-                continue
-            root_id = int(row["root_id"])
-            if root_id not in root_bases:
-                if resolver is None:
-                    resolver = self._resolver_for_paths()
-                root_bases[root_id] = self._root_base_path(
-                    resolver,
-                    serial=str(row["root_volume_serial"] or ""),
-                    relative_path=str(row["root_relative_path"] or ""),
-                    last_known_path=str(row["root_last_known_path"]),
-                )
-            base = root_bases[root_id]
-            if base is None:
-                continue
-            candidates.append((int(row["item_id"]), base / str(row["item_relative_path"])))
+        candidates = self._plan_candidates(rows)
 
         if progress is not None:
             progress(0, len(candidates))

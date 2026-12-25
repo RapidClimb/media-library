@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..filters import SavedFilter, SavedFilterService
-from ..search_index import query_is_indexed, search_entity_ids
+from ..search_index import query_is_indexed, search_entity_ids_for_database
 from ..text_index import TextHit, TextSearchCancelled
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState
@@ -789,8 +789,7 @@ class FullTextSearchDialog(CenteredDialog):
 
     def _entity_ids(self, query: str, entity_type: str) -> set[int] | None:
         try:
-            with self._context.database.connection() as connection:
-                return search_entity_ids(connection, query, entity_type)
+            return search_entity_ids_for_database(self._context.database, query, entity_type)
         except Exception:
             logger.exception("Entity search failed for %s", entity_type)
             return None

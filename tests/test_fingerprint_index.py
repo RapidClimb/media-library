@@ -15,6 +15,7 @@ from media_library.fingerprint_index import (
     FingerprintIndex,
     FingerprintIndexError,
     FingerprintRefreshReport,
+    FingerprintStatus,
     StoredFingerprint,
 )
 from media_library.identity import Fingerprint, fingerprint_path
@@ -738,3 +739,53 @@ def test_refresh_skips_missing_and_offline_items_even_with_stale_snapshots(
     assert gone_after == gone_before
     assert gone_after is not None
     assert gone_after.computed_at == "2020-01-01T00:00:00+00:00"
+
+
+def test_count_status_matches_the_candidates_a_refresh_would_attempt(
+    tmp_path, resolver_class
+) -> None:
+    env = _make_env(tmp_path, resolver_class)
+    _write(env.volume / "games" / "Fresh.exe", b"fresh")
+    _write(env.volume / "games" / "Stale.exe", b"stale")
+    _write(env.volume / "games" / "Gone.exe", b"gone")
+    tree_dir = env.volume / "games" / "Tree"
+    _write(tree_dir / "a.bin", b"a")
+    # Pin the folder mtime: Windows may flush a directory timestamp lazily after
+    # the file inside it was created, so "Tree" would otherwise look stale on the
+    # next scan and make the pending count below flaky.
+    pinned = 1_700_000_000_000_000_000
+    os.utime(tree_dir, ns=(pinned, pinned))
+    items = {item.name: item for item in _scan_games(env)}
+    assert items["Tree"].modified_ns == pinned
+    index = FingerprintIndex(env.database, library=env.library)
+
+    assert index.count_status() == FingerprintStatus(stored=0, total=4, pending=4)
+    first = index.refresh_missing_fingerprints()
+    assert first.succeeded == 4
+    assert index.count_status() == FingerprintStatus(stored=4, total=4, pending=0)
+
+    # Stale snapshot + new item are pending; the missing item is never pending.
+    _write(env.volume / "games" / "New.exe", b"new")
+    assert env.library.scan().error_count == 0
+    _update_item(env.database, items["Stale.exe"].id, "modified_ns = modified_ns + 123", ())
+    _update_item(
+        env.database,
+        items["Gone.exe"].id,
+        "is_missing = 1, missing_at = ?",
+        ("2026-12-17T00:00:00+00:00",),
+    )
+    status = index.count_status()
+    assert status == FingerprintStatus(stored=4, total=5, pending=2)
+    refreshed = index.refresh_missing_fingerprints()
+    assert (refreshed.total, refreshed.candidates) == (status.total, status.pending)
+    assert index.count_status() == FingerprintStatus(stored=5, total=5, pending=0)
+
+    # An offline root hides its stale items from pending until it is back.
+    _update_item(env.database, items["Stale.exe"].id, "modified_ns = modified_ns + 500", ())
+    env.resolver.remove("VOL1")
+    assert index.count_status() == FingerprintStatus(stored=5, total=5, pending=0)
+    assert index.refresh_missing_fingerprints().candidates == 0
+    env.resolver.register("VOL1", env.volume)
+    assert index.count_status() == FingerprintStatus(stored=5, total=5, pending=1)
+    assert index.refresh_missing_fingerprints().candidates == 1
+    assert index.count_status() == FingerprintStatus(stored=5, total=5, pending=0)

@@ -649,3 +649,20 @@ def search_entity_ids(
             pass
         logger.exception("Full-text query failed; falling back to LIKE search")
         return None
+
+
+def search_entity_ids_for_database(
+    database: Database,
+    text: str,
+    entity_type: str,
+    *,
+    include_text: bool = True,
+) -> set[int] | None:
+    """Run :func:`search_entity_ids` on a short-lived connection.
+
+    Service and UI callers use this instead of opening database connections
+    themselves; the query contract (``None`` means fall back to LIKE) matches
+    :func:`search_entity_ids`.
+    """
+    with database.connection() as connection:
+        return search_entity_ids(connection, text, entity_type, include_text=include_text)

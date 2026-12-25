@@ -163,3 +163,38 @@ def test_audit_layout_activates_deferred_layout_requests(qapp) -> None:
         root.close()
         root.deleteLater()
         qapp.processEvents()
+
+
+SQL_STATEMENT_PATTERN = re.compile(
+    r"\b(?:SELECT\b[\s\S]*?\bFROM\b|INSERT\s+INTO\b|UPDATE\s+\w+\s+SET\b|DELETE\s+FROM\b"
+    r"|CREATE\s+(?:TABLE|INDEX|TRIGGER|VIEW)\b|ALTER\s+TABLE\b|DROP\s+(?:TABLE|INDEX)\b)"
+)
+
+
+def _is_database_handle(node: ast.expr) -> bool:
+    while isinstance(node, ast.Attribute):
+        if node.attr == "database":
+            return True
+        node = node.value
+    return isinstance(node, ast.Name) and node.id == "database"
+
+
+def test_ui_layer_does_not_execute_sql_or_open_database_connections() -> None:
+    """Business queries belong to services; ui/ only calls their typed APIs."""
+    offenders: list[str] = []
+    for path, tree in _ui_sources():
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"connect", "connection"}
+                and _is_database_handle(node.func.value)
+            ):
+                offenders.append(f"{path.name}:{node.lineno}: database.{node.func.attr}()")
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and SQL_STATEMENT_PATTERN.search(node.value)
+            ):
+                offenders.append(f"{path.name}:{node.lineno}: embedded SQL statement")
+    assert offenders == [], offenders

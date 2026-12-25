@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QListWidgetItem
 
-from ..identity import FILE_ALGO, TREE_ALGO
-from ..library import LibraryError, missing_item_predicate
+from ..fingerprint_index import FingerprintIndexError
+from ..library import LibraryError
 from ..maintenance import (
     STATE_ONLINE,
     STATE_PATH_MISSING,
@@ -39,6 +39,7 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
         _find_candidates_button: Any
         _fingerprint_button: Any
         _fingerprint_cancel_button: Any
+        _fingerprints: Any
         _fingerprint_running: Any
         _fingerprint_section_summary_label: Any
         _fingerprint_summary_label: Any
@@ -234,48 +235,6 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
         self._history_list.blockSignals(False)
         self._sync_list_stack(self._history_stack, self._history_list, self._history_empty)
 
-    def _collect_fingerprint_stats(self) -> tuple[int, int, int]:
-        """Return ``(stored, total, pending)`` fingerprint counts from the catalog.
-
-        ``pending`` mirrors what a refresh would attempt: catalog items that
-        are not missing, live on an online root, and have no fingerprint or a
-        fingerprint under an outdated algorithm or a stale freshness snapshot
-        (the item's current size or modification time differs from what was
-        recorded when the fingerprint was stored).
-        """
-        online_ids = [entry.root_id for entry in self._health if entry.state == STATE_ONLINE]
-        if online_ids:
-            placeholders = ", ".join("?" for _ in online_ids)
-            online_clause = f"li.root_id IN ({placeholders})"
-            parameters: list[object] = [*online_ids, TREE_ALGO, FILE_ALGO]
-        else:
-            online_clause = "0"
-            parameters = [TREE_ALGO, FILE_ALGO]
-        sql = f"""
-            SELECT COUNT(*) AS total,
-                   COALESCE(SUM(CASE WHEN f.item_id IS NULL THEN 0 ELSE 1 END), 0) AS stored,
-                   COALESCE(SUM(CASE
-                        WHEN NOT {missing_item_predicate("li")}
-                        AND {online_clause}
-                        AND (f.item_id IS NULL OR f.algo <> CASE
-                                WHEN li.kind = 'folder' THEN ? ELSE ? END
-                            OR f.source_size_bytes IS NOT li.size_bytes
-                            OR f.source_modified_ns IS NOT li.modified_ns)
-                       THEN 1 ELSE 0 END), 0) AS pending
-            FROM library_items AS li
-            JOIN library_roots AS active_root
-                ON active_root.id = li.root_id AND active_root.removed_at IS NULL
-            LEFT JOIN library_item_fingerprints AS f ON f.item_id = li.id
-        """
-        connection = self._context.database.connect()
-        try:
-            row = connection.execute(sql, parameters).fetchone()
-        finally:
-            connection.close()
-        if row is None:  # pragma: no cover - an aggregate always returns one row
-            return (0, 0, 0)
-        return (int(row["stored"]), int(row["total"]), int(row["pending"]))
-
     @staticmethod
     def _fit_summary_label(label: QLabel) -> None:
         text = label.text()
@@ -294,8 +253,8 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
             t("maintenance.overview.missing", count=len(self._missing_items))
         )
         try:
-            stored, total, pending = self._collect_fingerprint_stats()
-        except sqlite3.Error:
+            status = self._fingerprints.count_status()
+        except (FingerprintIndexError, sqlite3.Error):
             logger.exception("Could not read fingerprint statistics")
             self._fingerprint_summary_label.setText(t("maintenance.fingerprint.stats_failed"))
             self._fingerprint_section_summary_label.setText(
@@ -308,6 +267,7 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
             ):
                 self._fit_summary_label(label)
             return
+        stored, total, pending = status.stored, status.total, status.pending
         self._fingerprint_summary_label.setText(
             t(
                 "maintenance.overview.fingerprints",
