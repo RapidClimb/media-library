@@ -22,7 +22,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QWheelEvent
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
 from media_library.library import LibraryItem
-from media_library.ui import cover_loader, library_view
+from media_library.ui import cover_loader, library_grid_view, library_view
 from media_library.ui.library_view import (
     CELL_HEIGHT,
     CELL_WIDTH,
@@ -244,13 +244,13 @@ def test_reduce_motion_skips_selection_animation(qapp, monkeypatch) -> None:
     monkeypatch.setenv("MEDIA_LIBRARY_REDUCE_MOTION", "1")
     assert animations_enabled() is False
     created: list[object] = []
-    real_make_animation = library_view.make_animation
+    real_make_animation = library_grid_view.make_animation
 
     def spy(*args, **kwargs):
         created.append((args, kwargs))
         return real_make_animation(*args, **kwargs)
 
-    monkeypatch.setattr(library_view, "make_animation", spy)
+    monkeypatch.setattr(library_grid_view, "make_animation", spy)
 
     view = LibraryGridView()
     model = LibraryListModel()
