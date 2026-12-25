@@ -108,7 +108,7 @@ def test_load_txt_missing_file_raises_reader_error(tmp_path: Path) -> None:
 def test_load_txt_rejects_files_over_the_safety_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("media_library.reader.MAX_TXT_BYTES", 8)
+    monkeypatch.setattr("media_library.reader_models.MAX_TXT_BYTES", 8)
     path = tmp_path / "too-large.txt"
     path.write_bytes(b"123456789")
     with pytest.raises(ReaderError, match="安全读取上限"):
@@ -302,7 +302,8 @@ def test_load_epub_bad_zip_and_missing_parts_raise_reader_error(tmp_path: Path) 
 
 
 def test_archive_reads_reject_oversized_members(tmp_path: Path, monkeypatch) -> None:
-    import media_library.reader as reader_module
+    import media_library.reader_comic as reader_comic_module
+    import media_library.reader_epub as reader_epub_module
 
     epub = _write_epub(
         tmp_path / "oversized-chapter.epub",
@@ -311,12 +312,12 @@ def test_archive_reads_reject_oversized_members(tmp_path: Path, monkeypatch) -> 
             "OEBPS/chapter1.xhtml": ("<html><body><p>" + ("word " * 200) + "</p></body></html>")
         },
     )
-    monkeypatch.setattr(reader_module, "_MAX_EPUB_CHAPTER_BYTES", 64)
+    monkeypatch.setattr(reader_epub_module, "_MAX_EPUB_CHAPTER_BYTES", 64)
     with pytest.raises(ReaderError):
         load_epub(epub)
 
     comic = _write_comic(tmp_path / "oversized-page.cbz", ["1.png"])
-    monkeypatch.setattr(reader_module, "_MAX_COMIC_PAGE_BYTES", 4)
+    monkeypatch.setattr(reader_comic_module, "_MAX_COMIC_PAGE_BYTES", 4)
     with pytest.raises(ReaderError):
         read_comic_page(comic, "1.png")
 
@@ -458,7 +459,7 @@ def test_load_docx_missing_main_document_and_bad_archives(tmp_path: Path) -> Non
 def test_load_docx_rejects_archive_size_entry_count_and_text_limits(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from media_library import reader as reader_module
+    from media_library import reader_docx as reader_module
 
     path = _write_docx(tmp_path / "bomb.docx", "<w:p><w:r><w:t>内容</w:t></w:r></w:p>")
     monkeypatch.setattr(reader_module, "_MAX_DOCX_TOTAL_UNCOMPRESSED", 64)
