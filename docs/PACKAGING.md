@@ -118,12 +118,12 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 
 ## 6. 当前发布（最近正式发布 v1.17.1，2026-12-23，已发布，未签名）
 
-### v1.17.2 测试候选（2026-12-25，本地打包，未发布，未签名）
+### v1.17.2 测试候选（2026-12-25 首次打包，2026-12-26 重建，未发布，未签名）
 
-- **状态**：仅按维护者要求把当前源码命名为 `1.17.2` 并本地打包供测试；**未 commit tag / 未 push / 未发布 GitHub Release / 未刷新 winget 与 Scoop 清单**，安装器与 `MediaLibrary.exe` 仍为 `NotSigned`。
-- **范围**：v1.17.1 之后全部内容（N-02–N-19、阶段 8 / 9 审阅修复、RV-38–RV-42 代码健康审查）；数据库 schema v25、设置 schema v13、界面状态 schema v2、三语各 2,371 keys。
+- **状态**：仅按维护者要求把当前源码命名为 `1.17.2` 并本地打包供测试；**未 commit tag / 未 push / 未发布 GitHub Release / 未刷新 winget 与 Scoop 清单**，安装器与 `MediaLibrary.exe` 仍为 `NotSigned`。2026-12-26 按「整理代码，打包供我测试」在 `e3d1aa7` 上清除旧测试包并重新构建（含 2026-12-25 代码审阅修复与分类页顶部 UI 一致性）。
+- **范围**：v1.17.1 之后全部内容（N-02–N-19、阶段 8 / 9 审阅修复、RV-38–RV-42 代码健康审查、2026-12-25 审阅修复与分类页顶部 UI 一致性）；数据库 schema v25、设置 schema v13、界面状态 schema v2、三语各 2,371 keys。
 - **打包输出**：`.local/v1.17.2/test-dist/`（`MediaLibrary/` 冻结目录、`MediaLibrary-1.17.2-portable.zip`、`installer/MediaLibrary-Setup-1.17.2.exe`、`SHA256SUMS.txt`）；该目录为本地测试产物，不进入仓库，也不替代正式发布证据。
-- **验证**：版本变更前代码基线全量 pytest **1636 passed / 4 skipped**（`-W error`，736.73s，代码 `7df21fb`，`.local/v1.17.2/rv42/full_pytest.log`）、Ruff check / format 463 files、ci-venv mypy `--check-untyped-defs` 267 source files 零问题、quick UI `budgets_ok=true`、原生 `windows --no-show` 三档各 687 / 合计 2,061 布局 0 finding；版本变更后 `check_release.py` → `1.17.2`、`test_version.py` 18 passed、Ruff check / format 464 files、冻结 `--self-check` 退出码 0（`ok=true`、`frozen=true`、`app_version=1.17.2`、schema 25、settings 13、2,371 keys、libmpv / AVIF / HEIF / PDF 与数据库完整性通过；报告 `.local/v1.17.2/test-dist/frozen-home/data/self-check.json`）。安装器 `MediaLibrary-Setup-1.17.2.exe`（95,202,793 B，SHA-256 `44cc8f943850b7a8766067ea5dd4f55652e7b839a4467c74c3d4e2860b36b215`）与便携包 `MediaLibrary-1.17.2-portable.zip`（133,776,433 B，SHA-256 `d31e5308c9c32f90fd1dbf8b21404f55a1e09818ff239709ae97c79a7bdf1252`）位于 `.local/v1.17.2/test-dist/`；`SHA256SUMS.txt` 已回读校验，详见 [releases/v1.17.2.md](releases/v1.17.2.md)。
+- **验证**：版本变更前代码基线全量 pytest **1636 passed / 4 skipped**（`-W error`，736.73s，代码 `7df21fb`，`.local/v1.17.2/rv42/full_pytest.log`）、Ruff check / format 463 files、ci-venv mypy `--check-untyped-defs` 267 source files 零问题、quick UI `budgets_ok=true`、原生 `windows --no-show` 三档各 687 / 合计 2,061 布局 0 finding；版本变更后 `check_release.py` → `1.17.2`、`test_version.py` 18 passed、Ruff check / format 464 files；2026-12-25 审阅修复定向 15 文件 199 passed（修订后 6 文件 70 passed）；**2026-12-26 重建**退出码 0（122.04s，日志 `.local/v1.17.2/build_test.log`），新冻结 home `--self-check` 退出码 0（`ok=true`、`frozen=true`、`app_version=1.17.2`、schema 25、settings 13、2,371 keys、libmpv / AVIF / HEIF / PDF 与数据库完整性通过；报告 `.local/v1.17.2/test-dist/frozen-home/data/self-check.json`），便携 zip 163 项，`SHA256SUMS.txt` 回读校验通过。重建后的安装器 `MediaLibrary-Setup-1.17.2.exe`（95,202,244 B，SHA-256 `29dfe9d888f1286d6d7e026a21cd0c1a3488de437d72313c5a222c97e97fb304`）与便携包 `MediaLibrary-1.17.2-portable.zip`（133,778,703 B，SHA-256 `795ee11cd39d24cb9b04a9fedc97aa7795209a2dacc7b72ded0d870977bb294b`）位于 `.local/v1.17.2/test-dist/`；`SHA256SUMS.txt`（195 B，SHA-256 `158346a692eceeb1d5830ef2312fa3225590866baa791547b63a98646a0ab359`）已回读校验，详见 [releases/v1.17.2.md](releases/v1.17.2.md)。
 - **正式发布前**：仍需按本文「发布复盘与硬门禁」完成 CI、同构 mypy、全量测试与隔离安装验证；本测试包不可直接当作正式发布资产。
 
 ### v1.17.1 正式发布（2026-12-23，已发布，未签名）
