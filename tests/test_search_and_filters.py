@@ -8,6 +8,8 @@ from media_library.app import bootstrap
 from media_library.filters import FilterError, LibraryFilterState, SavedFilterService
 from media_library.library import LibraryError
 from media_library.metadata import MetadataCandidate
+from media_library.search_index import SHORT_TABLE
+from media_library.search_index import rebuild as rebuild_search_index
 from media_library.tagging import TagError
 
 
@@ -109,6 +111,82 @@ def test_fts_search_uses_effective_metadata_aliases_and_short_fallback(tmp_path:
     assert [entry.id for entry in context.bookmarks.list_bookmarks(query="Fieldbook")] == [
         bookmark.id
     ]
+
+
+def _index_rows(context) -> tuple[list[tuple], list[tuple]]:
+    connection = context.database.connect()
+    try:
+        search_rows = [
+            (str(row[0]), str(row[1]), " ".join(str(row[2]).split()))
+            for row in connection.execute(
+                "SELECT entity_type, entity_id, text FROM library_search "
+                "ORDER BY entity_type, entity_id"
+            ).fetchall()
+        ]
+        short_rows = [
+            tuple(row)
+            for row in connection.execute(
+                f"SELECT entity_type, entity_id, tokens FROM {SHORT_TABLE} "
+                "ORDER BY entity_type, entity_id"
+            ).fetchall()
+        ]
+    finally:
+        connection.close()
+    return search_rows, short_rows
+
+
+def test_tag_mutations_keep_incremental_search_index_equivalent_to_rebuild(
+    tmp_path: Path,
+) -> None:
+    context, _home = _context(tmp_path)
+    items = context.library.list_items()
+    portal = next(item for item in items if item.name == "Portal 2")
+    voice = next(item for item in items if item.category == "voice")
+    bookmark = context.bookmarks.create_bookmark(
+        "https://example.org/tagged", "Tagged Bookmark", "tagged description"
+    )
+    tags = context.tags
+    alpha = tags.create_tag("Alpha", "highlights")
+    beta = tags.create_tag("Beta", "highlights")
+
+    tags.set_manual_tags(portal.id, [alpha.id])
+    tags.set_metadata_tags(voice.id, [alpha.id])
+    tags.set_bookmark_tags(bookmark.id, [alpha.id])
+    tags.add_tags_to_items([portal.id], [beta.id])
+    tags.apply_manual_tag_change([portal.id], [beta.id], action="remove")
+    tags.replace_manual_tags_with_snapshot(portal.id, [alpha.id, beta.id])
+    removed = tags.apply_manual_tag_change([portal.id], [alpha.id], action="remove")
+    assert removed.success_count == 1
+    assert tags.restore_manual_tag_snapshot(removed)
+    tags.update_tag(alpha.id, name="Alpha Renamed")
+    tags.save_tag(alpha.id, name="Alpha Saved", kind="highlights", aliases=["Alias One"])
+    tags.add_tag_alias(alpha.id, "Alias Two")
+    assert [item.id for item in context.library.list_items("all", "Alias Two")] == [
+        portal.id,
+        voice.id,
+    ]
+    assert [entry.id for entry in context.bookmarks.list_bookmarks(query="Alias Two")] == [
+        bookmark.id
+    ]
+    gamma = tags.create_tag("Gamma", "highlights")
+    tags.add_tags_to_items([voice.id], [gamma.id])
+    tags.set_bookmark_tags(bookmark.id, [gamma.id])
+    merged = tags.merge_tags(gamma.id, alpha.id)
+    assert merged.moved_manual == 1
+    assert merged.moved_bookmark_links == 1
+    tags.delete_tag(beta.id)
+    assert [tag.name for tag in context.tags.tags_for_item(portal.id)] == ["Alpha Saved"]
+    assert [tag.name for tag in context.tags.tags_for_bookmark(bookmark.id)] == ["Alpha Saved"]
+
+    incremental = _index_rows(context)
+    connection = context.database.connect()
+    try:
+        rebuild_search_index(connection)
+        connection.commit()
+    finally:
+        connection.close()
+    # Freshly scanned rows omit empty trailing tag slots; only token text matters.
+    assert incremental == _index_rows(context)
 
 
 def test_advanced_filters_rating_and_availability(tmp_path: Path) -> None:

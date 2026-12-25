@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Iterable
 
 from .database import Database
+from .search_index import sync_bookmarks, sync_items
 from .tag_models import (
     Tag,
     TagError,
@@ -54,6 +55,44 @@ class TagServiceBase:
                 code="tag.error.tag_missing",
             )
         return ids
+
+    def _tag_search_targets(
+        self, connection: sqlite3.Connection, tag_ids: Iterable[int]
+    ) -> tuple[list[int], list[int]]:
+        """Return item and bookmark ids whose search text mentions these tags."""
+        ids = list(dict.fromkeys(int(tag_id) for tag_id in tag_ids))
+        if not ids:
+            return [], []
+        placeholders = ", ".join("?" for _ in ids)
+        item_ids = [
+            int(row[0])
+            for row in connection.execute(
+                f"SELECT DISTINCT item_id FROM item_tags WHERE tag_id IN ({placeholders})",
+                ids,
+            ).fetchall()
+        ]
+        bookmark_ids = [
+            int(row[0])
+            for row in connection.execute(
+                f"SELECT DISTINCT bookmark_id FROM bookmark_tags WHERE tag_id IN ({placeholders})",
+                ids,
+            ).fetchall()
+        ]
+        return item_ids, bookmark_ids
+
+    @staticmethod
+    def _sync_tag_search(
+        connection: sqlite3.Connection,
+        item_ids: Iterable[int] = (),
+        bookmark_ids: Iterable[int] = (),
+    ) -> None:
+        """Refresh only the search rows affected by a tag change."""
+        items = list(dict.fromkeys(int(item_id) for item_id in item_ids))
+        bookmarks = list(dict.fromkeys(int(bookmark_id) for bookmark_id in bookmark_ids))
+        if items:
+            sync_items(connection, items)
+        if bookmarks:
+            sync_bookmarks(connection, bookmarks)
 
     def _tag_from_row(self, row) -> Tag:
         aliases_raw = str(row["aliases"]) if row["aliases"] else ""

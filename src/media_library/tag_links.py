@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Sequence
 
-from .search_index import rebuild as rebuild_search_index
 from .tag_base import TagServiceBase
 from .tag_models import (
     TAG_ORIGINS,
@@ -80,7 +79,7 @@ class TagLinksMixin(TagServiceBase):
                         """,
                         (int(item_id), tag_id, now),
                     )
-                rebuild_search_index(connection)
+                self._sync_tag_search(connection, [item_id])
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -106,7 +105,7 @@ class TagLinksMixin(TagServiceBase):
                         """,
                         (int(item_id), tag_id, now),
                     )
-                rebuild_search_index(connection)
+                self._sync_tag_search(connection, [item_id])
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -188,7 +187,7 @@ class TagLinksMixin(TagServiceBase):
                         """,
                         (int(bookmark_id), tag_id, now),
                     )
-                rebuild_search_index(connection)
+                self._sync_tag_search(connection, bookmark_ids=[bookmark_id])
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -227,7 +226,7 @@ class TagLinksMixin(TagServiceBase):
                         if cursor.rowcount > 0:
                             added += 1
                 if added:
-                    rebuild_search_index(connection)
+                    self._sync_tag_search(connection, item_values)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -261,7 +260,7 @@ class TagLinksMixin(TagServiceBase):
                 [origin, *item_values, *ids],
             )
             if cursor.rowcount > 0:
-                rebuild_search_index(connection)
+                self._sync_tag_search(connection, item_values)
             connection.commit()
             removed = int(cursor.rowcount)
         if removed:
@@ -360,7 +359,7 @@ class TagLinksMixin(TagServiceBase):
                     success = max(0, int(cursor.rowcount))
                 after = self._manual_rows(connection, item_values)
                 if success or before != after:
-                    rebuild_search_index(connection)
+                    self._sync_tag_search(connection, item_values)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -433,7 +432,7 @@ class TagLinksMixin(TagServiceBase):
                 after = self._manual_rows(connection, [item_key])
                 changed = before != after
                 if changed:
-                    rebuild_search_index(connection)
+                    self._sync_tag_search(connection, [item_key])
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()
@@ -518,7 +517,7 @@ class TagLinksMixin(TagServiceBase):
                         """,
                         (row.item_id, row.tag_id, row.created_at),
                     )
-                rebuild_search_index(connection)
+                self._sync_tag_search(connection, items)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()

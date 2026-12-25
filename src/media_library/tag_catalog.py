@@ -7,7 +7,6 @@ import sqlite3
 from collections.abc import Iterable
 from typing import cast
 
-from .search_index import rebuild as rebuild_search_index
 from .tag_base import TagServiceBase
 from .tag_models import (
     _UNSET,
@@ -143,12 +142,9 @@ class TagCatalogMixin(TagServiceBase):
                         current.id,
                     ),
                 )
-                if (
-                    cleaned_name != current.name
-                    or cleaned_kind != current.kind
-                    or parent_value != current.parent_id
-                ):
-                    rebuild_search_index(connection)
+                if cleaned_name != current.name:
+                    item_ids, bookmark_ids = self._tag_search_targets(connection, [current.id])
+                    self._sync_tag_search(connection, item_ids, bookmark_ids)
                 connection.commit()
         except sqlite3.IntegrityError as exc:
             raise TagError(
@@ -182,6 +178,7 @@ class TagCatalogMixin(TagServiceBase):
             raise TagError("这个别名已被标签名或其它别名占用。", code="tag.error.alias_duplicate")
         try:
             with self.database.connection() as connection:
+                search_changed = False
                 if (current is None or name_key != current.name.casefold()) and connection.execute(
                     "SELECT 1 FROM tag_aliases WHERE alias_key = ?", (name_key,)
                 ).fetchone():
@@ -226,7 +223,6 @@ class TagCatalogMixin(TagServiceBase):
                         ),
                     )
                     saved_id = int(cast(int, cursor.lastrowid))
-                    changed = True
                 else:
                     if cleaned_kind != current.kind:
                         if current.parent_id is not None:
@@ -271,12 +267,9 @@ class TagCatalogMixin(TagServiceBase):
                         ),
                     )
                     saved_id = current.id
-                    changed = (
-                        cleaned_name != current.name
-                        or cleaned_kind != current.kind
-                        or parent_value != current.parent_id
-                        or requested != {alias.casefold(): alias for alias in current.aliases}
-                    )
+                    search_changed = cleaned_name != current.name or requested != {
+                        alias.casefold(): alias for alias in current.aliases
+                    }
                 connection.execute("DELETE FROM tag_aliases WHERE tag_id = ?", (saved_id,))
                 now = _utc_now()
                 for alias_key, alias in requested.items():
@@ -287,8 +280,9 @@ class TagCatalogMixin(TagServiceBase):
                         """,
                         (saved_id, alias, alias_key, now),
                     )
-                if changed or requested:
-                    rebuild_search_index(connection)
+                if current is not None and search_changed:
+                    item_ids, bookmark_ids = self._tag_search_targets(connection, [saved_id])
+                    self._sync_tag_search(connection, item_ids, bookmark_ids)
                 connection.commit()
         except sqlite3.IntegrityError as exc:
             raise TagError(
@@ -321,7 +315,8 @@ class TagCatalogMixin(TagServiceBase):
                     """,
                     (current.id, cleaned_alias, alias_key, _utc_now()),
                 )
-                rebuild_search_index(connection)
+                item_ids, bookmark_ids = self._tag_search_targets(connection, [current.id])
+                self._sync_tag_search(connection, item_ids, bookmark_ids)
                 connection.commit()
             except sqlite3.IntegrityError as exc:
                 connection.rollback()
@@ -377,8 +372,10 @@ class TagCatalogMixin(TagServiceBase):
     def delete_tag(self, tag_id: int) -> None:
         self.get_tag(tag_id)
         with self.database.connection() as connection:
-            connection.execute("DELETE FROM tags WHERE id = ?", (int(tag_id),))
-            rebuild_search_index(connection)
+            tag_key = int(tag_id)
+            item_ids, bookmark_ids = self._tag_search_targets(connection, [tag_key])
+            connection.execute("DELETE FROM tags WHERE id = ?", (tag_key,))
+            self._sync_tag_search(connection, item_ids, bookmark_ids)
             connection.commit()
         self._revision += 1
 
@@ -394,6 +391,9 @@ class TagCatalogMixin(TagServiceBase):
         moved_bookmark_links = 0
         with self.database.connection() as connection:
             try:
+                affected_items, affected_bookmarks = self._tag_search_targets(
+                    connection, [source_id, target_id]
+                )
                 rows = connection.execute(
                     """
                     SELECT item_id, origin, created_at FROM item_tags
@@ -466,7 +466,7 @@ class TagCatalogMixin(TagServiceBase):
                         (target_id if keep_parent else None, child_id),
                     )
                 connection.execute("DELETE FROM tags WHERE id = ?", (source_id,))
-                rebuild_search_index(connection)
+                self._sync_tag_search(connection, affected_items, affected_bookmarks)
                 connection.commit()
             except sqlite3.Error:
                 connection.rollback()

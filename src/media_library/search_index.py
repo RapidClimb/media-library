@@ -382,12 +382,27 @@ def remove_items(connection: sqlite3.Connection, item_ids: list[int]) -> None:
             logger.warning("Could not prune short search rows during item removal")
 
 
+def sync_bookmarks(connection: sqlite3.Connection, bookmark_ids: list[int]) -> None:
+    """Refresh many bookmark search rows in batched FTS deletes."""
+    ids = list(dict.fromkeys(int(bookmark_id) for bookmark_id in bookmark_ids))
+    if not ids:
+        return
+    for chunk in _id_chunks(ids):
+        placeholders = ", ".join("?" for _ in chunk)
+        connection.execute(
+            f"DELETE FROM library_search WHERE entity_type = 'bookmark' "
+            f"AND entity_id IN ({placeholders})",
+            [str(bookmark_id) for bookmark_id in chunk],
+        )
+    for chunk in _id_chunks(ids):
+        placeholders = ", ".join("?" for _ in chunk)
+        connection.execute(_INSERT_BOOKMARK + f" WHERE b.id IN ({placeholders})", chunk)
+    _sync_short_entities(connection, "bookmark", ids)
+
+
 def sync_bookmark(connection: sqlite3.Connection, bookmark_id: int) -> None:
     """Refresh one bookmark's search row (call inside the writing transaction)."""
-    bookmark_id = int(bookmark_id)
-    _delete_bookmark(connection, bookmark_id)
-    connection.execute(_INSERT_BOOKMARK + " WHERE b.id = ?", (bookmark_id,))
-    _sync_short_entities(connection, "bookmark", [bookmark_id])
+    sync_bookmarks(connection, [bookmark_id])
 
 
 def sync_collection(connection: sqlite3.Connection, collection_id: int) -> None:
