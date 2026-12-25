@@ -4,6 +4,49 @@
 
 ## 未发布（v1.17.2 开发中）
 
+### 批次 3 收口验证（3A · N-18 + 3B · N-19，已完成，2026-12-25）
+
+- **范围与边界**：维护者发送「一次性做完剩余待办」授权完成批次 3 剩余两项（N-18、N-19）并做**批次级总收口**（属「批次 / 阶段总收口 + 大范围重构」口径，按约定跑完整门禁）。收口运行在干净已提交代码 `aa76ef7`（工作树 clean，全部为本地提交，未 push / tag / Release）；版本号保持 `1.17.1`、数据库 schema v25、设置 schema v13、界面状态 schema v2、三语各 2,371 keys 均未变；无新依赖、未写 QSS。本次收口只做验证与文档同步（含本文 3A / 3B 与 ROADMAP / PROJECT_MAP / ARCHITECTURE / CONTRIBUTING / 本地忽略的 `HANDOFF.md`），未改产品代码。
+- **全量 pytest**：`pytest -q -W error -p no:cacheprovider`（离屏，`QT_QPA_FONTDIR=C:\Windows\Fonts`）→ **`1635 passed, 4 skipped in 727.90s (0:12:07)`**，退出码 0；日志 `.local/v1.17.2/3_close/full_pytest_3.log`。较批次 1C 基线 1510 净增 125 项（N-10 14、N-11 7、N-12 13、N-13 15、N-14 32 + 1、N-15 13、N-16 12、N-17 15、N-18 2），4 skipped 仍为 3 个 Windows 符号链接权限（`WinError 1314`）+ 1 个 POSIX FIFO，无失败。
+- **静态与元数据门禁**：Ruff `check .` → `All checks passed!`；`format --check .` → **463 files** already formatted；`.local/v1.17.1/ci-venv` mypy `--ignore-missing-imports src\media_library` → **`Success: no issues found in 267 source files`**（日志 `.local/v1.17.2/3_close/mypy_3.log`）；`scripts/check_release.py` → **`1.17.1`**，退出码 0（含 RV-37 当前事实校验：schema v25 / v13 与三语各 2,371 keys 一致）；`tests/test_version.py` **18 passed**（`-W error`）。
+- **quick UI 预算（零并发单独跑）**：`scripts/benchmark_ui.py --quick --check-budgets --output .local\v1.17.2\3_close\quick_ui_3.json` → 退出码 0、**`budgets_ok=true`、`budgets_missing=[]`**（22 项预算全部测到，含 N-18 新增 6 项），耗时 12.6s；关键指标（ms）：冷启动到首帧 2,384.6、热启动中位 2,393.7、主窗口构造 555.4、show 到首绘 147.8、模型重置 5.0、紧凑视图切换 17.8、紧凑排序主线程最长 78.7、紧凑筛选主线程最长 16.3、卡片冷 / 热绘制 0.528 / 0.435、缩略图冷 7.7、分页漫画翻页 13.531、Webtoon 跳页 6.271、搜索预览打开 13.01 / 切换 1.24、多图对比打开 41.0 / 模式切换 2.208。日志 `.local/v1.17.2/3_close/quick_ui_3.log`。
+- **原生三档布局冒烟**：原生 `windows` + `--no-show`（零桌面弹窗）`scripts/ui_layout_smoke.py --scales 1,1.25,1.5 --output .local\v1.17.2\3_close\smoke_3` → 退出码 0、耗时 200.1s，三档各 **687**、合计 **2,061 布局 0 finding**（`all_passed=true`、`failed_scales=[]`）；汇总 `.local/v1.17.2\3_close\smoke_3\layout_smoke_summary.json`、日志 `.local/v1.17.2/3_close/smoke_3.log`。
+- **未跑项与说明**：本次改动为零行为变化的纯移动重构（N-19）与基准脚本 / 文档（N-18），**未跑** `scripts/ui_audit_shots.py --strict-audit` 与覆盖率重采（无视觉 / 行为变化，发布图 `docs/screenshots/` 5 张保持不动）；未 push、未 tag、未 Release、未升版本号。
+- **停点**：批次 3 与 v1.17.2 计划内工作项（阶段 8 / 9 审阅修复 + N-02…N-19）至此全部完成并收口，当前停在**批次 3 收口边界**；下一候选为 **v1.17.2 版本收口**（升版本号、写 release notes、打包 / 发布），须维护者另行授权。
+
+### 3B · N-19 大文件渐进拆分与可维护性工程（J3，P2，已完成，2026-12-25）
+
+- **范围与边界**：维护者发送「一次性做完剩余待办」授权完成批次 3 剩余工作项（3A · N-18 与 3B · N-19）并做批次 3 总收口。N-19 为**纯结构移动重构**：只把大文件里的内聚代码按类方法组抽到同级模块（原类改为多继承 mixin 门面，公开名全部保留可导入），不混入功能改动，不改数据库 / 设置 schema、不动 locale（仍各 2,371 keys）、不加依赖、不写 QSS、不升版本号（保持 `1.17.1`）；本地提交 **17 个**（`2b18ba1` … `aa76ef7`；其中 `b634043` 为接手前序并行会话留下的 tagging 未提交拆分，经 Ruff / ci-venv mypy / 定向测试验证后提交），未 push / tag / Release。
+- **结果（拆前 → 拆后，单位行）**：拆分前全仓有 16 个 ≥1000 行源文件，拆分后**全仓已无 ≥1000 行源文件**：最大为 `ui/reader_comic_view.py` **983 行**（未在本次拆分范围，保持 <1000），其次 `metadata/local_sources.py` 973、`schema_migrations.py` 944（整体搬出的原迁移代码）、`ui/endfield_style.py` 942、`backup.py` 935；新增 **52** 个内聚模块，除 `schema_migrations.py`（原样搬出）外均 ≤600 行（最大 `ui/library_grid_view.py` 589 行）；源文件 215 → **267** 个（`ui/` 124 → **152** 个）。
+
+| 原文件（拆前 → 拆后） | 新模块（行数） | 提交 |
+|---|---|---|
+| `database.py`（1090 → 152） | `schema_migrations.py`（944，v1–v25 迁移定义原样搬出；`database.py` 保留连接与迁移门面） | `2b18ba1` |
+| `ui/endfield_widgets.py`（1434 → 60） | `ui/endfield_buttons.py`（534）、`ui/endfield_chrome.py`（429）、`ui/endfield_labels.py`（242）、`ui/endfield_telemetry.py`（287）；原模块 `as` 别名再导出全部门面名 | `567fc89` |
+| `reader.py`（1550 → 218） | `reader_models.py`（392）、`reader_epub.py`（327）、`reader_docx.py`（217）、`reader_comic.py`（116）、`reader_positions.py`（451） | `03bcf42` |
+| `games.py`（1066 → 720） | `game_process.py`（383，Windows 进程跟踪） | `1fba2f9` |
+| `import_preview.py`（1289 → 111） | `import_models.py`（346）、`import_discovery.py`（430）、`import_commit.py`（528） | `a4225a3` |
+| `tagging.py`（1328 → 34） | `tag_models.py`（234）、`tag_base.py`（141）、`tag_catalog.py`（481）、`tag_links.py`（527）；原模块再导出旧公开名（24 个旧公开名实测均可从 `media_library.tagging` 取到） | `b634043` |
+| `ui/player_dialog.py`（2248 → 457） | `player_dialog_build.py`（568）、`player_dialog_options.py`（390）、`player_dialog_playback.py`（464）、`player_dialog_media.py`（431）、`player_dialog_extras.py`（282）、`player_dialog_common.py`（20） | `eebb7c8` |
+| `library/service.py`（1637 → 670） | `library/service_common.py`（186）、`library/service_queries.py`（595，`list_items` / `query_items_page` / `count_items`）、`library/service_rows.py`（260）；`LibraryService` 多继承 mixin，扫描与根方法留在主类保持既有 monkeypatch 点 | `a4167ae` |
+| `mixed/service.py`（1289 → 49） | `mixed/service_common.py`（108）、`mixed/service_scan.py`（515）、`mixed/service_read.py`（305）、`mixed/service_write.py`（420） | `5bf0fdd` |
+| `maintenance.py`（1139 → 173） | `maintenance_common.py`（185）、`maintenance_relocate.py`（530）、`maintenance_undo.py`（332）；公开类 / 异常经 `as` 别名再导出 | `928942d` |
+| `ui/settings_dialog.py`（1394 → 232） | `settings_dialog_build.py`（560）、`settings_dialog_widgets.py`（125）、`settings_dialog_actions.py`（418）、`settings_dialog_storage.py`（281）、`settings_dialog_common.py`（5） | `8dfda90` |
+| `ui/main_window_filters.py`（1305 → 25） | `main_window_filter_state.py`（540）、`main_window_selection.py`（374）、`main_window_tag_filter.py`（533）；门面类 `FilterMixin` 组合三个 mixin | `9b28099` |
+| `ui/maintenance_dialog.py`（1031 → 83） | `maintenance_dialog_build.py`（320）、`maintenance_dialog_populate.py`（352）、`maintenance_dialog_actions.py`（475）、`maintenance_dialog_common.py`（5） | `0ab2564` |
+| `ui/main_window_catalog.py`（1082 → 459） | `main_window_catalog_view.py`（365）、`main_window_catalog_empty.py`（383）、`main_window_catalog_common.py`（14）；查询方法与 `CATALOG_ASYNC_THRESHOLD` / `CATALOG_PAGE_SIZE` / `CATALOG_SEARCH_DEBOUNCE_MS` 留在主模块保持既有 monkeypatch 点 | `96dfd8a` |
+| `ui/import_preview_dialog.py`（1159 → 772） | `import_preview_dialog_build.py`（456）；两个后台 worker 与 `apply_import` / `preview_import` 入口留在主模块保持既有 monkeypatch 点 | `c17dcaa` |
+| `ui/library_view.py`（1151 → 459） | `ui/library_grid_view.py`（589，`LibraryGridView` + `LibraryCardDelegate` + 网格常量 / `fit_grid_size`）、`ui/library_table_delegates.py`（160，表头 / 行代理）；主模块 `as` 别名再导出被搬名 | `aa76ef7` |
+
+- **兼容与测试同步**：原模块保持原公开接口（门面再导出 / mixin 多继承），测试只更新了 5 处随模块布局变化的补丁点与守卫白名单：`tests/test_ui_stage1_guards.py`（`PLAYER_HEADER_ALLOWED` 增列 `player_dialog_build.py`）、`tests/test_window.py`（`GuideDialog` monkeypatch 改到 `media_library.ui.settings_dialog_storage`）、`tests/test_bookmark_ui.py`（模块别名改指 `main_window_selection`）、`tests/test_tone_semantics.py`（`TONE_DIALOGS` 的 `maintenance_dialog.py` 换成只有 muted 角色的 `maintenance_dialog_actions.py`）、`tests/test_library_view_polish.py`（`make_animation` 补丁改到 `library_grid_view`）。每个拆分独立验证 Ruff `check` + `format`、`.local/v1.17.1/ci-venv` mypy `--ignore-missing-imports src\media_library` 与相关定向 pytest（tagging 验收通过；player 74 passed；library + incremental 41 passed；mixed 相关 249 passed / 1 skipped；maintenance 110 passed；settings 批量 44 passed；filter 批量 44 passed + bookmark 6 passed；maintenance_dialog 33 passed + tone 12 passed；catalog 20 passed；import_preview_dialog 28 passed；library_view 批量 45 passed + polish 14 passed），每步本地提交；批次级全量门禁见下方「批次 3 收口验证」。
+
+### 3A · N-18 基准缺口补齐（I5，P1，已完成，2026-12-25）
+
+- **范围与边界**：补齐 `scripts/benchmark_ui.py` 的性能基准缺口（批次 3A，I5，P1）：移除 `not_available.comic_page_turn_ms` 占位、新增 5,000 条中档档位与 N-02 / N-09 / N-10 相关交互指标及宽松预算；不改产品运行时代码与 schema，三语 / 版本号不变（保持 `1.17.1`）；无新依赖；仅本地提交（代码 `0e7572d`），未 push / tag / Release。
+- **脚本与预算**：`scripts/benchmark_ui.py` 新增 `comic_page_turn_ms`（合成 12 页 760×1100 PNG 的 CBZ 夹具真实翻页，含后台解码与缩放等待）、`comic_webtoon_jump_ms`（Webtoon 跳页并等解码完成）、`search_preview_open_ms` / `search_preview_switch_ms`（6 条合成 `PreviewData` 命中：构造 + 首次渲染 + 显示 / 切换结果并高亮）、`image_compare_open_ms` / `image_compare_switch_ms`（4 张 640×420 PNG：构造 + 显示 + 等 4 张解码 / 并排 · 叠加 · 差异循环切换）；新增 `--mid` 5,000 条中档档位（`resolve_profile` 独立默认值，`profile = quick / mid / full`，与 `--quick` 300 条、全量 50k 分开记录、互不复用默认值）；`missing_budget_metrics` 给 `--check-budgets` 增加缺项判定：预算表里任一指标在 JSON 中没有数值即写入 `budgets_missing`、`budgets_ok=false` 且退出码 1（不把缺项静默当成通过）；JSON 记录 `profile`、平台 / CPU / Python / PySide6 / Qt 平台 / 缩放 / 时间戳环境、`repeat` 与样本数。宽松预算（ms）：漫画分页翻页 3000、Webtoon 跳页 3000、搜索预览打开 1500 / 切换 1000、多图对比打开 5000 / 模式切换 2000。
+- **基准结果（写入 `docs/BENCHMARK.md`）**：追加「N-18 基准缺口补齐（quick 与 5,000 条中档，2026-12-25）」小节。quick 300 条（`--quick --check-budgets --output .local\v1.17.2\n18\quick_ui_n18.json`）：冷 / 热启动 2,154.5 / 2,069.6 ms、分页漫画翻页 13.929 ms、Webtoon 跳页 6.456 ms、搜索预览打开 12.929 / 切换 1.247 ms、多图对比打开 42.223 / 切换 1.995 ms，`budgets_ok=true`、`budgets_missing=[]`；5,000 条中档（`--mid --check-budgets --output .local\v1.17.2\n18\mid_5000_n18.json`，进程总耗时 45.57 s）：冷 / 热启动 3,863.6 / 3,174.4 ms、分页漫画翻页 25.851 ms、Webtoon 跳页 12.655 ms、搜索预览打开 37.696 / 切换 3.128 ms、多图对比打开 95.749 / 切换 4.742 ms，`budgets_ok=true`、`budgets_missing=[]`。注明为离屏 Qt + 合成数据的趋势读数，不外推真实馆藏 / 磁盘 / 显示器的性能结论。
+- **测试**：`tests/test_benchmark_ui.py` 新增 `test_missing_budget_metrics_and_new_budget_entries`（新预算键齐全、缺项判定）与 `test_resolve_profile_quick_mid_full_defaults`（quick / mid / full 档位默认值）2 项。
+
 ### 2D · N-17 首次启动向导与扫描回执（H7，P1，已完成，2026-12-25）
 
 - **范围与边界**：维护者发送「开工，但是不能影响到我前台的游戏」，按交接文档 §6.3 授权仅执行 N-17（批次 2D，H7，P1）；全程离屏执行，不启动前台 GUI / 不跑原生冒烟。本轮未升版本号（保持 `1.17.1`）、数据库 schema 保持 v25、设置 schema 保持 v13（不改 `AppSettings` 字段）、新增本地 UI 状态 `data/onboarding.json`（schema 1）；三语各新增 36 keys 至 **2,371**（`onboarding.*`，日语片假名占比 14.44%）；新增 4 个源文件与 1 个测试文件，未新增依赖、未写 QSS；仅本地提交（代码 `197f00c`，文档同轮本地提交），未 push / tag / Release。完成后停在 N-17 边界（批次 2D 完成），未自动进入 3A · N-18。
