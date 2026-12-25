@@ -1,16 +1,21 @@
-"""Session-only UI state (window geometry and detail-panel visibility).
+"""Optional session UI state (window geometry and per-category view layouts).
 
 Settings keep durable preferences; this module writes the small, optional
-``data/ui_state.json`` file that remembers how the window was left. A missing,
-corrupt, unknown-version, or unwritable file always degrades to defaults and
-never blocks startup.
+``data/ui_state.json`` file that remembers how the window and each browse
+category were left. A missing, corrupt, unknown-version, or unwritable file
+always degrades to defaults and never blocks startup.
+
+Schema 1 stored a single window rect and a global detail-panel flag. Loading
+schema 1 returns an equivalent in-memory state (the legacy collapsed flag stays
+as the fallback for categories without a saved layout); the next save writes
+schema 2 with per-category layouts.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeGuard
 
@@ -18,11 +23,50 @@ from .json_store import write_json_atomic
 
 logger = logging.getLogger(__name__)
 
-UI_STATE_SCHEMA_VERSION = 1
+UI_STATE_SCHEMA_VERSION = 2
+UI_STATE_LEGACY_SCHEMA_VERSION = 1
 DEFAULT_WINDOW_WIDTH = 1380
 DEFAULT_WINDOW_HEIGHT = 860
 MIN_WINDOW_WIDTH = 1120
 MIN_WINDOW_HEIGHT = 680
+
+#: Navigation categories whose layout is remembered (aligned with NAV_ENTRIES).
+UI_STATE_LAYOUT_CATEGORIES: tuple[str, ...] = (
+    "all",
+    "games",
+    "anime",
+    "videos",
+    "images",
+    "voice",
+    "bookmarks",
+    "mixed",
+    "inbox",
+)
+LAYOUT_VIEW_MODES: tuple[str, ...] = ("cards", "compact")
+LAYOUT_SORT_KEYS: frozenset[str] = frozenset(
+    {
+        "default",
+        "title",
+        "title_desc",
+        "recent",
+        "modified",
+        "modified_asc",
+        "size",
+        "size_asc",
+        "favorite_first",
+        "favorite_last",
+        "rating_asc",
+        "rating_desc",
+        "category_desc",
+        "status_asc",
+        "status_desc",
+        "game_status",
+        "game_recent",
+    }
+)
+UI_STATE_COMPACT_COLUMNS = 7
+_MIN_COLUMN_WIDTH = 16
+_MAX_COLUMN_WIDTH = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,9 +80,61 @@ class WindowState:
 
 
 @dataclass(frozen=True, slots=True)
+class CategoryLayoutState:
+    """Remembered layout for one navigation category."""
+
+    view_mode: str = "cards"
+    sort_key: str = "default"
+    detail_panel_collapsed: bool = False
+    compact_column_widths: tuple[int, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "view_mode": self.view_mode,
+            "sort_key": self.sort_key,
+            "detail_panel_collapsed": self.detail_panel_collapsed,
+            "compact_column_widths": list(self.compact_column_widths),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> CategoryLayoutState | None:
+        """Parse one layout entry, falling back per field on malformed values."""
+        if not isinstance(raw, dict):
+            return None
+        view_mode = raw.get("view_mode", "cards")
+        if view_mode not in LAYOUT_VIEW_MODES:
+            view_mode = "cards"
+        sort_key = raw.get("sort_key", "default")
+        if not isinstance(sort_key, str) or sort_key not in LAYOUT_SORT_KEYS:
+            sort_key = "default"
+        detail = raw.get("detail_panel_collapsed", False)
+        if not isinstance(detail, bool):
+            detail = False
+        widths: tuple[int, ...] = ()
+        raw_widths = raw.get("compact_column_widths", ())
+        if (
+            isinstance(raw_widths, (list, tuple))
+            and len(raw_widths) == UI_STATE_COMPACT_COLUMNS
+            and all(
+                _is_int(width) and _MIN_COLUMN_WIDTH <= int(width) <= _MAX_COLUMN_WIDTH
+                for width in raw_widths
+            )
+        ):
+            widths = tuple(int(width) for width in raw_widths)
+        return cls(
+            view_mode=str(view_mode),
+            sort_key=str(sort_key),
+            detail_panel_collapsed=detail,
+            compact_column_widths=widths,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class UiState:
     window: WindowState
+    #: Legacy global flag and fallback for categories without their own entry.
     detail_panel_collapsed: bool = False
+    categories: dict[str, CategoryLayoutState] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -52,6 +148,11 @@ class UiState:
                 "screen": self.window.screen,
             },
             "detail_panel_collapsed": self.detail_panel_collapsed,
+            "categories": {
+                category: layout.to_dict()
+                for category, layout in self.categories.items()
+                if category in UI_STATE_LAYOUT_CATEGORIES
+            },
         }
 
 
@@ -108,6 +209,42 @@ class UiStateStore:
         self.path = Path(path)
         self.last_error: str | None = None
 
+    def _parse_window(self, raw: dict[str, object]) -> tuple[WindowState, bool] | None:
+        window = raw.get("window")
+        if not isinstance(window, dict):
+            return None
+        x = window.get("x")
+        y = window.get("y")
+        width = window.get("width")
+        height = window.get("height")
+        maximized = window.get("maximized", False)
+        screen = window.get("screen", "")
+        if (
+            not _is_int(x)
+            or not _is_int(y)
+            or not _is_int(width)
+            or not _is_int(height)
+            or width <= 0
+            or height <= 0
+            or not isinstance(maximized, bool)
+            or not isinstance(screen, str)
+        ):
+            return None
+        collapsed = raw.get("detail_panel_collapsed", False)
+        if not isinstance(collapsed, bool):
+            return None
+        return (
+            WindowState(
+                x=int(x),
+                y=int(y),
+                width=int(width),
+                height=int(height),
+                maximized=maximized,
+                screen=screen,
+            ),
+            collapsed,
+        )
+
     def load(self) -> UiState | None:
         self.last_error = None
         if not self.path.exists():
@@ -126,49 +263,47 @@ class UiStateStore:
             logger.warning("Ignoring UI state with unexpected root type: %s", self.path)
             return None
         version = raw.get("schema_version")
+        if version == UI_STATE_LEGACY_SCHEMA_VERSION:
+            parsed = self._parse_window(raw)
+            if parsed is None:
+                self.last_error = "invalid"
+                logger.warning("Ignoring malformed legacy UI state fields: %s", self.path)
+                return None
+            window, collapsed = parsed
+            # Schema 1 had one global detail flag; keep it as the fallback for
+            # categories while all new per-category fields start at defaults.
+            migrated = UiState(window=window, detail_panel_collapsed=collapsed, categories={})
+            try:
+                write_json_atomic(self.path, migrated.to_dict())
+            except (OSError, ValueError):
+                # A read-only home still loads successfully; the next save retries.
+                logger.warning("Could not migrate legacy UI state at %s", self.path, exc_info=True)
+            return migrated
         if version != UI_STATE_SCHEMA_VERSION:
             self.last_error = "version"
             logger.warning(
                 "Ignoring UI state with unsupported schema version %r: %s", version, self.path
             )
             return None
-        window = raw.get("window")
-        if not isinstance(window, dict):
-            self.last_error = "invalid"
-            logger.warning("Ignoring UI state without a window object: %s", self.path)
-            return None
-        x = window.get("x")
-        y = window.get("y")
-        width = window.get("width")
-        height = window.get("height")
-        maximized = window.get("maximized", False)
-        screen = window.get("screen", "")
-        collapsed = raw.get("detail_panel_collapsed", False)
-        if (
-            not _is_int(x)
-            or not _is_int(y)
-            or not _is_int(width)
-            or not _is_int(height)
-            or width <= 0
-            or height <= 0
-            or not isinstance(maximized, bool)
-            or not isinstance(screen, str)
-            or not isinstance(collapsed, bool)
-        ):
+        parsed = self._parse_window(raw)
+        if parsed is None:
             self.last_error = "invalid"
             logger.warning("Ignoring malformed UI state fields: %s", self.path)
             return None
-        return UiState(
-            window=WindowState(
-                x=int(x),
-                y=int(y),
-                width=int(width),
-                height=int(height),
-                maximized=maximized,
-                screen=screen,
-            ),
-            detail_panel_collapsed=collapsed,
-        )
+        window, collapsed = parsed
+        raw_categories = raw.get("categories", {})
+        if not isinstance(raw_categories, dict):
+            self.last_error = "invalid"
+            logger.warning("Ignoring UI state with malformed categories: %s", self.path)
+            return None
+        categories: dict[str, CategoryLayoutState] = {}
+        for category, raw_layout in raw_categories.items():
+            if not isinstance(category, str) or category not in UI_STATE_LAYOUT_CATEGORIES:
+                continue
+            layout = CategoryLayoutState.from_dict(raw_layout)
+            if layout is not None:
+                categories[category] = layout
+        return UiState(window=window, detail_panel_collapsed=collapsed, categories=categories)
 
     def save(self, state: UiState) -> bool:
         self.last_error = None

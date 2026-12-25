@@ -352,6 +352,11 @@ def test_bookmark_compact_view_and_unsupported_pages(qapp, compact_window) -> No
     window._nav_buttons["bookmarks"].click()
     qapp.processEvents()
     assert window._current_category == "bookmarks"
+    # N-16: each category starts with its own layout (cards until changed).
+    assert window._stack.currentWidget() is window._list_view
+    assert window._catalog_view_mode == "cards"
+    window._view_compact_button.click()
+    qapp.processEvents()
     assert window._stack.currentWidget() is window._table_view
     assert window._view_compact_button.isChecked() is True
     assert window._sort_combo.findData("size") == -1
@@ -382,7 +387,7 @@ def test_bookmark_compact_view_and_unsupported_pages(qapp, compact_window) -> No
     assert window._supports_compact_view() is False
     assert window._view_compact_button.isHidden() is True
     assert window._stack.currentWidget() is window._image_page
-    assert window._catalog_view_mode == "compact"  # preference survives other pages
+    assert window._catalog_view_mode == "cards"  # images has its own layout entry
 
     window._nav_buttons["mixed"].click()
     _settle(qapp, window)

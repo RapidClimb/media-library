@@ -240,7 +240,10 @@ class ActionsMixin(MainWindowMixinBase):
         item = self._find_item_by_id(item_id)
         if item is None:
             return False
-        self._current_category = item.category
+        if item.category != self._current_category:
+            self._capture_current_layout()
+            self._current_category = item.category
+            self._apply_category_layout(item.category)
         if item.category in self._nav_buttons:
             self._nav_buttons[item.category].setChecked(True)
         self._selected_tag_ids = []

@@ -242,7 +242,8 @@ def test_bookmark_view_sort_and_tag_filter_combine_with_search(
     assert win._results_label.text() == "共 3 个条目"
     assert win._filter_chips_bar.isHidden() is True
 
-    # Switching between library and bookmark views preserves the sort option set.
+    # Switching between library and bookmark views restores each category's own
+    # sort option set (N-16: per-category layout memory).
     win._nav_buttons["games"].click()
     qapp.processEvents()
     assert win._sort_combo.findData("size") >= 0
@@ -254,7 +255,8 @@ def test_bookmark_view_sort_and_tag_filter_combine_with_search(
     win._nav_buttons["bookmarks"].click()
     qapp.processEvents()
     assert win._sort_combo.findData("size") == -1
-    assert win._sort_combo.currentData() == "default"
+    # The bookmark view kept the sort chosen there instead of inheriting games' size sort.
+    assert win._sort_combo.currentData() == "recent"
 
 
 def test_main_window_new_edit_delete_bookmark_flow(qapp, bookmark_window, monkeypatch) -> None:

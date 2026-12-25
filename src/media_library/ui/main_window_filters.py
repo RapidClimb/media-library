@@ -123,7 +123,7 @@ class FilterMixin(MainWindowMixinBase):
             availability=self._availability_filter,
             completion=self._completion_filter,
             game_status=self._game_status_filter,
-            sort=self._sort_key,
+            sort=self._sort_key if self._settings.remember_window_state else "default",
         )
 
     def _persist_view_state(self) -> None:
@@ -133,7 +133,10 @@ class FilterMixin(MainWindowMixinBase):
     def _apply_filter_state(self, state: LibraryFilterState) -> None:
         state = LibraryFilterState.from_dict(state.to_dict())
         if state.category in NAV_ENTRIES:
-            self._current_category = state.category
+            if state.category != self._current_category:
+                self._capture_current_layout()
+                self._current_category = state.category
+                self._apply_category_layout(state.category)
         valid_ids = {tag.id for tag in self._tags.list_tags()}
         self._selected_tag_ids = [tag_id for tag_id in state.tags if tag_id in valid_ids]
         self._excluded_tag_ids = [
@@ -153,6 +156,7 @@ class FilterMixin(MainWindowMixinBase):
         self._completion_filter = state.completion
         self._game_status_filter = state.game_status
         self._sort_key = state.sort
+        self._update_current_layout(sort_key=self._sort_key)
         self._nav_buttons[self._current_category].setChecked(True)
         self._retranslate_ui()
         self._persist_view_state()
@@ -536,7 +540,10 @@ class FilterMixin(MainWindowMixinBase):
         if category not in NAV_ENTRIES:
             return
         self._active_smart_collection_id = None
-        self._current_category = category
+        if category != self._current_category:
+            self._capture_current_layout()
+            self._current_category = category
+            self._apply_category_layout(category)
         self._nav_buttons[category].setChecked(True)
         if category == MIXED_VIEW:
             self._start_mixed_scan()
@@ -904,6 +911,7 @@ class FilterMixin(MainWindowMixinBase):
         )
         if self._sort_key not in options:
             self._sort_key = "default"
+            self._update_current_layout(sort_key="default")
         self._sort_combo.blockSignals(True)
         self._sort_combo.clear()
         for key in options:
@@ -976,6 +984,8 @@ class FilterMixin(MainWindowMixinBase):
             self._update_table_sort_indicator()
             self._reload_items(preserve_selection=True)
             self._persist_view_state()
+            self._update_current_layout(sort_key=key)
+            self._persist_layout_change(immediate=True)
 
     def _bookmark_sort_key(self) -> str:
         return (

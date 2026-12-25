@@ -78,7 +78,10 @@ class UnavailableMixin(MainWindowMixinBase):
             self._reload_items(preserve_selection=True)
             return
         self._active_smart_collection_id = None
+        if self._current_category != UNAVAILABLE_VIEW:
+            self._capture_current_layout()
         self._current_category = UNAVAILABLE_VIEW
+        self._apply_category_layout(UNAVAILABLE_VIEW)
         self._clear_nav_selection()
         self._retranslate_ui()
         self._persist_view_state()

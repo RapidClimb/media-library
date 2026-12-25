@@ -727,6 +727,7 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         self._table_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self._table_view.doubleClicked.connect(self._on_item_double_clicked)
         self._table_view.sort_requested.connect(self._on_table_sort_requested)
+        self._table_view.column_widths_changed.connect(self._on_compact_column_widths_changed)
         self._stack.addWidget(self._table_view)
         for view in (self._list_view, self._table_view):
             view.setDragEnabled(True)

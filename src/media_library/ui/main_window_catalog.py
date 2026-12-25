@@ -128,19 +128,22 @@ class CatalogMixin(MainWindowMixinBase):
             button.blockSignals(False)
 
     def _set_catalog_view_mode(self, mode: str) -> None:
-        """Persist and apply cards/compact while preserving view state."""
+        """Apply cards/compact for the current category and remember its layout."""
         if mode not in ("cards", "compact"):
             return
         if mode != getattr(self, "_catalog_view_mode", "cards"):
-            if not self._settings_ctl.set_library_view_mode(mode):
-                logger.warning(
-                    "Could not persist library view mode (%s)",
-                    self._settings_ctl.last_error_key,
-                )
-                self._show_settings_error()
-                self._sync_view_toggle()
-                return
+            if self._settings.remember_window_state:
+                if not self._settings_ctl.set_library_view_mode(mode):
+                    logger.warning(
+                        "Could not persist library view mode (%s)",
+                        self._settings_ctl.last_error_key,
+                    )
+                    self._show_settings_error()
+                    self._sync_view_toggle()
+                    return
             self._apply_catalog_view_mode(mode)
+            self._update_current_layout(view_mode=mode)
+            self._persist_layout_change(immediate=True)
         else:
             self._sync_view_toggle()
 
@@ -232,6 +235,8 @@ class CatalogMixin(MainWindowMixinBase):
         self._update_table_sort_indicator()
         self._reload_items(preserve_selection=True)
         self._persist_view_state()
+        self._update_current_layout(sort_key=key)
+        self._persist_layout_change(immediate=True)
 
     def _sync_sort_combo_selection(self) -> None:
         if not hasattr(self, "_sort_combo"):

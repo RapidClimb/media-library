@@ -65,6 +65,7 @@ def test_ui_state_round_trips_and_clears(tmp_path: Path) -> None:
             "screen": "FakeScreen",
         },
         "detail_panel_collapsed": True,
+        "categories": {},
     }
     assert store.load() == state
     assert store.clear() is True

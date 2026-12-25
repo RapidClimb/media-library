@@ -1011,6 +1011,7 @@ class LibraryTableView(ItemDragMixin, QTableView):
     """
 
     sort_requested = Signal(int)
+    column_widths_changed = Signal(object)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -1036,8 +1037,11 @@ class LibraryTableView(ItemDragMixin, QTableView):
         self.setCornerButtonEnabled(False)
         self.setItemDelegate(LibraryRowDelegate(self))
         self._header.sectionClicked.connect(self.sort_requested.emit)
+        self._header.sectionResized.connect(self._on_section_resized)
         self._last_fit_width = -1
         self._bound_model = None
+        self._custom_widths: tuple[int, ...] | None = None
+        self._applying_widths = False
         self.viewport().installEventFilter(self)
 
     def setModel(self, model) -> None:  # noqa: N802 - Qt override
@@ -1076,6 +1080,37 @@ class LibraryTableView(ItemDragMixin, QTableView):
         self._last_fit_width = -1
         self.fit_columns(force=True)
 
+    def column_widths_snapshot(self) -> tuple[int, ...]:
+        """Current section widths in logical pixels (seven columns)."""
+        return tuple(self._header.sectionSize(column) for column in range(len(TABLE_COLUMNS)))
+
+    def custom_column_widths(self) -> tuple[int, ...]:
+        """User/resolved widths to remember, or ``()`` while auto-fitting."""
+        return self._custom_widths or ()
+
+    def set_saved_column_widths(self, widths: object) -> None:
+        """Apply remembered widths; ``None``/invalid resets to auto-fit."""
+        normalized: tuple[int, ...] | None = None
+        if isinstance(widths, (list, tuple)) and len(widths) == len(TABLE_COLUMNS):
+            if all(isinstance(width, int) and width > 0 for width in widths):
+                normalized = tuple(int(width) for width in widths)
+        if normalized == self._custom_widths:
+            self._last_fit_width = -1
+            self.fit_columns(force=True)
+            return
+        self._custom_widths = normalized
+        self._last_fit_width = -1
+        self.fit_columns(force=True)
+
+    def _on_section_resized(self, _logical: int, _old: int, _new: int) -> None:
+        if self._applying_widths:
+            return
+        widths = self.column_widths_snapshot()
+        if len(widths) != len(TABLE_COLUMNS) or any(width <= 0 for width in widths):
+            return
+        self._custom_widths = widths
+        self.column_widths_changed.emit(widths)
+
     def sync_sort_indicator(self, sort_key: str) -> None:
         """Mirror the active catalog sort key on the compact header."""
         indicator = table_sort_indicator(sort_key)
@@ -1085,7 +1120,7 @@ class LibraryTableView(ItemDragMixin, QTableView):
             self._header.set_sort_indicator(indicator[0], indicator[1])
 
     def fit_columns(self, *, force: bool = False) -> None:
-        """Size columns from localized header/cell hints; extra width feeds title."""
+        """Apply remembered widths, otherwise size from hints (extra feeds title)."""
         model = self.model()
         if model is None or not hasattr(model, "column_widths"):
             return
@@ -1095,11 +1130,22 @@ class LibraryTableView(ItemDragMixin, QTableView):
         if not force and available == self._last_fit_width:
             return
         self._last_fit_width = available
-        widths = list(model.column_widths())
-        if len(widths) != len(TABLE_COLUMNS):
+        minimums = list(model.column_widths())
+        if len(minimums) != len(TABLE_COLUMNS):
             return
-        extra = max(0, available - sum(widths))
-        widths[0] += extra
-        for column, width in enumerate(widths):
-            if self._header.sectionSize(column) != width:
-                self._header.resizeSection(column, width)
+        if self._custom_widths is not None:
+            widths = [
+                max(minimums[column], self._custom_widths[column])
+                for column in range(len(TABLE_COLUMNS))
+            ]
+        else:
+            widths = minimums
+            extra = max(0, available - sum(widths))
+            widths[0] += extra
+        self._applying_widths = True
+        try:
+            for column, width in enumerate(widths):
+                if self._header.sectionSize(column) != width:
+                    self._header.resizeSection(column, width)
+        finally:
+            self._applying_widths = False

@@ -122,6 +122,7 @@ class DetailMixin(MainWindowMixinBase):
         )
         self._update_detail_toggle_text()
         if persist:
+            self._update_current_layout(detail_panel_collapsed=self._detail_collapsed)
             self._save_session_state_now()
 
     def _on_image_detail_item(self, item: LibraryItem | None) -> None:
