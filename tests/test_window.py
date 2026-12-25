@@ -473,7 +473,7 @@ def test_settings_dialog_storage_backup_export_and_restore(
 def test_settings_about_version_summary_and_guide_dialog(
     qapp, window: MainWindow, monkeypatch
 ) -> None:
-    import media_library.ui.settings_dialog as settings_module
+    import media_library.ui.settings_dialog_storage as settings_module
     from media_library.ui.guide_dialog import GUIDE_SECTIONS, GuideDialog
 
     dialog = SettingsDialog(window._context, window)

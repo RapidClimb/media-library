@@ -1,0 +1,281 @@
+"""Behavioural mixin extracted from SettingsDialog (settings_dialog.py)."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+
+from ..diagnostics import build_diagnostic_bundle, write_diagnostic_bundle
+from .dialog_utils import exec_and_release
+from .guide_dialog import GuideDialog
+from .update_check_dialog import UpdateCheckDialog
+
+
+class SettingsStorageMixin(QDialog):
+    """Methods of SettingsDialog moved here unchanged (N-19 split)."""
+
+    if TYPE_CHECKING:
+        _closed: Any
+        _context: Any
+        _refresh_cache_label: Any
+        _retranslate: Any
+        _storage_status_label: Any
+        _sync_controls: Any
+        _t: Any
+
+    def _set_storage_status(self, text: str) -> None:
+        self._storage_status_label.setText(text)
+        self._storage_status_label.show()
+
+    def _on_backup_clicked(self) -> None:
+        try:
+            path = self._context.backup_service.backup_database()
+        except Exception as exc:
+            logger.exception("Could not create database backup")
+            self._set_storage_status(self._t("settings.storage.backup_failed", detail=str(exc)))
+            return
+        self._set_storage_status(self._t("settings.storage.backup_done", path=str(path)))
+
+    def _on_full_backup_clicked(self) -> None:
+        try:
+            path = self._context.backup_service.backup_full()
+        except Exception as exc:
+            logger.exception("Could not create full backup package")
+            self._set_storage_status(
+                self._t("settings.storage.full_backup_failed", detail=str(exc))
+            )
+            return
+        self._set_storage_status(self._t("settings.storage.full_backup_done", path=str(path)))
+
+    def _on_full_restore_clicked(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.full_restore_dialog_title"),
+            str(self._context.backup_service.backups_dir),
+            self._t("settings.storage.full_backup_filter"),
+        )
+        if selected:
+            self._restore_full_from_path(Path(selected))
+
+    def _restore_full_from_path(self, path: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.full_restore_confirm_title"),
+            self._t("settings.storage.full_restore_confirm", name=path.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self._context.backup_service.restore_full_backup(path)
+        except Exception as exc:
+            logger.exception("Could not restore full backup package")
+            self._set_storage_status(
+                self._t("settings.storage.full_restore_failed", detail=str(exc))
+            )
+            return False
+        volumes = getattr(self._context, "playback_volumes", None)
+        if volumes is not None and hasattr(volumes, "reload"):
+            volumes.reload()
+        self._set_storage_status(
+            self._t("settings.storage.full_restore_done", path=str(result.restored_from))
+        )
+        self._refresh_cache_label()
+        QMessageBox.information(
+            self,
+            self._t("settings.storage.full_restore_confirm_title"),
+            self._t("settings.storage.full_restore_restart", safety=str(result.safety_backup)),
+        )
+        return True
+
+    def _on_import_metadata_clicked(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.import_metadata_dialog_title"),
+            str(self._context.backup_service.exports_dir),
+            self._t("settings.storage.import_metadata_filter"),
+        )
+        if selected:
+            self._import_metadata_from_path(Path(selected))
+
+    def _import_metadata_from_path(self, path: Path) -> bool:
+        try:
+            preview = self._context.backup_service.preview_metadata_import(path)
+        except Exception as exc:
+            logger.exception("Could not preview metadata JSON import")
+            self._set_storage_status(
+                self._t("settings.storage.import_metadata_failed", detail=str(exc))
+            )
+            return False
+        if preview.conflicts:
+            lines = [
+                self._t(
+                    "settings.storage.import_metadata_conflict_line",
+                    name=conflict.item_name,
+                    field=conflict.field,
+                    current=conflict.current_value,
+                    incoming=conflict.incoming_value,
+                )
+                for conflict in preview.conflicts[:8]
+            ]
+            if len(preview.conflicts) > 8:
+                lines.append("…")
+            conflicts_text = "\n".join(lines)
+        else:
+            conflicts_text = self._t("settings.storage.import_metadata_no_conflicts")
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.import_metadata_preview_title"),
+            self._t(
+                "settings.storage.import_metadata_preview",
+                matched=preview.matched_items,
+                unmatched=preview.unmatched_items,
+                new=preview.new_fields,
+                updated=preview.updated_fields,
+                unchanged=preview.unchanged_fields,
+                conflicts=len(preview.conflicts),
+                conflicts_text=conflicts_text,
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self._context.backup_service.import_metadata(path)
+        except Exception as exc:
+            logger.exception("Could not import metadata JSON")
+            self._set_storage_status(
+                self._t("settings.storage.import_metadata_failed", detail=str(exc))
+            )
+            return False
+        self._set_storage_status(
+            self._t(
+                "settings.storage.import_metadata_done",
+                applied=result.applied_fields,
+                conflicts=result.skipped_conflicts,
+            )
+        )
+        return True
+
+    def _on_export_clicked(self) -> None:
+        try:
+            path = self._context.backup_service.export_metadata()
+        except Exception as exc:
+            logger.exception("Could not export metadata JSON")
+            self._set_storage_status(self._t("settings.storage.export_failed", detail=str(exc)))
+            return
+        self._set_storage_status(self._t("settings.storage.export_done", path=str(path)))
+
+    def _on_export_portable_clicked(self) -> None:
+        try:
+            result = self._context.backup_service.export_portable_metadata(archive=True)
+        except Exception as exc:
+            logger.exception("Could not export portable metadata package")
+            self._set_storage_status(
+                self._t("settings.storage.export_portable_failed", detail=str(exc))
+            )
+            return
+        self._set_storage_status(
+            self._t(
+                "settings.storage.export_portable_done",
+                path=str(result.package),
+                items=result.sidecars,
+                skipped=result.skipped,
+            )
+        )
+
+    def _on_export_diagnostics_clicked(self) -> None:
+        try:
+            bundle = build_diagnostic_bundle(self._context)
+        except Exception as exc:
+            logger.exception("Could not collect diagnostics")
+            self._set_storage_status(
+                self._t("settings.storage.diagnostics_failed", detail=str(exc))
+            )
+            return
+        entries = "\n".join(
+            f"• {entry.name} ({len(entry.data)} B) — {self._t(entry.description_key)}"
+            for entry in bundle.files
+        )
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.diagnostics_preview_title"),
+            self._t(
+                "settings.storage.diagnostics_preview",
+                version=bundle.version,
+                files=entries,
+                size=bundle.total_bytes,
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            path = write_diagnostic_bundle(bundle, self._context.backup_service.exports_dir)
+        except Exception as exc:
+            logger.exception("Could not write the diagnostic bundle")
+            self._set_storage_status(
+                self._t("settings.storage.diagnostics_failed", detail=str(exc))
+            )
+            return
+        self._set_storage_status(self._t("settings.storage.diagnostics_done", path=str(path)))
+
+    def _on_restore_clicked(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.restore_dialog_title"),
+            str(self._context.backup_service.backups_dir),
+            self._t("settings.storage.db_filter"),
+        )
+        if selected:
+            self._restore_from_path(Path(selected))
+
+    def _restore_from_path(self, path: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.restore_confirm_title"),
+            self._t("settings.storage.restore_confirm", name=path.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self._context.backup_service.restore_database(path)
+        except Exception as exc:
+            logger.exception("Could not restore database backup")
+            self._set_storage_status(self._t("settings.storage.restore_failed", detail=str(exc)))
+            return False
+        self._set_storage_status(
+            self._t("settings.storage.restore_done", path=str(result.restored_from))
+        )
+        self._refresh_cache_label()
+        QMessageBox.information(
+            self,
+            self._t("settings.storage.restore_title"),
+            self._t("settings.storage.restore_restart", safety=str(result.safety_backup)),
+        )
+        return True
+
+    def _open_guide(self) -> None:
+        dialog = GuideDialog(self._context, self)
+        exec_and_release(dialog)
+
+    def _open_update_check(self) -> None:
+        dialog = UpdateCheckDialog(self._context, self)
+        exec_and_release(dialog)
+
+    def _on_external_language(self, _language: str | None = None) -> None:
+        if self._closed:
+            return
+        self._retranslate()
+        self._sync_controls()
+
+
+logger = logging.getLogger(__name__)
