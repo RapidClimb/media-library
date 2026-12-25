@@ -448,3 +448,13 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
         if value < max(0, bar.maximum() - bar.pageStep() * 2):
             return
         self._request_catalog_query(preserve_selection=True, debounce=0, append=True)
+
+    def catalog_query_active(self) -> bool:
+        """Return whether a catalog query is pending, debounced, or running."""
+        if not hasattr(self, "_catalog_job_manager"):
+            return False
+        return (
+            self._catalog_query_timer.isActive()
+            or self._catalog_pending_request is not None
+            or self._catalog_active_key is not None
+        )
