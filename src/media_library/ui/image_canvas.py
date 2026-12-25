@@ -33,6 +33,7 @@ class ImageViewCanvas(QLabel):
     ZOOM_STEP = 1.25
 
     zoom_changed = Signal()
+    view_changed = Signal()
     fullscreen_requested = Signal()
     pointer_moved = Signal()
 
@@ -118,6 +119,7 @@ class ImageViewCanvas(QLabel):
         self.unsetCursor()
         self.setText(text)
         self.zoom_changed.emit()
+        self.view_changed.emit()
         self.update()
 
     # ------------------------------------------------------------------ zoom
@@ -148,6 +150,7 @@ class ImageViewCanvas(QLabel):
         self._zoom = self._fit_zoom() if self.has_image else 0.0
         self._update_cursor()
         self.zoom_changed.emit()
+        self.view_changed.emit()
         self.update()
 
     def set_actual_size(self) -> None:
@@ -160,6 +163,21 @@ class ImageViewCanvas(QLabel):
         self._dragging = False
         self._update_cursor()
         self.zoom_changed.emit()
+        self.view_changed.emit()
+        self.update()
+
+    def apply_view(self, zoom: float, offset: QPointF, *, fit_mode: bool = False) -> None:
+        """Apply an explicit zoom/offset pair, used to synchronize compare cells."""
+        if not self.has_image:
+            return
+        self._fit_mode = bool(fit_mode)
+        self._zoom = self._clamp_zoom(float(zoom))
+        self._offset = QPointF(offset)
+        self._clamp_offset()
+        self._dragging = False
+        self._update_cursor()
+        self.zoom_changed.emit()
+        self.view_changed.emit()
         self.update()
 
     def zoom_in(self) -> None:
@@ -199,6 +217,7 @@ class ImageViewCanvas(QLabel):
         self._dragging = False
         self._update_cursor()
         self.zoom_changed.emit()
+        self.view_changed.emit()
         self.update()
 
     def _clamp_offset(self) -> None:
@@ -232,6 +251,7 @@ class ImageViewCanvas(QLabel):
             self._offset = QPointF(0.0, 0.0)
             if changed:
                 self.zoom_changed.emit()
+                self.view_changed.emit()
         else:
             self._clamp_offset()
         self._update_cursor()
@@ -284,6 +304,7 @@ class ImageViewCanvas(QLabel):
                 self._drag_offset.y() + delta.y(),
             )
             self._clamp_offset()
+            self.view_changed.emit()
             self.update()
             event.accept()
             return

@@ -26,6 +26,11 @@ from ...collections_dialog import CollectionItemPickerDialog
 from ...dialog_base import fit_dialog_to_screen
 from ...dialog_utils import exec_and_release
 from ...endfield_polish import polish_endfield, set_text_tone
+from ...image_compare import (
+    MAX_COMPARE_IMAGES,
+    MIN_COMPARE_IMAGES,
+    ImageCompareDialog,
+)
 from ...image_viewer import ImageViewerDialog
 from ...motion import fade_in
 from ...paint_kit import SPACE_SCALE as S
@@ -70,6 +75,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._library_by_path: dict[str, LibraryItem] = {}
         self._image_roots: list[str] = []
         self._library_lookup_fresh = False
+        self._root_hidden_count = 0
         self._build_ui()
         if not defer_load:
             self.show_root()
@@ -93,6 +99,13 @@ class ImageBrowserWidget(LibraryCardsPage):
         self.breadcrumb_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bar.addWidget(self.breadcrumb_label)
         bar.addStretch(1)
+        self.compare_button = QPushButton(t("compare.action"), self)
+        self.compare_button.setObjectName("secondaryButton")
+        self.compare_button.setEnabled(False)
+        self.compare_button.setToolTip(t("compare.action_need"))
+        self.compare_button.clicked.connect(self._open_compare)
+        self.compare_button.setVisible(False)
+        bar.addWidget(self.compare_button)
         self.hidden_button = QPushButton("", self)
         self.hidden_button.setObjectName("secondaryButton")
         self.hidden_button.clicked.connect(self._show_hidden)
@@ -107,6 +120,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         layout.addWidget(self.summary_label)
         self._add_card_area(layout)
         self.grid.selectionModel().currentChanged.connect(self._on_grid_current_changed)
+        self.grid.selectionModel().selectionChanged.connect(self._on_grid_selection_changed)
 
     # Catalog lookup uses named placeholders instead of QObject.tr's positional signature.
     def tr(self, key: str, **kwargs) -> str:  # type: ignore[override]
@@ -350,6 +364,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         self.breadcrumb_label.setText(t("image.page.root_title"))
         self.add_button.setVisible(False)
         hidden = self._hidden_count()
+        self._root_hidden_count = hidden
         self.hidden_button.setVisible(hidden > 0)
         self.hidden_button.setText(t("image.page.hidden", count=hidden))
         self.nav_bar.setVisible(hidden > 0)
@@ -360,6 +375,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         self.summary_label.setVisible(False)
         self.grid.setVisible(bool(items))
         self.empty_state.setVisible(not items)
+        self._update_compare_button()
         if not items:
             if text:
                 self._set_empty(
@@ -438,6 +454,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         self.summary_label.setVisible(True)
         self.grid.setVisible(bool(items))
         self.empty_state.setVisible(not items)
+        self._update_compare_button()
         if not items:
             self._set_empty("image.page.empty_album_title", "image.page.empty_album")
         fade_in(self.grid)
@@ -477,6 +494,62 @@ class ImageBrowserWidget(LibraryCardsPage):
         if key.startswith("image:"):
             path = key[len("image:") :]
             self._open_album_image(view, path)
+
+    def _on_grid_selection_changed(self, selected=None, deselected=None) -> None:
+        del selected, deselected
+        self._update_compare_button()
+
+    def _selected_compare_files(self) -> list[MediaFile]:
+        selection = self.grid.selectionModel()
+        if selection is None:
+            return []
+        rows = sorted({index.row() for index in selection.selectedIndexes()})
+        files: list[MediaFile] = []
+        if self._album_stack:
+            view = self._album_stack[-1]
+            by_key = {f"image:{image.path}": image for image in view.images}
+            for row in rows:
+                if not 0 <= row < len(self._grid_row_keys):
+                    continue
+                image = by_key.get(self._grid_row_keys[row])
+                if image is None:
+                    continue
+                if image.availability != "available" or not Path(image.path).is_file():
+                    continue
+                files.append(MediaFile(path=Path(image.path), relative_path=image.relative_path))
+            return files
+        for row in rows:
+            if not 0 <= row < len(self._grid_row_keys):
+                continue
+            entry = self._root_entries.get(self._grid_row_keys[row])
+            if entry is None or entry.kind != "image" or not entry.folder_path:
+                continue
+            path = Path(entry.folder_path)
+            if entry.availability != "available" or not path.is_file():
+                continue
+            files.append(MediaFile(path=path, relative_path=entry.description or path.name))
+        return files
+
+    def _update_compare_button(self) -> None:
+        files = self._selected_compare_files()
+        count = len(files)
+        enabled = MIN_COMPARE_IMAGES <= count <= MAX_COMPARE_IMAGES
+        self.compare_button.setEnabled(enabled)
+        self.compare_button.setToolTip(
+            self.tr("compare.action_tooltip") if enabled else self.tr("compare.action_need")
+        )
+        if self._album_stack:
+            self.compare_button.setVisible(True)
+        else:
+            self.compare_button.setVisible(count >= MIN_COMPARE_IMAGES)
+            self.nav_bar.setVisible(self._root_hidden_count > 0 or count >= MIN_COMPARE_IMAGES)
+
+    def _open_compare(self) -> None:
+        files = self._selected_compare_files()
+        if not MIN_COMPARE_IMAGES <= len(files) <= MAX_COMPARE_IMAGES:
+            return
+        dialog = ImageCompareDialog(self._context, files, self)
+        exec_and_release(dialog)
 
     def _open_single_entry(self, entry: ImageRootEntry) -> None:
         if not entry.folder_path:

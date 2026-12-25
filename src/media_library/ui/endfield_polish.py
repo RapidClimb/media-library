@@ -111,6 +111,9 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "timeLabel": (11, 600),
     "imageName": (13, 700),
     "imageCounter": (13, 400),
+    "compareCellName": (13, 600),
+    "compareCellMeta": (11, 600),
+    "compareInfo": (13, 600),
     "labTitle": (18, 800),
     "labSubtitle": (13, 400),
     "engineChip": (11, 700),
@@ -211,6 +214,7 @@ _MUTED = {
     "abLoopLabel",
     "labSubtitle",
     "imageCounter",
+    "compareCellMeta",
     "readerMessage",
     # Secondary dialog copy: hints, status lines and summaries read as ink2
     # instead of competing with the primary content.
