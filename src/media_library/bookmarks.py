@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from PIL import Image, UnidentifiedImageError
 
 from .database import Database, escape_like
+from .filters import FILTER_SORTS
 from .image_plugins import register_image_plugins
 from .paths import AppPaths
 from .search_index import remove_entity, search_entity_ids, sync_bookmark
@@ -27,16 +28,19 @@ BOOKMARK_DESCRIPTION_MAX_LENGTH = 4000
 BOOKMARK_URL_MAX_LENGTH = 2000
 BOOKMARK_ICON_MAX_SOURCE_BYTES = 4 * 1024 * 1024
 BOOKMARK_ICON_SIZE = 96
-BOOKMARK_SORTS = (
-    "default",
-    "title",
-    "title_desc",
-    "recent",
-    "modified",
-    "modified_asc",
-    "favorite_first",
-    "favorite_last",
+_BOOKMARK_SORT_KEYS: frozenset[str] = frozenset(
+    {
+        "default",
+        "title",
+        "title_desc",
+        "recent",
+        "modified",
+        "modified_asc",
+        "favorite_first",
+        "favorite_last",
+    }
 )
+BOOKMARK_SORTS: tuple[str, ...] = tuple(key for key in FILTER_SORTS if key in _BOOKMARK_SORT_KEYS)
 _DANGEROUS_SCHEME_RE = re.compile(
     r"^(?:javascript|data|file|mailto|ftp|about|vbscript|blob):", re.IGNORECASE
 )

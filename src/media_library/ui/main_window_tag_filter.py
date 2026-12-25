@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from ..bookmarks import BOOKMARK_SORTS
+from ..filters import FILTER_SORTS
 from ..tagging import TagError
 from ..undo import record_tag_change
 from .dialog_utils import exec_and_release
@@ -239,38 +241,7 @@ class MainWindowTagFilterMixin(MainWindowMixinBase):
         self._filter_chips_bar.set_translator(t)
         self._filter_chips_bar.set_chips(chips)
 
-        options = (
-            (
-                "default",
-                "title",
-                "title_desc",
-                "recent",
-                "modified",
-                "modified_asc",
-                "favorite_first",
-                "favorite_last",
-            )
-            if bookmark_view
-            else (
-                "default",
-                "title",
-                "title_desc",
-                "recent",
-                "modified",
-                "modified_asc",
-                "size",
-                "size_asc",
-                "favorite_first",
-                "favorite_last",
-                "rating_desc",
-                "rating_asc",
-                "category_desc",
-                "status_asc",
-                "status_desc",
-                "game_status",
-                "game_recent",
-            )
-        )
+        options = BOOKMARK_SORTS if bookmark_view else FILTER_SORTS
         if self._sort_key not in options:
             self._sort_key = "default"
             self._update_current_layout(sort_key="default")
@@ -350,21 +321,7 @@ class MainWindowTagFilterMixin(MainWindowMixinBase):
             self._persist_layout_change(immediate=True)
 
     def _bookmark_sort_key(self) -> str:
-        return (
-            self._sort_key
-            if self._sort_key
-            in (
-                "default",
-                "title",
-                "title_desc",
-                "recent",
-                "modified",
-                "modified_asc",
-                "favorite_first",
-                "favorite_last",
-            )
-            else "default"
-        )
+        return self._sort_key if self._sort_key in BOOKMARK_SORTS else "default"
 
     def _clear_tag_filter(self) -> None:
         if (

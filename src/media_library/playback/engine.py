@@ -8,11 +8,11 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from .runtime import PlaybackError, PlaybackUnavailable, load_mpv_module
 
@@ -25,6 +25,7 @@ REPLAYGAIN_MODES: tuple[str, ...] = ("off", "track", "album")
 _REPLAYGAIN_TO_MPV = {"off": "no", "track": "track", "album": "album"}
 _UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 SCREENSHOT_WAIT_SECONDS = 2.0
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,52 @@ class Chapter:
     index: int
     title: str
     time: float
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_str(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _clamped_volume(value: Any) -> int:
+    return max(0, min(100, int(round(float(value)))))
+
+
+def _replaygain_value(value: Any) -> str:
+    if value in (None, False, "no", "off", "false", "False"):
+        return "off"
+    text = str(value).lower()
+    return text if text in REPLAYGAIN_MODES else "off"
+
+
+def _track_dicts(value: Any) -> tuple[dict[str, Any], ...]:
+    return tuple(dict(track) for track in (value or ()))
+
+
+def _chapter_entries(raw: Any) -> tuple[Chapter, ...]:
+    chapters: list[Chapter] = []
+    for entry in raw or ():
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            start = max(0.0, float(entry.get("time", 0.0) or 0.0))
+        except (TypeError, ValueError):
+            continue
+        title = str(entry.get("title") or "").strip()
+        chapters.append(Chapter(index=len(chapters), title=title, time=start))
+    return tuple(chapters)
 
 
 def _safe_stem(stem: str) -> str:
@@ -115,6 +162,15 @@ class MpvEngine:
             return list(self._logs)[-limit:]
 
     # ------------------------------------------------------------------ state
+    def _safe_read(self, name: str, convert: Callable[[Any], _T], default: _T) -> _T:
+        """Read and convert one libmpv property; *default* when closed or unreadable."""
+        if self._closed or self._player is None:
+            return default
+        try:
+            return convert(getattr(self._player, name))
+        except Exception:
+            return default
+
     @property
     def media_path(self) -> Path | None:
         return self._media_path
@@ -125,41 +181,19 @@ class MpvEngine:
 
     @property
     def time_pos(self) -> float | None:
-        if self._closed or self._player is None:
-            return None
-        try:
-            value = self._player.time_pos
-        except Exception:
-            return None
-        return float(value) if value is not None else None
+        return self._safe_read("time_pos", _optional_float, None)
 
     @property
     def duration(self) -> float | None:
-        if self._closed or self._player is None:
-            return None
-        try:
-            value = self._player.duration
-        except Exception:
-            return None
-        return float(value) if value is not None else None
+        return self._safe_read("duration", _optional_float, None)
 
     @property
     def paused(self) -> bool:
-        if self._closed or self._player is None:
-            return False
-        try:
-            return bool(self._player.pause)
-        except Exception:
-            return False
+        return self._safe_read("pause", bool, False)
 
     @property
     def core_idle(self) -> bool:
-        if self._closed or self._player is None:
-            return True
-        try:
-            return bool(self._player.core_idle)
-        except Exception:
-            return True
+        return self._safe_read("core_idle", bool, True)
 
     @property
     def ended(self) -> bool:
@@ -173,39 +207,19 @@ class MpvEngine:
 
     @property
     def volume(self) -> int:
-        if self._closed or self._player is None:
-            return 0
-        try:
-            return max(0, min(100, int(round(float(self._player.volume)))))
-        except Exception:
-            return 0
+        return self._safe_read("volume", _clamped_volume, 0)
 
     @property
     def muted(self) -> bool:
-        if self._closed or self._player is None:
-            return False
-        try:
-            return bool(self._player.mute)
-        except Exception:
-            return False
+        return self._safe_read("mute", bool, False)
 
     @property
     def speed(self) -> float:
-        if self._closed or self._player is None:
-            return 1.0
-        try:
-            return float(self._player.speed)
-        except Exception:
-            return 1.0
+        return self._safe_read("speed", float, 1.0)
 
     @property
     def tracks(self) -> tuple[dict[str, Any], ...]:
-        if self._closed or self._player is None:
-            return ()
-        try:
-            return tuple(dict(track) for track in (self._player.track_list or ()))
-        except Exception:
-            return ()
+        return self._safe_read("track_list", _track_dicts, ())
 
     def selected_tracks(self, kind: str) -> list[dict[str, Any]]:
         return [
@@ -215,93 +229,33 @@ class MpvEngine:
     @property
     def subtitle_text(self) -> str | None:
         """Current displayed subtitle text, or None when no cue is visible."""
-        if self._closed or self._player is None:
-            return None
-        try:
-            value = self._player.sub_text
-        except Exception:
-            return None
-        return str(value) if value is not None else None
+        return self._safe_read("sub_text", _optional_str, None)
 
     @property
     def sub_delay(self) -> float:
         """Subtitle delay in seconds (positive shows subtitles later)."""
-        if self._closed or self._player is None:
-            return 0.0
-        try:
-            value = self._player.sub_delay
-        except Exception:
-            return 0.0
-        return float(value) if value is not None else 0.0
+        return self._safe_read("sub_delay", float, 0.0)
 
     @property
     def subtitle_font_size(self) -> float:
-        if self._closed or self._player is None:
-            return 0.0
-        try:
-            value = self._player.sub_font_size
-        except Exception:
-            return 0.0
-        return float(value) if value is not None else 0.0
+        return self._safe_read("sub_font_size", float, 0.0)
 
     @property
     def subtitle_outline(self) -> float:
-        if self._closed or self._player is None:
-            return 0.0
-        try:
-            value = self._player.sub_border_size
-        except Exception:
-            return 0.0
-        return float(value) if value is not None else 0.0
+        return self._safe_read("sub_border_size", float, 0.0)
 
     @property
     def replaygain(self) -> str:
-        if self._closed or self._player is None:
-            return "off"
-        try:
-            value = self._player.replaygain
-        except Exception:
-            return "off"
-        if value in (None, False, "no", "off", "false", "False"):
-            return "off"
-        text = str(value).lower()
-        return text if text in REPLAYGAIN_MODES else "off"
+        return self._safe_read("replaygain", _replaygain_value, "off")
 
     @property
     def chapters(self) -> tuple[Chapter, ...]:
         """Chapters reported for the loaded file, in playback order."""
-        if self._closed or self._player is None:
-            return ()
-        try:
-            raw = self._player.chapter_list
-        except Exception:
-            return ()
-        chapters: list[Chapter] = []
-        for entry in raw or ():
-            if not isinstance(entry, Mapping):
-                continue
-            try:
-                start = max(0.0, float(entry.get("time", 0.0) or 0.0))
-            except (TypeError, ValueError):
-                continue
-            title = str(entry.get("title") or "").strip()
-            chapters.append(Chapter(index=len(chapters), title=title, time=start))
-        return tuple(chapters)
+        return self._safe_read("chapter_list", _chapter_entries, ())
 
     @property
     def chapter_index(self) -> int | None:
-        if self._closed or self._player is None:
-            return None
-        try:
-            value = self._player.chapter
-        except Exception:
-            return None
-        if value is None or isinstance(value, bool):
-            return None
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return self._safe_read("chapter", _optional_int, None)
 
     def _require_player(self):
         if self._closed or self._player is None:

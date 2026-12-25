@@ -109,52 +109,60 @@ class SettingsController(QObject):
         logger.info("Metadata network settings changed: proxy_mode=%s", proxy_mode)
         return True
 
-    def set_watch_folders(self, enabled: bool) -> bool:
+    def _commit_bool(self, field: str, label: str, enabled: bool, error_key: str) -> bool:
         if not isinstance(enabled, bool):
-            raise ValueError("watch_folders must be a boolean")
-        if enabled == self._settings.watch_folders:
+            raise ValueError(f"{field} must be a boolean")
+        if enabled == getattr(self._settings, field):
             return True
-        candidate = replace(self._settings, watch_folders=enabled)
-        if not self._save(candidate, "error.save_watch"):
+        match field:
+            case "watch_folders":
+                candidate = replace(self._settings, watch_folders=enabled)
+            case "auto_build_fingerprints":
+                candidate = replace(self._settings, auto_build_fingerprints=enabled)
+            case "local_metadata_enabled":
+                candidate = replace(self._settings, local_metadata_enabled=enabled)
+            case "fulltext_search_enabled":
+                candidate = replace(self._settings, fulltext_search_enabled=enabled)
+            case "remember_window_state":
+                candidate = replace(self._settings, remember_window_state=enabled)
+            case "reader_comic_immersive":
+                candidate = replace(self._settings, reader_comic_immersive=enabled)
+            case _:
+                raise ValueError(f"Unknown boolean setting: {field}")
+        if not self._save(candidate, error_key):
             return False
-        logger.info("Folder watcher enabled=%s", enabled)
+        logger.info("%s enabled=%s", label, enabled)
         return True
+
+    def set_watch_folders(self, enabled: bool) -> bool:
+        return self._commit_bool("watch_folders", "Folder watcher", enabled, "error.save_watch")
 
     def set_auto_build_fingerprints(self, enabled: bool) -> bool:
         """Persist whether scans should start the background fingerprint refresh."""
-        if not isinstance(enabled, bool):
-            raise ValueError("auto_build_fingerprints must be a boolean")
-        if enabled == self._settings.auto_build_fingerprints:
-            return True
-        candidate = replace(self._settings, auto_build_fingerprints=enabled)
-        if not self._save(candidate, "error.save_auto_fingerprints"):
-            return False
-        logger.info("Automatic fingerprint building enabled=%s", enabled)
-        return True
+        return self._commit_bool(
+            "auto_build_fingerprints",
+            "Automatic fingerprint building",
+            enabled,
+            "error.save_auto_fingerprints",
+        )
 
     def set_local_metadata_enabled(self, enabled: bool) -> bool:
         """Persist whether local sidecar metadata and derivation rules are read."""
-        if not isinstance(enabled, bool):
-            raise ValueError("local_metadata_enabled must be a boolean")
-        if enabled == self._settings.local_metadata_enabled:
-            return True
-        candidate = replace(self._settings, local_metadata_enabled=enabled)
-        if not self._save(candidate, "error.save_local_metadata"):
-            return False
-        logger.info("Local metadata reading enabled=%s", enabled)
-        return True
+        return self._commit_bool(
+            "local_metadata_enabled",
+            "Local metadata reading",
+            enabled,
+            "error.save_local_metadata",
+        )
 
     def set_fulltext_search_enabled(self, enabled: bool) -> bool:
         """Persist whether the rebuildable full-text source cache is used."""
-        if not isinstance(enabled, bool):
-            raise ValueError("fulltext_search_enabled must be a boolean")
-        if enabled == self._settings.fulltext_search_enabled:
-            return True
-        candidate = replace(self._settings, fulltext_search_enabled=enabled)
-        if not self._save(candidate, "error.save_fulltext"):
-            return False
-        logger.info("Full-text search enabled=%s", enabled)
-        return True
+        return self._commit_bool(
+            "fulltext_search_enabled",
+            "Full-text search",
+            enabled,
+            "error.save_fulltext",
+        )
 
     def set_view_state(self, view_state: LibraryFilterState) -> bool:
         """Persist filter/sort/view state silently; failures keep the UI usable."""
@@ -166,15 +174,12 @@ class SettingsController(QObject):
         return self._save(candidate, "error.save_view_state")
 
     def set_remember_window_state(self, enabled: bool) -> bool:
-        if not isinstance(enabled, bool):
-            raise ValueError("remember_window_state must be a boolean")
-        if enabled == self._settings.remember_window_state:
-            return True
-        candidate = replace(self._settings, remember_window_state=enabled)
-        if not self._save(candidate, "error.save_remember_window_state"):
-            return False
-        logger.info("Remember window state enabled=%s", enabled)
-        return True
+        return self._commit_bool(
+            "remember_window_state",
+            "Remember window state",
+            enabled,
+            "error.save_remember_window_state",
+        )
 
     def set_library_view_mode(self, mode: str) -> bool:
         if mode not in LIBRARY_VIEW_MODES:
@@ -188,15 +193,12 @@ class SettingsController(QObject):
         return True
 
     def set_reader_comic_immersive(self, enabled: bool) -> bool:
-        if not isinstance(enabled, bool):
-            raise ValueError("reader_comic_immersive must be a boolean")
-        if enabled == self._settings.reader_comic_immersive:
-            return True
-        candidate = replace(self._settings, reader_comic_immersive=enabled)
-        if not self._save(candidate, "error.save_reader_comic_immersive"):
-            return False
-        logger.info("Comic immersive mode enabled=%s", enabled)
-        return True
+        return self._commit_bool(
+            "reader_comic_immersive",
+            "Comic immersive mode",
+            enabled,
+            "error.save_reader_comic_immersive",
+        )
 
     def set_online_metadata_sources(
         self, enabled_sources: list[str] | tuple[str, ...], tmdb_api_key: str

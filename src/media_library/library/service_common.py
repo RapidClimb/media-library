@@ -7,30 +7,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from ..filters import FILTER_SORTS
 from ..game_progress import GAME_PROGRESS_SORT_RANK
 from .models import LibraryError, LibraryItem, missing_item_predicate
 
 SEED_META_KEY = "default_library_seeded"
 
-LIBRARY_SORTS = (
-    "default",
-    "title",
-    "title_desc",
-    "recent",
-    "modified",
-    "modified_asc",
-    "size",
-    "size_asc",
-    "favorite_first",
-    "favorite_last",
-    "rating_desc",
-    "rating_asc",
-    "category_desc",
-    "status_asc",
-    "status_desc",
-    "game_status",
-    "game_recent",
-)
+LIBRARY_SORTS = FILTER_SORTS
 
 _ITEM_FROM = """
     FROM library_items

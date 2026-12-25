@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeGuard
 
+from .filters import FILTER_SORTS
 from .json_store import write_json_atomic
 
 logger = logging.getLogger(__name__)
@@ -43,27 +44,7 @@ UI_STATE_LAYOUT_CATEGORIES: tuple[str, ...] = (
     "inbox",
 )
 LAYOUT_VIEW_MODES: tuple[str, ...] = ("cards", "compact")
-LAYOUT_SORT_KEYS: frozenset[str] = frozenset(
-    {
-        "default",
-        "title",
-        "title_desc",
-        "recent",
-        "modified",
-        "modified_asc",
-        "size",
-        "size_asc",
-        "favorite_first",
-        "favorite_last",
-        "rating_asc",
-        "rating_desc",
-        "category_desc",
-        "status_asc",
-        "status_desc",
-        "game_status",
-        "game_recent",
-    }
-)
+LAYOUT_SORT_KEYS: frozenset[str] = frozenset(FILTER_SORTS)
 UI_STATE_COMPACT_COLUMNS = 7
 _MIN_COLUMN_WIDTH = 16
 _MAX_COLUMN_WIDTH = 4096
