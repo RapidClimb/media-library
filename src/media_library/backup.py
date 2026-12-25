@@ -20,6 +20,7 @@ from . import __version__
 from .database import MIGRATIONS, Database, apply_migrations
 from .json_store import write_json_atomic
 from .paths import AppPaths
+from .portable_metadata import PortableExportResult, write_portable_package
 from .search_index import sync_items
 
 logger = logging.getLogger(__name__)
@@ -349,6 +350,31 @@ class BackupService:
             raise BackupError(f"Could not export metadata: {exc}") from exc
         logger.info("Metadata exported: %s", destination)
         return destination
+
+    def export_portable_metadata(
+        self, destination: Path | None = None, *, archive: bool = False
+    ) -> PortableExportResult:
+        """Write XMP sidecars under source-relative paths plus manifest.json."""
+        self.exports_dir.mkdir(parents=True, exist_ok=True)
+        if destination is None:
+            destination = _unique_path(
+                self.exports_dir,
+                f"metadata-package-{_timestamp()}",
+                ".zip" if archive else "",
+            )
+        else:
+            destination = Path(destination)
+            if destination.exists():
+                raise BackupError(f"Export destination already exists: {destination}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        result = write_portable_package(self.database, destination, archive=archive)
+        logger.info(
+            "Portable metadata exported: %s (%d sidecars, %d skipped)",
+            result.package,
+            result.sidecars,
+            result.skipped,
+        )
+        return result
 
     def backup_full(self, destination: Path | None = None) -> Path:
         """Write a portable zip package with database, settings, covers and volumes."""

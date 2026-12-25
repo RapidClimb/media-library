@@ -571,6 +571,9 @@ class SettingsDialog(QDialog):
             card, "secondaryButton", self._on_full_restore_clicked
         )
         self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
+        self._export_portable_button = self._new_button(
+            card, "secondaryButton", self._on_export_portable_clicked
+        )
         self._import_metadata_button = self._new_button(
             card, "secondaryButton", self._on_import_metadata_clicked
         )
@@ -583,7 +586,8 @@ class SettingsDialog(QDialog):
         actions.addWidget(self._full_restore_button, 1, 1)
         actions.addWidget(self._export_button, 2, 0)
         actions.addWidget(self._import_metadata_button, 2, 1)
-        actions.addWidget(self._diagnostics_button, 3, 0, 1, 2)
+        actions.addWidget(self._export_portable_button, 3, 0)
+        actions.addWidget(self._diagnostics_button, 3, 1)
         actions.setColumnStretch(0, 1)
         actions.setColumnStretch(1, 1)
         layout.addSpacing(4)
@@ -1144,6 +1148,24 @@ class SettingsDialog(QDialog):
             return
         self._set_storage_status(self._t("settings.storage.export_done", path=str(path)))
 
+    def _on_export_portable_clicked(self) -> None:
+        try:
+            result = self._context.backup_service.export_portable_metadata(archive=True)
+        except Exception as exc:
+            logger.exception("Could not export portable metadata package")
+            self._set_storage_status(
+                self._t("settings.storage.export_portable_failed", detail=str(exc))
+            )
+            return
+        self._set_storage_status(
+            self._t(
+                "settings.storage.export_portable_done",
+                path=str(result.package),
+                items=result.sidecars,
+                skipped=result.skipped,
+            )
+        )
+
     def _on_export_diagnostics_clicked(self) -> None:
         try:
             bundle = build_diagnostic_bundle(self._context)
@@ -1320,6 +1342,8 @@ class SettingsDialog(QDialog):
         self._backup_button.setText(t("settings.storage.backup"))
         self._full_backup_button.setText(t("settings.storage.full_backup"))
         self._export_button.setText(t("settings.storage.export"))
+        self._export_portable_button.setText(t("settings.storage.export_portable"))
+        self._export_portable_button.setToolTip(t("settings.storage.export_portable_tooltip"))
         self._import_metadata_button.setText(t("settings.storage.import_metadata"))
         self._restore_button.setText(t("settings.storage.restore"))
         self._full_restore_button.setText(t("settings.storage.full_restore"))
