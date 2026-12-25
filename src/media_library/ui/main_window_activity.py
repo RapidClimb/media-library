@@ -8,6 +8,7 @@ from PySide6.QtCore import QTimer
 
 from ..activity import ActivityRecord, ActivityService
 from ..tasks.center import (
+    COMIC_PAGES_JOB_KEY,
     FINGERPRINT_JOB_KEY,
     SCAN_JOB_KEY,
 )
@@ -84,6 +85,8 @@ class ActivityMixin(MainWindowMixinBase):
             return bool(self._task_center.cancel_job(TEXT_INDEX_JOB_KEY))
         if kind == "fingerprints":
             return bool(self._task_center.jobs.cancel(FINGERPRINT_JOB_KEY))
+        if kind == "comic_pages":
+            return bool(self._task_center.cancel_job(COMIC_PAGES_JOB_KEY))
         if kind == "metadata":
             active = bool(self._task_center.metadata_active)
             self._task_center.cancel_metadata()

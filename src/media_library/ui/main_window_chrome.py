@@ -85,7 +85,10 @@ NAV_LABEL_KEYS: dict[str, str] = {
 TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ingest", ("manage", "import_preview")),
     ("maintain", ("maintenance", "tag_manager", "metadata_health")),
-    ("find", ("reader", "fulltext_search", "duplicates", "similar_images")),
+    (
+        "find",
+        ("reader", "fulltext_search", "duplicates", "similar_images", "duplicate_pages"),
+    ),
 )
 COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
 # Reserved heading width (covers the longest localized category title at the

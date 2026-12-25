@@ -80,6 +80,7 @@ def test_initial_library_state_is_chinese_empty_view(window: MainWindow) -> None
         "全文搜索…",
         "重复文件…",
         "相似图片…",
+        "重复页检查…",
     ]
     assert list(window._tools_section_actions) == ["ingest", "maintain", "find"]
     for removed in (
@@ -174,6 +175,7 @@ def test_language_switch_retranslates_and_persists(
     assert window._fulltext_search_action.text() == "Full-text search…"
     assert window._duplicates_action.text() == "Duplicate files…"
     assert window._similar_images_action.text() == "Similar images…"
+    assert window._duplicate_pages_action.text() == "Duplicate pages…"
     assert not hasattr(window, "_disk_usage_action")
     assert not hasattr(window, "_move_history_action")
     assert window._search_input.placeholderText() == (

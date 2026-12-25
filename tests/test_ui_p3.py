@@ -125,6 +125,7 @@ def test_toolbar_keeps_search_wide_and_moves_secondary_tools_into_menu(
         "全文搜索…",
         "重复文件…",
         "相似图片…",
+        "重复页检查…",
     ]
     assert [action for action in actions if not action.isSeparator()] == list(window._tool_actions)
     assert [action.text() for action in window._tools_section_actions.values()] == [

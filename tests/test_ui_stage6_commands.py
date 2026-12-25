@@ -292,7 +292,7 @@ def test_main_window_registers_shared_commands_and_shortcuts(stage6_window) -> N
     assert [spec.id for spec in registry.specs(SURFACE_TOOLS)] == [
         f"tools.{meta.key}" for meta in TOOL_COMMANDS
     ]
-    assert len(registry.specs(SURFACE_TOOLS)) == 9
+    assert len(registry.specs(SURFACE_TOOLS)) == 10
 
     item_ids = [spec.id for spec in registry.specs(SURFACE_CARD)]
     assert item_ids == [

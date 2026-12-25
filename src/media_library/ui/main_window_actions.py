@@ -28,7 +28,11 @@ from .collections_dialog import CollectionsDialog
 from .continue_reading_dialog import ContinueReadingDialog
 from .continue_watching_dialog import ContinueWatchingDialog
 from .dialog_utils import exec_and_release
-from .features.storage import DuplicatesDialog, SimilarImagesDialog
+from .features.storage import (
+    DuplicatePagesDialog,
+    DuplicatesDialog,
+    SimilarImagesDialog,
+)
 from .image_viewer import ImageViewerDialog
 from .import_preview_dialog import ImportPreviewDialog
 from .main_window_base import MainWindowMixinBase
@@ -351,6 +355,10 @@ class ActionsMixin(MainWindowMixinBase):
 
     def _open_similar_images(self) -> None:
         dialog = SimilarImagesDialog(self._context, self)
+        exec_and_release(dialog)
+
+    def _open_duplicate_pages(self) -> None:
+        dialog = DuplicatePagesDialog(self._context, self._task_center, self)
         exec_and_release(dialog)
 
     def _open_roots_dialog(self) -> None:

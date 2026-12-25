@@ -71,7 +71,16 @@ def test_tools_menu_has_three_groups_and_dialog_ellipses(
         assert TOOLS_GROUPS == (
             ("ingest", ("manage", "import_preview")),
             ("maintain", ("maintenance", "tag_manager", "metadata_health")),
-            ("find", ("reader", "fulltext_search", "duplicates", "similar_images")),
+            (
+                "find",
+                (
+                    "reader",
+                    "fulltext_search",
+                    "duplicates",
+                    "similar_images",
+                    "duplicate_pages",
+                ),
+            ),
         )
         assert [a.text() for a in window._tools_section_actions.values()] == [
             "入库",

@@ -23,8 +23,10 @@ logger = logging.getLogger(__name__)
 SCAN_JOB_KEY = "scan:library"
 METADATA_JOB_KEY = "metadata:sync"
 FINGERPRINT_JOB_KEY = "fingerprints:refresh"
+COMIC_PAGES_JOB_KEY = "duplicate_pages:scan"
 
 __all__ = [
+    "COMIC_PAGES_JOB_KEY",
     "FINGERPRINT_JOB_KEY",
     "METADATA_JOB_KEY",
     "FingerprintWorker",

@@ -46,6 +46,7 @@ KIND_TITLE_KEYS: dict[str, str] = {
     "text_index": "activity.task.text_index",
     "fingerprints": "activity.task.fingerprints",
     "metadata": "activity.task.metadata",
+    "comic_pages": "activity.task.comic_pages",
 }
 DEFAULT_TITLE_KEY = "activity.task.generic"
 RETRYABLE_KINDS = frozenset({"scan", "mixed_scan", "text_index", "fingerprints"})

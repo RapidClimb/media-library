@@ -119,6 +119,13 @@ TOOL_COMMANDS: tuple[ToolCommandMeta, ...] = (
         "_open_similar_images",
         ("command.keyword.tools",),
     ),
+    ToolCommandMeta(
+        "duplicate_pages",
+        "tools.duplicate_pages",
+        "tools.duplicate_pages_tooltip",
+        "_open_duplicate_pages",
+        ("command.keyword.tools",),
+    ),
 )
 
 TOOL_META_BY_KEY: dict[str, ToolCommandMeta] = {meta.key: meta for meta in TOOL_COMMANDS}
@@ -448,6 +455,7 @@ class CommandMixin(MainWindowMixinBase):
         self._fulltext_search_action = actions_by_key["fulltext_search"]
         self._duplicates_action = actions_by_key["duplicates"]
         self._similar_images_action = actions_by_key["similar_images"]
+        self._duplicate_pages_action = actions_by_key["duplicate_pages"]
         return menu
 
     def _retranslate_tool_actions(self, t) -> None:
