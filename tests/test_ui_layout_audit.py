@@ -371,10 +371,10 @@ def test_main_window_layout_audit_across_themes_languages_and_sizes(
         _settle(qapp)
 
 
-def test_telemetry_bar_only_visible_on_unfiltered_all_library(
+def test_telemetry_bar_and_header_stay_identical_across_views(
     qapp, audit_env, audit_window
 ) -> None:
-    """RV-12: whole-library telemetry belongs only to the unfiltered All view."""
+    """Every category / filter shares the All header: left title + whole-library strip."""
     window = audit_window
     try:
         for theme in ("default", "dark"):
@@ -399,22 +399,27 @@ def test_telemetry_bar_only_visible_on_unfiltered_all_library(
                         f"All telemetry [{theme}] at {width}x{height} [{language}]",
                         findings,
                     )
+                window.resize(1280, 800)
+                _settle(qapp, 60)
+                title_x = window._title_column.geometry().x()
+                strip_geometry = window._telemetry_bar.geometry()
 
                 for category in (key for key in window._nav_buttons if key != "all"):
                     window._nav_buttons[category].click()
                     _settle(qapp, 60)
-                    assert window._telemetry_bar.isVisible() is False, (
-                        f"[{theme}/{language}] telemetry leaked into {category}"
+                    assert window._telemetry_bar.isVisible() is True, (
+                        f"[{theme}/{language}] telemetry missing in {category}"
                     )
+                    assert window._title_column.geometry().x() == title_x, category
+                    assert window._telemetry_bar.geometry() == strip_geometry, category
 
                 window._nav_buttons["all"].click()
                 _settle(qapp, 80)
-                assert window._telemetry_bar.isVisible() is True
-
                 window._search_input.setText("Orbit Foundry")
                 window._on_search_submitted()
                 _settle(qapp, 100)
-                assert window._telemetry_bar.isVisible() is False
+                assert window._telemetry_bar.isVisible() is True
+                assert window._title_column.geometry().x() == title_x
                 window._search_input.clear()
                 window._on_search_submitted()
                 _settle(qapp, 100)
@@ -422,10 +427,10 @@ def test_telemetry_bar_only_visible_on_unfiltered_all_library(
 
                 window._favorites_only_button.click()
                 _settle(qapp, 100)
-                assert window._telemetry_bar.isVisible() is False
+                assert window._telemetry_bar.isVisible() is True
+                assert window._title_column.geometry().x() == title_x
                 window._favorites_only_button.click()
                 _settle(qapp, 100)
-                assert window._telemetry_bar.isVisible() is True
     finally:
         window._search_input.clear()
         if window._favorites_only:

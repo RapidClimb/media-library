@@ -13,7 +13,7 @@ from .formatting import format_size
 from .library_view import BOOKMARK_TABLE_SORT_COLUMNS, next_table_sort_key
 from .main_window_base import MainWindowMixinBase
 from .main_window_catalog_common import COMPACT_VIEW_CATEGORIES
-from .main_window_chrome import ALL_VIEW, BOOKMARKS, MIXED_VIEW, UNAVAILABLE_VIEW
+from .main_window_chrome import BOOKMARKS, MIXED_VIEW, UNAVAILABLE_VIEW
 
 
 class MainWindowCatalogViewMixin(MainWindowMixinBase):
@@ -276,23 +276,15 @@ class MainWindowCatalogViewMixin(MainWindowMixinBase):
             self._table_view.sync_sort_indicator(self._sort_key)
 
     def _telemetry_visible(self) -> bool:
-        """Whole-library telemetry belongs only to the unfiltered All view.
+        """Show the whole-library telemetry strip on every workspace header.
 
-        RV-12: category, collection, empty-region and filtered result pages
-        must not repeat whole-library totals next to their own counts.
+        Every category and special view keeps the same top area as All
+        ("全部馆藏"): the title column stays at the left edge and the five
+        library totals sit on the right. Only a library without any items
+        hides the strip.
         """
         stats = self._catalog_stats
-        if self._current_category != ALL_VIEW or stats is None or stats.total <= 0:
-            return False
-        search_input = getattr(self, "_search_input", None)
-        query = search_input.text().strip() if search_input is not None else ""
-        return not (
-            query
-            or self._selected_tag_ids
-            or self._excluded_tag_ids
-            or self._favorites_only
-            or self._advanced_filter_active()
-        )
+        return stats is not None and stats.total > 0
 
     def _apply_chrome_visibility(self) -> None:
         """Hide controls that have nothing to act on in an empty region."""

@@ -435,7 +435,11 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         self._page_title.setMaximumWidth(HEADER_TITLE_WIDTH)
         heading.addWidget(self._eyebrow)
         heading.addWidget(self._page_title)
-        header.addWidget(self._title_column, 0)
+        # Anchor the title column to the left edge. Without the alignment the
+        # column would float to the horizontal centre whenever the telemetry
+        # bar is hidden (an empty library), moving the header away from the
+        # layout every other state shares.
+        header.addWidget(self._title_column, 0, Qt.AlignmentFlag.AlignLeft)
         self._telemetry_bar = TelemetryBar(content)
         # The remaining header width is always allocated to the telemetry bar;
         # its geometry therefore depends on the window, never on the title.
