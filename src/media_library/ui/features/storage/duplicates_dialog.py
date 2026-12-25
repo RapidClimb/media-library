@@ -1,32 +1,56 @@
-"""Read-only duplicate finder dialog (no delete or move actions)."""
+"""Duplicate finder dialog with an in-memory per-group review flow (N-13).
+
+The scan and every review action stay read-only: decisions live only in this
+dialog session and the cleanup list is a read-only record the user may copy or
+export; nothing is deleted, moved or renamed.
+"""
 
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
+from ....media_files import IMAGE_EXTENSIONS, MediaFile
+from ....path_identity import extension_key
 from ....storage import DuplicateFinder, DuplicateReport
+from ....storage.decisions import DecisionFile, DecisionSession, duplicate_session
 from ....tasks.jobs import JobEvent, JobManager, JobSpec
 from ...dialog_scaffold import DialogHeader
+from ...dialog_utils import exec_and_release
 from ...endfield_polish import polish_endfield, set_text_tone
+from ...endfield_widgets import ChamferButton
 from ...formatting import format_size
+from ...image_compare import MAX_COMPARE_IMAGES, MIN_COMPARE_IMAGES, ImageCompareDialog
+from .cleanup_list_dialog import CleanupListDialog
+from .decision_flow import (
+    DecisionToolbar,
+    GroupDecisionPanel,
+    refresh_wrapped_heights,
+    wrapped_item_height,
+)
 
 logger = logging.getLogger(__name__)
 
+_JOB_KEY = "duplicates:find"
+_GROUP_ROW_MIN_HEIGHT = 88
+
 
 class DuplicatesDialog(QDialog):
-    """Runs the three-stage duplicate finder; results are evidence only."""
+    """Runs the three-stage duplicate finder and lets the user record decisions."""
 
     def __init__(self, context, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -38,6 +62,9 @@ class DuplicatesDialog(QDialog):
         self._jobs = JobManager(self)
         self._jobs.event.connect(self._on_job_event)
         self._report: DuplicateReport | None = None
+        self._session: DecisionSession | None = None
+        self._group_keys: list[str] = []
+        self._filter_unprocessed = False
         self.setObjectName("duplicatesDialog")
         self.setWindowTitle(self._t("duplicates.dialog_title"))
         self.setModal(True)
@@ -46,11 +73,21 @@ class DuplicatesDialog(QDialog):
         self._build_ui()
         polish_endfield(self)
 
+    # ------------------------------------------------------------------ properties
+    @property
+    def session(self) -> DecisionSession | None:
+        return self._session
+
+    @property
+    def group_keys(self) -> list[str]:
+        return list(self._group_keys)
+
+    # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         t = self._t
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 16)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
         self._header = DialogHeader(
             self,
             eyebrow=t("duplicates.badge"),
@@ -72,36 +109,91 @@ class DuplicatesDialog(QDialog):
         self.summary_label.setObjectName("duplicatesSummary")
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
-        self.results_list = QListWidget(self)
+
+        self.toolbar = DecisionToolbar(t, self)
+        self.toolbar.setVisible(False)
+        self.toolbar.filterToggled.connect(self._on_filter_toggled)
+        self.toolbar.undoRequested.connect(self._undo_last)
+        self.toolbar.listRequested.connect(self._open_cleanup_list)
+        layout.addWidget(self.toolbar)
+
+        self.results_container = QWidget(self)
+        results_row = QHBoxLayout(self.results_container)
+        results_row.setContentsMargins(0, 0, 0, 0)
+        results_row.setSpacing(12)
+        self.results_list = QListWidget(self.results_container)
         self.results_list.setObjectName("duplicatesResults")
         self.results_list.setWordWrap(True)
-        layout.addWidget(self.results_list, 1)
+        self.results_list.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.results_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.results_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results_list.itemSelectionChanged.connect(self._on_group_selected)
+        self.results_list.viewport().installEventFilter(self)
+        results_row.addWidget(self.results_list, 3)
+        self.decision_panel = GroupDecisionPanel(
+            t,
+            files_title=t("duplicates.files_title"),
+            compare_limit=t("duplicates.compare_limit"),
+            comparable=self._is_comparable,
+            parent=self.results_container,
+        )
+        self.decision_panel.setVisible(False)
+        self.decision_panel.checkedChanged.connect(self._update_compare_button)
+        self.decision_panel.decisionsChanged.connect(self._on_decisions_changed)
+        results_row.addWidget(self.decision_panel, 2)
+        layout.addWidget(self.results_container, 1)
+
         self.errors_label = QLabel("", self)
         self.errors_label.setObjectName("duplicatesErrors")
         self.errors_label.setWordWrap(True)
         set_text_tone(self.errors_label, "attention")
         layout.addWidget(self.errors_label)
+
         footer = QHBoxLayout()
+        footer.setSpacing(8)
         footer.addStretch(1)
-        self.scan_button = QPushButton(t("duplicates.scan"), self)
+        self.compare_button = ChamferButton(t("compare.action"), self)
+        self.compare_button.setObjectName("secondaryButton")
+        self.compare_button.setAutoDefault(False)
+        self.compare_button.setEnabled(False)
+        self.compare_button.setToolTip(t("compare.action_need"))
+        self.compare_button.clicked.connect(self._open_compare_selected)
+        footer.addWidget(self.compare_button)
+        self.scan_button = ChamferButton(t("duplicates.scan"), self)
         self.scan_button.setObjectName("primaryButton")
         self.scan_button.clicked.connect(self.start_scan)
         footer.addWidget(self.scan_button)
-        self.cancel_button = QPushButton(t("duplicates.cancel"), self)
+        self.cancel_button = ChamferButton(t("duplicates.cancel"), self)
         self.cancel_button.setObjectName("secondaryButton")
+        self.cancel_button.setAutoDefault(False)
         self.cancel_button.setEnabled(False)
-        self.cancel_button.clicked.connect(lambda: self._jobs.cancel("duplicates:find"))
+        self.cancel_button.clicked.connect(lambda: self._jobs.cancel(_JOB_KEY))
         footer.addWidget(self.cancel_button)
-        self.close_button = QPushButton(t("duplicates.close"), self)
+        self.close_button = ChamferButton(t("duplicates.close"), self)
         self.close_button.setObjectName("secondaryButton")
+        self.close_button.setAutoDefault(False)
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
         layout.addLayout(footer)
 
+    @staticmethod
+    def _is_comparable(file: DecisionFile) -> bool:
+        return extension_key(Path(file.path).name) in IMAGE_EXTENSIONS
+
+    # ------------------------------------------------------------------ scan lifecycle
     def start_scan(self) -> None:
-        if self._jobs.is_active("duplicates:find"):
+        if self._jobs.is_active(_JOB_KEY):
             return
         self.results_list.clear()
+        self._session = None
+        self._report = None
+        self._group_keys = []
+        self._filter_unprocessed = False
+        self.toolbar.reset()
+        self.toolbar.setVisible(False)
+        self.toolbar.refresh(None)
+        self.decision_panel.bind_session(None)
+        self.decision_panel.setVisible(False)
         self.summary_label.setText("")
         self.errors_label.setText("")
         self.scan_button.setEnabled(False)
@@ -109,6 +201,7 @@ class DuplicatesDialog(QDialog):
         self.progress.setVisible(True)
         self.progress.setRange(0, 0)
         self.status_label.setText(self._t("duplicates.scanning"))
+        set_text_tone(self.status_label, "muted")
 
         def runner(ctx):
             return self._service.find(
@@ -116,9 +209,7 @@ class DuplicatesDialog(QDialog):
                 progress=ctx.report_progress,
             )
 
-        if not self._jobs.start(
-            JobSpec("duplicates:find", "duplicates", runner, group="heavy_disk")
-        ):
+        if not self._jobs.start(JobSpec(_JOB_KEY, "duplicates", runner, group="heavy_disk")):
             self._finish_controls()
 
     def _finish_controls(self) -> None:
@@ -127,7 +218,7 @@ class DuplicatesDialog(QDialog):
         self.progress.setVisible(False)
 
     def _on_job_event(self, event: object) -> None:
-        if not isinstance(event, JobEvent) or event.key != "duplicates:find":
+        if not isinstance(event, JobEvent) or event.key != _JOB_KEY:
             return
         if event.event == "progress":
             total = max(1, event.total)
@@ -151,12 +242,20 @@ class DuplicatesDialog(QDialog):
                 self.status_label.setText(self._t("duplicates.failed", detail=event.error or ""))
                 set_text_tone(self.status_label, "attention")
 
+    # ------------------------------------------------------------------ report rendering
     def _render_report(self, report: DuplicateReport) -> None:
         t = self._t
         if report.cancelled:
             self.status_label.setText(t("duplicates.cancelled"))
             return
+        self._report = report
+        self._session = duplicate_session(report)
+        self._group_keys = list(self._session.group_keys())
+        self._filter_unprocessed = False
+        self.toolbar.reset()
+        self.decision_panel.bind_session(self._session)
         self.status_label.setText(t("duplicates.done"))
+        set_text_tone(self.status_label, "muted")
         self.summary_label.setText(
             t(
                 "duplicates.summary",
@@ -167,24 +266,197 @@ class DuplicatesDialog(QDialog):
                 bytes=format_size(report.duplicate_bytes),
             )
         )
-        if not report.groups:
-            self.results_list.addItem(QListWidgetItem(t("duplicates.empty")))
-        for index, group in enumerate(report.groups, start=1):
-            header = t(
-                "duplicates.group_title",
-                index=index,
-                count=group.count,
-                size=format_size(group.size_bytes),
-                digest=group.digest[:16],
-            )
-            paths = "\n".join(f"    {record.path}" for record in group.files)
-            item = QListWidgetItem(f"{header}\n{paths}")
-            item.setToolTip(t("duplicates.group_tooltip", digest=group.digest))
-            self.results_list.addItem(item)
         if report.errors:
             self.errors_label.setText(t("duplicates.errors", count=len(report.errors)))
         else:
             self.errors_label.setText("")
+        if not report.groups:
+            self.toolbar.setVisible(False)
+            self.results_list.clear()
+            self.results_list.addItem(QListWidgetItem(t("duplicates.empty")))
+            self._populate_group_files(-1)
+            self.toolbar.refresh(self._session)
+            return
+        self.toolbar.setVisible(True)
+        self._repopulate_group_list(fallback_first=False)
+        self.toolbar.refresh(self._session)
+
+    def _build_group_item(self, index: int, group) -> QListWidgetItem:
+        t = self._t
+        assert self._session is not None
+        key = self._group_keys[index]
+        status = (
+            t("decision.group_processed")
+            if self._session.is_processed(key)
+            else t("decision.group_unprocessed")
+        )
+        header = t(
+            "duplicates.group_title",
+            index=index + 1,
+            count=group.count,
+            size=format_size(group.size_bytes),
+            digest=group.digest[:16],
+        )
+        paths = "\n".join(f"    {record.path}" for record in group.files)
+        item = QListWidgetItem(f"{status} │ {header}\n{paths}")
+        item.setToolTip(t("duplicates.group_tooltip", digest=group.digest))
+        item.setData(Qt.ItemDataRole.UserRole, key)
+        item.setSizeHint(
+            QSize(
+                0,
+                wrapped_item_height(
+                    self.results_list, item.text(), min_height=_GROUP_ROW_MIN_HEIGHT
+                ),
+            )
+        )
+        return item
+
+    def _repopulate_group_list(
+        self, select_key: str | None = None, *, fallback_first: bool = True
+    ) -> None:
+        report = self._report
+        session = self._session
+        if report is None or session is None:
+            return
+        current = self._current_group_key()
+        had_previous = select_key is not None or current is not None
+        previous = select_key or current
+        self.results_list.blockSignals(True)
+        try:
+            self.results_list.clear()
+            target_row = -1
+            for index, group in enumerate(report.groups):
+                key = self._group_keys[index]
+                if self._filter_unprocessed and session.is_processed(key):
+                    continue
+                self.results_list.addItem(self._build_group_item(index, group))
+                if key == previous and target_row < 0:
+                    target_row = self.results_list.count() - 1
+            if target_row < 0 and fallback_first and had_previous and self.results_list.count() > 0:
+                target_row = 0
+            if target_row >= 0:
+                self.results_list.setCurrentRow(target_row)
+        finally:
+            self.results_list.blockSignals(False)
+        self._on_group_selected()
+
+    def _current_group_key(self) -> str | None:
+        item = self.results_list.currentItem()
+        if item is None:
+            return None
+        key = item.data(Qt.ItemDataRole.UserRole)
+        return key if isinstance(key, str) else None
+
+    def _on_group_selected(self) -> None:
+        self._populate_group_files(self.results_list.currentRow())
+
+    def _populate_group_files(self, row: int) -> None:
+        item = self.results_list.item(row) if 0 <= row < self.results_list.count() else None
+        key = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self.decision_panel.load_group(key if isinstance(key, str) else None)
+        self.decision_panel.setVisible(isinstance(key, str))
+        self._update_compare_button()
+
+    def _refresh_group_item(self, key: str) -> None:
+        if self._report is None or self._session is None:
+            return
+        try:
+            index = self._group_keys.index(key)
+        except ValueError:
+            return
+        if index >= len(self._report.groups):
+            return
+        group = self._report.groups[index]
+        for row in range(self.results_list.count()):
+            item = self.results_list.item(row)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == key:
+                fresh = self._build_group_item(index, group)
+                item.setText(fresh.text())
+                item.setSizeHint(fresh.sizeHint())
+                item.setToolTip(fresh.toolTip())
+                return
+
+    # ------------------------------------------------------------------ decisions
+    def _on_decisions_changed(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        key = self._current_group_key()
+        if key is not None:
+            if self._filter_unprocessed and session.is_processed(key):
+                self._repopulate_group_list()
+            else:
+                self._refresh_group_item(key)
+        self.toolbar.refresh(session)
+
+    def _undo_last(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        key = session.undo()
+        if key is None:
+            return
+        self.toolbar.refresh(session)
+        if self._filter_unprocessed:
+            visible_key = key if not session.is_processed(key) else None
+            self._repopulate_group_list(select_key=visible_key)
+            return
+        if self._current_group_key() == key:
+            self.decision_panel.refresh()
+        self._refresh_group_item(key)
+
+    def _on_filter_toggled(self, checked: bool) -> None:
+        self._filter_unprocessed = bool(checked)
+        self._repopulate_group_list()
+        self.toolbar.refresh(self._session)
+
+    def _open_cleanup_list(self) -> None:
+        if self._session is None:
+            return
+        dialog = CleanupListDialog(self._context, self._session, self)
+        exec_and_release(dialog)
+
+    # ------------------------------------------------------------------ compare entry (N-10)
+    def _update_compare_button(self) -> None:
+        count = len(self.decision_panel.checked_files())
+        enabled = MIN_COMPARE_IMAGES <= count <= MAX_COMPARE_IMAGES
+        self.compare_button.setEnabled(enabled)
+        self.compare_button.setToolTip(
+            self._t("compare.action_tooltip") if enabled else self._t("compare.action_need")
+        )
+
+    def _open_compare_selected(self) -> None:
+        checked = self.decision_panel.checked_files()
+        if not MIN_COMPARE_IMAGES <= len(checked) <= MAX_COMPARE_IMAGES:
+            return
+        files = [
+            MediaFile(
+                path=Path(file.path),
+                relative_path=file.relative_path or Path(file.path).name,
+            )
+            for file in checked
+        ]
+        dialog = ImageCompareDialog(self._context, files, self)
+        exec_and_release(dialog)
+
+    # ------------------------------------------------------------------ Qt events
+    def _refresh_item_heights(self) -> None:
+        if not hasattr(self, "results_list"):
+            return
+        refresh_wrapped_heights(self.results_list, min_height=_GROUP_ROW_MIN_HEIGHT)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+        if watched is self.results_list.viewport() and event.type() == QEvent.Type.Resize:
+            self._refresh_item_heights()
+        return super().eventFilter(watched, event)
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._refresh_item_heights()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._refresh_item_heights()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         self._jobs.shutdown(500)
