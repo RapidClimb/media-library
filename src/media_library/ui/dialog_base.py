@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QGuiApplication, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
+    QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
+    QVBoxLayout,
     QWidget,
 )
 from shiboken6 import isValid
 
-from .endfield_polish import set_text_tone
+from .dialog_scaffold import DialogHeader, EmptyState
+from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton as QPushButton
+from .list_rows import apply_two_line_row
+
+if TYPE_CHECKING:
+    from ..app import AppContext
 
 _DIALOG_SCREEN_MARGIN = 24
 _DIALOG_SCREEN_EDGE = 8
@@ -133,6 +143,186 @@ class WrappedListDialog(CenteredDialog):
     def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         self._refresh_item_heights()
+
+
+class PositionPickerDialog(WrappedListDialog):
+    """Shared single-select list shell for book pickers and resume dialogs."""
+
+    I18N_PREFIX: str
+    DIALOG_OBJECT_NAME: str
+    LIST_OBJECT_NAME: str
+    TWO_LINE_ROWS: bool = False
+
+    def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._context = context
+        self._t = context.translator.tr
+        self.entries: list[Any] = []
+        self.load_error: str | None = None
+        self._prepare()
+        self.setObjectName(self.DIALOG_OBJECT_NAME)
+        self.setWindowTitle(self._t(f"{self.I18N_PREFIX}.title"))
+        self.setModal(True)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        self.setMinimumSize(640, 440)
+        self.resize(820, 580)
+        self._build_ui()
+        polish_endfield(self)
+        self._load_entries()
+        self._populate()
+        self._center_on_parent(parent)
+
+    def _prepare(self) -> None:
+        """Hook for subclasses that supply entries before loading."""
+
+    def _load_entries(self) -> None:
+        """Populate ``entries``; the default keeps entries supplied by ``_prepare``."""
+
+    def _build_ui(self) -> None:
+        t = self._t
+        key = self.I18N_PREFIX
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        root = QWidget(self)
+        root.setObjectName("root")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        outer.addWidget(root)
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(0)
+
+        close_button = QPushButton(t(f"{key}.close"), root)
+        close_button.setObjectName("secondaryButton")
+        close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_button.clicked.connect(self.reject)
+        header = DialogHeader(
+            root,
+            eyebrow=t(f"{key}.badge"),
+            title=t(f"{key}.title"),
+            description=t(f"{key}.intro"),
+            trailing=close_button,
+        )
+        self._header = header
+        header.add_to(layout)
+        layout.addSpacing(16)
+
+        self._summary_label = QLabel(root)
+        self._summary_label.setObjectName("playerContext")
+        self._summary_label.setWordWrap(True)
+        layout.addWidget(self._summary_label)
+        layout.addSpacing(12)
+
+        self._list = QListWidget(root)
+        self._list.setObjectName(self.LIST_OBJECT_NAME)
+        self._list.setAccessibleName(t(f"{key}.list.accessible"))
+        self._list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setWordWrap(True)
+        self._list.itemSelectionChanged.connect(self._update_open_button)
+        self._list.itemActivated.connect(self._on_item_activated)
+        layout.addWidget(self._list, 1)
+
+        self._empty_label = EmptyState(parent=root)
+        self._empty_label.hide()
+        layout.addWidget(self._empty_label, 1)
+
+        layout.addSpacing(12)
+        self._footer = QHBoxLayout()
+        self._footer.setSpacing(8)
+        self._footer.addStretch(1)
+        self._open_button = QPushButton(t(f"{key}.open"), root)
+        self._open_button.setObjectName("primaryButton")
+        self._open_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._open_button.clicked.connect(self._open_selected)
+        self._open_button.setEnabled(False)
+        self._footer.addWidget(self._open_button)
+        layout.addLayout(self._footer)
+
+    # ------------------------------------------------------------------ data
+    def _empty_texts(self) -> tuple[str, str]:
+        t = self._t
+        key = self.I18N_PREFIX
+        if self.load_error is not None:
+            return t(f"{key}.summary_empty"), t(f"{key}.load_failed", detail=self.load_error)
+        return t(f"{key}.summary_empty"), t(f"{key}.empty")
+
+    def _on_empty(self) -> None:
+        """Hook called after the empty state is shown."""
+
+    def _entry_text(self, entry: Any) -> str:
+        raise NotImplementedError
+
+    def _entry_tooltip(self, entry: Any) -> str:
+        raise NotImplementedError
+
+    def _entry_data(self, index: int, entry: Any) -> Any:
+        return index
+
+    def _entry_identity(self, entry: Any) -> str | int:
+        raise NotImplementedError
+
+    def _accept_entry(self, entry: Any) -> None:
+        raise NotImplementedError
+
+    def _populate(self) -> None:
+        t = self._t
+        self._list.clear()
+        if not self.entries:
+            self._list.hide()
+            title, detail = self._empty_texts()
+            self._empty_label.set_text(title, detail)
+            self._empty_label.show()
+            self._summary_label.hide()
+            self._open_button.setEnabled(False)
+            self._open_button.hide()
+            self._on_empty()
+            return
+        self._empty_label.hide()
+        self._summary_label.show()
+        self._open_button.show()
+        for index, entry in enumerate(self.entries):
+            row = QListWidgetItem(self._entry_text(entry))
+            row.setData(Qt.ItemDataRole.UserRole, self._entry_data(index, entry))
+            row.setToolTip(self._entry_tooltip(entry))
+            self._list.addItem(row)
+            if self.TWO_LINE_ROWS:
+                apply_two_line_row(self._list, row)
+        self._list.show()
+        self._summary_label.setText(t(f"{self.I18N_PREFIX}.summary", count=len(self.entries)))
+        self._refresh_item_heights()
+        self._list.setCurrentRow(0)
+        self._update_open_button()
+
+    # ------------------------------------------------------------------ actions
+    def _current_data(self) -> Any:
+        item = self._list.currentItem()
+        return None if item is None else item.data(Qt.ItemDataRole.UserRole)
+
+    def _current_entry(self) -> Any | None:
+        value = self._current_data()
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return self.entries[value] if 0 <= value < len(self.entries) else None
+
+    def _update_open_button(self) -> None:
+        self._open_button.setEnabled(self._current_entry() is not None)
+
+    def _on_item_activated(self, _item: QListWidgetItem) -> None:
+        self._open_selected()
+
+    def _open_selected(self) -> None:
+        entry = self._current_entry()
+        if entry is None:
+            return
+        self._accept_entry(entry)
+        self.accept()
+
+    def entry_row(self, key: str | int) -> int:
+        """Return the row of *key* or -1; handy for callers and tests."""
+        for row, entry in enumerate(self.entries):
+            if self._entry_identity(entry) == key:
+                return row
+        return -1
 
 
 class ToolDialog(CenteredDialog):

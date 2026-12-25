@@ -5,24 +5,30 @@ and per-file marks) and keeps every change in the in-memory
 :class:`~media_library.storage.decisions.DecisionSession`.  It never writes,
 deletes or moves files.  ``DecisionToolbar`` holds the filter / undo / read-only
 list actions that sit above the group list in both dialogs.
+``DecisionDialogBase`` owns the shared scan / report / decision lifecycle.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QProgressBar,
     QVBoxLayout,
     QWidget,
 )
 
+from ....media_files import MediaFile
 from ....storage.decisions import (
     MARK_ALTERNATIVE,
     MARK_DUPLICATE,
@@ -31,8 +37,12 @@ from ....storage.decisions import (
     DecisionFile,
     DecisionSession,
 )
+from ....tasks.jobs import JobEvent, JobManager, JobSpec
+from ...dialog_scaffold import DialogHeader, EmptyState
+from ...dialog_utils import exec_and_release
+from ...endfield_polish import polish_endfield, set_text_tone
 from ...endfield_widgets import ChamferButton
-from ...image_compare import MAX_COMPARE_IMAGES
+from ...image_compare import MAX_COMPARE_IMAGES, MIN_COMPARE_IMAGES, ImageCompareDialog
 
 _COMPARE_MARKS = (
     ("", ROLE_UNMARKED),
@@ -465,3 +475,448 @@ class DecisionToolbar(QWidget):
         self.undo_button.setEnabled(session.can_undo)
         self.list_button.setText(t("decision.list_action", count=counts.duplicate))
         self.list_button.setEnabled(True)
+
+
+class DecisionDialogBase(QDialog):
+    """Shared scan / report / per-group decision flow for both review dialogs."""
+
+    I18N_PREFIX: str
+    OBJECT_PREFIX: str
+    DIALOG_OBJECT_NAME: str
+    JOB_KEY: str
+    JOB_KIND: str
+    REPORT_CLASS: type[Any]
+    GROUP_ROW_MIN_HEIGHT: int
+    GROUP_ICON_SPACE: int = 0
+    HAS_EMPTY_STATE: bool = False
+    FOOTER_ORDER: tuple[str, ...]
+
+    def __init__(self, context: Any, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._context = context
+        self._t = context.translator.tr
+        self._service = self._create_service()
+        self._jobs = JobManager(self)
+        self._jobs.event.connect(self._on_job_event)
+        self._report: Any = None
+        self._session: DecisionSession | None = None
+        self._group_keys: list[str] = []
+        self._filter_unprocessed = False
+        self.setObjectName(self.DIALOG_OBJECT_NAME)
+        self.setWindowTitle(self._t(f"{self.I18N_PREFIX}.dialog_title"))
+        self.setModal(True)
+        self.resize(1020, 720)
+        self.setMinimumSize(840, 580)
+        self._build_ui()
+        polish_endfield(self)
+
+    # ------------------------------------------------------------------ properties
+    @property
+    def session(self) -> DecisionSession | None:
+        return self._session
+
+    @property
+    def group_keys(self) -> list[str]:
+        return list(self._group_keys)
+
+    # ------------------------------------------------------------------ subclass hooks
+    def _create_service(self) -> Any:
+        raise NotImplementedError
+
+    def _build_session(self, report: Any) -> DecisionSession:
+        raise NotImplementedError
+
+    def _summary_text(self, report: Any) -> str:
+        raise NotImplementedError
+
+    def _build_group_item(self, index: int, group: Any) -> QListWidgetItem:
+        raise NotImplementedError
+
+    def _configure_results_list(self, view: QListWidget) -> None:
+        """Hook for list-specific setup (for example a thumbnail icon size)."""
+
+    def _decision_panel_options(self) -> dict[str, Any]:
+        return {}
+
+    def _after_build_ui(self) -> None:
+        """Hook for subclass-only attributes after the shared layout exists."""
+
+    def _on_scan_started(self) -> None:
+        """Hook called after a new scan resets the shared report widgets."""
+
+    def _show_empty_report(self) -> None:
+        self.toolbar.setVisible(False)
+        self.results_list.clear()
+
+    def _show_results_report(self) -> None:
+        """Hook called before a non-empty report list is populated."""
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        t = self._t
+        prefix = self.I18N_PREFIX
+        obj = self.OBJECT_PREFIX
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(8)
+        self._header = DialogHeader(
+            self,
+            eyebrow=t(f"{prefix}.badge"),
+            title=t(f"{prefix}.dialog_title"),
+            description=t(f"{prefix}.description"),
+        )
+        self._header.add_to(layout)
+        self.status_label = QLabel(t(f"{prefix}.idle"), self)
+        self.status_label.setObjectName(f"{obj}Status")
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+        self.progress = QProgressBar(self)
+        self.progress.setObjectName(f"{obj}Progress")
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        layout.addWidget(self.progress)
+        self.summary_label = QLabel("", self)
+        self.summary_label.setObjectName(f"{obj}Summary")
+        self.summary_label.setWordWrap(True)
+        layout.addWidget(self.summary_label)
+
+        self.toolbar = DecisionToolbar(t, self)
+        self.toolbar.setVisible(False)
+        self.toolbar.filterToggled.connect(self._on_filter_toggled)
+        self.toolbar.undoRequested.connect(self._undo_last)
+        self.toolbar.listRequested.connect(self._open_cleanup_list)
+        layout.addWidget(self.toolbar)
+
+        self.results_container = QWidget(self)
+        results_row = QHBoxLayout(self.results_container)
+        results_row.setContentsMargins(0, 0, 0, 0)
+        results_row.setSpacing(12)
+        self.results_list = QListWidget(self.results_container)
+        self.results_list.setObjectName(f"{obj}Results")
+        self.results_list.setWordWrap(True)
+        self._configure_results_list(self.results_list)
+        self.results_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.results_list.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.results_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results_list.itemSelectionChanged.connect(self._on_group_selected)
+        self.results_list.viewport().installEventFilter(self)
+        results_row.addWidget(self.results_list, 3)
+        self.decision_panel = GroupDecisionPanel(
+            t,
+            files_title=t(f"{prefix}.files_title"),
+            compare_limit=t(f"{prefix}.compare_limit"),
+            **self._decision_panel_options(),
+            parent=self.results_container,
+        )
+        self.decision_panel.setVisible(False)
+        self.decision_panel.checkedChanged.connect(self._update_compare_button)
+        self.decision_panel.decisionsChanged.connect(self._on_decisions_changed)
+        results_row.addWidget(self.decision_panel, 2)
+        layout.addWidget(self.results_container, 1)
+
+        self.empty_state: EmptyState | None = None
+        if self.HAS_EMPTY_STATE:
+            self.empty_state = EmptyState(t(f"{prefix}.empty_title"), t(f"{prefix}.idle"), self)
+            layout.addWidget(self.empty_state, 1)
+
+        self.errors_label = QLabel("", self)
+        self.errors_label.setObjectName(f"{obj}Errors")
+        self.errors_label.setWordWrap(True)
+        set_text_tone(self.errors_label, "attention")
+        layout.addWidget(self.errors_label)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addStretch(1)
+        for name in self.FOOTER_ORDER:
+            footer.addWidget(self._build_footer_button(name))
+        layout.addLayout(footer)
+        self._after_build_ui()
+
+    def _build_footer_button(self, name: str) -> ChamferButton:
+        t = self._t
+        prefix = self.I18N_PREFIX
+        button = ChamferButton("", self)
+        if name == "compare":
+            button.setText(t("compare.action"))
+            button.setObjectName("secondaryButton")
+            button.setAutoDefault(False)
+            button.setEnabled(False)
+            button.setToolTip(t("compare.action_need"))
+            button.clicked.connect(self._open_compare_selected)
+            self.compare_button = button
+        elif name == "scan":
+            button.setText(t(f"{prefix}.scan"))
+            button.setObjectName("primaryButton")
+            button.clicked.connect(self.start_scan)
+            self.scan_button = button
+        elif name == "cancel":
+            button.setText(t(f"{prefix}.cancel"))
+            button.setObjectName("secondaryButton")
+            button.setAutoDefault(False)
+            button.setEnabled(False)
+            button.clicked.connect(lambda: self._jobs.cancel(self.JOB_KEY))
+            self.cancel_button = button
+        elif name == "close":
+            button.setText(t(f"{prefix}.close"))
+            button.setObjectName("secondaryButton")
+            button.setAutoDefault(False)
+            button.clicked.connect(self.accept)
+            self.close_button = button
+        else:
+            raise ValueError(f"Unknown footer button: {name}")
+        return button
+
+    # ------------------------------------------------------------------ scan lifecycle
+    def start_scan(self) -> None:
+        if self._jobs.is_active(self.JOB_KEY):
+            return
+        self.results_list.clear()
+        self._session = None
+        self._report = None
+        self._group_keys = []
+        self._filter_unprocessed = False
+        self.toolbar.reset()
+        self.toolbar.setVisible(False)
+        self.toolbar.refresh(None)
+        self.decision_panel.bind_session(None)
+        self.decision_panel.setVisible(False)
+        self._on_scan_started()
+        self.summary_label.setText("")
+        self.errors_label.setText("")
+        self.scan_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 0)
+        self.status_label.setText(self._t(f"{self.I18N_PREFIX}.scanning"))
+        set_text_tone(self.status_label, "muted")
+        if not self._jobs.start(
+            JobSpec(self.JOB_KEY, self.JOB_KIND, self._run_scan, group="heavy_disk")
+        ):
+            self._finish_controls()
+
+    def _run_scan(self, ctx: Any) -> Any:
+        return self._service.find(is_cancelled=ctx.is_cancelled, progress=ctx.report_progress)
+
+    def _finish_controls(self) -> None:
+        self.scan_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+        self.progress.setVisible(False)
+
+    def _progress_text(self, event: JobEvent) -> str:
+        return self._t(f"{self.I18N_PREFIX}.progress", done=event.done, total=event.total)
+
+    def _on_job_event(self, event: object) -> None:
+        if not isinstance(event, JobEvent) or event.key != self.JOB_KEY:
+            return
+        if event.event == "progress":
+            total = max(1, event.total)
+            self.progress.setRange(0, total)
+            self.progress.setValue(min(event.done, total))
+            self.status_label.setText(self._progress_text(event))
+        elif event.event == "finished":
+            self._finish_controls()
+            report = event.result
+            if isinstance(report, self.REPORT_CLASS):
+                self._report = report
+                self._render_report(report)
+        elif event.event in ("failed", "cancelled"):
+            self._finish_controls()
+            prefix = self.I18N_PREFIX
+            if event.event == "cancelled":
+                self.status_label.setText(self._t(f"{prefix}.cancelled"))
+            else:
+                self.status_label.setText(self._t(f"{prefix}.failed", detail=event.error or ""))
+                set_text_tone(self.status_label, "attention")
+
+    # ------------------------------------------------------------------ report rendering
+    def _render_report(self, report: Any) -> None:
+        t = self._t
+        prefix = self.I18N_PREFIX
+        self._report = report
+        if report.cancelled:
+            self.status_label.setText(t(f"{prefix}.cancelled"))
+            return
+        self._session = self._build_session(report)
+        self._group_keys = list(self._session.group_keys())
+        self._filter_unprocessed = False
+        self.toolbar.reset()
+        self.decision_panel.bind_session(self._session)
+        self.status_label.setText(t(f"{prefix}.done"))
+        set_text_tone(self.status_label, "muted")
+        self.summary_label.setText(self._summary_text(report))
+        self.errors_label.setText(
+            t(f"{prefix}.errors", count=len(report.errors)) if report.errors else ""
+        )
+        if not report.groups:
+            self._show_empty_report()
+            self._populate_group_files(-1)
+            self.toolbar.refresh(self._session)
+            return
+        self.toolbar.setVisible(True)
+        self._show_results_report()
+        self._repopulate_group_list(fallback_first=False)
+        self.toolbar.refresh(self._session)
+
+    def _repopulate_group_list(
+        self, select_key: str | None = None, *, fallback_first: bool = True
+    ) -> None:
+        report = self._report
+        session = self._session
+        if report is None or session is None:
+            return
+        current = self._current_group_key()
+        had_previous = select_key is not None or current is not None
+        previous = select_key or current
+        self.results_list.blockSignals(True)
+        try:
+            self.results_list.clear()
+            target_row = -1
+            for index, group in enumerate(report.groups):
+                key = self._group_keys[index]
+                if self._filter_unprocessed and session.is_processed(key):
+                    continue
+                self.results_list.addItem(self._build_group_item(index, group))
+                if key == previous and target_row < 0:
+                    target_row = self.results_list.count() - 1
+            if target_row < 0 and fallback_first and had_previous and self.results_list.count() > 0:
+                target_row = 0
+            if target_row >= 0:
+                self.results_list.setCurrentRow(target_row)
+        finally:
+            self.results_list.blockSignals(False)
+        self._on_group_selected()
+
+    def _current_group_key(self) -> str | None:
+        item = self.results_list.currentItem()
+        if item is None:
+            return None
+        key = item.data(Qt.ItemDataRole.UserRole)
+        return key if isinstance(key, str) else None
+
+    def _on_group_selected(self) -> None:
+        self._populate_group_files(self.results_list.currentRow())
+
+    def _populate_group_files(self, row: int) -> None:
+        item = self.results_list.item(row) if 0 <= row < self.results_list.count() else None
+        key = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self.decision_panel.load_group(key if isinstance(key, str) else None)
+        self.decision_panel.setVisible(isinstance(key, str))
+        self._update_compare_button()
+
+    def _refresh_group_item(self, key: str) -> None:
+        if self._report is None or self._session is None:
+            return
+        try:
+            index = self._group_keys.index(key)
+        except ValueError:
+            return
+        if index >= len(self._report.groups):
+            return
+        group = self._report.groups[index]
+        for row in range(self.results_list.count()):
+            item = self.results_list.item(row)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == key:
+                fresh = self._build_group_item(index, group)
+                item.setText(fresh.text())
+                item.setSizeHint(fresh.sizeHint())
+                item.setToolTip(fresh.toolTip())
+                return
+
+    # ------------------------------------------------------------------ decisions
+    def _on_decisions_changed(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        key = self._current_group_key()
+        if key is not None:
+            if self._filter_unprocessed and session.is_processed(key):
+                self._repopulate_group_list()
+            else:
+                self._refresh_group_item(key)
+        self.toolbar.refresh(session)
+
+    def _undo_last(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        key = session.undo()
+        if key is None:
+            return
+        self.toolbar.refresh(session)
+        if self._filter_unprocessed:
+            visible_key = key if not session.is_processed(key) else None
+            self._repopulate_group_list(select_key=visible_key)
+            return
+        if self._current_group_key() == key:
+            self.decision_panel.refresh()
+        self._refresh_group_item(key)
+
+    def _on_filter_toggled(self, checked: bool) -> None:
+        self._filter_unprocessed = bool(checked)
+        self._repopulate_group_list()
+        self.toolbar.refresh(self._session)
+
+    def _exec_dialog(self, dialog: QDialog) -> None:
+        exec_and_release(dialog)
+
+    def _open_cleanup_list(self) -> None:
+        if self._session is None:
+            return
+        from .cleanup_list_dialog import CleanupListDialog
+
+        self._exec_dialog(CleanupListDialog(self._context, self._session, self))
+
+    # ------------------------------------------------------------------ compare entry (N-10)
+    def _update_compare_button(self) -> None:
+        count = len(self.decision_panel.checked_files())
+        enabled = MIN_COMPARE_IMAGES <= count <= MAX_COMPARE_IMAGES
+        self.compare_button.setEnabled(enabled)
+        self.compare_button.setToolTip(
+            self._t("compare.action_tooltip") if enabled else self._t("compare.action_need")
+        )
+
+    def _open_compare_selected(self) -> None:
+        checked: list[DecisionFile] = self.decision_panel.checked_files()
+        if not MIN_COMPARE_IMAGES <= len(checked) <= MAX_COMPARE_IMAGES:
+            return
+        files = [
+            MediaFile(
+                path=Path(file.path),
+                relative_path=file.relative_path or Path(file.path).name,
+            )
+            for file in checked
+        ]
+        self._exec_dialog(ImageCompareDialog(self._context, files, self))
+
+    # ------------------------------------------------------------------ Qt events
+    def _refresh_item_heights(self) -> None:
+        if not hasattr(self, "results_list"):
+            return
+        refresh_wrapped_heights(
+            self.results_list,
+            min_height=self.GROUP_ROW_MIN_HEIGHT,
+            icon_space=self.GROUP_ICON_SPACE,
+        )
+
+    def eventFilter(self, watched, event) -> bool:  # Qt override
+        if watched is self.results_list.viewport() and event.type() == QEvent.Type.Resize:
+            self._refresh_item_heights()
+        return super().eventFilter(watched, event)
+
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
+        super().showEvent(event)
+        self._refresh_item_heights()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
+        super().resizeEvent(event)
+        self._refresh_item_heights()
+
+    def closeEvent(self, event) -> None:  # Qt override
+        self._jobs.shutdown(500)
+        super().closeEvent(event)
+
+    def done(self, result: int) -> None:
+        self._jobs.shutdown(500)
+        super().done(result)
