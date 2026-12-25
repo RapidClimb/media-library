@@ -53,6 +53,7 @@ from .main_window_base import MainWindowMixinBase
 from .paint_kit import SPACE_SCALE as S
 from .paint_kit import text_width, ui_font
 from .receipt_bar import ReceiptBar
+from .scan_receipt import ScanReceiptBar
 from .selection_bar import SelectionActionBar
 from .tag_drop_bar import TagDropBar
 from .widgets import LanguageComboBox
@@ -632,6 +633,7 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         self._receipt_bar.retry_requested.connect(self._retry_receipt)
         self._receipt_bar.dismiss_requested.connect(self._dismiss_receipt)
         self._receipt_bar.layout_changed.connect(self._position_receipt_bar)
+        self._scan_receipt_bar = ScanReceiptBar(self._t, self._stack)
         self._stack.installEventFilter(self)
         return content
 

@@ -57,7 +57,10 @@ class ActivityMixin(MainWindowMixinBase):
         self._activity_button.setAccessibleName(text)
 
     def _on_activity_record_finished(self, record: object) -> None:
-        if not isinstance(record, ActivityRecord) or record.status != "succeeded":
+        if not isinstance(record, ActivityRecord):
+            return
+        self._handle_scan_activity_finished(record)
+        if record.status != "succeeded":
             return
         self._activity_button.setProperty("activityFlash", True)
         self._activity_button.update()

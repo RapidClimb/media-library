@@ -986,6 +986,7 @@ class CatalogMixin(MainWindowMixinBase):
             bar.raise_()
         self._position_tag_drop_bar()
         self._position_receipt_bar()
+        self._position_scan_receipt_bar()
 
     def _position_tag_drop_bar(self) -> None:
         """Anchor the compact tag drop bar above the selection bar."""

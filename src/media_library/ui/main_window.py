@@ -66,6 +66,7 @@ from .main_window_fulltext import FullTextMixin
 from .main_window_game_progress import GameProgressMixin
 from .main_window_games import GamesMixin, _ActiveGame
 from .main_window_metadata import MetadataSyncMixin
+from .main_window_onboarding import OnboardingMixin
 from .main_window_scan import ScanMixin
 from .main_window_session import SessionStateMixin
 from .main_window_unavailable import UnavailableMixin
@@ -107,6 +108,7 @@ class MainWindow(
     SessionStateMixin,
     DropImportMixin,
     ActivityMixin,
+    OnboardingMixin,
     UnavailableMixin,
     QMainWindow,
 ):
@@ -215,6 +217,7 @@ class MainWindow(
         self._build_ui()
         self._init_drop_import()
         self._init_activity_service()
+        self._init_onboarding()
         self._init_unavailable_monitor()
         self._delegate.cover_ready.connect(self._list_view.viewport().update)
         self._restore_view_state()
@@ -621,6 +624,14 @@ class MainWindow(
         if hasattr(self, "_tag_drop_bar"):
             self._tag_drop_bar.retranslate(t)
             self._sync_tag_drop_bar()
+        scan_bar = getattr(self, "_scan_receipt_bar", None)
+        if scan_bar is not None:
+            scan_bar.retranslate(t)
+            if not scan_bar.isHidden():
+                self._position_scan_receipt_bar()
+        wizard = getattr(self, "_first_run_wizard", None)
+        if wizard is not None:
+            wizard.retranslate()
         if self._last_receipt is not None and hasattr(self, "_receipt_bar"):
             self._receipt_bar.set_receipt(self._last_receipt, t)
             self._position_receipt_bar()
@@ -660,6 +671,7 @@ class MainWindow(
             self._context.startup_timing.setdefault("background_started", time.perf_counter())
             self._start_scan()
             self._start_mixed_scan()
+            self._maybe_show_first_run_wizard()
 
     def _log_startup_timing(self) -> None:
         timing = self._context.startup_timing
@@ -698,6 +710,7 @@ class MainWindow(
                 self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
             self._game_timer.stop()
             self._update_game_status_label()
+        self._close_onboarding_wizard()
         self._flush_session_state_on_close()
         self._startup_timer.stop()
         self._unavailable_timer.stop()

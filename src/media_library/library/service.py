@@ -573,7 +573,7 @@ class LibraryService:
             )
             connection.commit()
             logger.info("Library folder offline; history retained: %s", row["last_known_path"])
-            return RootScanResult(root_id, category, "offline", None, 0, 0)
+            return RootScanResult(root_id, category, "offline", None, 0, 0, failed=1)
         rules = self.get_scan_rules(root_id)
 
         def ignored(name: str) -> bool:
@@ -611,15 +611,21 @@ class LibraryService:
                     removed_ids.append(old_id)
                     connection.execute("DELETE FROM library_items WHERE id = ?", (old_id,))
             indexed = 0
+            added = 0
+            updated = 0
+            skipped = 0
+            failed = 0
             seen_item_ids: set[int] = set()
             cover_listing_cache: dict[Path, dict[str, str]] = {}
             for entry in entries:
                 if ignored(entry.name):
+                    skipped += 1
                     continue
                 try:
                     is_directory = entry.is_dir()
                     stat = entry.stat()
                 except OSError:
+                    failed += 1
                     logger.warning(
                         "Skipping unreadable top-level entry %s", entry.path, exc_info=True
                     )
@@ -650,6 +656,7 @@ class LibraryService:
                         or was_missing
                     )
                     if fields_changed:
+                        updated += 1
                         connection.execute(
                             """
                             UPDATE library_items SET
@@ -670,6 +677,8 @@ class LibraryService:
                                 item_id,
                             ),
                         )
+                    else:
+                        skipped += 1
                     if search_changed:
                         changed_search_ids.append(item_id)
                     # Folder mtime changes whenever a top-level cover file is
@@ -692,6 +701,7 @@ class LibraryService:
                             listing_cache=cover_listing_cache,
                         )
                 else:
+                    added += 1
                     cursor = connection.execute(
                         """
                         INSERT INTO library_items (
@@ -775,6 +785,10 @@ class LibraryService:
                 indexed,
                 missing_count,
                 new_item_ids=tuple(new_item_ids),
+                added=added,
+                updated=updated,
+                skipped=skipped,
+                failed=failed,
             )
         except Exception as exc:
             connection.rollback()
@@ -788,7 +802,9 @@ class LibraryService:
             except sqlite3.Error:
                 connection.rollback()
             logger.exception("Could not scan library folder %s", root_dir)
-            return RootScanResult(root_id, category, "error", str(root_dir), 0, 0, message)
+            return RootScanResult(
+                root_id, category, "error", str(root_dir), 0, 0, message, failed=1
+            )
 
     @staticmethod
     def _sync_local_cover(

@@ -140,6 +140,10 @@ class RootScanResult:
     missing: int
     error: str | None = None
     new_item_ids: tuple[int, ...] = ()
+    added: int = 0
+    updated: int = 0
+    skipped: int = 0
+    failed: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +166,22 @@ class ScanReport:
     @property
     def error_count(self) -> int:
         return sum(result.status == "error" for result in self.roots)
+
+    @property
+    def added_count(self) -> int:
+        return sum(result.added for result in self.roots)
+
+    @property
+    def updated_count(self) -> int:
+        return sum(result.updated for result in self.roots)
+
+    @property
+    def skipped_count(self) -> int:
+        return sum(result.skipped for result in self.roots)
+
+    @property
+    def failed_count(self) -> int:
+        return sum(result.failed for result in self.roots)
 
 
 @dataclass(frozen=True, slots=True)
