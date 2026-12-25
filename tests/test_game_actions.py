@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from media_library import games as games_module
 from media_library.app import bootstrap
 from media_library.database import MIGRATIONS, Database, apply_migrations
 from media_library.games import (
@@ -783,7 +782,9 @@ def test_process_count_helpers_match_directory_subtrees_and_names(tmp_path: Path
 
 
 def test_list_processes_degrades_safely_without_windows_kernel(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(games_module, "kernel32", None)
+    import media_library.game_process as game_process_module
+
+    monkeypatch.setattr(game_process_module, "kernel32", None)
     assert list_processes() == []
 
 
@@ -806,6 +807,8 @@ def test_count_helpers_use_the_patched_process_list(monkeypatch, tmp_path: Path)
         ProcessInfo(pid=10, name="Game.exe", executable_path=str(folder / "Game.exe")),
         ProcessInfo(pid=11, name="Game.exe", executable_path=str(tmp_path / "Elsewhere.exe")),
     ]
-    monkeypatch.setattr(games_module, "list_processes", lambda: fake)
+    import media_library.game_process as game_process_module
+
+    monkeypatch.setattr(game_process_module, "list_processes", lambda: fake)
     assert count_processes_in_directory(folder) == 1
     assert count_processes_by_name("game.exe") == 2
