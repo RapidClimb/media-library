@@ -74,6 +74,22 @@ def manual_cover_filename(item_id: int) -> str:
     return f"manual_{int(item_id)}.jpg"
 
 
+def _safe_stored_filename(filename: object) -> str | None:
+    """Accept only a plain cover file name stored by earlier versions."""
+    if not isinstance(filename, str):
+        return None
+    if (
+        not filename
+        or filename in {".", ".."}
+        or "/" in filename
+        or "\\" in filename
+        or ":" in filename
+        or Path(filename).name != filename
+    ):
+        return None
+    return filename
+
+
 def _store_cover_image(image: Image.Image, destination: Path) -> bool:
     destination = Path(destination)
     temporary = destination.with_name(
@@ -142,9 +158,11 @@ def resolve_cover_source(
 ) -> CoverState:
     """Resolve one item's active cover using the documented priority order."""
     if manual_filename:
-        candidate = Path(covers_dir) / str(manual_filename)
-        if candidate.is_file():
-            return CoverState(source="manual", path=str(candidate), detail=str(manual_filename))
+        safe_manual = _safe_stored_filename(manual_filename)
+        if safe_manual is not None:
+            candidate = Path(covers_dir) / safe_manual
+            if candidate.is_file():
+                return CoverState(source="manual", path=str(candidate), detail=str(safe_manual))
     if provider_id and provider_item_id:
         candidate = Path(covers_dir) / cover_filename(str(provider_id), str(provider_item_id))
         if candidate.is_file():
@@ -152,11 +170,15 @@ def resolve_cover_source(
                 source="provider", path=str(candidate), detail=f"{provider_id}:{provider_item_id}"
             )
     if local_relative and available:
-        candidate = resolve_local_cover_path(
-            item_path, is_folder=is_folder, relative=str(local_relative)
-        )
-        if candidate.is_file():
-            return CoverState(source="local", path=str(candidate), detail=str(local_relative))
+        local_candidate: Path | None = None
+        try:
+            local_candidate = resolve_local_cover_path(
+                item_path, is_folder=is_folder, relative=str(local_relative)
+            )
+        except ValueError:
+            pass
+        if local_candidate is not None and local_candidate.is_file():
+            return CoverState(source="local", path=str(local_candidate), detail=str(local_relative))
     return CoverState(source="none")
 
 
@@ -185,7 +207,10 @@ class CoverService:
         record = self.manual_cover_record(item_id)
         if record is None:
             return None
-        candidate = self.paths.covers_dir / record.stored_filename
+        filename = _safe_stored_filename(record.stored_filename)
+        if filename is None:
+            return None
+        candidate = self.paths.covers_dir / filename
         return candidate if candidate.is_file() else None
 
     def set_manual_cover(self, item_id: int, source_path: str | Path) -> Path:
@@ -222,9 +247,10 @@ class CoverService:
         with self.database.connection() as connection:
             connection.execute("DELETE FROM item_manual_covers WHERE item_id = ?", (int(item_id),))
             connection.commit()
-        generated = self.paths.covers_dir / record.stored_filename
+        filename = _safe_stored_filename(record.stored_filename)
+        generated = self.paths.covers_dir / filename if filename is not None else None
         try:
-            if generated.parent == self.paths.covers_dir:
+            if generated is not None and generated.parent == self.paths.covers_dir:
                 generated.unlink(missing_ok=True)
         except OSError:
             logger.warning("Could not remove manual cover copy %s", generated)

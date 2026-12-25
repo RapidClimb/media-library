@@ -345,9 +345,12 @@ def _read_zip_member(
         return None
     try:
         with archive.open(info) as handle:
-            return handle.read(limit + 1)[:limit]
+            data = handle.read(limit + 1)
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, EOFError):
         return None
+    if len(data) > limit:
+        return None
+    return data
 
 
 def _epub_rootfile_name(archive: zipfile.ZipFile) -> str | None:
@@ -646,9 +649,11 @@ def _parse_flac_tags(path: Path) -> dict[str, object] | None:
 def _parse_ogg_tags(path: Path) -> dict[str, object] | None:
     packets: list[bytes] = []
     current = bytearray()
+    pages = 0
     try:
         with path.open("rb") as handle:
-            while len(packets) < 2:
+            while len(packets) < 2 and pages < 512:
+                pages += 1
                 header = handle.read(27)
                 if len(header) < 27 or header[:4] != b"OggS":
                     break
@@ -656,11 +661,14 @@ def _parse_ogg_tags(path: Path) -> dict[str, object] | None:
                 table = handle.read(segments_count)
                 if len(table) < segments_count:
                     break
-                payload_bytes = handle.read(sum(table))
-                if len(payload_bytes) < sum(table):
+                payload_size = sum(table)
+                payload_bytes = handle.read(payload_size)
+                if len(payload_bytes) < payload_size:
                     break
                 offset = 0
                 for lace in table:
+                    if len(current) + lace > MAX_AUDIO_TAG_BYTES:
+                        return None
                     current.extend(payload_bytes[offset : offset + lace])
                     offset += lace
                     if lace < 255:
@@ -967,7 +975,21 @@ def discover_local_cover(
 
 
 def resolve_local_cover_path(item_path: Path, *, is_folder: bool, relative: str) -> Path:
-    """Resolve a stored relative local cover path back to a read-only path."""
+    """Resolve a stored relative local cover path back to a read-only path.
+
+    Only a plain file name produced by :func:`discover_local_cover` is accepted,
+    so a damaged or tampered database cannot point outside the item folder.
+    """
+    if (
+        not isinstance(relative, str)
+        or not relative
+        or relative in {".", ".."}
+        or "/" in relative
+        or "\\" in relative
+        or ":" in relative
+        or Path(relative).name != relative
+    ):
+        raise ValueError("Local cover path must be a plain file name.")
     if is_folder:
         return item_path / relative
     return item_path.parent / relative

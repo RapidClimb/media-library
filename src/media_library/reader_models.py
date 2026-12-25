@@ -6,6 +6,7 @@ import logging
 import posixpath
 import re
 import zipfile
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -357,7 +358,16 @@ def _read_archive_member(archive: zipfile.ZipFile, member: str, *, limit: int, l
     try:
         with archive.open(member) as handle:
             data = handle.read(limit + 1)
-    except (KeyError, zipfile.BadZipFile, OSError, RuntimeError) as exc:
+    except (
+        KeyError,
+        zipfile.BadZipFile,
+        OSError,
+        RuntimeError,
+        NotImplementedError,
+        ValueError,
+        EOFError,
+        zlib.error,
+    ) as exc:
         raise ReaderError(f"无法读取 {label}：{exc}") from exc
     if len(data) > limit:
         raise ReaderError(f"{label}超过了安全读取上限")

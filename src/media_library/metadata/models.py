@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from .url_safety import UrlSafetyError, validate_candidate_cover_url
+
 METADATA_FIELDS: tuple[str, ...] = (
     "title",
     "original_title",
@@ -71,8 +73,11 @@ class MetadataCandidate:
             raise ValueError("Candidate confidence must be between 0 and 100.")
         if self.source_url and not self.source_url.casefold().startswith(("http://", "https://")):
             raise ValueError("Candidate source_url must be an http(s) URL.")
-        if self.cover_url and not self.cover_url.casefold().startswith(("http://", "https://")):
-            raise ValueError("Candidate cover_url must be an http(s) URL.")
+        if self.cover_url:
+            try:
+                validate_candidate_cover_url(self.provider_id, self.cover_url)
+            except UrlSafetyError as exc:
+                raise ValueError(f"Candidate cover_url is not allowed: {exc}") from None
 
     def field_values(self) -> dict[str, str]:
         """Return the non-empty metadata fields carried by this candidate."""

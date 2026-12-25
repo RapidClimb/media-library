@@ -173,9 +173,10 @@ class LocalMetadataService:
             if not path.is_file() or path.stat().st_size > limit:
                 return None
             with path.open("rb") as handle:
-                return handle.read(limit)
+                data = handle.read(limit + 1)
         except OSError:
             return None
+        return data if len(data) <= limit else None
 
     def _collect_candidates(
         self,

@@ -29,6 +29,9 @@ from .reader_models import (
 
 MAX_TOC_ENTRIES = 500
 _MAX_TOC_LEVEL = 4
+_MAX_EPUB_ENTRIES = 4096
+_MAX_EPUB_CHAPTERS = 4096
+_MAX_EPUB_TOTAL_CHAPTER_BYTES = 128 * 1024 * 1024
 
 
 def _clean_toc_title(raw: str) -> str:
@@ -283,9 +286,12 @@ def _parse_opf(
         elif name == "spine":
             spine_toc = (element.get("toc") or "").strip()
 
+    if len(spine) > _MAX_EPUB_CHAPTERS:
+        raise ReaderError("EPUB 章节数量超过了安全读取上限")
     opf_dir = posixpath.dirname(actual_opf)
     chapters: list[BookChapter] = []
     chapter_targets: dict[str, int] = {}
+    total_chapter_bytes = 0
     for idref in spine:
         entry = manifest.get(idref)
         if entry is None:
@@ -297,6 +303,9 @@ def _parse_opf(
         data = _read_archive_member(
             archive, member, limit=_MAX_EPUB_CHAPTER_BYTES, label=f"EPUB 章节 {target}"
         )
+        total_chapter_bytes += len(data)
+        if total_chapter_bytes > _MAX_EPUB_TOTAL_CHAPTER_BYTES:
+            raise ReaderError("EPUB 正文总大小超过了安全读取上限")
         chapter_title, text = _extract_xhtml(data)
         if text.strip():
             chapter_targets[target.casefold()] = len(chapters)
@@ -305,15 +314,32 @@ def _parse_opf(
     return book_title, chapters, toc
 
 
+def _validate_epub_archive(archive: zipfile.ZipFile) -> None:
+    infos = archive.infolist()
+    if len(infos) > _MAX_EPUB_ENTRIES:
+        raise ReaderError("EPUB 归档条目过多，已拒绝读取")
+    for info in infos:
+        if info.flag_bits & 0x1:
+            raise ReaderError("EPUB 已加密，无法打开")
+
+
 def load_epub(path: Path | str) -> BookContent:
     """Load an EPUB's title, spine text and table of contents."""
     target = Path(path)
     try:
         with zipfile.ZipFile(target) as archive:
+            _validate_epub_archive(archive)
             names = _member_names(archive)
             opf_path = _read_container_rootfile(archive, names)
             book_title, chapters, toc = _parse_opf(archive, names, opf_path)
-    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError) as exc:
+    except (
+        zipfile.BadZipFile,
+        OSError,
+        KeyError,
+        RuntimeError,
+        NotImplementedError,
+        ValueError,
+    ) as exc:
         raise ReaderError(f"无法打开 EPUB：{exc}") from exc
     return BookContent(
         path=target,

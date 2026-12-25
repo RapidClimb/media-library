@@ -20,14 +20,28 @@ from collections.abc import Callable, Mapping
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
-from urllib.request import ProxyHandler, Request, build_opener, getproxies
+from urllib.request import getproxies
 
 from .. import __version__
 from ..settings import PROXY_MODES, normalize_proxy_url
 from .covers import MAX_COVER_BYTES, cover_filename, save_cover_jpeg
 from .models import METADATA_FIELD_MAX_LENGTHS, MetadataCandidate, MetadataQuery
+from .url_safety import (
+    BANGUMI_API_HOSTS,
+    BANGUMI_COVER_HOSTS,
+    STEAM_API_HOSTS,
+    STEAM_COVER_HOSTS,
+    TMDB_API_HOSTS,
+    TMDB_COVER_HOSTS,
+    VNDB_API_HOSTS,
+    VNDB_COVER_HOSTS,
+    UrlSafetyError,
+    normalize_cover_url,
+    open_cover_url,
+    open_public_https_url,
+    validate_cover_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +116,8 @@ class OnlineMetadataProvider:
     online_lookup_enabled = True
     identify_only = False
     min_interval_seconds = 0.9
+    cover_hosts: tuple[str, ...] = ()
+    api_hosts: tuple[str, ...] = ()
 
     @property
     def configured(self) -> bool:
@@ -122,6 +138,9 @@ class OnlineMetadataProvider:
     ) -> None:
         self._settings_supplier = settings_supplier
         self._http_request = http_request or self._default_http_request
+        self._cover_http_request = (
+            self._default_cover_request if http_request is None else self._injected_cover_request
+        )
         self._timeout = max(1.0, float(timeout))
         self._min_interval = (
             self.min_interval_seconds if min_interval is None else max(0.0, float(min_interval))
@@ -168,7 +187,7 @@ class OnlineMetadataProvider:
             try:
                 proxy = normalize_proxy_url(env_proxy)
             except ValueError:
-                proxy = env_proxy
+                return {}
             return {"http": proxy, "https": proxy}
         if mode not in PROXY_MODES:
             mode = "system"
@@ -189,17 +208,31 @@ class OnlineMetadataProvider:
     def _default_http_request(
         self, method: str, url: str, headers: Mapping[str, str], body: bytes | None
     ) -> tuple[int, bytes]:
-        opener = build_opener(ProxyHandler(self._proxy_map()))
-        request = Request(url, data=body, headers=dict(headers), method=method)
-        try:
-            with opener.open(request, timeout=self._timeout) as response:
-                return int(response.status), response.read(MAX_RESPONSE_BYTES + 1)
-        except HTTPError as exc:
-            try:
-                payload = exc.read(MAX_RESPONSE_BYTES + 1)
-            except Exception:
-                payload = b""
-            return int(exc.code), payload
+        allowed_hosts = self.api_hosts or None
+        return open_public_https_url(
+            url=url,
+            headers=headers,
+            timeout=self._timeout,
+            proxy_map=self._proxy_map(),
+            max_bytes=MAX_RESPONSE_BYTES,
+            allowed_hosts=allowed_hosts,
+            method=method,
+            body=body,
+        )
+
+    def _injected_cover_request(self, url: str, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        return self._http_request("GET", url, headers, None)
+
+    def _default_cover_request(self, url: str, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        return open_cover_url(
+            provider_id=self.provider_id,
+            url=url,
+            headers=headers,
+            timeout=self._timeout,
+            proxy_map=self._proxy_map(),
+            max_bytes=MAX_COVER_BYTES,
+            allowed_hosts=self.cover_hosts,
+        )
 
     def _wait_turn(self) -> None:
         if self._min_interval <= 0:
@@ -326,6 +359,15 @@ class OnlineMetadataProvider:
         voice_actors: str | None = None,
         cover_url: str | None = None,
     ) -> MetadataCandidate:
+        safe_cover_url = (
+            normalize_cover_url(self.provider_id, cover_url, allowed_hosts=self.cover_hosts)
+            if cover_url
+            else None
+        )
+        if cover_url and safe_cover_url is None:
+            logger.info(
+                "Ignoring disallowed cover URL from %s for item %s", self.provider_id, item_id
+            )
         return MetadataCandidate(
             provider_id=self.provider_id,
             provider_item_id=str(item_id),
@@ -345,12 +387,34 @@ class OnlineMetadataProvider:
             voice_actors=_clean_text(
                 voice_actors, maximum=METADATA_FIELD_MAX_LENGTHS["voice_actors"]
             ),
-            cover_url=cover_url,
+            cover_url=safe_cover_url,
         )
 
     def cache_cover(self, candidate: MetadataCandidate, covers_dir: Path) -> Path | None:
         """Download a candidate cover after explicit binding; failures are non-fatal."""
         if not candidate.cover_url or not self.provider_id:
+            return None
+        if candidate.provider_id != self.provider_id:
+            logger.info(
+                "Cover download rejected: provider mismatch (%s != %s)",
+                candidate.provider_id,
+                self.provider_id,
+            )
+            return None
+        try:
+            cover_url = validate_cover_url(
+                self.provider_id,
+                candidate.cover_url,
+                allowed_hosts=self.cover_hosts,
+                allow_protocol_relative=False,
+            )
+        except UrlSafetyError as exc:
+            logger.info(
+                "Cover download rejected for %s/%s: %s",
+                self.provider_id,
+                candidate.provider_item_id,
+                exc,
+            )
             return None
         destination = Path(covers_dir) / cover_filename(
             self.provider_id, candidate.provider_item_id
@@ -358,18 +422,33 @@ class OnlineMetadataProvider:
         try:
             with self._lock:
                 self._wait_turn()
-                status, raw = self._http_request(
-                    "GET",
-                    candidate.cover_url,
+                status, raw = self._cover_http_request(
+                    cover_url,
                     {"User-Agent": USER_AGENT, "Accept": "image/*"},
-                    None,
                 )
-            if status < 200 or status >= 300 or len(raw) > MAX_COVER_BYTES:
-                logger.info("Cover download rejected for %s (HTTP %s)", candidate.cover_url, status)
+            if status < 200 or status >= 300:
+                logger.info(
+                    "Cover download rejected for %s/%s (HTTP %s)",
+                    self.provider_id,
+                    candidate.provider_item_id,
+                    status,
+                )
+                return None
+            if len(raw) > MAX_COVER_BYTES:
+                logger.info(
+                    "Cover download rejected for %s/%s (response too large)",
+                    self.provider_id,
+                    candidate.provider_item_id,
+                )
                 return None
             return destination if save_cover_jpeg(raw, destination) else None
-        except Exception:
-            logger.info("Cover download failed for %s", candidate.cover_url, exc_info=True)
+        except Exception as exc:
+            logger.info(
+                "Cover download failed for %s/%s (%s)",
+                self.provider_id,
+                candidate.provider_item_id,
+                type(exc).__name__,
+            )
             return None
 
 
@@ -377,6 +456,8 @@ class SteamProvider(OnlineMetadataProvider):
     provider_id = "steam"
     display_name = "Steam"
     min_interval_seconds = 0.8
+    cover_hosts = STEAM_COVER_HOSTS
+    api_hosts = STEAM_API_HOSTS
 
     @staticmethod
     def _locale(query: MetadataQuery) -> str:
@@ -441,6 +522,8 @@ class BangumiProvider(OnlineMetadataProvider):
     provider_id = "bangumi"
     display_name = "Bangumi"
     min_interval_seconds = 0.9
+    cover_hosts = BANGUMI_COVER_HOSTS
+    api_hosts = BANGUMI_API_HOSTS
 
     @staticmethod
     def _subject_type(category: str) -> int:
@@ -541,8 +624,6 @@ class BangumiProvider(OnlineMetadataProvider):
                     if isinstance(candidate_url, str) and candidate_url.strip():
                         cover_url = candidate_url.strip()
                         break
-            if cover_url and cover_url.startswith("//"):
-                cover_url = "https:" + cover_url
             results.append(
                 self._candidate(
                     item_id=subject_id,
@@ -585,6 +666,8 @@ class VndbProvider(OnlineMetadataProvider):
     provider_id = "vndb"
     display_name = "VNDB"
     min_interval_seconds = 0.9
+    cover_hosts = VNDB_COVER_HOSTS
+    api_hosts = VNDB_API_HOSTS
 
     def _search_source(self, term: str, query: MetadataQuery) -> list[MetadataCandidate]:
         payload = self._request_json(
@@ -647,6 +730,8 @@ class TmdbProvider(OnlineMetadataProvider):
     provider_id = "tmdb"
     display_name = "TMDB"
     min_interval_seconds = 0.8
+    cover_hosts = TMDB_COVER_HOSTS
+    api_hosts = TMDB_API_HOSTS
 
     def _credentials(self) -> tuple[str, str]:
         """Return ``(api_key, access_token)``; environment variables override settings."""

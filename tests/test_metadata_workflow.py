@@ -41,6 +41,7 @@ class _CountingProvider(OnlineMetadataProvider):
     provider_id = "fake"
     display_name = "Fake"
     min_interval_seconds = 0
+    cover_hosts = ("example.org",)
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -77,7 +78,7 @@ def test_online_cache_roundtrip_stats_ttl_clear_and_malformed(tmp_path: Path) ->
         voice_actors="Narrator",
         release_date="2011-04-19",
         description="desc",
-        cover_url="https://example.org/cover.jpg",
+        cover_url="https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/10/header.jpg",
     )
     key = cache.make_key("steam", "Portal  2", "games", "zh_CN")
     cache.put(

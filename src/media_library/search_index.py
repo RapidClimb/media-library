@@ -232,13 +232,6 @@ def _id_chunks(item_ids: list[int], size: int = 400) -> list[list[int]]:
     return [item_ids[offset : offset + size] for offset in range(0, len(item_ids), size)]
 
 
-def _delete_bookmark(connection: sqlite3.Connection, bookmark_id: int) -> None:
-    connection.execute(
-        "DELETE FROM library_search WHERE entity_type = 'bookmark' AND entity_id = ?",
-        (str(int(bookmark_id)),),
-    )
-
-
 def _rebuild_short_table(connection: sqlite3.Connection) -> None:
     _create_short_table(connection)
     connection.execute(f"DELETE FROM {SHORT_TABLE}")
@@ -478,6 +471,10 @@ def ensure(connection: sqlite3.Connection) -> bool:
         return True
     except sqlite3.Error:
         logger.exception("Full-text index unavailable; falling back to LIKE search")
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
         return False
 
 
@@ -641,12 +638,16 @@ def search_entity_ids(
         # A dropped short companion or damaged FTS table is rebuilt once when
         # detectable; if that still fails the caller safely falls back to LIKE.
         try:
+            connection.rollback()
             if _metadata_index_needs_rebuild(connection):
                 rebuild(connection)
                 connection.commit()
                 return _run_plan(connection, plan, entity_type, include_text=include_text)
         except sqlite3.Error:
-            pass
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
         logger.exception("Full-text query failed; falling back to LIKE search")
         return None
 

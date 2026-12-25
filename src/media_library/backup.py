@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import threading
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +32,8 @@ FULL_BACKUP_SUFFIX = ".mlfull.zip"
 ALLOWED_FULL_BACKUP_ENTRIES = frozenset({"library.db", "config.json", "playback_volumes.json"})
 METADATA_EXPORT_FORMAT = "media-library-metadata"
 METADATA_IMPORT_ORIGINS = frozenset({"manual", "local", "provider"})
+MAX_FULL_BACKUP_MANIFEST_BYTES = 16 * 1024 * 1024
+_ZIP_COPY_CHUNK_BYTES = 1024 * 1024
 
 _REQUIRED_TABLES = {
     "schema_migrations",
@@ -487,7 +490,21 @@ class BackupService:
                 if "manifest.json" not in names:
                     raise BackupError("Full backup package is missing manifest.json")
                 try:
-                    manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                    with archive.open("manifest.json") as handle:
+                        manifest_bytes = handle.read(MAX_FULL_BACKUP_MANIFEST_BYTES + 1)
+                except (
+                    zipfile.BadZipFile,
+                    OSError,
+                    RuntimeError,
+                    NotImplementedError,
+                    ValueError,
+                    zlib.error,
+                ) as exc:
+                    raise BackupError(f"Full backup manifest could not be read: {exc}") from exc
+                if len(manifest_bytes) > MAX_FULL_BACKUP_MANIFEST_BYTES:
+                    raise BackupError("Full backup manifest is too large")
+                try:
+                    manifest = json.loads(manifest_bytes.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                     raise BackupError(f"Full backup manifest is not valid JSON: {exc}") from exc
                 manifest = self._validate_full_manifest(manifest)
@@ -495,17 +512,38 @@ class BackupService:
                 for name, info in files.items():
                     if name not in names:
                         raise BackupError(f"Full backup package is missing {name}")
-                    try:
-                        data = archive.read(name)
-                    except (zipfile.BadZipFile, OSError) as exc:
-                        raise BackupError(f"Full backup file is damaged: {name} ({exc})") from exc
-                    if len(data) != int(info["size"]):
-                        raise BackupError(f"Full backup file size mismatch: {name}")
-                    if hashlib.sha256(data).hexdigest() != str(info["sha256"]).lower():
-                        raise BackupError(f"Full backup file checksum mismatch: {name}")
+                    expected_size = int(info["size"])
                     target = staging / name
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(data)
+                    digest = hashlib.sha256()
+                    written = 0
+                    try:
+                        with archive.open(name) as member, target.open("wb") as output:
+                            while True:
+                                chunk = member.read(_ZIP_COPY_CHUNK_BYTES)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                if written > expected_size:
+                                    raise BackupError(f"Full backup file size mismatch: {name}")
+                                digest.update(chunk)
+                                output.write(chunk)
+                    except BackupError:
+                        raise
+                    except (
+                        zipfile.BadZipFile,
+                        OSError,
+                        RuntimeError,
+                        NotImplementedError,
+                        ValueError,
+                        EOFError,
+                        zlib.error,
+                    ) as exc:
+                        raise BackupError(f"Full backup file is damaged: {name} ({exc})") from exc
+                    if written != expected_size:
+                        raise BackupError(f"Full backup file size mismatch: {name}")
+                    if digest.hexdigest() != str(info["sha256"]).lower():
+                        raise BackupError(f"Full backup file checksum mismatch: {name}")
             self._validate_database(staging / "library.db")
             if (staging / "config.json").is_file():
                 try:
@@ -527,7 +565,7 @@ class BackupService:
             return manifest
         except BackupError:
             raise
-        except (zipfile.BadZipFile, OSError) as exc:
+        except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, ValueError) as exc:
             raise BackupError(f"Not a readable full backup package: {exc}") from exc
 
     @staticmethod
@@ -623,6 +661,8 @@ class BackupService:
             raise BackupError("Metadata export has no library_items table")
         if not isinstance(tables.get("item_metadata_fields", []), list):
             raise BackupError("Metadata export has an invalid item_metadata_fields table")
+        if not isinstance(tables.get("library_roots", []), list):
+            raise BackupError("Metadata export has an invalid library_roots table")
         return payload
 
     @staticmethod
@@ -718,17 +758,19 @@ class BackupService:
         current_fields: dict[tuple[int, str, str], str] = {}
         manual_fields: dict[tuple[int, str], str] = {}
         if matched_ids:
-            placeholders = ", ".join("?" for _ in matched_ids)
-            for row in connection.execute(
-                f"SELECT item_id, field, origin, value FROM item_metadata_fields "
-                f"WHERE item_id IN ({placeholders})",
-                matched_ids,
-            ).fetchall():
-                field_key = (int(row["item_id"]), str(row["field"]), str(row["origin"]))
-                stored_value = str(row["value"] or "")
-                current_fields[field_key] = stored_value
-                if field_key[2] == "manual":
-                    manual_fields[(field_key[0], field_key[1])] = stored_value
+            for offset in range(0, len(matched_ids), 500):
+                chunk = matched_ids[offset : offset + 500]
+                placeholders = ", ".join("?" for _ in chunk)
+                for row in connection.execute(
+                    f"SELECT item_id, field, origin, value FROM item_metadata_fields "
+                    f"WHERE item_id IN ({placeholders})",
+                    chunk,
+                ).fetchall():
+                    field_key = (int(row["item_id"]), str(row["field"]), str(row["origin"]))
+                    stored_value = str(row["value"] or "")
+                    current_fields[field_key] = stored_value
+                    if field_key[2] == "manual":
+                        manual_fields[(field_key[0], field_key[1])] = stored_value
         groups: dict[tuple[int, str], dict[str, dict[str, Any]]] = {}
         for incoming in tables.get("item_metadata_fields", []) or []:
             if not isinstance(incoming, dict):

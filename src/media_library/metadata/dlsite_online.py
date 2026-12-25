@@ -22,12 +22,20 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
-from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener, getproxies
+from urllib.request import getproxies
 
 from ..settings import PROXY_MODES, normalize_proxy_url
 from .models import METADATA_FIELD_MAX_LENGTHS, MetadataCandidate
 from .providers import dlsite_product_url, extract_rj_codes
+from .url_safety import (
+    DLSITE_API_HOSTS,
+    DLSITE_COVER_HOSTS,
+    UrlSafetyError,
+    normalize_cover_url,
+    open_cover_url,
+    open_public_https_url,
+    validate_cover_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +144,7 @@ class DlsiteWork:
             release_date=_text(payload.get("release_date")),
             description=_text(payload.get("description")),
             genres=_genre_names(payload.get("genres")),
-            cover_url=_text(payload.get("cover_url")),
+            cover_url=normalize_cover_url("dlsite", payload.get("cover_url")),
             source_url=_text(payload.get("source_url")),
             work_type=_text(payload.get("work_type")),
             site_id=_text(payload.get("site_id")),
@@ -297,7 +305,7 @@ def map_product(data: Mapping[str, Any], *, requested_id: str) -> DlsiteWork:
         release_date=_format_release_date(data.get("releaseDate")),
         description=_description(data.get("description")),
         genres=_genre_names(data.get("genres")),
-        cover_url=_absolute_url(_text(_child(images, "main"))),
+        cover_url=normalize_cover_url("dlsite", _child(images, "main")),
         source_url=_absolute_url(_text(data.get("url"))) or dlsite_product_url(product_id),
         work_type=_text(data.get("workType")),
     )
@@ -329,6 +337,7 @@ class DlsiteOnlineClient:
         self._timeout = max(1.0, float(timeout))
         self._user_agent = user_agent
         self._http_get = http_get or self._default_http_get
+        self._cover_http_get = self._default_cover_get if http_get is None else http_get
         self._sleep = sleep
         self._clock = clock
         self._proxy = proxy
@@ -368,7 +377,10 @@ class DlsiteOnlineClient:
         if self._proxy is not None:
             configured = self._proxy.strip()
             if configured and configured.casefold() not in {"system", "none", "direct", "off"}:
-                url = normalize_proxy_url(configured)
+                try:
+                    url = normalize_proxy_url(configured)
+                except ValueError:
+                    return {}
                 return {"http": url, "https": url}
             if configured.casefold() in {"none", "direct", "off"}:
                 return {}
@@ -376,12 +388,18 @@ class DlsiteOnlineClient:
         if env_proxy:
             if env_proxy.casefold() in {"none", "direct", "off"}:
                 return {}
-            url = normalize_proxy_url(env_proxy)
+            try:
+                url = normalize_proxy_url(env_proxy)
+            except ValueError:
+                return {}
             return {"http": url, "https": url}
         if self._proxy_mode == "none":
             return {}
         if self._proxy_mode == "custom":
-            url = normalize_proxy_url(self._proxy_url)
+            try:
+                url = normalize_proxy_url(self._proxy_url)
+            except ValueError:
+                return {}
             return {"http": url, "https": url}
         raw = getproxies()
         return {key: str(value) for key, value in raw.items() if key in {"http", "https"} and value}
@@ -394,17 +412,25 @@ class DlsiteOnlineClient:
         }
 
     def _default_http_get(self, url: str, headers: Mapping[str, str]) -> tuple[int, bytes]:
-        opener = build_opener(ProxyHandler(self._proxy_map()))
-        request = Request(url, headers=dict(headers), method="GET")
-        try:
-            with opener.open(request, timeout=self._timeout) as response:
-                return int(response.status), response.read(MAX_RESPONSE_BYTES + 1)
-        except HTTPError as exc:
-            try:
-                body = exc.read(MAX_RESPONSE_BYTES + 1)
-            except Exception:
-                body = b""
-            return int(exc.code), body
+        return open_public_https_url(
+            url=url,
+            headers=headers,
+            timeout=self._timeout,
+            proxy_map=self._proxy_map(),
+            max_bytes=MAX_RESPONSE_BYTES,
+            allowed_hosts=DLSITE_API_HOSTS,
+        )
+
+    def _default_cover_get(self, url: str, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        return open_cover_url(
+            provider_id="dlsite",
+            url=url,
+            headers=headers,
+            timeout=self._timeout,
+            proxy_map=self._proxy_map(),
+            max_bytes=MAX_RESPONSE_BYTES,
+            allowed_hosts=DLSITE_COVER_HOSTS,
+        )
 
     def _wait_turn(self, cancel_event: threading.Event | None) -> None:
         if cancel_event is not None and cancel_event.is_set():
@@ -419,11 +445,19 @@ class DlsiteOnlineClient:
                     self._sleep(remaining)
         self._last_request_at = self._clock()
 
-    def _get(self, url: str, headers: Mapping[str, str]) -> tuple[int, bytes]:
+    def _get(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        *,
+        getter: HttpGet | None = None,
+    ) -> tuple[int, bytes]:
         try:
-            return self._http_get(url, headers)
+            return (getter or self._http_get)(url, headers)
         except DlsiteFetchError:
             raise
+        except UrlSafetyError as exc:
+            raise DlsiteFetchError(f"DLsite request blocked: {exc}") from None
         except Exception as exc:
             raise DlsiteFetchError(f"DLsite request failed: {exc}") from exc
 
@@ -488,15 +522,21 @@ class DlsiteOnlineClient:
     def download_cover(self, url: str, *, cancel_event: threading.Event | None = None) -> bytes:
         if cancel_event is not None and cancel_event.is_set():
             raise DlsiteCancelled("metadata lookup cancelled")
-        cover_url = _absolute_url(url)
-        if cover_url is None:
-            raise DlsiteFetchError("Invalid DLsite cover URL")
+        try:
+            cover_url = validate_cover_url(
+                "dlsite",
+                url,
+                allowed_hosts=DLSITE_COVER_HOSTS,
+                allow_protocol_relative=True,
+            )
+        except UrlSafetyError:
+            raise DlsiteFetchError("Invalid DLsite cover URL") from None
         headers = {
             "User-Agent": self._user_agent,
             "Accept": "image/*,*/*;q=0.8",
             "Referer": "https://www.dlsite.com/",
         }
-        status, body = self._get(cover_url, headers)
+        status, body = self._get(cover_url, headers, getter=self._cover_http_get)
         if status == 404:
             raise DlsiteUnavailable("DLsite cover was not found")
         if status in (403, 429):

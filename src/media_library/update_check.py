@@ -17,11 +17,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
-from urllib.request import ProxyHandler, Request, build_opener, getproxies
+from urllib.error import URLError
+from urllib.parse import quote
+from urllib.request import getproxies
 
 from . import __version__
+from .metadata.url_safety import (
+    UrlSafetyError,
+    open_public_https_url,
+    validate_https_url,
+)
 from .settings import PROXY_MODES, normalize_proxy_url
 
 logger = logging.getLogger(__name__)
@@ -113,25 +118,28 @@ def parse_sha256sums(text: str) -> dict[str, str]:
     return sums
 
 
-def _safe_release_url(value: object, fallback: str) -> str:
+_RELEASE_URL_HOSTS = ("github.com", "api.github.com")
+_DOWNLOAD_URL_HOSTS = ("github.com",)
+
+
+def _safe_https_url(
+    value: object, fallback: str | None, allowed_hosts: tuple[str, ...]
+) -> str | None:
     if not isinstance(value, str):
         return fallback
-    text = value.strip()
-    parsed = urlparse(text)
-    if parsed.scheme == "https" and parsed.netloc in {"github.com", "api.github.com"}:
-        return text
-    return fallback
+    try:
+        return validate_https_url(value.strip(), allowed_hosts=allowed_hosts)
+    except UrlSafetyError:
+        return fallback
+
+
+def _safe_release_url(value: object, fallback: str) -> str:
+    return _safe_https_url(value, fallback, _RELEASE_URL_HOSTS) or fallback
 
 
 def _is_safe_download_url(value: object) -> str | None:
     """Return a GitHub HTTPS asset URL, or None for any other host/scheme."""
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    parsed = urlparse(text)
-    if parsed.scheme == "https" and parsed.netloc == "github.com":
-        return text
-    return None
+    return _safe_https_url(value, None, _DOWNLOAD_URL_HOSTS)
 
 
 @dataclass
@@ -178,17 +186,14 @@ class UpdateChecker:
     def _default_http_request(
         self, method: str, url: str, headers: Mapping[str, str]
     ) -> tuple[int, bytes]:
-        opener = build_opener(ProxyHandler(self._proxy_map()))
-        request = Request(url, headers=dict(headers), method=method)
-        try:
-            with opener.open(request, timeout=self.timeout) as response:
-                return int(response.status), response.read(MAX_RELEASE_RESPONSE_BYTES + 1)
-        except HTTPError as exc:
-            try:
-                payload = exc.read(MAX_CHECKSUM_RESPONSE_BYTES + 1)
-            except Exception:
-                payload = b""
-            return int(exc.code), payload
+        return open_public_https_url(
+            url=url,
+            headers=headers,
+            timeout=self.timeout,
+            proxy_map=self._proxy_map(),
+            max_bytes=MAX_RELEASE_RESPONSE_BYTES,
+            method=method,
+        )
 
     def _request(
         self, url: str, *, max_bytes: int, headers: Mapping[str, str] | None = None
@@ -245,10 +250,10 @@ class UpdateChecker:
         tag_name = str(payload.get("tag_name") or "").strip()
         version = normalize_version_tag(tag_name)
         title = " ".join(str(payload.get("name") or version).split()) or version
-        html_url = _safe_release_url(
-            payload.get("html_url"),
-            f"{RELEASES_PAGE_URL}/tag/{tag_name}" if tag_name else RELEASES_PAGE_URL,
+        fallback_url = (
+            f"{RELEASES_PAGE_URL}/tag/{quote(tag_name, safe='')}" if tag_name else RELEASES_PAGE_URL
         )
+        html_url = _safe_release_url(payload.get("html_url"), fallback_url)
         published_at = str(payload.get("published_at") or "").strip()
         notes = str(payload.get("body") or "").strip()
         if len(notes) > MAX_NOTES_CHARS:
