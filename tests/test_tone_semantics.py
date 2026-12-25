@@ -18,7 +18,7 @@ TONE_DIALOGS = (
     "dialog_base.py",
     "collections_dialog.py",
     "game_actions_dialog.py",
-    "maintenance_dialog.py",
+    "maintenance_dialog_actions.py",
     "tag_manager_dialog.py",
     "tag_picker_dialog.py",
     "bookmark_dialog.py",
