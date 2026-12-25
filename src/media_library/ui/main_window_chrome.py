@@ -65,6 +65,10 @@ if TYPE_CHECKING:
 ALL_VIEW = "all"
 BOOKMARKS = "bookmarks"
 MIXED_VIEW = "mixed"
+#: N-14 unavailable buffer view: not a sidebar rail entry (keeps NAV_ENTRIES
+#: and its Ctrl+1..9 shortcuts untouched); reached from the info-row entry,
+#: the command palette and automatic recovery.
+UNAVAILABLE_VIEW = "unavailable"
 NAV_BROWSE: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
 NAV_ORGANIZE: tuple[str, ...] = (MIXED_VIEW, INBOX_CATEGORY)
 NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -74,7 +78,10 @@ NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 NAV_ENTRIES: tuple[str, ...] = NAV_BROWSE + NAV_ORGANIZE
 # Collections now own a workspace with virtual / mixed tabs; its label stays
 # in the navigation registry while legacy category keys remain unchanged.
-NAV_LABEL_KEYS: dict[str, str] = {MIXED_VIEW: "nav.collections"}
+NAV_LABEL_KEYS: dict[str, str] = {
+    MIXED_VIEW: "nav.collections",
+    UNAVAILABLE_VIEW: "nav.unavailable",
+}
 TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ingest", ("manage", "import_preview")),
     ("maintain", ("maintenance", "tag_manager", "metadata_health")),
@@ -512,6 +519,12 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         )
         self._activity_button.setProperty("activityEntry", True)
         self._activity_button.hide()
+        self._unavailable_button = self._new_button(
+            content, "miniButton", handler=self._open_unavailable_view
+        )
+        self._unavailable_button.setObjectName("unavailableButton")
+        self._unavailable_button.setAutoDefault(False)
+        self._unavailable_button.hide()
         self._detail_toggle_button = self._new_button(
             content, "miniButton", handler=self._toggle_detail_panel
         )
@@ -540,6 +553,7 @@ class MainWindowChromeMixin(MainWindowMixinBase):
         info_row.addWidget(self._hidden_mixed_button)
         info_row.addWidget(self._move_history_button)
         info_row.addWidget(self._new_bookmark_button)
+        info_row.addWidget(self._unavailable_button)
         info_row.addWidget(self._activity_button)
         info_row.addWidget(self._detail_toggle_button)
         info_row.addStretch(1)

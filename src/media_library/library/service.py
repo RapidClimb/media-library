@@ -438,26 +438,30 @@ class LibraryService:
         self._locate_cache[serial] = (located, state, now)
         return located
 
-    def _resolve_root(self, row: sqlite3.Row) -> Path | None:
+    def _resolve_root_info(self, row: sqlite3.Row) -> tuple[Path | None, bool]:
+        """Return ``(resolved_root, volume_mounted)`` for one root row."""
         serial = str(row["volume_serial"] or "")
         last_known = Path(row["last_known_path"])
         if not serial:
             try:
-                return last_known if last_known.is_dir() else None
+                return (last_known if last_known.is_dir() else None), True
             except OSError:
-                return None
+                return None, True
         mounted = self._locate_volume(serial, last_known)
         if mounted is None:
-            return None
+            return None, False
         relative = str(row["relative_path"] or "")
         candidate = Path(mounted) / Path(relative) if relative else Path(mounted)
         try:
-            return candidate if candidate.is_dir() else None
+            return (candidate if candidate.is_dir() else None), True
         except OSError:
-            return None
+            return None, True
+
+    def _resolve_root(self, row: sqlite3.Row) -> Path | None:
+        return self._resolve_root_info(row)[0]
 
     def _root_from_row(self, row: sqlite3.Row) -> RootRecord:
-        resolved = self._resolve_root(row)
+        resolved, volume_mounted = self._resolve_root_info(row)
         return RootRecord(
             id=int(row["id"]),
             category=str(row["category"]),
@@ -470,6 +474,7 @@ class LibraryService:
             last_scan_error=row["last_scan_error"],
             resolved_root=resolved,
             online=resolved is not None,
+            volume_mounted=volume_mounted,
         )
 
     # ------------------------------------------------------------------ per-root scan rules

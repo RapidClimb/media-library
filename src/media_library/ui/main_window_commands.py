@@ -153,6 +153,16 @@ class CommandMixin(MainWindowMixinBase):
 
         registry.register(
             CommandSpec(
+                id="nav.unavailable",
+                title_key="nav.unavailable",
+                group="navigation",
+                action=lambda _ctx: self._open_unavailable_view(),
+                keyword_keys=("command.keyword.navigation",),
+                surfaces=frozenset({SURFACE_PALETTE}),
+            )
+        )
+        registry.register(
+            CommandSpec(
                 id="nav.focus_search",
                 title_key="command.search.focus",
                 group="navigation",

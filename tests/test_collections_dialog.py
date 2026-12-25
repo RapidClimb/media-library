@@ -965,6 +965,41 @@ def test_stats_failure_is_reported_without_hiding_members(
     assert dialog._status_label.text() == "已重新读取合集。"
 
 
+def test_stats_exclude_offline_root_members_and_restore_after_recovery(
+    qapp, env, open_dialog
+) -> None:
+    ids = _prepare_library(env)
+    context = env.context
+    _insert_playback_session(context, ids["Alpha"], 65.0, "2026-12-17T10:00:00+00:00")
+    _insert_game_session(context, ids["Beta"], 30.0, "2026-12-17T11:00:00+00:00")
+    dialog = open_dialog(context)
+    record = _create_collection_via_ui(qapp, dialog, "离线统计")
+    env.service.add_items(record.id, [ids["Alpha"], ids["Beta"]])
+    dialog._refresh_button.click()
+    qapp.processEvents()
+    assert dialog._stats_label.text() == (
+        "2 个成员 / 观看 1 次 / 01:05 / 游戏 1 次 / 00:30 / 已看完 0"
+    )
+
+    # The games root lives on VOL1: unplugging it excludes both members from
+    # the aggregate but keeps them listed as members.
+    resolver = context.library.resolver
+    resolver.remove("VOL1")
+    dialog._refresh_button.click()
+    qapp.processEvents()
+    assert _member_ids(qapp, dialog) == [ids["Alpha"], ids["Beta"]]
+    assert dialog._stats_label.text() == (
+        "0 个可用成员 / 观看 0 次 / 00:00 / 游戏 0 次 / 00:00 / 已看完 0 / 2 项暂不可用"
+    )
+
+    resolver.register("VOL1", env.drive)
+    dialog._refresh_button.click()
+    qapp.processEvents()
+    assert dialog._stats_label.text() == (
+        "2 个成员 / 观看 1 次 / 01:05 / 游戏 1 次 / 00:30 / 已看完 0"
+    )
+
+
 def _assert_two_line_rows(qapp, view, expected_count: int) -> None:
     assert view.count() == expected_count
     for row in range(view.count()):

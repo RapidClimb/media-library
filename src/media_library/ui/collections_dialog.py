@@ -442,14 +442,20 @@ class CollectionsDialog(CenteredDialog):
         return title + "\n" + " / ".join(meta)
 
     def _stats_text(self, stats: CollectionStats) -> str:
+        key = (
+            "collections.stats.summary_unavailable"
+            if stats.unavailable_count > 0
+            else "collections.stats.summary"
+        )
         return self._t(
-            "collections.stats.summary",
+            key,
             members=stats.member_count,
             views=stats.view_count,
             view_time=format_clock(stats.view_seconds),
             games=stats.game_count,
             game_time=format_clock(stats.game_seconds),
             completed=stats.completed_count,
+            unavailable=stats.unavailable_count,
         )
 
     def _show_stats(self, stats: CollectionStats | None) -> None:
@@ -536,8 +542,13 @@ class CollectionsDialog(CenteredDialog):
         self._detail_panel.setVisible(True)
         stats: CollectionStats | None = None
         stats_error: Exception | None = None
+        offline_root_ids: list[int] = []
         try:
-            stats = self._service.get_collection_stats(record.id)
+            offline_root_ids = [root.id for root in self._library.list_roots() if not root.online]
+        except Exception:
+            offline_root_ids = []
+        try:
+            stats = self._service.get_collection_stats(record.id, offline_root_ids=offline_root_ids)
         except _ERRORS as exc:
             logger.warning("Could not load statistics of collection %s: %s", record.id, exc)
             stats_error = exc

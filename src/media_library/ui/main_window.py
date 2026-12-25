@@ -68,6 +68,7 @@ from .main_window_games import GamesMixin, _ActiveGame
 from .main_window_metadata import MetadataSyncMixin
 from .main_window_scan import ScanMixin
 from .main_window_session import SessionStateMixin
+from .main_window_unavailable import UnavailableMixin
 from .metadata_controller import MetadataController
 from .paint_kit import text_width
 from .settings_controller import SettingsController
@@ -106,6 +107,7 @@ class MainWindow(
     SessionStateMixin,
     DropImportMixin,
     ActivityMixin,
+    UnavailableMixin,
     QMainWindow,
 ):
     """Top-level library window with live language switching and search."""
@@ -213,6 +215,7 @@ class MainWindow(
         self._build_ui()
         self._init_drop_import()
         self._init_activity_service()
+        self._init_unavailable_monitor()
         self._delegate.cover_ready.connect(self._list_view.viewport().update)
         self._restore_view_state()
         self._restore_session_state()
@@ -606,6 +609,7 @@ class MainWindow(
         self._move_history_button.setToolTip(t("inbox.history.button"))
         self._update_scan_button()
         self._update_activity_entry()
+        self._update_unavailable_entry()
         self._update_smart_nav_labels()
         self._update_scan_status_label()
         self._update_text_index_ui()
@@ -622,6 +626,8 @@ class MainWindow(
             self._position_receipt_bar()
         if self._collections_workspace_instance is not None:
             self._collections_workspace_instance.retranslate()
+        if self._unavailable_page_instance is not None:
+            self._unavailable_page_instance.retranslate()
         if font_changed:
             from .endfield_polish import polish_endfield
 
@@ -634,6 +640,7 @@ class MainWindow(
     def showEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
         if self._startup_phase != 0:
+            self._sync_unavailable_timer()
             return
         self._startup_phase = 1
         self._set_session_ready()
@@ -693,6 +700,7 @@ class MainWindow(
             self._update_game_status_label()
         self._flush_session_state_on_close()
         self._startup_timer.stop()
+        self._unavailable_timer.stop()
         self._task_center.shutdown()
         self._watcher.stop()
         super().closeEvent(event)

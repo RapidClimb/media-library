@@ -64,6 +64,15 @@ class VolumeIdentity:
     relative_path: str
 
 
+#: Root state names shared with ``MaintenanceService.RootHealth`` and the
+#: unavailable (N-14) view.  ``volume_offline`` means the recorded volume could
+#: not be located at all; ``path_missing`` means the volume is mounted but the
+#: registered folder is missing or is not a directory.
+ROOT_STATE_ONLINE = "online"
+ROOT_STATE_VOLUME_OFFLINE = "volume_offline"
+ROOT_STATE_PATH_MISSING = "path_missing"
+
+
 @dataclass(frozen=True, slots=True)
 class RootRecord:
     id: int
@@ -77,6 +86,16 @@ class RootRecord:
     last_scan_error: str | None
     resolved_root: Path | None
     online: bool
+    volume_mounted: bool = True
+
+    @property
+    def state(self) -> str:
+        """Distinguish a missing folder from an unmounted volume (N-14)."""
+        if self.online:
+            return ROOT_STATE_ONLINE
+        if self.volume_serial and not self.volume_mounted:
+            return ROOT_STATE_VOLUME_OFFLINE
+        return ROOT_STATE_PATH_MISSING
 
 
 @dataclass(frozen=True, slots=True)

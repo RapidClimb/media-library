@@ -39,6 +39,7 @@ from .main_window_chrome import (
     BOOKMARKS,
     MIXED_VIEW,
     NAV_ENTRIES,
+    UNAVAILABLE_VIEW,
 )
 from .tag_common import tag_error_text
 from .tag_manager_dialog import TagManagerDialog
@@ -103,7 +104,12 @@ class FilterMixin(MainWindowMixinBase):
 
     def _current_filter_state(self) -> LibraryFilterState:
         return LibraryFilterState(
-            category=self._current_category,
+            # The unavailable buffer is transient state, not a restorable view:
+            # persist it as the whole-library view so a restart never reopens
+            # a page that only exists while something needs attention.
+            category=ALL_VIEW
+            if self._current_category == UNAVAILABLE_VIEW
+            else self._current_category,
             tags=tuple(self._selected_tag_ids),
             excluded_tags=tuple(self._excluded_tag_ids),
             tag_match=self._tag_match_mode,
@@ -560,7 +566,7 @@ class FilterMixin(MainWindowMixinBase):
         return self._current_category in (ALL_VIEW, *FOLDER_CATEGORIES)
 
     def _is_filter_view(self) -> bool:
-        return self._current_category not in (INBOX_CATEGORY, MIXED_VIEW)
+        return self._current_category not in (INBOX_CATEGORY, MIXED_VIEW, UNAVAILABLE_VIEW)
 
     def _selected_items(self) -> list[LibraryItem]:
         if not hasattr(self, "_list_view"):

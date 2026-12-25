@@ -7,8 +7,9 @@ import hashlib
 import logging
 import os
 import shutil
+import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -61,6 +62,26 @@ class MoveRecord:
     message: str | None
     started_at: str
     finished_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveMove:
+    """One inbox move or undo currently in flight inside this process.
+
+    Moves are synchronous and the schema has no persistent "in progress" state,
+    so the N-14 unavailable view reads this process-local registry to list
+    moving items without changing any table.
+    """
+
+    id: int
+    operation: str
+    category: str
+    source: Path
+    destination: Path
+    original_name: str
+    final_name: str
+    method: str
+    started_at: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +193,43 @@ class MoveService:
     def __init__(self, database: Database, inbox_dir: Path | str) -> None:
         self.database = database
         self.inbox_dir = Path(inbox_dir)
+        self._active_moves_lock = threading.Lock()
+        self._active_moves: dict[int, ActiveMove] = {}
+        self._active_move_seq = 0
+
+    def active_moves(self) -> tuple[ActiveMove, ...]:
+        """Return the moves currently in flight (oldest first)."""
+        with self._active_moves_lock:
+            return tuple(sorted(self._active_moves.values(), key=lambda entry: entry.id))
+
+    def _begin_active_move(
+        self, operation: str, plan: MovePlan, method: str, started_at: str
+    ) -> int:
+        with self._active_moves_lock:
+            self._active_move_seq += 1
+            active_id = self._active_move_seq
+            self._active_moves[active_id] = ActiveMove(
+                id=active_id,
+                operation=operation,
+                category=plan.category,
+                source=Path(plan.source),
+                destination=Path(plan.destination),
+                original_name=plan.original_name,
+                final_name=plan.final_name,
+                method=method,
+                started_at=started_at,
+            )
+            return active_id
+
+    def _update_active_move(self, active_id: int, *, method: str) -> None:
+        with self._active_moves_lock:
+            current = self._active_moves.get(active_id)
+            if current is not None:
+                self._active_moves[active_id] = replace(current, method=method)
+
+    def _end_active_move(self, active_id: int) -> None:
+        with self._active_moves_lock:
+            self._active_moves.pop(active_id, None)
 
     def _validate_source(self, source: Path) -> Path:
         try:
@@ -240,74 +298,79 @@ class MoveService:
         source = Path(plan.source)
         destination = Path(plan.destination)
         started_at = _utc_now()
-        try:
-            file_count, total_bytes = _tree_stats(source)
-        except OSError as exc:
-            raise MoveError(f"Could not inspect source: {exc}") from exc
-        method = "rename"
+        active_id = self._begin_active_move("move", plan, "rename", started_at)
         try:
             try:
-                os.rename(source, destination)
+                file_count, total_bytes = _tree_stats(source)
             except OSError as exc:
-                if not _is_cross_device(exc):
-                    raise
-                method = "copy_verify_delete"
-                status, message, file_count, total_bytes = self._copy_verify_move(plan)
-            else:
-                status, message = "completed", None
-        except Exception as exc:
-            error_message = f"{type(exc).__name__}: {exc}"[:600]
-            logger.exception("Safe move failed: %s -> %s", source, destination)
+                raise MoveError(f"Could not inspect source: {exc}") from exc
+            method = "rename"
             try:
-                self._record(
+                try:
+                    os.rename(source, destination)
+                except OSError as exc:
+                    if not _is_cross_device(exc):
+                        raise
+                    method = "copy_verify_delete"
+                    self._update_active_move(active_id, method=method)
+                    status, message, file_count, total_bytes = self._copy_verify_move(plan)
+                else:
+                    status, message = "completed", None
+            except Exception as exc:
+                error_message = f"{type(exc).__name__}: {exc}"[:600]
+                logger.exception("Safe move failed: %s -> %s", source, destination)
+                try:
+                    self._record(
+                        plan,
+                        method,
+                        "failed",
+                        0,
+                        0,
+                        error_message,
+                        started_at,
+                        _utc_now(),
+                    )
+                except Exception:
+                    logger.exception("Could not persist failed move history")
+                if isinstance(exc, MoveError):
+                    raise
+                raise MoveError(error_message) from exc
+
+            record_id: int | None
+            try:
+                record_id = self._record(
                     plan,
                     method,
-                    "failed",
-                    0,
-                    0,
-                    error_message,
+                    status,
+                    file_count,
+                    total_bytes,
+                    message,
                     started_at,
                     _utc_now(),
                 )
             except Exception:
-                logger.exception("Could not persist failed move history")
-            if isinstance(exc, MoveError):
-                raise
-            raise MoveError(error_message) from exc
-
-        record_id: int | None
-        try:
-            record_id = self._record(
-                plan,
-                method,
+                logger.exception("Move succeeded but its history could not be saved")
+                record_id = None
+            logger.info(
+                "Inbox move %s: %s -> %s (%s, %s files, %s bytes)",
                 status,
+                source,
+                destination,
+                method,
                 file_count,
                 total_bytes,
-                message,
-                started_at,
-                _utc_now(),
             )
-        except Exception:
-            logger.exception("Move succeeded but its history could not be saved")
-            record_id = None
-        logger.info(
-            "Inbox move %s: %s -> %s (%s, %s files, %s bytes)",
-            status,
-            source,
-            destination,
-            method,
-            file_count,
-            total_bytes,
-        )
-        return MoveResult(
-            plan=plan,
-            method=method,
-            status=status,
-            file_count=file_count,
-            bytes_moved=total_bytes,
-            message=message,
-            record_id=record_id,
-        )
+            return MoveResult(
+                plan=plan,
+                method=method,
+                status=status,
+                file_count=file_count,
+                bytes_moved=total_bytes,
+                message=message,
+                record_id=record_id,
+            )
+        finally:
+            self._end_active_move(active_id)
 
     def _copy_verify_move(self, plan: MovePlan) -> tuple[str, str | None, int, int]:
         staging = plan.destination_dir / (
@@ -478,49 +541,56 @@ class MoveService:
             final_name=destination.name,
         )
         method = "rename"
+        active_id = self._begin_active_move("undo", inverse, "rename", started_at)
         try:
             try:
-                os.rename(source, destination)
-            except OSError as exc:
-                if not _is_cross_device(exc):
-                    raise
-                method = "copy_verify_delete"
-                status, message, file_count, total_bytes = self._copy_verify_move(inverse)
-                if status != "completed":
-                    raise MoveError(message or "Copy-based undo did not finish cleanly.") from exc
-            after_manifest, after_files, after_bytes = _manifest(destination)
-            if (
-                after_manifest != before_manifest
-                or after_files != file_count
-                or after_bytes != total_bytes
-                or os.path.lexists(source)
-            ):
-                raise MoveError(
-                    "Post-move verification failed; inspect both folders before retrying."
-                )
-        except MoveError:
-            logger.exception("Undo of move %s failed", record_id)
-            raise
-        except Exception as exc:
-            logger.exception("Undo of move %s failed", record_id)
-            raise MoveError(f"Undo failed: {type(exc).__name__}: {exc}") from exc
-        logger.info(
-            "Inbox move undone: %s -> %s (%s, %s files, %s bytes, started %s)",
-            source,
-            destination,
-            method,
-            file_count,
-            total_bytes,
-            started_at,
-        )
-        return UndoMoveResult(
-            record_id=record.id,
-            restored_path=destination,
-            moved_from=source,
-            method=method,
-            file_count=file_count,
-            bytes_moved=total_bytes,
-        )
+                try:
+                    os.rename(source, destination)
+                except OSError as exc:
+                    if not _is_cross_device(exc):
+                        raise
+                    method = "copy_verify_delete"
+                    self._update_active_move(active_id, method=method)
+                    status, message, file_count, total_bytes = self._copy_verify_move(inverse)
+                    if status != "completed":
+                        raise MoveError(
+                            message or "Copy-based undo did not finish cleanly."
+                        ) from exc
+                after_manifest, after_files, after_bytes = _manifest(destination)
+                if (
+                    after_manifest != before_manifest
+                    or after_files != file_count
+                    or after_bytes != total_bytes
+                    or os.path.lexists(source)
+                ):
+                    raise MoveError(
+                        "Post-move verification failed; inspect both folders before retrying."
+                    )
+            except MoveError:
+                logger.exception("Undo of move %s failed", record_id)
+                raise
+            except Exception as exc:
+                logger.exception("Undo of move %s failed", record_id)
+                raise MoveError(f"Undo failed: {type(exc).__name__}: {exc}") from exc
+            logger.info(
+                "Inbox move undone: %s -> %s (%s, %s files, %s bytes, started %s)",
+                source,
+                destination,
+                method,
+                file_count,
+                total_bytes,
+                started_at,
+            )
+            return UndoMoveResult(
+                record_id=record.id,
+                restored_path=destination,
+                moved_from=source,
+                method=method,
+                file_count=file_count,
+                bytes_moved=total_bytes,
+            )
+        finally:
+            self._end_active_move(active_id)
 
     def recent_history(self, limit: int = 100) -> list[MoveRecord]:
         safe_limit = max(1, min(int(limit), 500))

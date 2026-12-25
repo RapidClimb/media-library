@@ -34,6 +34,7 @@ from .import_preview_dialog import ImportPreviewDialog
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
     BOOKMARKS,
+    UNAVAILABLE_VIEW,
 )
 from .maintenance_dialog import MaintenanceDialog
 from .player_dialog import PlayerDialog
@@ -358,6 +359,8 @@ class ActionsMixin(MainWindowMixinBase):
         initial = self._current_category if self._current_category in FOLDER_CATEGORIES else "games"
         dialog = RootsDialog(self._library, self._translator, self, initial_category=initial)
         exec_and_release(dialog)
+        if self._current_category == UNAVAILABLE_VIEW:
+            self._refresh_unavailable_after_dialog()
         if dialog.roots_changed or dialog.rules_changed:
             self._start_scan()
 

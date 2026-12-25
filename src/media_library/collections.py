@@ -112,6 +112,10 @@ class CollectionStats:
     game_seconds: float = 0.0
     completed_count: int = 0
     last_activity: str | None = None
+    #: Members currently excluded from the aggregate because they are missing
+    #: or on an offline root (N-14).  They stay in the collection and return
+    #: automatically once the file / root is available again.
+    unavailable_count: int = 0
 
     @property
     def last_activity_at(self) -> str | None:
@@ -198,14 +202,34 @@ _MEMBER_SELECT = """
     ORDER BY ci.sort_order, ci.added_at, li.id
 """
 
-_COLLECTION_STATS_SELECT = """
-    WITH members AS (
-        SELECT li.id AS item_id, li.size_bytes AS size_bytes
+
+def _collection_stats_select(offline_root_count: int) -> str:
+    """Statistics SQL; N-14 excludes missing items and offline-root members.
+
+    ``offline_root_count`` trusted ``?`` placeholders follow the collection id
+    parameter.  Unavailable members stay in ``collection_items`` and are only
+    left out of this read-only aggregate, so they return after recovery.
+    """
+    offline_case = ""
+    if offline_root_count > 0:
+        placeholders = ", ".join("?" for _ in range(offline_root_count))
+        offline_case = f"WHEN li.root_id IN ({placeholders}) THEN 0"
+    return f"""
+    WITH collection_members AS (
+        SELECT li.id AS item_id, li.size_bytes AS size_bytes,
+               CASE
+                   WHEN li.is_missing = 1 OR li.missing_at IS NOT NULL THEN 0
+                   {offline_case}
+                   ELSE 1
+               END AS available
         FROM collection_items AS ci
         JOIN library_items AS li ON li.id = ci.item_id
         JOIN library_roots AS active_root
             ON active_root.id = li.root_id AND active_root.removed_at IS NULL
         WHERE ci.collection_id = ?
+    ),
+    members AS (
+        SELECT item_id, size_bytes FROM collection_members WHERE available = 1
     ),
     playback AS (
         SELECT COUNT(*) AS view_count,
@@ -229,6 +253,7 @@ _COLLECTION_STATS_SELECT = """
     )
     SELECT
         (SELECT COUNT(*) FROM members) AS member_count,
+        (SELECT COUNT(*) FROM collection_members WHERE available = 0) AS unavailable_count,
         (SELECT COALESCE(SUM(size_bytes), 0) FROM members) AS total_size_bytes,
         playback.view_count, playback.view_seconds, playback.last_playback_at,
         games.game_count, games.game_seconds, games.last_game_at,
@@ -236,7 +261,10 @@ _COLLECTION_STATS_SELECT = """
     FROM playback
     CROSS JOIN games
     CROSS JOIN completion
-"""
+    """
+
+
+_COLLECTION_STATS_SELECT = _collection_stats_select(0)
 
 
 class CollectionService:
@@ -729,21 +757,39 @@ class CollectionService:
         return self.list_collections_for_item(item_id)
 
     # ------------------------------------------------------------------ statistics
-    def get_collection_stats(self, collection_id: int) -> CollectionStats:
+    def get_collection_stats(
+        self,
+        collection_id: int,
+        *,
+        offline_root_ids: Iterable[int] = (),
+    ) -> CollectionStats:
         """Aggregate member sizes, playback/game history, and completion state.
 
-        Only records whose ``item_id`` is a current member are counted. An item
-        that belongs to several collections is counted independently in each
-        one. Reading statistics never changes memberships, their order, any
-        library data, or the collection timestamps.
+        Only records whose ``item_id`` is a current accessible member are
+        counted.  Missing items and members on roots listed in
+        ``offline_root_ids`` are excluded from the aggregate and reported once
+        in ``unavailable_count``; they stay in the collection and return after
+        the root/file is available again (N-14).  An item that belongs to
+        several collections is counted independently in each one.  Reading
+        statistics never changes memberships, their order, any library data,
+        or the collection timestamps.
 
         Raises :class:`CollectionError` when ``collection_id`` is not a valid
         existing collection id.
         """
         collection_key = _coerce_id(collection_id, "Collection id")
+        offline_ids: list[int] = []
+        for raw_id in offline_root_ids:
+            root_id = _coerce_id(raw_id, "Root id")
+            if root_id not in offline_ids:
+                offline_ids.append(root_id)
+        select_sql = (
+            _collection_stats_select(len(offline_ids)) if offline_ids else _COLLECTION_STATS_SELECT
+        )
+        params: list[object] = [*offline_ids, collection_key]
         with self.database.connection() as connection:
             self._require_collection(connection, collection_key)
-            row = connection.execute(_COLLECTION_STATS_SELECT, (collection_key,)).fetchone()
+            row = connection.execute(select_sql, tuple(params)).fetchone()
         if row is None:  # pragma: no cover - the aggregate always returns one row
             raise CollectionError(f"Collection {collection_key} does not exist.")
         activity = [
@@ -764,4 +810,5 @@ class CollectionService:
             game_seconds=float(row["game_seconds"] or 0.0),
             completed_count=int(row["completed_count"] or 0),
             last_activity=max(activity) if activity else None,
+            unavailable_count=int(row["unavailable_count"] or 0),
         )

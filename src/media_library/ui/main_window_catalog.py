@@ -23,6 +23,7 @@ from .main_window_chrome import (
     ALL_VIEW,
     BOOKMARKS,
     MIXED_VIEW,
+    UNAVAILABLE_VIEW,
 )
 
 if TYPE_CHECKING:
@@ -68,11 +69,24 @@ class CatalogMixin(MainWindowMixinBase):
             counts[MIXED_VIEW] = len(self._context.mixed.list_visible_collections())
             counts[INBOX_CATEGORY] = len(self._inbox.entries())
             counts[BOOKMARKS] = self._bookmarks.count_bookmarks()
+            unavailable_service = getattr(self, "_unavailable_service", None)
+            unavailable_counts = (
+                unavailable_service.counts() if unavailable_service is not None else None
+            )
+            unavailable_states = (
+                unavailable_service.root_states() if unavailable_service is not None else None
+            )
         except Exception:
             logger.exception("Could not read library statistics")
             return
         self._catalog_stats = stats
         self._category_counts = counts
+        if unavailable_counts is not None:
+            self._unavailable_counts = unavailable_counts
+            counts[UNAVAILABLE_VIEW] = unavailable_counts.total
+        if unavailable_states is not None:
+            self._unavailable_root_states = unavailable_states
+            self._sync_unavailable_timer()
         self._stats_dirty = False
         self._apply_catalog_stats()
 
@@ -272,12 +286,12 @@ class CatalogMixin(MainWindowMixinBase):
             self._sync_view_toggle()
         self._new_bookmark_button.setVisible(bookmark_view and not empty_state)
         self._results_label.setVisible(not empty_state)
-        # The collections workspace is a full-width management surface: a
-        # detail dossier beside it would squeeze the virtual-collection form
-        # below its usable width at 1120x680.
-        collections_workspace = self._current_category == MIXED_VIEW
-        self._detail_toggle_button.setVisible(not empty_state and not collections_workspace)
-        if collections_workspace:
+        # The collections workspace and the unavailable buffer are full-width
+        # management surfaces: a detail dossier beside them would squeeze
+        # their content below its usable width at 1120x680.
+        full_width_view = self._current_category in (MIXED_VIEW, UNAVAILABLE_VIEW)
+        self._detail_toggle_button.setVisible(not empty_state and not full_width_view)
+        if full_width_view:
             self._detail_panel.hide()
         else:
             self._detail_panel.setVisible(not self._detail_collapsed)
@@ -314,6 +328,7 @@ class CatalogMixin(MainWindowMixinBase):
             )
         )
         self._telemetry_bar.setVisible(self._telemetry_visible())
+        self._update_unavailable_entry()
         if hasattr(self, "_results_label") and self._is_empty_state_showing():
             self._results_label.hide()
 
@@ -327,8 +342,28 @@ class CatalogMixin(MainWindowMixinBase):
         excluded_tag_ids = self._excluded_tag_ids if filter_view else []
         query_text = self._search_input.text()
         self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
-        if self._current_category in ("images", MIXED_VIEW, INBOX_CATEGORY, BOOKMARKS):
+        if self._current_category in (
+            "images",
+            MIXED_VIEW,
+            INBOX_CATEGORY,
+            BOOKMARKS,
+            UNAVAILABLE_VIEW,
+        ):
             self._cancel_catalog_query()
+        if self._current_category == UNAVAILABLE_VIEW:
+            self._current_item = None
+            self._model.set_items([])
+            self._bookmark_map = {}
+            page = self._unavailable_page
+            snapshot = page.refresh()
+            self._stack.setCurrentWidget(page)
+            self._apply_catalog_stats()
+            self._results_label.setText(t("unavailable.results", count=len(snapshot.entries)))
+            self._hidden_mixed_button.hide()
+            self._search_input.setEnabled(False)
+            self._show_no_detail()
+            self._update_primary_chrome_visibility()
+            return
         if self._current_category == "images":
             selected_key = self._image_page.current_card_key() if preserve_selection else None
             self._current_item = None
