@@ -30,7 +30,7 @@ from media_library.onboarding import (
 )
 from media_library.ui.first_run_wizard import FirstRunWizardDialog
 from media_library.ui.main_window import MainWindow
-from media_library.ui.scan_receipt import ScanReceiptBar
+from media_library.ui.scan_receipt import SCAN_RECEIPT_COUNTDOWN_MS, ScanReceiptBar
 from media_library.ui.theme import apply_app_style
 
 
@@ -66,6 +66,17 @@ def _fresh_context(tmp_path: Path):
     context = bootstrap(tmp_path / "home", console_log=False)
     context.translator.set_language("zh_CN")
     return context
+
+
+def _top_strip_colors(bar: ScanReceiptBar) -> list[str]:
+    """Sampled top-edge colours, one per logical column of the receipt bar."""
+    image = bar.grab().toImage()
+    dpr = image.devicePixelRatio() or 1.0
+    y = min(image.height() - 1, int(1.5 * dpr))
+    return [
+        image.pixelColor(min(image.width() - 1, int((x + 0.5) * dpr)), y).name().upper()
+        for x in range(bar.width())
+    ]
 
 
 # ---------------------------------------------------------------------- service
@@ -391,6 +402,119 @@ def test_scan_receipt_bar_from_activity_event_dismiss_and_inbox(
         qapp.processEvents()
 
 
+def test_scan_receipt_countdown_strip_drains_and_auto_dismisses(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    context = _fresh_context(tmp_path)
+    bar = ScanReceiptBar(context.translator.tr, countdown_ms=500)
+    dismissed: list[str] = []
+    bar.dismiss_requested.connect(lambda: (dismissed.append("dismiss"), bar.hide()))
+    bar.set_receipt(ScanReceipt(added=2, skipped=1, elapsed_seconds=1.0))
+    bar.resize(360, 64)
+    try:
+        assert SCAN_RECEIPT_COUNTDOWN_MS == 5000
+        assert bar.countdown_ms == 500
+        assert bar.countdown_progress() == 1.0
+        bar.show()
+        qapp.processEvents()
+        assert bar._countdown_timer.isActive() is True
+
+        # Freeze at half time to verify the left-anchored 3 px signal fill.
+        bar._countdown_timer.stop()
+        bar._countdown_remaining_ms = bar.countdown_ms // 2
+        bar.update()
+        qapp.processEvents()
+        colors = _top_strip_colors(bar)
+        assert abs(colors.count("#FFFA00") - bar.width() // 2) <= 2
+        assert colors[1] == "#FFFA00"
+        assert colors[-3] != "#FFFA00"
+
+        # Replacing the receipt while visible restarts the countdown.
+        bar.set_receipt(ScanReceipt(added=5, updated=1, elapsed_seconds=2.0))
+        assert bar.countdown_progress() == 1.0
+        assert bar._countdown_timer.isActive() is True
+        assert (
+            _wait_until(
+                qapp,
+                lambda: dismissed == ["dismiss"] and bar.isHidden(),
+                timeout=2.0,
+            )
+            is True
+        )
+        assert bar.countdown_progress() == 0.0
+        assert bar._countdown_timer.isActive() is False
+
+        # Showing the receipt again starts a fresh countdown; hiding stops it.
+        bar.show()
+        qapp.processEvents()
+        assert bar._countdown_timer.isActive() is True
+        assert bar.countdown_progress() > 0.8
+        bar.hide()
+        qapp.processEvents()
+        assert bar._countdown_timer.isActive() is False
+    finally:
+        bar.hide()
+        bar.deleteLater()
+        qapp.processEvents()
+
+
+def test_startup_scan_receipt_countdown_auto_dismiss_and_restart(
+    qapp: QApplication, tmp_path: Path, wait_for_scan
+) -> None:
+    context = _fresh_context(tmp_path)
+    OnboardingStore(context.paths.data_dir / "onboarding.json").mark_completed()
+    folder = _make_folder(tmp_path / "library", "Games")
+    context.library.add_root("games", folder)
+    window = MainWindow(context)
+    try:
+        window.show()
+        assert wait_for_scan(window) is True
+        assert _wait_until(
+            qapp,
+            lambda: (
+                window._last_scan_receipt is not None and not window._scan_receipt_bar.isHidden()
+            ),
+        )
+        bar = window._scan_receipt_bar
+        receipt = window._last_scan_receipt
+        assert receipt is not None
+        assert SCAN_RECEIPT_COUNTDOWN_MS == 5000
+        assert bar.countdown_ms == 5000
+        assert bar._countdown_timer.isActive() is True
+        assert bar.countdown_progress() > 0.5
+        assert _top_strip_colors(bar)[1] == "#FFFA00"
+
+        # Shorten only this instance to prove the host auto-closes and clears it.
+        bar._countdown_ms = 160
+        bar.restart_countdown()
+        assert bar.countdown_progress() == 1.0
+        assert (
+            _wait_until(
+                qapp,
+                lambda: bar.isHidden() and window._last_scan_receipt is None,
+                timeout=2.0,
+            )
+            is True
+        )
+        assert bar._countdown_timer.isActive() is False
+        assert bar.countdown_progress() == 0.0
+
+        # Showing the receipt again starts over; manual dismissal cancels it.
+        window._show_scan_receipt(receipt)
+        qapp.processEvents()
+        assert bar.isVisible() is True
+        assert bar._countdown_timer.isActive() is True
+        assert bar.countdown_progress() == 1.0
+        window._dismiss_scan_receipt()
+        qapp.processEvents()
+        assert bar.isHidden() is True
+        assert bar._countdown_timer.isActive() is False
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
 def test_partial_scan_failure_receipt_is_sanitized_and_view_activity(
     qapp: QApplication, tmp_path: Path, wait_for_scan, monkeypatch
 ) -> None:
@@ -638,6 +762,8 @@ def test_main_window_with_scan_receipt_layout_audit_all_languages_and_themes(
                 window.resize(1120, 680)
                 qapp.processEvents()
                 qapp.processEvents()
+                # Six audits can outlast the 5 s countdown; freeze it per pass.
+                window._scan_receipt_bar._countdown_timer.stop()
                 assert window._scan_receipt_bar.isVisible() is True
                 findings = audit_layout(window)
                 assert findings == [], format_findings(f"{language} {theme} main+receipt", findings)

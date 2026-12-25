@@ -4,14 +4,28 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QRect, Qt, Signal
-from PySide6.QtGui import QFontMetrics, QResizeEvent
+from PySide6.QtCore import QElapsedTimer, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QFontMetrics,
+    QHideEvent,
+    QPainter,
+    QPaintEvent,
+    QResizeEvent,
+    QShowEvent,
+)
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..activity import STATUS_FAILED
 from ..onboarding import ScanReceipt
 from .endfield_widgets import ChamferButton, ToneFrame
 from .paint_kit import SPACE_SCALE as S
+from .paint_kit import cut_path as _cut_path
+from .paint_kit import widget_token as _widget_token
+
+SCAN_RECEIPT_COUNTDOWN_MS = 5000
+_COUNTDOWN_TICK_MS = 40
+_COUNTDOWN_HEIGHT = 3
+_FRAME_CUT = 8.0
 
 
 def _format_duration(t: Callable[..., str], seconds: float) -> str:
@@ -62,16 +76,34 @@ def _wrapped_height(label: QLabel, width: int) -> int:
 
 
 class ScanReceiptBar(ToneFrame):
-    """Compact, dismissible receipt for the latest finished scan."""
+    """Compact, dismissible receipt for the latest finished scan.
+
+    A 3 px ``signal`` countdown strip drains along the top edge for five
+    seconds each time the receipt appears; when it runs out the bar asks its
+    host to dismiss it through ``dismiss_requested``.
+    """
 
     activity_requested = Signal()
     inbox_requested = Signal()
     dismiss_requested = Signal()
+    COUNTDOWN_HEIGHT = _COUNTDOWN_HEIGHT
 
-    def __init__(self, t: Callable[..., str], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        t: Callable[..., str],
+        parent: QWidget | None = None,
+        *,
+        countdown_ms: int = SCAN_RECEIPT_COUNTDOWN_MS,
+    ) -> None:
         super().__init__(parent)
         self._t = t
         self._receipt: ScanReceipt | None = None
+        self._countdown_ms = max(1, int(countdown_ms))
+        self._countdown_remaining_ms = self._countdown_ms
+        self._countdown_clock = QElapsedTimer()
+        self._countdown_timer = QTimer(self)
+        self._countdown_timer.setInterval(_COUNTDOWN_TICK_MS)
+        self._countdown_timer.timeout.connect(self._tick_countdown)
         self.setObjectName("scanReceiptBar")
         layout = QVBoxLayout(self)
         self._content_layout = layout
@@ -144,6 +176,54 @@ class ScanReceiptBar(ToneFrame):
         if height != self.height():
             self.setFixedHeight(height)
 
+    # ------------------------------------------------------------------ countdown
+    @property
+    def countdown_ms(self) -> int:
+        return self._countdown_ms
+
+    def countdown_progress(self) -> float:
+        """Remaining fraction of the countdown, from 1.0 down to 0.0."""
+        return max(0.0, min(1.0, self._countdown_remaining_ms / self._countdown_ms))
+
+    def restart_countdown(self) -> None:
+        """Start the countdown over from its full duration."""
+        self._countdown_remaining_ms = self._countdown_ms
+        self._countdown_clock.restart()
+        self._countdown_timer.start()
+        self.update()
+
+    def _tick_countdown(self) -> None:
+        remaining = self._countdown_ms - int(self._countdown_clock.elapsed())
+        if remaining > 0:
+            if remaining != self._countdown_remaining_ms:
+                self._countdown_remaining_ms = remaining
+                self.update()
+            return
+        self._countdown_remaining_ms = 0
+        self._countdown_timer.stop()
+        self.update()
+        self.dismiss_requested.emit()
+
+    def showEvent(self, event: QShowEvent) -> None:  # Qt override
+        super().showEvent(event)
+        self.restart_countdown()
+
+    def hideEvent(self, event: QHideEvent) -> None:  # Qt override
+        self._countdown_timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
+        super().paintEvent(event)
+        span = self.countdown_progress()
+        width = round(self.width() * span)
+        if width <= 0 or self._countdown_remaining_ms <= 0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setClipPath(_cut_path(QRectF(self.rect()), _FRAME_CUT))
+        painter.fillRect(0, 0, width, _COUNTDOWN_HEIGHT, _widget_token(self, "signal"))
+        painter.end()
+
     # ------------------------------------------------------------------ content
     @property
     def receipt(self) -> ScanReceipt | None:
@@ -154,6 +234,8 @@ class ScanReceiptBar(ToneFrame):
             self._t = t
         self._receipt = receipt
         self.retranslate(self._t)
+        if self.isVisible():
+            self.restart_countdown()
 
     def clear(self) -> None:
         self._receipt = None
@@ -180,6 +262,7 @@ class ScanReceiptBar(ToneFrame):
 
 
 __all__ = [
+    "SCAN_RECEIPT_COUNTDOWN_MS",
     "ScanReceiptBar",
     "receipt_reason_text",
     "receipt_summary_text",
