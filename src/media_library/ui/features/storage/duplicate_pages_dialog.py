@@ -188,14 +188,12 @@ class DuplicatePagesDialog(QDialog):
         paths = self._paths
         scanner = self._scanner
 
-        def runner(ctx):
-            options: dict[str, object] = {
-                "is_cancelled": ctx.is_cancelled,
-                "progress": ctx.report_progress,
-            }
-            if paths is not None:
-                options["paths"] = paths
-            return scanner.scan(**options)
+        def runner(ctx) -> DuplicatePageReport:
+            return scanner.scan(
+                paths=paths,
+                is_cancelled=ctx.is_cancelled,
+                progress=ctx.report_progress,
+            )
 
         spec = JobSpec(
             COMIC_PAGES_JOB_KEY,

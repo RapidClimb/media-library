@@ -131,6 +131,120 @@ class AppSettings:
     reader_comic_webtoon: bool = False
 
 
+def _read_bool(raw: dict, key: str, default: bool, warning: str) -> bool:
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        logger.warning("%s", warning)
+        return default
+    return value
+
+
+def _read_choice(
+    raw: dict,
+    key: str,
+    allowed: Iterable[str],
+    default: str,
+    warning: str,
+    *,
+    show_value: bool = False,
+) -> str:
+    value = raw.get(key, default)
+    if value not in allowed:
+        if show_value:
+            logger.warning(warning, value)
+        else:
+            logger.warning("%s", warning)
+        return default
+    return value
+
+
+def _read_int_range(raw: dict, key: str, default: int, low: int, high: int, warning: str) -> int:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        logger.warning("%s", warning)
+        return default
+    return value
+
+
+def _read_int_choice(
+    raw: dict, key: str, allowed: tuple[int, ...], default: int, warning: str
+) -> int:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value not in allowed:
+        logger.warning("%s", warning)
+        return default
+    return value
+
+
+def _read_float_range(
+    raw: dict, key: str, default: float, low: float, high: float, warning: str
+) -> float:
+    value = raw.get(key, default)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        or not low <= float(value) <= high
+    ):
+        logger.warning("%s", warning)
+        return default
+    return float(value)
+
+
+def _read_proxy_settings(raw: dict) -> tuple[str, str]:
+    proxy_mode = _read_choice(
+        raw,
+        "proxy_mode",
+        PROXY_MODES,
+        "system",
+        "Unknown proxy mode %r in settings; using system",
+        show_value=True,
+    )
+    raw_proxy_url = raw.get("proxy_url", "")
+    proxy_url = raw_proxy_url.strip() if isinstance(raw_proxy_url, str) else ""
+    if proxy_url:
+        try:
+            proxy_url = normalize_proxy_url(proxy_url)
+        except ValueError:
+            logger.warning("Invalid proxy URL in settings; ignoring it")
+            proxy_url = ""
+    if proxy_mode == "custom" and not proxy_url:
+        logger.warning("Custom proxy mode without a valid URL; using system proxy")
+        proxy_mode = "system"
+    return proxy_mode, proxy_url
+
+
+def _read_schema_version(raw: dict) -> int:
+    raw_schema = raw.get("schema_version", 0)
+    if isinstance(raw_schema, bool) or not isinstance(raw_schema, int) or raw_schema < 0:
+        logger.warning("Invalid schema_version in settings; treating it as a legacy file")
+        return 0
+    return raw_schema
+
+
+def _read_online_sources(raw: dict, *, legacy_sources: bool) -> tuple[str, ...]:
+    raw_sources = raw.get("online_metadata_sources", ONLINE_METADATA_SOURCE_IDS)
+    if not isinstance(raw_sources, (list, tuple)):
+        logger.warning("Invalid online_metadata_sources setting; enabling all sources")
+        return ONLINE_METADATA_SOURCE_IDS
+    requested_sources = {item for item in raw_sources if isinstance(item, str)}
+    if legacy_sources:
+        # Files written before schema 8 could not contain the new DLsite
+        # switch; default it on once, exactly like a fresh install.
+        requested_sources.add(DLSITE_SOURCE_ID)
+    return tuple(source for source in ONLINE_METADATA_SOURCE_IDS if source in requested_sources)
+
+
+def _read_comic_choice(
+    raw: dict, key: str, allowed: tuple[str, ...], default: str, warning: str
+) -> str:
+    raw_value = raw.get(key, default)
+    value = normalize_comic_choice(raw_value, allowed, default)
+    if value != raw_value:
+        logger.warning("%s", warning)
+    return value
+
+
 class SettingsStore:
     """Load and save ``config.json`` inside the install data directory.
 
@@ -215,161 +329,145 @@ class SettingsStore:
         if not isinstance(raw, dict):
             logger.warning("Ignoring settings file with unexpected root type: %s", self.path)
             return AppSettings()
-        language = raw.get("language", DEFAULT_LANGUAGE)
-        if language not in SUPPORTED_LANGUAGES:
-            logger.warning("Unknown language %r in settings; using default", language)
-            language = DEFAULT_LANGUAGE
-        theme = raw.get("theme", THEME_DEFAULT)
-        if theme not in THEMES:
-            logger.warning("Unknown theme %r in settings; using default", theme)
-            theme = THEME_DEFAULT
-        proxy_mode = raw.get("proxy_mode", "system")
-        if proxy_mode not in PROXY_MODES:
-            logger.warning("Unknown proxy mode %r in settings; using system", proxy_mode)
-            proxy_mode = "system"
-        raw_proxy_url = raw.get("proxy_url", "")
-        proxy_url = raw_proxy_url.strip() if isinstance(raw_proxy_url, str) else ""
-        if proxy_url:
-            try:
-                proxy_url = normalize_proxy_url(proxy_url)
-            except ValueError:
-                logger.warning("Invalid proxy URL in settings; ignoring it")
-                proxy_url = ""
-        if proxy_mode == "custom" and not proxy_url:
-            logger.warning("Custom proxy mode without a valid URL; using system proxy")
-            proxy_mode = "system"
-        cache_ttl = raw.get("metadata_cache_ttl_days", DEFAULT_CACHE_TTL_DAYS)
-        if (
-            isinstance(cache_ttl, bool)
-            or not isinstance(cache_ttl, int)
-            or not 1 <= cache_ttl <= 3650
-        ):
-            logger.warning("Invalid metadata cache TTL in settings; using default")
-            cache_ttl = DEFAULT_CACHE_TTL_DAYS
-        watch_folders = raw.get("watch_folders", False)
-        if not isinstance(watch_folders, bool):
-            logger.warning("Invalid watch_folders setting; using False")
-            watch_folders = False
-        raw_schema = raw.get("schema_version", 0)
-        if isinstance(raw_schema, bool) or not isinstance(raw_schema, int) or raw_schema < 0:
-            logger.warning("Invalid schema_version in settings; treating it as a legacy file")
-            raw_schema = 0
-        legacy_sources = raw_schema < _FIRST_SCHEMA_WITH_DLSITE_SOURCE
-        raw_sources = raw.get("online_metadata_sources", ONLINE_METADATA_SOURCE_IDS)
-        online_sources: tuple[str, ...]
-        if isinstance(raw_sources, (list, tuple)):
-            requested_sources = {item for item in raw_sources if isinstance(item, str)}
-            if legacy_sources:
-                # Files written before schema 8 could not contain the new DLsite
-                # switch; default it on once, exactly like a fresh install.
-                requested_sources.add(DLSITE_SOURCE_ID)
-            online_sources = tuple(
-                source for source in ONLINE_METADATA_SOURCE_IDS if source in requested_sources
-            )
-        else:
-            logger.warning("Invalid online_metadata_sources setting; enabling all sources")
-            online_sources = ONLINE_METADATA_SOURCE_IDS
+        language = _read_choice(
+            raw,
+            "language",
+            SUPPORTED_LANGUAGES,
+            DEFAULT_LANGUAGE,
+            "Unknown language %r in settings; using default",
+            show_value=True,
+        )
+        theme = _read_choice(
+            raw,
+            "theme",
+            THEMES,
+            THEME_DEFAULT,
+            "Unknown theme %r in settings; using default",
+            show_value=True,
+        )
+        proxy_mode, proxy_url = _read_proxy_settings(raw)
+        cache_ttl = _read_int_range(
+            raw,
+            "metadata_cache_ttl_days",
+            DEFAULT_CACHE_TTL_DAYS,
+            1,
+            3650,
+            "Invalid metadata cache TTL in settings; using default",
+        )
+        watch_folders = _read_bool(
+            raw, "watch_folders", False, "Invalid watch_folders setting; using False"
+        )
+        raw_schema = _read_schema_version(raw)
+        online_sources = _read_online_sources(
+            raw, legacy_sources=raw_schema < _FIRST_SCHEMA_WITH_DLSITE_SOURCE
+        )
         tmdb_api_key = self._load_and_migrate_api_key(raw, online_sources=online_sources)
-        auto_build_fingerprints = raw.get("auto_build_fingerprints", True)
-        if not isinstance(auto_build_fingerprints, bool):
-            logger.warning(
-                "Invalid auto_build_fingerprints setting; building fingerprints by default"
-            )
-            auto_build_fingerprints = True
-        local_metadata_enabled = raw.get("local_metadata_enabled", True)
-        if not isinstance(local_metadata_enabled, bool):
-            logger.warning(
-                "Invalid local_metadata_enabled setting; reading local metadata by default"
-            )
-            local_metadata_enabled = True
-        fulltext_search_enabled = raw.get("fulltext_search_enabled", True)
-        if not isinstance(fulltext_search_enabled, bool):
-            logger.warning(
-                "Invalid fulltext_search_enabled setting; enabling full-text search by default"
-            )
-            fulltext_search_enabled = True
-        raw_font_size = raw.get("subtitle_font_size", DEFAULT_SUBTITLE_FONT_SIZE)
-        font_low, font_high = SUBTITLE_FONT_SIZE_RANGE
-        if (
-            isinstance(raw_font_size, bool)
-            or not isinstance(raw_font_size, int)
-            or not font_low <= raw_font_size <= font_high
-        ):
-            logger.warning("Invalid subtitle_font_size in settings; using default")
-            raw_font_size = DEFAULT_SUBTITLE_FONT_SIZE
-        raw_outline = raw.get("subtitle_outline", DEFAULT_SUBTITLE_OUTLINE)
-        outline_low, outline_high = SUBTITLE_OUTLINE_RANGE
-        if (
-            isinstance(raw_outline, bool)
-            or not isinstance(raw_outline, (int, float))
-            or not math.isfinite(float(raw_outline))
-            or not outline_low <= float(raw_outline) <= outline_high
-        ):
-            logger.warning("Invalid subtitle_outline in settings; using default")
-            subtitle_outline = DEFAULT_SUBTITLE_OUTLINE
-        else:
-            subtitle_outline = float(raw_outline)
-        replaygain_mode = raw.get("replaygain_mode", DEFAULT_REPLAYGAIN_MODE)
-        if not isinstance(replaygain_mode, str) or replaygain_mode not in REPLAYGAIN_MODES:
-            logger.warning("Invalid replaygain_mode in settings; using off")
-            replaygain_mode = DEFAULT_REPLAYGAIN_MODE
-        raw_reader_font = raw.get("reader_font_size", DEFAULT_READER_FONT_SIZE)
-        reader_low, reader_high = READER_FONT_SIZE_RANGE
-        if (
-            isinstance(raw_reader_font, bool)
-            or not isinstance(raw_reader_font, int)
-            or not reader_low <= raw_reader_font <= reader_high
-        ):
-            logger.warning("Invalid reader_font_size in settings; using default")
-            raw_reader_font = DEFAULT_READER_FONT_SIZE
-        reader_line_height = raw.get("reader_line_height", DEFAULT_READER_LINE_HEIGHT)
-        if (
-            isinstance(reader_line_height, bool)
-            or not isinstance(reader_line_height, int)
-            or reader_line_height not in READER_LINE_HEIGHTS
-        ):
-            logger.warning("Invalid reader_line_height in settings; using default")
-            reader_line_height = DEFAULT_READER_LINE_HEIGHT
-        reader_measure = raw.get("reader_measure", DEFAULT_READER_MEASURE)
-        if (
-            isinstance(reader_measure, bool)
-            or not isinstance(reader_measure, int)
-            or reader_measure not in READER_MEASURES
-        ):
-            logger.warning("Invalid reader_measure in settings; using default")
-            reader_measure = DEFAULT_READER_MEASURE
-        remember_window_state = raw.get("remember_window_state", True)
-        if not isinstance(remember_window_state, bool):
-            logger.warning("Invalid remember_window_state setting; remembering by default")
-            remember_window_state = True
-        library_view_mode = raw.get("library_view_mode", DEFAULT_LIBRARY_VIEW_MODE)
-        if library_view_mode not in LIBRARY_VIEW_MODES:
-            logger.warning("Invalid library_view_mode setting; using cards")
-            library_view_mode = DEFAULT_LIBRARY_VIEW_MODE
-        reader_comic_immersive = raw.get("reader_comic_immersive", True)
-        if not isinstance(reader_comic_immersive, bool):
-            logger.warning("Invalid reader_comic_immersive setting; using immersive by default")
-            reader_comic_immersive = True
-        raw_direction = raw.get("reader_comic_direction", DEFAULT_COMIC_DIRECTION)
-        reader_comic_direction = normalize_comic_choice(
-            raw_direction, COMIC_DIRECTIONS, DEFAULT_COMIC_DIRECTION
+        auto_build_fingerprints = _read_bool(
+            raw,
+            "auto_build_fingerprints",
+            True,
+            "Invalid auto_build_fingerprints setting; building fingerprints by default",
         )
-        if reader_comic_direction != raw_direction:
-            logger.warning("Invalid reader_comic_direction setting; using left-to-right")
-        raw_layout = raw.get("reader_comic_layout", DEFAULT_COMIC_LAYOUT)
-        reader_comic_layout = normalize_comic_choice(
-            raw_layout, COMIC_LAYOUTS, DEFAULT_COMIC_LAYOUT
+        local_metadata_enabled = _read_bool(
+            raw,
+            "local_metadata_enabled",
+            True,
+            "Invalid local_metadata_enabled setting; reading local metadata by default",
         )
-        if reader_comic_layout != raw_layout:
-            logger.warning("Invalid reader_comic_layout setting; using single page")
-        raw_fit = raw.get("reader_comic_fit", DEFAULT_COMIC_FIT)
-        reader_comic_fit = normalize_comic_choice(raw_fit, COMIC_FITS, DEFAULT_COMIC_FIT)
-        if reader_comic_fit != raw_fit:
-            logger.warning("Invalid reader_comic_fit setting; using fit height")
-        reader_comic_webtoon = raw.get("reader_comic_webtoon", False)
-        if not isinstance(reader_comic_webtoon, bool):
-            logger.warning("Invalid reader_comic_webtoon setting; using paged mode")
-            reader_comic_webtoon = False
+        fulltext_search_enabled = _read_bool(
+            raw,
+            "fulltext_search_enabled",
+            True,
+            "Invalid fulltext_search_enabled setting; enabling full-text search by default",
+        )
+        subtitle_font_size = _read_int_range(
+            raw,
+            "subtitle_font_size",
+            DEFAULT_SUBTITLE_FONT_SIZE,
+            *SUBTITLE_FONT_SIZE_RANGE,
+            "Invalid subtitle_font_size in settings; using default",
+        )
+        subtitle_outline = _read_float_range(
+            raw,
+            "subtitle_outline",
+            DEFAULT_SUBTITLE_OUTLINE,
+            *SUBTITLE_OUTLINE_RANGE,
+            "Invalid subtitle_outline in settings; using default",
+        )
+        replaygain_mode = _read_choice(
+            raw,
+            "replaygain_mode",
+            REPLAYGAIN_MODES,
+            DEFAULT_REPLAYGAIN_MODE,
+            "Invalid replaygain_mode in settings; using off",
+        )
+        reader_font_size = _read_int_range(
+            raw,
+            "reader_font_size",
+            DEFAULT_READER_FONT_SIZE,
+            *READER_FONT_SIZE_RANGE,
+            "Invalid reader_font_size in settings; using default",
+        )
+        reader_line_height = _read_int_choice(
+            raw,
+            "reader_line_height",
+            READER_LINE_HEIGHTS,
+            DEFAULT_READER_LINE_HEIGHT,
+            "Invalid reader_line_height in settings; using default",
+        )
+        reader_measure = _read_int_choice(
+            raw,
+            "reader_measure",
+            READER_MEASURES,
+            DEFAULT_READER_MEASURE,
+            "Invalid reader_measure in settings; using default",
+        )
+        remember_window_state = _read_bool(
+            raw,
+            "remember_window_state",
+            True,
+            "Invalid remember_window_state setting; remembering by default",
+        )
+        library_view_mode = _read_choice(
+            raw,
+            "library_view_mode",
+            LIBRARY_VIEW_MODES,
+            DEFAULT_LIBRARY_VIEW_MODE,
+            "Invalid library_view_mode setting; using cards",
+        )
+        reader_comic_immersive = _read_bool(
+            raw,
+            "reader_comic_immersive",
+            True,
+            "Invalid reader_comic_immersive setting; using immersive by default",
+        )
+        reader_comic_direction = _read_comic_choice(
+            raw,
+            "reader_comic_direction",
+            COMIC_DIRECTIONS,
+            DEFAULT_COMIC_DIRECTION,
+            "Invalid reader_comic_direction setting; using left-to-right",
+        )
+        reader_comic_layout = _read_comic_choice(
+            raw,
+            "reader_comic_layout",
+            COMIC_LAYOUTS,
+            DEFAULT_COMIC_LAYOUT,
+            "Invalid reader_comic_layout setting; using single page",
+        )
+        reader_comic_fit = _read_comic_choice(
+            raw,
+            "reader_comic_fit",
+            COMIC_FITS,
+            DEFAULT_COMIC_FIT,
+            "Invalid reader_comic_fit setting; using fit height",
+        )
+        reader_comic_webtoon = _read_bool(
+            raw,
+            "reader_comic_webtoon",
+            False,
+            "Invalid reader_comic_webtoon setting; using paged mode",
+        )
         return AppSettings(
             language=language,
             theme=theme,
@@ -383,9 +481,9 @@ class SettingsStore:
             auto_build_fingerprints=auto_build_fingerprints,
             local_metadata_enabled=local_metadata_enabled,
             fulltext_search_enabled=fulltext_search_enabled,
-            subtitle_font_size=raw_font_size,
+            subtitle_font_size=subtitle_font_size,
             subtitle_outline=subtitle_outline,
-            reader_font_size=raw_reader_font,
+            reader_font_size=reader_font_size,
             reader_line_height=reader_line_height,
             reader_measure=reader_measure,
             replaygain_mode=replaygain_mode,

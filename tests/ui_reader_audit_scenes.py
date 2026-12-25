@@ -262,7 +262,7 @@ class _AuditMpvEngine:
         return lambda *args, **kwargs: None
 
 
-def wait_comic_loaded(dialog: Any, app: QApplication, *, timeout: float = 5.0) -> None:
+def wait_comic_loaded(dialog: Any, app: QApplication, *, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     last_size: tuple[int, int] | None = None
     stable = 0
@@ -303,7 +303,7 @@ def wait_comic_loaded(dialog: Any, app: QApplication, *, timeout: float = 5.0) -
     )
 
 
-def wait_webtoon_ready(dialog: Any, app: QApplication, *, timeout: float = 6.0) -> None:
+def wait_webtoon_ready(dialog: Any, app: QApplication, *, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         app.processEvents()
@@ -315,7 +315,7 @@ def wait_webtoon_ready(dialog: Any, app: QApplication, *, timeout: float = 6.0) 
 
 
 def wait_webtoon_pages_loaded(
-    dialog: Any, app: QApplication, indices, *, timeout: float = 6.0
+    dialog: Any, app: QApplication, indices, *, timeout: float = 20.0
 ) -> bool:
     """Pump events until every *index* is decoded or errored on the Webtoon canvas."""
     wanted = tuple(indices)

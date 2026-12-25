@@ -108,6 +108,17 @@ class _RefreshItem:
 
 
 @dataclass(frozen=True, slots=True)
+class _PreparedSource:
+    done_index: int
+    candidate: _Candidate
+    prior: _ExistingSource | None
+    status: str
+    detail: str
+    chunks: list[str]
+    chunk_offsets: list[int]
+
+
+@dataclass(frozen=True, slots=True)
 class _ExistingSource:
     id: int
     item_id: int
@@ -456,6 +467,241 @@ class FullTextIndex:
             )
         return items
 
+    def _discover_candidates(
+        self,
+        items: list[_RefreshItem],
+        existing: dict[tuple[int, str], _ExistingSource],
+        cancelled: CancelCallback,
+        report: ProgressCallback,
+    ) -> tuple[list[_Candidate], set[tuple[int, str]], set[int]] | None:
+        candidates: list[_Candidate] = []
+        expected_keys: set[tuple[int, str]] = set()
+        preserved_items: set[int] = set()
+        total_items = len(items)
+        for index, item in enumerate(items):
+            if cancelled():
+                return None
+            discovered = self._discover_item(item)
+            if discovered is None:
+                preserved_items.add(item.id)
+                for key in existing:
+                    if key[0] == item.id:
+                        expected_keys.add(key)
+            else:
+                for candidate in discovered:
+                    candidates.append(candidate)
+                    expected_keys.add((candidate.item_id, candidate.relative_path))
+            report(index + 1, total_items, item.effective_title)
+        return candidates, expected_keys, preserved_items
+
+    @staticmethod
+    def _prune_stale_sources(
+        connection: sqlite3.Connection,
+        existing: dict[tuple[int, str], _ExistingSource],
+        expected_keys: set[tuple[int, str]],
+        preserved_items: set[int],
+    ) -> int:
+        stale_rows = [
+            record
+            for key, record in existing.items()
+            if key not in expected_keys and record.item_id not in preserved_items
+        ]
+        if not stale_rows:
+            return 0
+        try:
+            for record in stale_rows:
+                connection.execute(
+                    "DELETE FROM library_text_search WHERE source_id = ?", (record.id,)
+                )
+                connection.execute(
+                    f"DELETE FROM {TEXT_SHORT_TABLE} WHERE source_id = ?", (record.id,)
+                )
+                connection.execute("DELETE FROM text_sources WHERE id = ?", (record.id,))
+            connection.commit()
+            return len(stale_rows)
+        except sqlite3.Error:
+            connection.rollback()
+            logger.exception("Could not prune stale full-text sources")
+            return 0
+
+    @staticmethod
+    def _is_unchanged(candidate: _Candidate, prior: _ExistingSource | None, force: bool) -> bool:
+        return (
+            not force
+            and prior is not None
+            and prior.source_kind == candidate.source_kind
+            and prior.file_size == candidate.file_size
+            and prior.modified_ns == candidate.modified_ns
+            and prior.status in _TERMINAL_STATUSES
+            and (prior.status != "indexed" or bool(prior.chunk_offsets_json))
+        )
+
+    @staticmethod
+    def _prepare_source(
+        candidate: _Candidate, prior: _ExistingSource | None, done_index: int
+    ) -> _PreparedSource:
+        status = "indexed"
+        detail = ""
+        chunks: list[str] = []
+        chunk_offsets: list[int] = []
+        try:
+            text = normalize_text(
+                extract_source(
+                    candidate.path,
+                    candidate.source_kind,
+                    relative_path=candidate.relative_path,
+                )
+            )
+            pairs = chunk_text_with_offsets(text)
+            chunks = [piece for piece, _offset in pairs]
+            chunk_offsets = [offset for _piece, offset in pairs]
+            if not chunks:
+                status = "empty"
+                detail = "no searchable text"
+        except SourceTooLarge as exc:
+            status = "too_large"
+            detail = str(exc)[:200]
+            chunks = []
+        except SourceUnsupported as exc:
+            status = "unsupported"
+            detail = str(exc)[:200]
+            chunks = []
+        except Exception as exc:  # one broken source must not stop the job
+            status = "error"
+            detail = f"{type(exc).__name__}: {exc}"[:200]
+            chunks = []
+        if status == "indexed" and not chunks:  # pragma: no cover - defensive
+            status = "empty"
+        return _PreparedSource(
+            done_index=done_index,
+            candidate=candidate,
+            prior=prior,
+            status=status,
+            detail=detail,
+            chunks=chunks if status == "indexed" else [],
+            chunk_offsets=chunk_offsets if status == "indexed" else [],
+        )
+
+    def _store_batch(
+        self,
+        connection: sqlite3.Connection,
+        prepared: list[_PreparedSource],
+        next_chunk_rowid: int,
+    ) -> tuple[list[_PreparedSource], int]:
+        connection.execute("BEGIN IMMEDIATE")
+        stored: list[_PreparedSource] = []
+        for entry in prepared:
+            connection.execute("SAVEPOINT text_source")
+            try:
+                _source_id, next_chunk_rowid = self._store_source(
+                    connection,
+                    entry.candidate,
+                    entry.prior.id if entry.prior is not None else None,
+                    status=entry.status,
+                    detail=entry.detail,
+                    chunks=entry.chunks,
+                    chunk_offsets=entry.chunk_offsets,
+                    now=_utc_now(),
+                    next_chunk_rowid=next_chunk_rowid,
+                )
+                connection.execute("RELEASE SAVEPOINT text_source")
+                stored.append(entry)
+            except sqlite3.Error as exc:
+                connection.execute("ROLLBACK TO SAVEPOINT text_source")
+                connection.execute("RELEASE SAVEPOINT text_source")
+                logger.exception(
+                    "Could not store full-text source %s", entry.candidate.relative_path
+                )
+                detail = f"database error: {exc}"[:200]
+                _source_id, next_chunk_rowid = self._store_source(
+                    connection,
+                    entry.candidate,
+                    entry.prior.id if entry.prior is not None else None,
+                    status="error",
+                    detail=detail,
+                    chunks=[],
+                    chunk_offsets=[],
+                    now=_utc_now(),
+                    next_chunk_rowid=next_chunk_rowid,
+                )
+                stored.append(
+                    _PreparedSource(
+                        done_index=entry.done_index,
+                        candidate=entry.candidate,
+                        prior=entry.prior,
+                        status="error",
+                        detail=detail,
+                        chunks=[],
+                        chunk_offsets=[],
+                    )
+                )
+        connection.commit()
+        return stored, next_chunk_rowid
+
+    def _run_batches(
+        self,
+        connection: sqlite3.Connection,
+        candidates: list[_Candidate],
+        existing: dict[tuple[int, str], _ExistingSource],
+        *,
+        force: bool,
+        cancelled: CancelCallback,
+        report: ProgressCallback,
+        next_chunk_rowid: int,
+    ) -> tuple[int, int, int, int, bool]:
+        indexed = 0
+        unchanged = 0
+        skipped = 0
+        chunks_written = 0
+        was_cancelled = False
+        total_candidates = len(candidates)
+        # Extract text in batches outside any write transaction, then store
+        # the whole batch in one transaction. Unchanged sources perform
+        # zero writes; cancellation keeps every committed batch intact.
+        batch_size = 25
+        cursor_index = 0
+        while cursor_index < total_candidates:
+            prepared: list[_PreparedSource] = []
+            while cursor_index < total_candidates and len(prepared) < batch_size:
+                candidate = candidates[cursor_index]
+                done_index = cursor_index + 1
+                cursor_index += 1
+                if cancelled():
+                    was_cancelled = True
+                    break
+                prior = existing.get((candidate.item_id, candidate.relative_path))
+                if self._is_unchanged(candidate, prior, force):
+                    unchanged += 1
+                    report(done_index, total_candidates, candidate.relative_path)
+                    continue
+                prepared.append(self._prepare_source(candidate, prior, done_index))
+            if prepared:
+                try:
+                    stored, next_chunk_rowid = self._store_batch(
+                        connection, prepared, next_chunk_rowid
+                    )
+                    for entry in stored:
+                        if entry.status == "indexed":
+                            indexed += 1
+                            chunks_written += len(entry.chunks)
+                        else:
+                            skipped += 1
+                        report(entry.done_index, total_candidates, entry.candidate.relative_path)
+                except sqlite3.Error as exc:
+                    connection.rollback()
+                    logger.exception("Could not store full-text source batch")
+                    for entry in prepared:
+                        skipped += 1
+                        report(entry.done_index, total_candidates, entry.candidate.relative_path)
+                        logger.warning(
+                            "Full-text source skipped after batch failure: %s (%s)",
+                            entry.candidate.relative_path,
+                            exc,
+                        )
+            if was_cancelled:
+                break
+        return indexed, unchanged, skipped, chunks_written, was_cancelled
+
     def refresh(
         self,
         *,
@@ -486,219 +732,22 @@ class FullTextIndex:
                 + 1
             )
             existing = self._existing_sources(connection)
-            candidates: list[_Candidate] = []
-            expected_keys: set[tuple[int, str]] = set()
-            preserved_items: set[int] = set()
-            total_items = len(items)
-            for index, item in enumerate(items):
-                if cancelled():
-                    return TextIndexReport(cancelled=True)
-                discovered = self._discover_item(item)
-                if discovered is None:
-                    preserved_items.add(item.id)
-                    for key in existing:
-                        if key[0] == item.id:
-                            expected_keys.add(key)
-                else:
-                    for candidate in discovered:
-                        candidates.append(candidate)
-                        expected_keys.add((candidate.item_id, candidate.relative_path))
-                report(index + 1, total_items, item.effective_title)
-
-            removed = 0
-            stale_rows = [
-                record
-                for key, record in existing.items()
-                if key not in expected_keys and record.item_id not in preserved_items
-            ]
-            if stale_rows:
-                try:
-                    for record in stale_rows:
-                        connection.execute(
-                            "DELETE FROM library_text_search WHERE source_id = ?", (record.id,)
-                        )
-                        connection.execute(
-                            f"DELETE FROM {TEXT_SHORT_TABLE} WHERE source_id = ?", (record.id,)
-                        )
-                        connection.execute("DELETE FROM text_sources WHERE id = ?", (record.id,))
-                    connection.commit()
-                    removed = len(stale_rows)
-                except sqlite3.Error:
-                    connection.rollback()
-                    logger.exception("Could not prune stale full-text sources")
-                    removed = 0
-
-            indexed = 0
-            unchanged = 0
-            skipped = 0
-            chunks_written = 0
-            was_cancelled = False
-            total_candidates = len(candidates)
-            # Extract text in batches outside any write transaction, then store
-            # the whole batch in one transaction. Unchanged sources perform
-            # zero writes; cancellation keeps every committed batch intact.
-            batch_size = 25
-            cursor_index = 0
-            while cursor_index < total_candidates:
-                prepared: list[tuple] = []
-                while cursor_index < total_candidates and len(prepared) < batch_size:
-                    candidate = candidates[cursor_index]
-                    done_index = cursor_index + 1
-                    cursor_index += 1
-                    if cancelled():
-                        was_cancelled = True
-                        break
-                    key = (candidate.item_id, candidate.relative_path)
-                    prior = existing.get(key)
-                    if (
-                        not force
-                        and prior is not None
-                        and prior.source_kind == candidate.source_kind
-                        and prior.file_size == candidate.file_size
-                        and prior.modified_ns == candidate.modified_ns
-                        and prior.status in _TERMINAL_STATUSES
-                        and (prior.status != "indexed" or bool(prior.chunk_offsets_json))
-                    ):
-                        unchanged += 1
-                        report(done_index, total_candidates, candidate.relative_path)
-                        continue
-                    status = "indexed"
-                    detail = ""
-                    chunks: list[str] = []
-                    chunk_offsets: list[int] = []
-                    try:
-                        text = normalize_text(
-                            extract_source(
-                                candidate.path,
-                                candidate.source_kind,
-                                relative_path=candidate.relative_path,
-                            )
-                        )
-                        pairs = chunk_text_with_offsets(text)
-                        chunks = [piece for piece, _offset in pairs]
-                        chunk_offsets = [offset for _piece, offset in pairs]
-                        if not chunks:
-                            status = "empty"
-                            detail = "no searchable text"
-                    except SourceTooLarge as exc:
-                        status = "too_large"
-                        detail = str(exc)[:200]
-                        chunks = []
-                    except SourceUnsupported as exc:
-                        status = "unsupported"
-                        detail = str(exc)[:200]
-                        chunks = []
-                    except Exception as exc:  # one broken source must not stop the job
-                        status = "error"
-                        detail = f"{type(exc).__name__}: {exc}"[:200]
-                        chunks = []
-                    if status == "indexed" and not chunks:  # pragma: no cover - defensive
-                        status = "empty"
-                    prepared.append(
-                        (
-                            done_index,
-                            candidate,
-                            prior,
-                            status,
-                            detail,
-                            chunks if status == "indexed" else [],
-                            chunk_offsets if status == "indexed" else [],
-                        )
-                    )
-                if prepared:
-                    try:
-                        connection.execute("BEGIN IMMEDIATE")
-                        stored: list[tuple] = []
-                        for entry in prepared:
-                            (
-                                done_index,
-                                candidate,
-                                prior,
-                                status,
-                                detail,
-                                chunks,
-                                chunk_offsets,
-                            ) = entry
-                            connection.execute("SAVEPOINT text_source")
-                            try:
-                                _source_id, next_chunk_rowid = self._store_source(
-                                    connection,
-                                    candidate,
-                                    prior.id if prior is not None else None,
-                                    status=status,
-                                    detail=detail,
-                                    chunks=chunks,
-                                    chunk_offsets=chunk_offsets,
-                                    now=_utc_now(),
-                                    next_chunk_rowid=next_chunk_rowid,
-                                )
-                                connection.execute("RELEASE SAVEPOINT text_source")
-                                stored.append(entry)
-                            except sqlite3.Error as exc:
-                                connection.execute("ROLLBACK TO SAVEPOINT text_source")
-                                connection.execute("RELEASE SAVEPOINT text_source")
-                                logger.exception(
-                                    "Could not store full-text source %s", candidate.relative_path
-                                )
-                                prepared_error: tuple = (
-                                    done_index,
-                                    candidate,
-                                    prior,
-                                    "error",
-                                    f"database error: {exc}"[:200],
-                                    [],
-                                    [],
-                                )
-                                _source_id, next_chunk_rowid = self._store_source(
-                                    connection,
-                                    candidate,
-                                    prior.id if prior is not None else None,
-                                    status="error",
-                                    detail=prepared_error[4],
-                                    chunks=[],
-                                    chunk_offsets=[],
-                                    now=_utc_now(),
-                                    next_chunk_rowid=next_chunk_rowid,
-                                )
-                                stored.append(prepared_error)
-                        connection.commit()
-                        for (
-                            done_index,
-                            candidate,
-                            _prior,
-                            status,
-                            _detail,
-                            chunks,
-                            _offsets,
-                        ) in stored:
-                            if status == "indexed":
-                                indexed += 1
-                                chunks_written += len(chunks)
-                            else:
-                                skipped += 1
-                            report(done_index, total_candidates, candidate.relative_path)
-                    except sqlite3.Error as exc:
-                        connection.rollback()
-                        logger.exception("Could not store full-text source batch")
-                        for (
-                            done_index,
-                            candidate,
-                            _prior,
-                            _status,
-                            _detail,
-                            _chunks,
-                            _offsets,
-                        ) in prepared:
-                            skipped += 1
-                            report(done_index, total_candidates, candidate.relative_path)
-                            logger.warning(
-                                "Full-text source skipped after batch failure: %s (%s)",
-                                candidate.relative_path,
-                                exc,
-                            )
-                if was_cancelled:
-                    break
-
+            discovery = self._discover_candidates(items, existing, cancelled, report)
+            if discovery is None:
+                return TextIndexReport(cancelled=True)
+            candidates, expected_keys, preserved_items = discovery
+            removed = self._prune_stale_sources(
+                connection, existing, expected_keys, preserved_items
+            )
+            indexed, unchanged, skipped, chunks_written, was_cancelled = self._run_batches(
+                connection,
+                candidates,
+                existing,
+                force=force,
+                cancelled=cancelled,
+                report=report,
+                next_chunk_rowid=next_chunk_rowid,
+            )
             return TextIndexReport(
                 discovered=len(candidates),
                 indexed=indexed,

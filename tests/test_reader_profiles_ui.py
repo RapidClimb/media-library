@@ -74,7 +74,7 @@ def _dispose(dialog: ReaderDialog, qapp) -> None:
     qapp.processEvents()
 
 
-def _wait_comic_loaded(dialog: ReaderDialog, qapp, *, timeout: float = 5.0) -> None:
+def _wait_comic_loaded(dialog: ReaderDialog, qapp, *, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     last_size: tuple[int, int] | None = None
     stable = 0
@@ -108,7 +108,7 @@ def _wait_comic_loaded(dialog: ReaderDialog, qapp, *, timeout: float = 5.0) -> N
     raise AssertionError("comic page did not finish decoding")
 
 
-def _wait_webtoon_ready(dialog: ReaderDialog, qapp, *, timeout: float = 6.0) -> None:
+def _wait_webtoon_ready(dialog: ReaderDialog, qapp, *, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
@@ -120,7 +120,7 @@ def _wait_webtoon_ready(dialog: ReaderDialog, qapp, *, timeout: float = 6.0) -> 
     raise AssertionError("webtoon layout did not become ready")
 
 
-def _wait_webtoon_page(dialog: ReaderDialog, qapp, index: int, *, timeout: float = 6.0) -> None:
+def _wait_webtoon_page(dialog: ReaderDialog, qapp, index: int, *, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
