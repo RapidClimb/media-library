@@ -3,6 +3,9 @@
 Keeps the read-only unavailable counts for the info-row entry, polls root /
 volume state while any root is unavailable, and requests a rescan as soon as
 a root comes back so entries return to their normal views automatically.
+
+Root probing touches drive letters and disconnected volumes, so the timer only
+starts a job on the shared JobManager; the result is applied on the UI thread.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QTimer
 
 from ..library.models import ROOT_STATE_ONLINE
+from ..tasks.jobs import JobEvent, JobSpec
 from ..unavailable import UnavailableCounts, UnavailableService
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import UNAVAILABLE_VIEW
@@ -24,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 #: Poll interval while at least one root is offline / path-missing.
 UNAVAILABLE_POLL_INTERVAL_MS = 5000
+UNAVAILABLE_PROBE_JOB_KEY = "unavailable:probe"
+_UNAVAILABLE_PROBE_JOB_KIND = "unavailable_probe"
 _EMPTY_COUNTS = UnavailableCounts()
 
 
@@ -36,6 +42,7 @@ class UnavailableMixin(MainWindowMixinBase):
         )
         self._unavailable_counts: UnavailableCounts | None = None
         self._unavailable_root_states: dict[int, str] = {}
+        self._unavailable_probe_running = False
         self._unavailable_page_instance: UnavailablePage | None = None
         self._unavailable_timer = QTimer(self)
         self._unavailable_timer.setInterval(UNAVAILABLE_POLL_INTERVAL_MS)
@@ -117,15 +124,40 @@ class UnavailableMixin(MainWindowMixinBase):
             timer.stop()
 
     def _poll_unavailable_roots(self) -> None:
-        """Detect root / volume state changes while the window is open."""
+        """Start a background probe for root / volume state changes."""
         if not self.isVisible():
             self._unavailable_timer.stop()
             return
-        try:
-            current = self._unavailable_service.root_states()
-        except Exception:
-            logger.exception("Could not poll root availability")
+        if self._unavailable_probe_running:
             return
+        service = self._unavailable_service
+        spec = JobSpec(
+            key=UNAVAILABLE_PROBE_JOB_KEY,
+            kind=_UNAVAILABLE_PROBE_JOB_KIND,
+            runner=lambda _context: service.root_states(),
+            group="unavailable_probe",
+            priority=60,
+        )
+        self._unavailable_probe_running = True
+        if not self._task_center.start_job(spec):
+            self._unavailable_probe_running = False
+
+    def _on_unavailable_probe_event(self, event: JobEvent) -> bool:
+        """Apply a finished background probe; return whether ``event`` was ours."""
+        if event.key != UNAVAILABLE_PROBE_JOB_KEY:
+            return False
+        if event.event == "finished":
+            self._unavailable_probe_running = False
+            if isinstance(event.result, dict):
+                self._apply_unavailable_root_states(dict(event.result))
+        elif event.event in ("failed", "cancelled"):
+            self._unavailable_probe_running = False
+            if event.event == "failed":
+                logger.warning("Could not poll root availability: %s", event.error)
+        return True
+
+    def _apply_unavailable_root_states(self, current: dict[int, str]) -> None:
+        """React to a probed root-state snapshot on the UI thread."""
         previous = self._unavailable_root_states
         if current == previous:
             return

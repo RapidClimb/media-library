@@ -125,6 +125,8 @@ class ScanMixin(MainWindowMixinBase):
     def _on_background_job_event(self, event: object) -> None:
         if not isinstance(event, JobEvent):
             return
+        if self._on_unavailable_probe_event(event):
+            return
         if event.key == TEXT_INDEX_JOB_KEY:
             self._on_text_index_job_event(event)
             return

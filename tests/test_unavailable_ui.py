@@ -74,6 +74,17 @@ def _rescan(qapp: QApplication, window, wait_for_scan) -> None:
     qapp.processEvents()
 
 
+def _poll_and_wait(qapp: QApplication, window, timeout: float = 5.0) -> None:
+    """Trigger one background root probe and deliver its result on the UI thread."""
+    window._poll_unavailable_roots()
+    deadline = time.monotonic() + timeout
+    while window._unavailable_probe_running and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    qapp.processEvents()
+    assert window._unavailable_probe_running is False, "unavailable probe did not finish"
+
+
 def _close(qapp: QApplication, window) -> None:
     window.close()
     window.deleteLater()
@@ -153,7 +164,11 @@ def test_unavailable_view_lists_groups_metadata_and_actions(
         assert window._detail_toggle_button.isHidden() is True
         assert window._library_controls.isHidden() is True
         assert window._search_input.isEnabled() is False
-        assert window._telemetry_bar.isHidden() is True
+        # Every workspace header keeps the whole-library strip, including the
+        # unavailable buffer (top area matches All / 全部馆藏).
+        assert window._telemetry_bar.isVisible() is True
+        assert len(window._telemetry_bar.cells()) == 5
+        assert window._title_column.geometry().x() == 32
         assert page._relocate_button.text() == "重新定位…"
         assert page._roots_button.text() == "打开根管理…"
         assert page._activity_button.text() == "查看活动"
@@ -238,7 +253,14 @@ def test_recovery_poll_rescans_and_returns_entries_automatically(
         states_before = dict(window._unavailable_root_states)
         assert window._unavailable_service.recovered_root_ids(states_before) == (env.games_root.id,)
         window._poll_unavailable_roots()
-        assert window._scanning is True
+        assert window._unavailable_probe_running is True
+        assert window._scanning is False
+        deadline = time.monotonic() + 5.0
+        while window._unavailable_probe_running and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+        assert window._unavailable_probe_running is False
         assert wait_for_scan(window), "recovery rescan did not finish"
         qapp.processEvents()
         window._apply_catalog_stats()
@@ -291,14 +313,13 @@ def test_poll_noop_and_newly_offline_root_refreshes_without_recovery(
         assert page.row_count == 1
 
         # Nothing changed: polling must not start a rescan.
-        window._poll_unavailable_roots()
+        _poll_and_wait(qapp, window)
         assert window._scanning is False
         assert page.row_count == 1
 
         # The second volume also disappears while the view is open.
         env.resolver.remove("VOL2")
-        window._poll_unavailable_roots()
-        qapp.processEvents()
+        _poll_and_wait(qapp, window)
         assert window._scanning is False
         window._apply_catalog_stats()
         qapp.processEvents()
@@ -465,7 +486,7 @@ def test_poll_waits_for_window_to_be_visible(
         window._apply_catalog_stats()
         assert window._unavailable_timer.isActive() is True
         env.resolver.register("VOL1", env.drive_a)
-        window._poll_unavailable_roots()
+        _poll_and_wait(qapp, window)
         assert wait_for_scan(window)
         deadline = time.monotonic() + 2.0
         while window._scanning and time.monotonic() < deadline:
