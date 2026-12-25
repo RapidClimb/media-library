@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from .database import Database
+from .game_progress import FILTER_GAME_STATUSES
 from .search_index import remove_entity, sync_saved_filter
 
 FILTER_NAME_MAX_LENGTH = 60
@@ -28,9 +29,12 @@ FILTER_SORTS: tuple[str, ...] = (
     "category_desc",
     "status_asc",
     "status_desc",
+    "game_status",
+    "game_recent",
 )
 FILTER_AVAILABILITY: tuple[str, ...] = ("all", "available", "offline", "missing")
 FILTER_COMPLETION: tuple[str, ...] = ("all", "finished", "unfinished")
+FILTER_GAME_STATUS: tuple[str, ...] = FILTER_GAME_STATUSES
 FILTER_CATEGORIES: tuple[str, ...] = (
     "all",
     "games",
@@ -95,6 +99,7 @@ class LibraryFilterState:
     availability: str = "all"
     sort: str = "default"
     completion: str = "all"
+    game_status: str = "all"
 
     @property
     def advanced_active(self) -> bool:
@@ -107,6 +112,7 @@ class LibraryFilterState:
             or self.voice_actors
             or self.availability != "all"
             or self.completion != "all"
+            or self.game_status != "all"
         )
 
     @property
@@ -114,7 +120,7 @@ class LibraryFilterState:
         return bool(self.tags or self.excluded_tags or self.favorites_only or self.advanced_active)
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        data: dict[str, object] = {
             "category": self.category,
             "tags": list(self.tags),
             "excluded_tags": list(self.excluded_tags),
@@ -130,6 +136,11 @@ class LibraryFilterState:
             "sort": self.sort,
             "completion": self.completion,
         }
+        # Omit the default so existing view-state JSON stays byte-compatible
+        # with settings schema v13 and its exact-dict assertions.
+        if self.game_status != "all":
+            data["game_status"] = self.game_status
+        return data
 
     @classmethod
     def from_dict(cls, raw: object) -> LibraryFilterState:
@@ -191,6 +202,9 @@ class LibraryFilterState:
         completion = raw.get("completion", "all")
         if completion not in FILTER_COMPLETION:
             completion = "all"
+        game_status = raw.get("game_status", "all")
+        if game_status not in FILTER_GAME_STATUS:
+            game_status = "all"
         category = raw.get("category", "all")
         if category not in FILTER_CATEGORIES:
             category = "all"
@@ -209,6 +223,7 @@ class LibraryFilterState:
             availability=availability,
             sort=sort,
             completion=completion,
+            game_status=game_status,
         )
 
 
@@ -489,6 +504,8 @@ class SavedFilterService:
         if payload.get("availability", "all") not in FILTER_AVAILABILITY:
             invalid = True
         if payload.get("completion", "all") not in FILTER_COMPLETION:
+            invalid = True
+        if payload.get("game_status", "all") not in FILTER_GAME_STATUS:
             invalid = True
         if payload.get("sort", "default") not in FILTER_SORTS:
             invalid = True

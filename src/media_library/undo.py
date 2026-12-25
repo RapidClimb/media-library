@@ -20,6 +20,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Signal
 
 from .collections import CollectionMutationResult, CollectionService
+from .game_progress import GameProgressMutationResult, GameProgressService
 from .playback.completion import CompletionMutationResult, PlaybackCompletion
 from .reading_lists import ReadingListMutationResult, ReadingListsService
 from .tagging import TagMutationResult, TagService
@@ -208,6 +209,28 @@ def build_completion_token(
     )
 
 
+def _game_progress_action(result: GameProgressMutationResult) -> str:
+    if result.action == "set" and result.after:
+        return f"game_progress_set_{result.after[0].status}"
+    return "game_progress_clear"
+
+
+def build_game_progress_token(
+    service: GameProgressService, result: GameProgressMutationResult
+) -> UndoToken:
+    return UndoToken(
+        id=_new_token_id(),
+        action=_game_progress_action(result),
+        domain="game_progress",
+        domain_version=result.revision,
+        affected_item_ids=result.item_ids,
+        before=result.before,
+        after=result.after,
+        check_fn=lambda: service.progress_conflict(result),
+        undo_fn=lambda: service.restore_progress_snapshot(result),
+    )
+
+
 # --------------------------------------------------------------------------- receipts
 
 
@@ -261,6 +284,18 @@ def completion_receipt(
     )
 
 
+def game_progress_receipt(
+    result: GameProgressMutationResult, token: UndoToken | None
+) -> OperationReceipt:
+    return OperationReceipt(
+        action=_game_progress_action(result),
+        success=result.success_count,
+        skipped=result.skipped_count,
+        undoable=token is not None,
+        undo_id=token.id if token is not None else None,
+    )
+
+
 def record_tag_change(
     service: TagService, undo: UndoService, result: TagMutationResult
 ) -> OperationReceipt:
@@ -297,3 +332,12 @@ def record_completion_change(
     if result.success_count > 0:
         token = undo.push(build_completion_token(service, result))
     return completion_receipt(result, token)
+
+
+def record_game_progress_change(
+    service: GameProgressService, undo: UndoService, result: GameProgressMutationResult
+) -> OperationReceipt:
+    token: UndoToken | None = None
+    if result.success_count > 0:
+        token = undo.push(build_game_progress_token(service, result))
+    return game_progress_receipt(result, token)

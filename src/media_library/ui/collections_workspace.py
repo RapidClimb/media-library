@@ -32,6 +32,7 @@ class CollectionsWorkspacePage(QWidget):
     """
 
     openLibraryItem = Signal(object)
+    launchGameRequested = Signal(object)
     scanRequested = Signal()
     contentChanged = Signal()
     tabChanged = Signal(str)
@@ -95,6 +96,7 @@ class CollectionsWorkspacePage(QWidget):
             model.modelReset.connect(self._emit_content_changed)
         self._mixed_page = MixedCollectionsPage(self._context, self, defer_load=True)
         self._mixed_page.openLibraryItem.connect(self.openLibraryItem)
+        self._mixed_page.launchGameRequested.connect(self.launchGameRequested)
         self._mixed_page.scanRequested.connect(self.scanRequested)
         self._mixed_page.contentChanged.connect(self._emit_content_changed)
         self._queue_panel = ReadingQueuePanel(self._context, self)

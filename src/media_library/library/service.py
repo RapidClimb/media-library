@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal, overload
 
 from ..database import Database, escape_like
+from ..game_progress import FILTER_GAME_STATUSES, GAME_PROGRESS_SORT_RANK
 from ..metadata.covers import resolve_cover_source
 from ..metadata.local_sources import discover_local_cover
 from ..paths import AppPaths
@@ -53,6 +54,8 @@ LIBRARY_SORTS = (
     "category_desc",
     "status_asc",
     "status_desc",
+    "game_status",
+    "game_recent",
 )
 _ITEM_FROM = """
     FROM library_items
@@ -74,6 +77,8 @@ _ITEM_FROM = """
         ON manual_cover.item_id = library_items.id
     LEFT JOIN item_local_covers AS local_cover
         ON local_cover.item_id = library_items.id
+    LEFT JOIN game_progress AS game_progress
+        ON game_progress.item_id = library_items.id
 """
 # Counts only test predicates on library_items and correlated subqueries, so
 # they skip the projection-only metadata and cover LEFT JOINs above.
@@ -91,7 +96,14 @@ _ITEM_SELECT = (
            metadata_link.provider_id AS metadata_provider_id,
            metadata_link.provider_item_id AS metadata_provider_item_id,
            manual_cover.stored_filename AS manual_cover_filename,
-           local_cover.relative_path AS local_cover_relative
+           local_cover.relative_path AS local_cover_relative,
+           game_progress.status AS game_status,
+           game_progress.updated_at AS game_updated_at,
+           (
+               SELECT MAX(game_sessions.started_at)
+               FROM game_sessions
+               WHERE game_sessions.item_id = library_items.id
+           ) AS game_last_started_at
 """
     + _ITEM_FROM
 )
@@ -164,6 +176,19 @@ def order_by_sql(sort: str, offline_root_ids: Sequence[int] = ()) -> str:
             status = f"CASE WHEN {missing} THEN 2 ELSE 0 END"
         direction = "ASC" if sort == "status_asc" else "DESC"
         return f"{status} {direction}, {default}"
+    if sort == "game_recent":
+        return (
+            "CASE WHEN game_last_started_at IS NULL THEN 1 ELSE 0 END, "
+            f"game_last_started_at DESC, {default}"
+        )
+    if sort == "game_status":
+        ranks = " ".join(
+            f"WHEN '{status}' THEN {rank}" for status, rank in GAME_PROGRESS_SORT_RANK.items()
+        )
+        return (
+            "CASE WHEN game_progress.status IS NULL THEN 1 ELSE 0 END, "
+            f"CASE game_progress.status {ranks} ELSE 99 END ASC, {default}"
+        )
     return default
 
 
@@ -872,6 +897,11 @@ class LibraryService:
             cover_path=cover_path,
             rating=int(row["rating"]),
             missing_at=row["missing_at"],
+            game_status=(str(row["game_status"]) if row["game_status"] else None),
+            game_updated_at=(str(row["game_updated_at"]) if row["game_updated_at"] else None),
+            game_last_started_at=(
+                str(row["game_last_started_at"]) if row["game_last_started_at"] else None
+            ),
         )
 
     def get_items_by_ids(self, item_ids: Sequence[int]) -> dict[int, LibraryItem]:
@@ -921,6 +951,7 @@ class LibraryService:
         voice_actors: str = "",
         availability: str = "all",
         completion: str = "all",
+        game_status: str = "all",
         include_mixed_hidden: bool = False,
         include_text: bool = True,
         limit: int | None = None,
@@ -947,6 +978,7 @@ class LibraryService:
         voice_actors: str = "",
         availability: str = "all",
         completion: str = "all",
+        game_status: str = "all",
         include_mixed_hidden: bool = False,
         include_text: bool = True,
         limit: int | None = None,
@@ -972,6 +1004,7 @@ class LibraryService:
         voice_actors: str = "",
         availability: str = "all",
         completion: str = "all",
+        game_status: str = "all",
         include_mixed_hidden: bool = False,
         include_text: bool = True,
         limit: int | None = None,
@@ -983,6 +1016,9 @@ class LibraryService:
         ``completion`` filters on the playback finished state stored in
         ``playback_completion``: ``all``, ``finished`` (watched to the end or
         marked manually), or ``unfinished`` (never finished).
+
+        ``game_status`` filters games by ``game_progress.status``: ``all``,
+        ``unset`` (no row), or one of the five stored statuses.
 
         ``include_text`` merges chunk hits from the rebuildable full-text cache
         (TXT/EPUB bodies, subtitles, LRC, NFO).  Callers that respect the
@@ -1014,6 +1050,8 @@ class LibraryService:
             raise LibraryError(f"Unknown availability filter: {availability}")
         if completion not in ("all", "finished", "unfinished"):
             raise LibraryError(f"Unknown completion filter: {completion}")
+        if game_status not in FILTER_GAME_STATUSES:
+            raise LibraryError(f"Unknown game status filter: {game_status}")
         if limit is not None and (
             isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
         ):
@@ -1182,6 +1220,18 @@ class LibraryService:
                 "NOT EXISTS (SELECT 1 FROM playback_completion "
                 "WHERE playback_completion.item_id = library_items.id)"
             )
+        if game_status == "unset":
+            clauses.append(
+                "NOT EXISTS (SELECT 1 FROM game_progress "
+                "WHERE game_progress.item_id = library_items.id)"
+            )
+        elif game_status != "all":
+            clauses.append(
+                "EXISTS (SELECT 1 FROM game_progress "
+                "WHERE game_progress.item_id = library_items.id "
+                "AND game_progress.status = ?)"
+            )
+            parameters.append(game_status)
         if availability != "all":
             online_ids = sorted(root_id for root_id, root in roots.items() if root.online)
             offline_ids = sorted(root_id for root_id, root in roots.items() if not root.online)
@@ -1274,6 +1324,17 @@ class LibraryService:
             items.sort(
                 key=lambda item: (sign * status_rank.get(item.availability, 2), *default_key(item))
             )
+        elif sort == "game_status":
+            items.sort(
+                key=lambda item: (
+                    item.game_status is None,
+                    GAME_PROGRESS_SORT_RANK.get(item.game_status or "", 99),
+                    *default_key(item),
+                )
+            )
+        elif sort == "game_recent":
+            items.sort(key=default_key)
+            items.sort(key=lambda item: item.game_last_started_at or "", reverse=True)
         else:
             items.sort(key=default_key)
             if sort == "recent":
@@ -1327,6 +1388,7 @@ class LibraryService:
         voice_actors: str = "",
         availability: str = "all",
         completion: str = "all",
+        game_status: str = "all",
         include_mixed_hidden: bool = False,
         include_text: bool = True,
         limit: int = 500,
@@ -1357,6 +1419,7 @@ class LibraryService:
             voice_actors=voice_actors,
             availability=availability,
             completion=completion,
+            game_status=game_status,
             include_mixed_hidden=include_mixed_hidden,
             include_text=include_text,
             limit=limit,
@@ -1377,6 +1440,7 @@ class LibraryService:
             voice_actors=voice_actors,
             availability=availability,
             completion=completion,
+            game_status=game_status,
             include_mixed_hidden=include_mixed_hidden,
             include_text=include_text,
         )
@@ -1399,6 +1463,7 @@ class LibraryService:
         voice_actors: str = "",
         availability: str = "all",
         completion: str = "all",
+        game_status: str = "all",
         include_mixed_hidden: bool = False,
         include_text: bool = True,
     ) -> int:
@@ -1419,6 +1484,7 @@ class LibraryService:
             voice_actors=voice_actors,
             availability=availability,
             completion=completion,
+            game_status=game_status,
             include_mixed_hidden=include_mixed_hidden,
             include_text=include_text,
             count_only=True,

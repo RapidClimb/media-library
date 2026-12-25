@@ -69,6 +69,7 @@ class FilterMixin(MainWindowMixinBase):
         self._voice_actors_query = state.voice_actors
         self._availability_filter = state.availability
         self._completion_filter = state.completion
+        self._game_status_filter = state.game_status
         self._sort_key = state.sort
         self._reload_saved_filters()
         self._nav_buttons[self._current_category].setChecked(True)
@@ -83,6 +84,7 @@ class FilterMixin(MainWindowMixinBase):
             or self._voice_actors_query
             or self._availability_filter != "all"
             or self._completion_filter != "all"
+            or self._game_status_filter != "all"
         )
 
     def _advanced_filter_count(self) -> int:
@@ -95,6 +97,7 @@ class FilterMixin(MainWindowMixinBase):
                 bool(self._voice_actors_query),
                 self._availability_filter != "all",
                 self._completion_filter != "all",
+                self._game_status_filter != "all",
             )
         )
 
@@ -113,6 +116,7 @@ class FilterMixin(MainWindowMixinBase):
             voice_actors=self._voice_actors_query,
             availability=self._availability_filter,
             completion=self._completion_filter,
+            game_status=self._game_status_filter,
             sort=self._sort_key,
         )
 
@@ -141,6 +145,7 @@ class FilterMixin(MainWindowMixinBase):
         self._voice_actors_query = state.voice_actors
         self._availability_filter = state.availability
         self._completion_filter = state.completion
+        self._game_status_filter = state.game_status
         self._sort_key = state.sort
         self._nav_buttons[self._current_category].setChecked(True)
         self._retranslate_ui()
@@ -230,6 +235,7 @@ class FilterMixin(MainWindowMixinBase):
             voice_actors=state.voice_actors,
             availability=state.availability,
             completion=state.completion,
+            game_status=state.game_status,
             include_text=self._settings.fulltext_search_enabled,
             count_only=True,
         )
@@ -691,6 +697,7 @@ class FilterMixin(MainWindowMixinBase):
             "voice_actors": self._voice_actors_query,
             "availability": self._availability_filter,
             "completion": self._completion_filter,
+            "game_status": self._game_status_filter,
         }
 
     def _advanced_summary(self) -> str:
@@ -722,6 +729,15 @@ class FilterMixin(MainWindowMixinBase):
                 t(
                     "filter.summary.completion",
                     value=t(f"filter.completion.{self._completion_filter}"),
+                )
+            )
+        if self._game_status_filter != "all":
+            parts.append(
+                t(
+                    "filter.summary.game_status",
+                    value=t(f"filter.game_status.{self._game_status_filter}")
+                    if self._game_status_filter == "unset"
+                    else t(f"game.progress.status.{self._game_status_filter}"),
                 )
             )
         return " / ".join(parts)
@@ -767,6 +783,18 @@ class FilterMixin(MainWindowMixinBase):
                     t(
                         "filter.summary.completion",
                         value=t(f"filter.completion.{self._completion_filter}"),
+                    ),
+                )
+            )
+        if self._game_status_filter != "all":
+            chips.append(
+                (
+                    "adv:game_status",
+                    t(
+                        "filter.summary.game_status",
+                        value=t(f"filter.game_status.{self._game_status_filter}")
+                        if self._game_status_filter == "unset"
+                        else t(f"game.progress.status.{self._game_status_filter}"),
                     ),
                 )
             )
@@ -864,6 +892,8 @@ class FilterMixin(MainWindowMixinBase):
                 "category_desc",
                 "status_asc",
                 "status_desc",
+                "game_status",
+                "game_recent",
             )
         )
         if self._sort_key not in options:
@@ -922,6 +952,8 @@ class FilterMixin(MainWindowMixinBase):
             self._availability_filter = "all"
         elif key == "adv:completion":
             self._completion_filter = "all"
+        elif key == "adv:game_status":
+            self._game_status_filter = "all"
         else:
             return
         self._after_tag_change()
@@ -982,6 +1014,7 @@ class FilterMixin(MainWindowMixinBase):
         self._voice_actors_query = ""
         self._availability_filter = "all"
         self._completion_filter = "all"
+        self._game_status_filter = "all"
 
     def _open_tag_manager(self) -> None:
         dialog = TagManagerDialog(self._context, self)
@@ -1012,6 +1045,7 @@ class FilterMixin(MainWindowMixinBase):
                 self._voice_actors_query = dialog.voice_actors
                 self._availability_filter = dialog.availability
                 self._completion_filter = dialog.completion
+                self._game_status_filter = dialog.game_status
             self._after_tag_change()
 
     def _open_bulk_tags_dialog(self) -> None:

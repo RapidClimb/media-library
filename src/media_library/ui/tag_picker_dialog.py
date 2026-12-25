@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..filters import FILTER_GAME_STATUS
 from ..library import LibraryItem
 from ..tagging import TagError, TagMutationResult, order_tag_tree
 from .dialog_scaffold import DialogHeader
@@ -374,6 +375,8 @@ class TagFilterDialog(QDialog):
         self.completion = (
             str(completion) if completion in {"all", "finished", "unfinished"} else "all"
         )
+        game_status = values.get("game_status", "all")
+        self.game_status = str(game_status) if game_status in FILTER_GAME_STATUS else "all"
         self.setObjectName("tagFilterDialog")
         self.setWindowTitle(self._t("tag.filter.title"))
         self.setModal(True)
@@ -534,6 +537,20 @@ class TagFilterDialog(QDialog):
             max(0, self._completion_combo.findData(self.completion))
         )
 
+        self._game_status_combo = QComboBox(root)
+        self._game_status_combo.setObjectName("categoryCombo")
+        self._game_status_combo.setAccessibleName(t("game.progress.key"))
+        for key in FILTER_GAME_STATUS:
+            label = (
+                t(f"filter.game_status.{key}")
+                if key in ("all", "unset")
+                else t(f"game.progress.status.{key}")
+            )
+            self._game_status_combo.addItem(label, key)
+        self._game_status_combo.setCurrentIndex(
+            max(0, self._game_status_combo.findData(self.game_status))
+        )
+
         advanced_grid.addWidget(field_label("filter.rating.label"), 0, 0)
         advanced_grid.addWidget(field_label("filter.year.label"), 0, 1)
         advanced_grid.addWidget(field_label("filter.availability.label"), 0, 2)
@@ -560,7 +577,9 @@ class TagFilterDialog(QDialog):
         advanced_grid.addWidget(self._artists_input, 3, 1)
         advanced_grid.addWidget(self._voice_actors_input, 3, 2)
         advanced_grid.addWidget(field_label("filter.completion.label"), 4, 0)
+        advanced_grid.addWidget(field_label("game.progress.key"), 4, 1)
         advanced_grid.addWidget(self._completion_combo, 5, 0)
+        advanced_grid.addWidget(self._game_status_combo, 5, 1)
         layout.addLayout(advanced_grid)
         self._advanced_widgets = (
             self._rating_filter_combo,
@@ -568,6 +587,7 @@ class TagFilterDialog(QDialog):
             self._year_to_edit,
             self._availability_combo,
             self._completion_combo,
+            self._game_status_combo,
             self._creator_input,
             self._artists_input,
             self._voice_actors_input,
@@ -668,6 +688,7 @@ class TagFilterDialog(QDialog):
                 max(0, self._availability_combo.findData("all"))
             )
             self._completion_combo.setCurrentIndex(max(0, self._completion_combo.findData("all")))
+            self._game_status_combo.setCurrentIndex(max(0, self._game_status_combo.findData("all")))
             self._creator_input.clear()
             self._artists_input.clear()
             self._voice_actors_input.clear()
@@ -699,4 +720,5 @@ class TagFilterDialog(QDialog):
             self.voice_actors = self._voice_actors_input.text().strip()
             self.availability = str(self._availability_combo.currentData() or "all")
             self.completion = str(self._completion_combo.currentData() or "all")
+            self.game_status = str(self._game_status_combo.currentData() or "all")
         self.accept()

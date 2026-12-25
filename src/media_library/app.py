@@ -18,6 +18,7 @@ from .bookmarks import BookmarkService
 from .collections import CollectionService
 from .database import Database
 from .fingerprint_index import FingerprintIndex
+from .game_progress import GameProgressService
 from .games import GameService
 from .i18n import Translator
 from .image_plugins import register_image_plugins
@@ -79,6 +80,7 @@ class AppContext:
     backup_service: BackupService
     thumbnails: ThumbnailCache
     games: GameService
+    game_progress: GameProgressService
     metadata: MetadataService
     metadata_covers: CoverService
     derivation_rules: MetadataRuleService
@@ -144,6 +146,7 @@ def bootstrap(
     playback_volumes = PlaybackVolumeStore(paths.playback_volumes_path)
     thumbnails = ThumbnailCache(paths.thumbs_dir)
     games = GameService(database)
+    game_progress = GameProgressService(database)
     metadata = MetadataService(database)
     metadata_covers = CoverService(database, paths)
     derivation_rules = MetadataRuleService(database)
@@ -211,6 +214,7 @@ def bootstrap(
         backup_service=backup_service,
         thumbnails=thumbnails,
         games=games,
+        game_progress=game_progress,
         metadata=metadata,
         metadata_covers=metadata_covers,
         derivation_rules=derivation_rules,

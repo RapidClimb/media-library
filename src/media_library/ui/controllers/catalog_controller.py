@@ -11,7 +11,10 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Any
 
+from ...game_progress import GAME_PROGRESS_STATUSES
+
 logger = logging.getLogger(__name__)
+_GAME_STATUSES = frozenset(GAME_PROGRESS_STATUSES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +36,7 @@ class CatalogPageQuery:
     voice_actors: str = ""
     availability: str = "all"
     completion: str = "all"
+    game_status: str = "all"
     include_text: bool = True
     limit: int = 300
     offset: int = 0
@@ -79,6 +83,8 @@ class CatalogController:
         result: list[Any] = []
         for item in items:
             badges: list[str] = []
+            if item.category == "games" and item.game_status in _GAME_STATUSES:
+                badges.append(t(f"game.progress.status.{item.game_status}"))
             if item.id in image_collection_ids:
                 badges.append(t("collection.badge.images"))
             if item.id in mixed_memberships:
@@ -104,6 +110,7 @@ class CatalogController:
             voice_actors=request.voice_actors,
             availability=request.availability,
             completion=request.completion,
+            game_status=request.game_status,
             include_text=request.include_text,
             limit=request.limit,
             offset=request.offset,

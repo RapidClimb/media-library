@@ -63,6 +63,7 @@ from .main_window_detail import DetailMixin
 from .main_window_drop import DropImportMixin
 from .main_window_filters import FilterMixin
 from .main_window_fulltext import FullTextMixin
+from .main_window_game_progress import GameProgressMixin
 from .main_window_games import GamesMixin, _ActiveGame
 from .main_window_metadata import MetadataSyncMixin
 from .main_window_scan import ScanMixin
@@ -100,6 +101,7 @@ class MainWindow(
     FilterMixin,
     FullTextMixin,
     GamesMixin,
+    GameProgressMixin,
     ActionsMixin,
     SessionStateMixin,
     DropImportMixin,
@@ -180,6 +182,7 @@ class MainWindow(
         self._voice_actors_query = ""
         self._availability_filter = "all"
         self._completion_filter = "all"
+        self._game_status_filter = "all"
         self._reader_last_dir: str | None = None
         self._saved_filters: list = []
         self._smart_collections: list = []
@@ -267,6 +270,7 @@ class MainWindow(
         if page is None:
             page = CollectionsWorkspacePage(self._context, self)
             page.openLibraryItem.connect(self._open_item_action)
+            page.launchGameRequested.connect(self._launch_game_item)
             page.scanRequested.connect(self._start_mixed_scan)
             page.receiptRecorded.connect(self._show_receipt)
             page.contentChanged.connect(self._update_workspace_chrome)
@@ -608,6 +612,7 @@ class MainWindow(
         if self._metadata_ctl.active:
             self._update_metadata_progress_label()
         self._update_game_status_label()
+        self._refresh_game_progress_combo_texts()
         self._update_tag_filter_ui()
         if hasattr(self, "_tag_drop_bar"):
             self._tag_drop_bar.retranslate(t)

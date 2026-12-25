@@ -57,6 +57,7 @@ class MixedCollectionsPage(LibraryCardsPage):
     """Display mixed collections without duplicating any built-in collection UI."""
 
     openLibraryItem = Signal(object)
+    launchGameRequested = Signal(object)
     scanRequested = Signal()
     contentChanged = Signal()
 
@@ -387,6 +388,9 @@ class MixedCollectionsPage(LibraryCardsPage):
             and member.source_kind == "managed"
         ):
             if member.category == "games":
+                if member.library_item is not None:
+                    self.launchGameRequested.emit(member.library_item)
+                    return
                 self._launch_managed(member)
                 return
             self._node_stack.append(member)
@@ -398,6 +402,9 @@ class MixedCollectionsPage(LibraryCardsPage):
         try:
             if member.library_item is not None:
                 item = member.library_item
+                if item.category == "games":
+                    self.launchGameRequested.emit(item)
+                    return
                 if item.category == "images":
                     if item.kind == "folder":
                         dialog = AlbumBrowserDialog(
@@ -455,6 +462,9 @@ class MixedCollectionsPage(LibraryCardsPage):
                 exec_and_release(player_dialog)
                 return
             if member.category == "games":
+                if member.library_item is not None:
+                    self.launchGameRequested.emit(member.library_item)
+                    return
                 self._launch_managed(member)
                 return
             if member.is_folder:

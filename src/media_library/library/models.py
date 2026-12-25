@@ -102,6 +102,9 @@ class LibraryItem:
     rating: int = 0
     missing_at: str | None = None
     badges: tuple[str, ...] = ()
+    game_status: str | None = None
+    game_updated_at: str | None = None
+    game_last_started_at: str | None = None
 
     @property
     def effective_title(self) -> str:

@@ -399,6 +399,7 @@ class CatalogMixin(MainWindowMixinBase):
                 voice_actors=self._voice_actors_query,
                 availability=self._availability_filter,
                 completion=self._completion_filter,
+                game_status=self._game_status_filter,
                 include_text=self._settings.fulltext_search_enabled,
             )
             items = self._catalog_ctl.items_with_badges(items)
@@ -549,6 +550,7 @@ class CatalogMixin(MainWindowMixinBase):
             voice_actors=self._voice_actors_query,
             availability=self._availability_filter,
             completion=self._completion_filter,
+            game_status=self._game_status_filter,
             include_text=self._settings.fulltext_search_enabled,
             limit=CATALOG_PAGE_SIZE,
             offset=offset,

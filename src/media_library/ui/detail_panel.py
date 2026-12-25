@@ -11,6 +11,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -181,13 +182,14 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
         ("activity", "library.detail.activity"),
         ("executable", "game.executable.key"),
         ("game_activity", "game.activity.key"),
+        ("game_progress", "game.progress.key"),
     )
     # Each spec row is a two-column grid: the key column is sized per
     # language in DetailMixin._update_detail_key_column_width(); row
     # actions of the fields below sit on their own line under the value
     # so long labels ("Open folder" / "フォルダーを開く") never squeeze
     # the value or get clipped (RV-9).
-    action_fields = {"executable", "game_activity", "root"}
+    action_fields = {"executable", "game_activity", "game_progress", "root"}
     action_widgets: dict[str, FlowRow] = {}
     for index, (field, key) in enumerate(specs):
         field_widget = QWidget(detail_page)
@@ -234,6 +236,7 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
         "description",
         "executable",
         "game_activity",
+        "game_progress",
         "membership",
         "location",
     ):
@@ -254,6 +257,10 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
         "miniButton",
         handler=window._open_game_history,
     )
+    window._game_progress_combo = QComboBox(action_widgets["game_progress"])
+    window._game_progress_combo.setObjectName("categoryCombo")
+    window._game_progress_combo.setMinimumWidth(168)
+    window._game_progress_combo.currentIndexChanged.connect(window._on_game_progress_combo_changed)
     window._open_folder_button = window._new_button(
         action_widgets["root"],
         "miniButton",
@@ -264,6 +271,7 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
     window._detail_action_buttons = {
         "executable": [window._choose_exe_button, window._game_actions_button],
         "game_activity": [window._game_history_button],
+        "game_progress": [window._game_progress_combo],
         "root": [window._open_folder_button],
     }
     for field, action_widget in action_widgets.items():
@@ -301,6 +309,11 @@ def build_detail_panel(window: Any, parent: QWidget) -> QFrame:
     )
     window._completion_button.hide()
     detail_footer.add_widget(window._completion_button)
+    window._game_fullscreen_button = window._new_button(
+        detail_footer, "miniButton", handler=window._open_game_fullscreen
+    )
+    window._game_fullscreen_button.hide()
+    detail_footer.add_widget(window._game_fullscreen_button)
     detail_view_layout.addWidget(Hairline(detail_view))
     detail_view_layout.addWidget(detail_footer)
     window._detail_footer = detail_footer

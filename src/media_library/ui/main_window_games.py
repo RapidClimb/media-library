@@ -29,6 +29,7 @@ from ..library import LibraryItem
 from .dialog_utils import exec_and_release
 from .formatting import format_clock, format_local_time
 from .game_actions_dialog import GameActionsDialog
+from .game_fullscreen_dialog import GameFullscreenDialog
 from .game_history_dialog import GameHistoryDialog
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import MIXED_VIEW
@@ -289,3 +290,24 @@ class GamesMixin(MainWindowMixinBase):
             return
         dialog = GameHistoryDialog(self._games, item, self._translator, self)
         exec_and_release(dialog)
+
+    def _open_game_fullscreen(self) -> None:
+        """Open the full-screen game browser without launching anything automatically."""
+        items = self._library.list_items(
+            category="games",
+            sort="title",
+            include_mixed_hidden=True,
+        )
+        dialog = GameFullscreenDialog(
+            self._context,
+            items,
+            self,
+            launch_callback=self._launch_game_item,
+            is_active=lambda item_id: item_id in self._active_games,
+        )
+        dialog.showFullScreen()
+        try:
+            exec_and_release(dialog)
+        finally:
+            self._reload_items(preserve_selection=True)
+            self._update_game_status_label()

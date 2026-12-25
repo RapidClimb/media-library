@@ -457,12 +457,18 @@ class DetailMixin(MainWindowMixinBase):
         )
         self._detail_field_widgets["executable"].setVisible(show_executable)
         self._detail_field_widgets["game_activity"].setVisible(is_game)
-        if not is_game:
+        self._game_fullscreen_button.setVisible(is_game)
+        if is_game:
+            self._game_fullscreen_button.setText(t("game.fullscreen.button"))
+            self._game_fullscreen_button.setToolTip(t("game.fullscreen.tooltip"))
+            self._game_fullscreen_button.setAccessibleName(t("game.fullscreen.tooltip"))
+        else:
             self._choose_exe_button.hide()
             self._game_actions_button.hide()
             self._game_history_button.hide()
             self._set_detail_value("executable", "")
             self._set_detail_value("game_activity", "")
+            self._populate_game_progress_field(item)
             return
         self._game_actions_button.setText(t("game.actions.button"))
         self._game_actions_button.setToolTip(t("game.actions.tooltip"))
@@ -493,6 +499,7 @@ class DetailMixin(MainWindowMixinBase):
         self._game_history_button.setVisible(True)
         self._game_history_button.setEnabled(stats.session_count > 0)
         self._game_history_button.setText(t("game.history.button"))
+        self._populate_game_progress_field(item)
 
     def _populate_detail_identity(
         self,
