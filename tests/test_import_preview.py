@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from media_library import import_preview as import_preview_module
+from media_library import import_discovery as import_discovery_module
 from media_library.database import Database
 from media_library.games import GameService
 from media_library.import_preview import (
@@ -878,13 +878,13 @@ def test_games_preview_cancel_stops_directory_traversal_early(
         _write(source / f"type{index:02d}" / f"Game{index:02d}" / "Game.exe")
 
     classified: list[str] = []
-    real_classify = import_preview_module._classify_game_folder
+    real_classify = import_discovery_module._classify_game_folder
 
     def counting(folder, name, top, *, cancel=None):
         classified.append(name)
         return real_classify(folder, name, top, cancel=cancel)
 
-    monkeypatch.setattr(import_preview_module, "_classify_game_folder", counting)
+    monkeypatch.setattr(import_discovery_module, "_classify_game_folder", counting)
 
     def cancel() -> bool:
         return len(classified) >= 3
@@ -912,13 +912,15 @@ def test_non_game_preview_cancel_is_polled_between_direct_entries(
         _write(source / f"clip{index:02d}.mp4")
 
     inspected: list[str] = []
-    real_is_dir = import_preview_module._entry_is_dir
+    from media_library import import_commit as import_commit_module
+
+    real_is_dir = import_commit_module._entry_is_dir
 
     def counting(entry):
         inspected.append(entry.name)
         return real_is_dir(entry)
 
-    monkeypatch.setattr(import_preview_module, "_entry_is_dir", counting)
+    monkeypatch.setattr(import_commit_module, "_entry_is_dir", counting)
 
     def cancel() -> bool:
         return len(inspected) >= 2
