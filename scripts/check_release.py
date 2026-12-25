@@ -123,7 +123,7 @@ def read_authoritative_facts(root: Path) -> dict[str, int]:
     if not (key_sets["zh_CN"] == key_sets["en"] == key_sets["ja"]):
         raise ValueError("locale key sets differ across zh_CN, en, ja")
     return {
-        "db_schema": _db_schema_version(package_dir / "database.py"),
+        "db_schema": _db_schema_version(package_dir / "schema_migrations.py"),
         "settings_schema": _settings_schema_version(package_dir / "settings.py"),
         "locale_keys": len(key_sets["zh_CN"]),
     }

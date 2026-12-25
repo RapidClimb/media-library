@@ -95,6 +95,7 @@ def _prepare_fact_tree(tmp_path: Path) -> Path:
         "CONTRIBUTING.md",
         "src/media_library/__init__.py",
         "src/media_library/database.py",
+        "src/media_library/schema_migrations.py",
         "src/media_library/settings.py",
         "src/media_library/locales/zh_CN.json",
         "src/media_library/locales/en.json",
