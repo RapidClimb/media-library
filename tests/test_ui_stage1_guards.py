@@ -26,7 +26,7 @@ SPACING_METHODS = {
     "setVerticalSpacing",
 }
 FONT_CALLS = {"ui_font", "_font"}
-PLAYER_HEADER_ALLOWED = {"endfield_polish.py", "player_dialog.py"}
+PLAYER_HEADER_ALLOWED = {"endfield_polish.py", "player_dialog.py", "player_dialog_build.py"}
 BADGE_EXEMPT_PREFIXES = (
     "stage.badge",
     "hero.eyebrow",
