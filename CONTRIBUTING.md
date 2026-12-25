@@ -32,7 +32,7 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
 - **界面规范**：源码不使用 Qt 样式表（禁止 `setStyleSheet(`、`style_for(`、`QStyleSheetStyle`）。所有控件由 `ui/endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py` 以 QPainter / QPalette 绘制；完整规则见 [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)。
 - **视觉改动必须看真实截图**：覆盖浅色 / 深色、简体中文 / English / 日本語、主窗口最小 1120×680（以及阅读器 / 看图器等组件自身最小与临界尺寸，如阅读器 880×620 与 960×640、看图器 640×420）与 Windows 150% 缩放；至少跑 `tests/test_ui_layout_audit.py`、`test_ui_stage1_guards.py` 与 `scripts/ui_layout_smoke.py`。深色与浅色截图需确认哈希不同。
 - **数据模型**：只新增递增迁移，不改写已发布迁移；同步更新迁移测试、`selfcheck.py` 最低版本断言与旧 schema 断言。当前数据库 schema **v25**、设置 schema **v13**（v1.17.2 既定表结构已合并进 v25 一次性迁移，N-03 / N-04 / N-05 / N-12 不再各自递增迁移，见 [docs/SCHEMA_V25.md](docs/SCHEMA_V25.md)；其后新版本的增量结构再按递增迁移规则）。
-- **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 **2,149 keys**）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/JAPANESE_UI_TERMINOLOGY.md](docs/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
+- **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 **2,174 keys**）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/JAPANESE_UI_TERMINOLOGY.md](docs/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
 - **元数据边界**：provider 只返回候选，不自动绑定、不自动联网、不覆盖手动字段；在线来源遵循 [METADATA.md](docs/METADATA.md) 的限速、代理、缓存与凭据规则。
 - **安全文件操作**：移动 / 删除 / 批量写入先在合成数据上测试；不触碰真实媒体与真实安装目录；不提交 `docs/HANDOFF*.md` 等内部交接文档。
 - **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”；修改数据库迁移、设置 schema 或 locale 键集合的提交必须通过 `python scripts/check_release.py` 当前事实门禁（锚点清单见 [docs/README.md](docs/README.md) §4）。
