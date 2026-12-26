@@ -18,7 +18,7 @@
 
 [中文 README](README.md) · [Features](#features) · [Install](#install) · [Quick start](#quick-start) · [Known limitations](#known-limitations) · [Documentation](#documentation)
 
-> **Version note:** **1.17.1** is the current public release (published 2026-12-23). Download the Windows 10/11 x64 installer or portable package from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest), and verify it against `SHA256SUMS.txt`.
+> **Version note:** **1.17.2** is the current public release (published 2026-12-26). Download the Windows 10/11 x64 installer or portable package from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest), and verify it against `SHA256SUMS.txt`.
 
 Media Library never asks you to rename, move, or import files. It indexes your existing folders in place and brings collections scattered across drives into one place: searchable, playable, readable, and safe to tidy up. No account and no telemetry. Apart from online metadata lookups and update checks that you start yourself, it works fully offline.
 
@@ -37,6 +37,7 @@ Media Library never asks you to rename, move, or import files. It indexes your e
 - **Metadata when you want it** — read NFO / ComicInfo / EPUB / audio tags and sidecar covers, and define editable filename regex derivation rules. Online sources include Steam, Bangumi, VNDB, optional TMDB, and manual DLsite lookup through a public read-only API.
 - **Tidy up safely** — preview imports, set ignore rules per folder, check library health, relocate roots, recover moved items by content fingerprint, and undo moves. Read-only disk usage, duplicate-file search, and similar-image grouping.
 - **Backups and self-checks** — database backup / restore, readable metadata JSON export, `--self-check`, and redacted diagnostics bundles. TMDB credentials stay in Windows Credential Manager.
+- **New in 1.17.2** — comic reading modes with per-item and per-series memory, ordered reading and watch queues, smart collections, include/exclude tag filtering and drag-to-tag, search preview, multi-image comparison, portable metadata export, game completion states and a full-screen game browser, a first-run wizard, an unavailable-items buffer, and duplicate-page detection.
 
 ## Install
 
@@ -83,7 +84,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [Project map](docs/PROJECT_MAP.md) — source, tests, scripts, and documentation index.
 - [Design system](docs/DESIGN_SYSTEM.md) · [Development and contributing guide](CONTRIBUTING.md)
 - [Product and technical decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md) · [Roadmap history](docs/ROADMAP_HISTORY.md) · [Changelog](docs/CHANGELOG.md)
-- [v1.17.1 release notes](docs/releases/v1.17.1.md) · [v1.17.0 release notes](docs/releases/v1.17.0.md) · [Large-library benchmarks](docs/BENCHMARK.md)
+- [v1.17.2 release notes](docs/releases/v1.17.2.md) · [v1.17.1 release notes](docs/releases/v1.17.1.md) · [v1.17.0 release notes](docs/releases/v1.17.0.md) · [Large-library benchmarks](docs/BENCHMARK.md)
 - [Metadata guide](docs/METADATA.md) · [Packaging and self-checks](docs/PACKAGING.md)
 - [Third-party components](docs/THIRD_PARTY.md) · [Code-signing assessment](docs/CODE_SIGNING.md)
 - [中文 README](README.md) · [Security policy](SECURITY.md)
