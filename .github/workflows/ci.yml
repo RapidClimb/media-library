@@ -56,12 +56,14 @@ jobs:
         run: python -m mypy --ignore-missing-imports src\media_library
       - name: Release metadata check
         run: python scripts/check_release.py
-      - name: Run tests with coverage and trend (Python 3.14)
+      - name: Run tests with coverage (Python 3.14)
+        if: matrix.python-version == '3.14'
+        run: |
+          python -m coverage run --branch --source=src/media_library -m pytest -q -W error
+      - name: Export coverage and check trend (Python 3.14)
         if: matrix.python-version == '3.14'
         shell: pwsh
         run: |
-          python -m coverage run --branch --source=src/media_library -m pytest -q -W error
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m coverage json -o coverage.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json --summary "$env:GITHUB_STEP_SUMMARY"

@@ -40,12 +40,23 @@ def test_ci_matrix_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
     assert "packaging\\build.ps1" in workflow
     assert "frozen self-check" in workflow.lower()
     assert "self-check.json" in workflow
-    coverage_start = workflow.index("- name: Run tests with coverage and trend (Python 3.14)")
+    coverage_start = workflow.index("- name: Run tests with coverage (Python 3.14)")
     coverage_end = workflow.index("- name: Run tests (warnings are errors)", coverage_start)
-    coverage_step = workflow[coverage_start:coverage_end]
-    # Three native commands run in this pwsh step; pytest's non-zero exit must not be
-    # overwritten by a successful coverage export / trend command.
-    assert coverage_step.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 3
+    coverage_block = workflow[coverage_start:coverage_end]
+    assert "python -m coverage run --branch" in coverage_block
+    assert "- name: Export coverage and check trend (Python 3.14)" in coverage_block
+    # pytest is now its own step, so its non-zero exit cannot be overwritten by a
+    # successful coverage export. The remaining pwsh step still checks both commands.
+    trend_start = coverage_block.index("- name: Export coverage and check trend (Python 3.14)")
+    trend_block = coverage_block[trend_start:]
+    assert trend_block.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 2
+    assert (PROJECT_ROOT / ".github" / "dependabot.yml").is_file()
+    audit_workflow = (PROJECT_ROOT / ".github" / "workflows" / "security-audit.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "pip-audit==" in audit_workflow
+    assert "GHSA-rr9w-vmjp-9cg9" in audit_workflow
+    assert "workflow_dispatch:" in audit_workflow
 
 
 def test_build_script_accepts_explicit_python_for_clean_runners() -> None:
