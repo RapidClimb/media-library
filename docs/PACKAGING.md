@@ -23,7 +23,7 @@
 
 ## 2. 构建前提
 
-- Windows x64，项目 `.venv` 已就绪（本机当前解释器 Python 3.14.11，复用已验证的 PySide6 6.11.0）。
+- Windows x64。最终发布构建使用官方 Python 3.14.11 的独立干净环境（`.local\release-env`，`include-system-site-packages=false`，PyPI PySide6 6.11.0）。可运行 `scripts\bootstrap_release_env.ps1` 下载并校验官方安装包、安装到 `.local\tooling\python-3.14.11`、创建 venv 并安装 `.[dev,build]`；该脚本不修改系统 PATH 或启动器。仅开发用途的 `.venv`（当前复用 Anaconda PySide6）可用于日常运行，但不作为最终构建 / mypy 证据。
 - 安装依赖：
 
   ```powershell
@@ -40,7 +40,8 @@
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
-  -DistDir .local\v1.17.1\final-dist-release `
+  -DistDir .local\v1.17.2\final-dist-release `
+  -Python .local\v1.17.2\release-env\Scripts\python.exe `
   -InnoCompiler "$env:LOCALAPPDATA\Programs\Inno\ISCC.exe"
 ```
 
@@ -169,7 +170,8 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 - `scripts\release.ps1` 默认（无 `-Publish`）：`check_release.py` 校验版本 / 动态 pyproject / CHANGELOG 小节 / 发布说明 → 要求干净工作树 → Ruff → pytest → `packaging\build.ps1` → 生成并回读校验 `dist\SHA256SUMS.txt`；不提交、不推送、不上传。
 - `-Publish`：要求 `main`、干净工作树、指向 HEAD 的 annotated tag `v<version>` 且与 `origin/main` 一致；绝不 force / 移动已有 tag；确认无同名 Release 后创建 draft Release（正文来自 `docs/releases/vX.Y.Z.md`），上传安装器、便携 zip、`SHA256SUMS.txt`，发布并回查资产名称 / 大小 / digest。v1.17.1 决定不签名，发布脚本不要求签名参数，发布产物与校验文件均为未签名状态。
 - `-AllowDirty` / `-SkipTests` / `-SkipBuild` 仅本地验证，不能与 `-Publish` 同用。
-- v1.17.0、v1.17.1 与 v1.17.2 实际发布均沿用已验证构建的原样字节，通过 GitHub API 上传并回查名称、大小与 SHA-256，未运行会触发重建的 `release.ps1 -Publish`；若直接运行带固定哈希正文的 `-Publish`，重建后的字节会与正文校验值不一致。
+- **冻结字节发布（推荐）**：`scripts\publish_frozen_release.ps1 -Version <ver> -DistDir <dist>` 默认只做只读预检：核对 main / 干净工作树 / annotated tag / 远端 tag / 成功 CI、校验 `SHA256SUMS.txt` 与发布说明中的 3 个哈希、确认无同名 Release。只有显式加 `-Publish` 才创建 draft、上传 3 个资产并回查 latest / 尺寸 / digest。它不重建、不创建 tag、不 push；结果写入 `.local\release-evidence\v<ver>\release_published.json`（可用 `-EvidenceDir` 指定）。
+- `release.ps1 -Publish` 在发布说明含 64 位十六进制哈希时会拒绝运行并指向 `publish_frozen_release.ps1`，防止先重建导致正文 / 清单哈希失效。v1.17.0、v1.17.1 与 v1.17.2 实际发布均沿用已验证构建的原样字节，通过 GitHub API 上传并回查名称、大小与 SHA-256，未运行 `release.ps1 -Publish`。
 - 发布前必须由维护者明确授权；已发布 tag / Release / `dist\` 资产绝不覆盖，有问题升版本。
 - 清单刷新：
 

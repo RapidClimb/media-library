@@ -180,6 +180,38 @@ def test_full_restore_rejects_oversized_manifest_without_touching_data(
     assert (target.paths.covers_dir / "keep.png").read_bytes() == b"keep"
 
 
+def test_full_restore_rejects_too_many_archive_entries(tmp_path: Path, monkeypatch) -> None:
+    source, _source_home, _source_media = _world(tmp_path, "source")
+    package = source.backup_service.backup_full()
+    with zipfile.ZipFile(package) as archive:
+        entry_count = len(archive.infolist())
+    assert entry_count >= 2
+
+    target, _home, _media = _world(tmp_path, "target", folder="保留作品")
+    before_titles = [item.name for item in target.library.list_items()]
+    monkeypatch.setattr(backup_module, "MAX_FULL_BACKUP_ENTRIES", entry_count - 1)
+    with pytest.raises(BackupError, match="too many entries"):
+        target.backup_service.restore_full_backup(package)
+    assert [item.name for item in target.library.list_items()] == before_titles
+
+
+def test_full_restore_rejects_total_uncompressed_size(tmp_path: Path, monkeypatch) -> None:
+    source, _source_home, _source_media = _world(tmp_path, "source")
+    _write(source.paths.covers_dir / "manual-1.png", b"cover-source-bytes")
+    package = source.backup_service.backup_full()
+    with zipfile.ZipFile(package) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    total_size = sum(int(info["size"]) for info in manifest["files"].values())
+    assert total_size > 0
+
+    target, _home, _media = _world(tmp_path, "target", folder="保留作品")
+    before_titles = [item.name for item in target.library.list_items()]
+    monkeypatch.setattr(backup_module, "MAX_FULL_BACKUP_UNCOMPRESSED_BYTES", total_size - 1)
+    with pytest.raises(BackupError, match="too large to restore"):
+        target.backup_service.restore_full_backup(package)
+    assert [item.name for item in target.library.list_items()] == before_titles
+
+
 def test_full_restore_rejects_windows_drive_colon_and_nested_paths(tmp_path: Path) -> None:
     source, _source_home, _source_media = _world(tmp_path, "source")
     _write(source.paths.covers_dir / "cover.png", b"cover")

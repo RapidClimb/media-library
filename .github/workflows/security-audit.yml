@@ -1,0 +1,29 @@
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "17 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    name: Python dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - name: Install project and audit tool
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pip install "pip-audit==2.10.1"
+      - name: Audit installed dependencies
+        # Pillow 13.0.0 has no fixed release yet for GHSA-rr9w-vmjp-9cg9; the app
+        # does not call ImageMath. Remove this ignore as soon as Pillow ships a fix.
+        run: python -m pip_audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9

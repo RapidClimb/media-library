@@ -108,3 +108,14 @@
 - **测试确定性**：发布测试不得触网（更新检查等用 fake）；Windows 离屏 UI 测试的 CJK 字体由 CI 提供（Noto Sans SC / JP）；基准抖动需重跑并记录，不得用放宽预算掩盖。
 - **发布完整性**：`main` 推送成功不等于发布完成。tag 必须指向已通过 CI 的提交；draft Release 的 `tag_name` 必须是 `vX.Y.Z`（拒绝 `untagged-…`）；发布后必须回查 `releases/latest` 与资产名称 / 大小 / SHA-256。
 - **不可变资产**：已发布 tag、Release 和资产不可移动、覆盖或替换；发现缺陷在 `main` 修复，并以新的 patch 版本重新构建、验证和发布。详细操作清单见 [PACKAGING.md](PACKAGING.md) 的发布复盘与硬门禁。
+
+## 11. v1.17.2 发布后维护与主线保护（2026-12-26）
+
+- **范围**：维护者要求除代码签名外，落实发布复盘与项目建议：稳定性、冻结发布与 CI 工程、依赖 / 构建可复现性、文档收敛与 README 页面；不改 `v1.17.2` tag、Release 与已发布资产，不提升版本号（下一版发布前再升版）。
+- **主线保护**：后续改动改走分支 + Pull Request；`main` 要求全部四个 CI job（Windows Python 3.12 / 3.13 / 3.14 与 `package-windows`）成功，启用管理员强制，不允许直接 push 绕过。合并前必须等待目标 PR 上的必需检查全绿。
+- **冻结发布**：正式发布统一使用 `scripts/publish_frozen_release.ps1`，默认只读预检，显式 `-Publish` 才创建 draft / 上传并回查；不重建、不建 tag、不 push。`release.ps1 -Publish` 对含固定哈希的发布说明 fail-closed，避免先重建导致哈希不一致。发布说明与 `SHA256SUMS.txt`、GitHub 资产 digest 必须互相一致。
+- **完整备份恢复**：除 manifest 16 MiB 外，新增 50,000 个归档条目与 2 GiB 总解压大小上限；超限在写入 staging 前拒绝。
+- **Qt 生命周期**：窗口关闭 / 删除后，延迟选择同步必须为空操作，不得访问已销毁的 `LibraryGridView`；用对象有效性与回归测试保护。
+- **构建复现**：发布构建使用脚本引导的官方 Python 3.14.11 干净环境（`.local\release-env` 或 `.local\tooling\python-3.14.11`），不复用 Anaconda `.venv` 作为最终验证环境；CI 覆盖率步骤拆分，测试失败不得被后续趋势命令覆盖。
+- **依赖审计**：新增 Dependabot 与每周 `pip-audit` 工作流；当前 Pillow 13.0.0 无修复版，显式忽略 `GHSA-rr9w-vmjp-9cg9`（代码未使用 `ImageMath`），上游修复后升级并移除忽略。
+- **状态文档**：新增 [STATUS.md](STATUS.md) 作为精简当前状态入口；版本发布、重要维护或安全状态变化时更新，详细历史仍保留在 CHANGELOG、ROADMAP 与发布说明中，不改写已发布版本的结论。

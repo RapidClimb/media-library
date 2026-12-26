@@ -14,6 +14,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QMessageBox,
 )
+from shiboken6 import isValid
 
 from ..bookmarks import Bookmark
 from ..games import (
@@ -80,6 +81,8 @@ class DetailMixin(MainWindowMixinBase):
 
     def _on_selection_changed(self, selected, deselected) -> None:
         del selected, deselected
+        if not isValid(self):
+            return
         if hasattr(self, "_selection_bar"):
             self._update_selection_bar()
         if self._selection_sync_pending:
@@ -91,10 +94,14 @@ class DetailMixin(MainWindowMixinBase):
 
     def _sync_current_with_selection(self) -> None:
         self._selection_sync_pending = False
-        if not hasattr(self, "_list_view"):
+        if not isValid(self) or not hasattr(self, "_list_view"):
             return
         active = self._active_catalog_view()
+        if active is None or not isValid(active):
+            return
         selection_model = active.selectionModel()
+        if selection_model is None or not isValid(selection_model):
+            return
         indexes = selection_model.selectedIndexes()
         rows = {index.row() for index in indexes if index.isValid()}
         if len(rows) != 1:

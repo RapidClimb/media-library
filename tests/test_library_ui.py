@@ -6,8 +6,9 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel
 from PySide6.QtWidgets import QFileDialog, QMessageBox
+from shiboken6 import isValid
 
 from media_library.app import bootstrap
 from media_library.ui.main_window import (
@@ -67,9 +68,10 @@ def populated(qapp, tmp_path: Path, wait_for_scan):
     qapp.processEvents()
     assert wait_for_scan(win) is True
     yield win, context, home
-    win.close()
-    win.deleteLater()
-    qapp.processEvents()
+    if isValid(win):
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
 
 
 def test_grid_selection_search_and_category_navigation(qapp, populated) -> None:
@@ -177,6 +179,24 @@ def test_language_switch_preserves_selection_and_updates_details(qapp, populated
     assert win._detail_values["category"].text() == "Games"
     assert win._detail_values["meta"].text() == "EXE file / 24 B"
     assert win._delegate.folder_label == "Folder"
+
+
+def test_pending_selection_sync_is_safe_after_window_deleted(qapp, populated) -> None:
+    win, _context, _home = populated
+    model = win._model
+    index = model.index(1, 0)
+    view = win._list_view
+    view.selectionModel().select(index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    assert win._selection_sync_pending is True
+
+    # Deleting the window must make the queued selection sync a no-op instead
+    # of dispatching into an already-deleted LibraryGridView.
+    win.close()
+    win.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    qapp.processEvents()
+    assert not isValid(win)
 
 
 def test_selection_only_change_updates_current_item_and_detail(qapp, populated) -> None:

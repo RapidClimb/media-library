@@ -33,6 +33,8 @@ ALLOWED_FULL_BACKUP_ENTRIES = frozenset({"library.db", "config.json", "playback_
 METADATA_EXPORT_FORMAT = "media-library-metadata"
 METADATA_IMPORT_ORIGINS = frozenset({"manual", "local", "provider"})
 MAX_FULL_BACKUP_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_FULL_BACKUP_ENTRIES = 50_000
+MAX_FULL_BACKUP_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
 _ZIP_COPY_CHUNK_BYTES = 1024 * 1024
 
 _REQUIRED_TABLES = {
@@ -457,6 +459,9 @@ class BackupService:
         files = manifest.get("files")
         if not isinstance(files, dict) or "library.db" not in files:
             raise BackupError("Full backup manifest is missing library.db")
+        if len(files) >= MAX_FULL_BACKUP_ENTRIES:
+            raise BackupError("Full backup package has too many entries")
+        total_size = 0
         for name, info in files.items():
             if not isinstance(name, str) or not name:
                 raise BackupError("Full backup manifest has an unsafe file name")
@@ -481,12 +486,18 @@ class BackupService:
                 or any(char not in "0123456789abcdefABCDEF" for char in digest)
             ):
                 raise BackupError(f"Full backup manifest entry is incomplete: {name}")
+            total_size += size
+            if total_size > MAX_FULL_BACKUP_UNCOMPRESSED_BYTES:
+                raise BackupError("Full backup package is too large to restore")
         return manifest
 
     def _extract_full_package(self, source: Path, staging: Path) -> dict[str, Any]:
         try:
             with zipfile.ZipFile(source) as archive:
-                names = set(archive.namelist())
+                infos = archive.infolist()
+                if len(infos) > MAX_FULL_BACKUP_ENTRIES:
+                    raise BackupError("Full backup package has too many entries")
+                names = {info.filename for info in infos}
                 if "manifest.json" not in names:
                     raise BackupError("Full backup package is missing manifest.json")
                 try:
