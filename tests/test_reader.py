@@ -322,6 +322,36 @@ def test_archive_reads_reject_oversized_members(tmp_path: Path, monkeypatch) -> 
         read_comic_page(comic, "1.png")
 
 
+def test_epub_rejects_too_many_archive_entries(tmp_path: Path, monkeypatch) -> None:
+    import media_library.reader_epub as reader_epub_module
+
+    epub = _write_epub(tmp_path / "too-many-entries.epub")
+    monkeypatch.setattr(reader_epub_module, "_MAX_EPUB_ENTRIES", 4)
+    with pytest.raises(ReaderError, match="条目过多"):
+        load_epub(epub)
+
+
+def test_epub_rejects_encrypted_archive_members(tmp_path: Path) -> None:
+    epub = _write_epub(tmp_path / "encrypted-member.epub")
+    data = bytearray(epub.read_bytes())
+    central_header = data.find(b"PK\x01\x02")
+    assert central_header >= 0
+    flags = int.from_bytes(data[central_header + 8 : central_header + 10], "little") | 0x1
+    data[central_header + 8 : central_header + 10] = flags.to_bytes(2, "little")
+    epub.write_bytes(data)
+    with pytest.raises(ReaderError, match="已加密"):
+        load_epub(epub)
+
+
+def test_epub_rejects_total_chapter_bytes_limit(tmp_path: Path, monkeypatch) -> None:
+    import media_library.reader_epub as reader_epub_module
+
+    epub = _write_epub(tmp_path / "total-chapter-limit.epub")
+    monkeypatch.setattr(reader_epub_module, "_MAX_EPUB_TOTAL_CHAPTER_BYTES", 100)
+    with pytest.raises(ReaderError, match="正文总大小"):
+        load_epub(epub)
+
+
 def test_ncx_toc_parses_deep_nesting_without_recursion_errors(tmp_path: Path) -> None:
     depth = 1200
     opf = """<?xml version="1.0" encoding="UTF-8"?>

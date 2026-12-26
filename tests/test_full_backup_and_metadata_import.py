@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from media_library import backup as backup_module
 from media_library.app import bootstrap
 from media_library.backup import (
     FULL_BACKUP_FORMAT,
@@ -152,6 +153,29 @@ def test_full_restore_rejects_wrong_version_missing_or_corrupt_files_without_tou
         service.restore_full_backup(not_zip)
 
     assert [item.name for item in target.library.list_items()] == before
+    assert target.settings_store.load().language == "zh_CN"
+    assert (target.paths.covers_dir / "keep.png").read_bytes() == b"keep"
+
+
+def test_full_restore_rejects_oversized_manifest_without_touching_data(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source, _source_home, _source_media = _world(tmp_path, "source")
+    _write(source.paths.covers_dir / "manual-1.png", b"cover-source-bytes")
+    package = source.backup_service.backup_full()
+
+    target, _home, _media = _world(tmp_path, "target", folder="保留作品")
+    before_titles = [item.name for item in target.library.list_items()]
+    target.settings_store.save(
+        dataclasses.replace(target.settings_store.load(), language="zh_CN", theme="default")
+    )
+    _write(target.paths.covers_dir / "keep.png", b"keep")
+
+    monkeypatch.setattr(backup_module, "MAX_FULL_BACKUP_MANIFEST_BYTES", 16)
+    with pytest.raises(BackupError, match="manifest is too large"):
+        target.backup_service.restore_full_backup(package)
+
+    assert [item.name for item in target.library.list_items()] == before_titles
     assert target.settings_store.load().language == "zh_CN"
     assert (target.paths.covers_dir / "keep.png").read_bytes() == b"keep"
 
