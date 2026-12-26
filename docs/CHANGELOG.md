@@ -10,7 +10,9 @@
 - 发布工具：新增 `scripts/publish_frozen_release.ps1`，默认只读预检（main 干净、annotated tag 与远端 tag、成功 CI、资产 / `SHA256SUMS.txt` / 发布说明哈希、无同名 Release），`-Publish` 才通过 GitHub API 建 draft、上传、发布并回查；不重建、不建 tag、不 push。`scripts/release.ps1 -Publish` 遇到发布说明含固定 SHA-256 时拒绝执行，防止先重建导致哈希不一致。
 - 构建 / CI：新增 `scripts/bootstrap_release_env.ps1` 引导官方 Python 3.14.11 独立环境并校验安装包 SHA-256；CI 覆盖率测试拆成独立 step，避免退出码被覆盖；新增 Dependabot 配置与每周 `security-audit.yml`（`pip-audit`，当前显式忽略尚无修复版的 `GHSA-rr9w-vmjp-9cg9`）。
 - 文档：新增 [STATUS.md](STATUS.md) 作为快速状态入口；本页的 `v1.17.2` 已发布记录保持不可改写。未提升版本号；下一版发布前再统一更新版本、基线数字与发布说明。
+- 仓库卫生（2026-12-27）：清理 `.local/v1.17.2` 下可重建的 mypy / coverage 缓存、一次性 API 推送 / CI 等待脚本、旧安装包残留与临时 PR / CI 摘要（约 118 MiB）；用户确认保留历史阶段证据、旧测试包、旧版 winget 清单与历史基准脚本。新增 `scripts/check_repo_hygiene.py` 并在 CI 的 `Repository hygiene` step 执行：拒绝跟踪缓存 / 构建产物 / 日志 / 临时文件、空文件、大小写碰撞、CR 换行、缺少末尾换行、非 UTF-8 与无 BOM 的非 ASCII Windows 脚本。`.gitattributes` 统一 `* text=auto eol=lf`，`.gitignore` 增加 `.coverage`、`coverage.json`、日志 / 临时文件模式；移除 1 个 Markdown BOM，补齐 5 个文档的末尾换行。
 - 维护批次验证（工作树基于 `ee08e04` + 本轮改动，使用官方 Python 3.14.11 干净环境与 CI 同款 Noto 字体）：全量 pytest **1709 passed / 4 skipped**（`-W error`，628.61s，`.local/v1.17.2/maint_coverage.log`），总体覆盖率 **86.59%**（46,600 / 52,166 statements、9,886 / 13,068 branches），13 个关键服务回退均未超过 1.0 个百分点阈值；Ruff check / format 468 files、mypy 268 source files、`test_version.py` 18 passed。相关 UI / 备份 / 发布脚本 / CI 守卫测试 46 passed（见各提交记录）。
+- 仓库卫生批次验证（2026-12-27，工作树基于 `fb096a3` + 本轮改动，使用官方 Python 3.14.11 干净环境与 CI 同款 Noto 字体）：全量 pytest **1710 passed / 4 skipped**（`-W error`，558.75s，`.local/v1.17.2/hygiene_coverage.log`），总体覆盖率 **86.61%**（46,610 / 52,166 statements、9,889 / 13,068 branches），13 个关键服务回退均未超过 1.0 个百分点阈值；Ruff check / format 469 files、mypy 268 source files；新增 1 个卫生守卫测试（原 1709 + 1），不改变产品代码。
 
 ## v1.17.2（2026-12-26，已发布，未签名）
 

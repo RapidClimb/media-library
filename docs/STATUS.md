@@ -26,10 +26,11 @@
 ## 当前基线
 
 - 数据库 schema **v25**；设置 schema **v13**；界面状态 schema **v2**；三语 locale 各 **2,371 keys**。
-- 源码 **268** 个 Python 文件（`ui/` 152 个）；`tests/test_*.py` **154** 个；Ruff 口径 468 files（2026-12-26 维护批次）。
+- 源码 **268** 个 Python 文件（`ui/` 152 个）；`tests/test_*.py` **154** 个；Ruff 口径 469 files（2026-12-27 仓库卫生批次）。
 - 运行时依赖：Python 3.12+；冻结发布构建使用官方 Python 3.14.11、PySide6 6.11.0、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
 - 1.17.2 本地干净环境全量 pytest：**1706 passed / 4 skipped**（`-W error`，661.42s）；总体分支覆盖率 **86.61%**，13 个关键服务回退均在 1.0 个百分点阈值内。
 - 未发布维护批次本地干净环境全量 pytest：**1709 passed / 4 skipped**（`-W error`，628.61s）；总体分支覆盖率 **86.59%**，13 个关键服务回退均未超过 1.0 个百分点阈值（`.local/v1.17.2/maint_coverage.log`）。
+- 仓库卫生批次本地干净环境全量 pytest：**1710 passed / 4 skipped**（`-W error`，558.75s）；总体分支覆盖率 **86.61%**（46,610 / 52,166 statements、9,889 / 13,068 branches），13 个关键服务回退均未超过 1.0 个百分点阈值（`.local/v1.17.2/hygiene_coverage.log`）。
 - 1.17.2 的 GitHub Actions：发布提交 `a4ff250` 的 tag 触发 CI run `51930491116`（attempt 2）四个 job 全绿；发布后文档提交 `ee08e04` 的 CI run `51934953468` 同样全绿。
 - 1.17.2 的 `SHA256SUMS.txt`、GitHub Release 资产 digest、冻结自检与隔离安装 / 升级 / 卸载验证均已回查一致。
 
@@ -49,6 +50,7 @@
 - 正式化冻结字节发布工具 `scripts/publish_frozen_release.ps1`；原 `release.ps1 -Publish` 拒绝含固定哈希的发布说明，防止重建导致哈希不一致。
 - CI 覆盖率测试步骤拆分、依赖审计 workflow、Dependabot 配置、独立官方 Python 发布环境引导脚本。
 - 新增本页作为当前状态入口，并收敛文档索引。
+- 仓库卫生（2026-12-27）：清除 `.local` 下可再生缓存与一次性脚本；新增 `scripts/check_repo_hygiene.py` 并在 CI 执行；`.gitattributes` 统一 LF、`.gitignore` 补齐 coverage / 日志 / 临时文件模式；不删除用户要求保留的历史阶段证据与旧版清单。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 
