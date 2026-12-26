@@ -1,12 +1,12 @@
 {
-  "version": "1.17.1",
+  "version": "1.17.2",
   "description": "Local-first Windows desktop library for games, anime, videos, images, audio works and website bookmarks, with built-in playback, reading and optional full-text search.",
   "homepage": "https://github.com/RapidClimb/media-library",
   "license": "GPL-3.0-only",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/RapidClimb/media-library/releases/download/v1.17.1/MediaLibrary-1.17.1-portable.zip",
-      "hash": "8a906cb2c129f8da70c1ab543eef214633166602e0bdeee1ddee4dd38bba63c8",
+      "url": "https://github.com/RapidClimb/media-library/releases/download/v1.17.2/MediaLibrary-1.17.2-portable.zip",
+      "hash": "36367e78495f35c3d02cfaee45d5b3e728f920c2d4ac3e53ffe48284c28efc7a",
       "extract_dir": "app"
     }
   },
