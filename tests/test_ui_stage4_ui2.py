@@ -619,6 +619,9 @@ def test_stage4_fulltext_index_dialog_toggle_start_clear(qapp, ui2_window, monke
         # Toggling on persists the setting, updates the search placeholder and enables runs.
         dialog._toggle_button.click()
         qapp.processEvents()
+        # Enabling full-text search may start an automatic indexing job; the run
+        # buttons are disabled while that job is active and re-enable once it settles.
+        _settle(qapp, window)
         assert context.settings.fulltext_search_enabled is True
         assert window._search_input.placeholderText() == t("library.search.placeholder_fulltext")
         assert dialog._state_label.text().startswith(t("fulltext.index.enabled"))

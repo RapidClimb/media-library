@@ -5,7 +5,7 @@
 ## 未发布（发布后维护）
 
 - 稳定性：窗口关闭 / 删除后，延迟的选择同步回调先检查 `shiboken6.isValid`，不再访问已销毁的 `LibraryGridView`；新增窗口销毁后回归验证。CI 首轮 tag run 的 3.12 偶发生命周期失败已有直接覆盖。
-- 测试隔离：`test_benchmark_ui_quick_smoke_writes_report` 只验证报告结构，不在 pytest 子进程里重复校验对共享 runner 负载敏感的计时预算；预算仍由独立的 CI quick UI 步骤与 `--check-budgets` 校验，测试字体目录改为继承 `QT_QPA_FONTDIR`。
+- 测试隔离：`test_benchmark_ui_quick_smoke_writes_report` 只验证报告结构，不在 pytest 子进程里重复校验对共享 runner 负载敏感的计时预算；预算仍由独立的 CI quick UI 步骤与 `--check-budgets` 校验，测试字体目录改为继承 `QT_QPA_FONTDIR`。`test_stage4_fulltext_index_dialog_toggle_start_clear` 在开启全文搜索后等待自动索引任务结束，再断言运行按钮启用，避免共享 runner 上的时序竞态。
 - 完整备份恢复：保留 manifest 16 MiB 限制，新增 **50,000 条目 / 2 GiB 总解压大小**上限；恢复前拒绝超限归档，测试覆盖条目数与总大小拒绝路径。
 - 发布工具：新增 `scripts/publish_frozen_release.ps1`，默认只读预检（main 干净、annotated tag 与远端 tag、成功 CI、资产 / `SHA256SUMS.txt` / 发布说明哈希、无同名 Release），`-Publish` 才通过 GitHub API 建 draft、上传、发布并回查；不重建、不建 tag、不 push。`scripts/release.ps1 -Publish` 遇到发布说明含固定 SHA-256 时拒绝执行，防止先重建导致哈希不一致。
 - 构建 / CI：新增 `scripts/bootstrap_release_env.ps1` 引导官方 Python 3.14.11 独立环境并校验安装包 SHA-256；CI 覆盖率测试拆成独立 step，避免退出码被覆盖；新增 Dependabot 配置与每周 `security-audit.yml`（`pip-audit`，当前显式忽略尚无修复版的 `GHSA-rr9w-vmjp-9cg9`）。
