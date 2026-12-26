@@ -79,6 +79,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 
 ## 项目文档
 
+- [当前状态与发布快照](docs/STATUS.md) — 当前正式版、基线、未发布改动与仍需关注事项。
 - [文档总索引](docs/README.md) — 文档分层、权威顺序与维护约定。
 - [项目思路与架构](docs/ARCHITECTURE.md) — 产品原则、领域模型、分层架构与关键数据流。
 - [项目文件地图](docs/PROJECT_MAP.md) — 源码、测试、脚本与文档索引。

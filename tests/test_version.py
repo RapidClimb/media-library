@@ -44,6 +44,11 @@ def test_release_notes_file_exists_for_current_version() -> None:
     notes = PROJECT_ROOT / "docs" / "releases" / f"v{__version__}.md"
     assert notes.is_file(), f"missing release notes: {notes}"
     assert notes.read_text(encoding="utf-8").strip(), "release notes must not be empty"
+    status = PROJECT_ROOT / "docs" / "STATUS.md"
+    assert status.is_file(), f"missing status snapshot: {status}"
+    assert f"v{__version__}" in status.read_text(encoding="utf-8"), (
+        "docs/STATUS.md must mention the current release version"
+    )
 
 
 def test_check_release_script_accepts_the_current_tree() -> None:

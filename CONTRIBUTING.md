@@ -6,7 +6,7 @@
 
 - Windows 10/11 x64，Python 3.12+。依赖见 [pyproject.toml](pyproject.toml)。
 - 推荐使用项目 `.venv`（本机以 `--system-site-packages` 复用已验证的 PySide6 6.11.0，原因见 [DECISIONS.md](docs/DECISIONS.md)）。
-- **mypy 环境**：本机 `.venv` 复用的 Anaconda PySide6 缺少 `py.typed`，直接运行 mypy 会跳过 Qt 类型并可能漏报；与 CI 等价的检查需使用从 PyPI 安装依赖的独立环境（本机验证环境为 `.local\v1.17.1\ci-venv\Scripts\python.exe`）。
+- **mypy / 发布环境**：本机 `.venv` 复用的 Anaconda PySide6 缺少 `py.typed`，直接运行 mypy 会跳过 Qt 类型并可能漏报；与 CI 等价的检查和最终构建需使用从 PyPI 安装依赖的官方 Python 独立环境。运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_release_env.ps1` 可在 `.local\release-env` 建立该环境（官方 Python 安装包会校验 SHA-256，随后安装 `.[dev,build]`）。
 - 播放测试与 `--self-check` 需要 Windows 版 libmpv 运行库，放在 `.local/libmpv/`（来源与哈希见 [THIRD_PARTY.md](docs/THIRD_PARTY.md)）；缺少时相关测试自动跳过。
 - 真实媒体、数据库、日志、缓存、API Key、Cookie、`.local/`、`dist/`、`.dev-home/` 一律不进入仓库。
 
@@ -24,7 +24,7 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 .\.venv\Scripts\python.exe scripts\check_release.py
 ```
 
-Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前 1.17.1 已发布版本的全量测试基线为 **1167 passed, 4 skipped**（`-W error`；341.51s；早期 2026-12-22 候选为 1155 passed；阶段 7 为 418.52s；v1.17.0 发布时为 1015）；**main 上最新全量基线为 1706 passed, 4 skipped**（`-W error`；661.42s，2026-12-26 在官方 Python 3.14.11 独立干净环境复跑，日志 `.local/v1.17.2/final_coverage.log`；4 skipped 即上述 3 个符号链接权限 `WinError 1314` + 1 个 POSIX FIFO；此前发布页定稿 `5f076fc` 为 1700 passed / 4 skipped（755.88s），再早 `7df21fb` 为 1636 passed / 4 skipped（736.73s），批次 1C 收口为 1510 passed / 4 skipped（677.01s，代码 `5721053`），N-07 为 1502 passed / 4 skipped（999.97s，代码 `b69fb5d`），N-06 为 1497 passed / 4 skipped（899.65s），N-05 为 1492 passed / 4 skipped，N-04 为 1482 passed / 4 skipped，N-03 为 1457 passed / 4 skipped，9D 收口为 1411 passed / 4 skipped（代码 `e544ef8`，664.84s），9C 收口为 1410 passed / 4 skipped（代码 `2e02764`，765.58s），9B 为 1336 passed / 4 skipped，N-02 为 1238 passed / 4 skipped）。`dev` 依赖固定 `mypy==1.20.2` 与 `coverage==7.18.0`；CI 在 Windows Python 3.12 / 3.13 / 3.14 上运行同样的 Ruff / mypy / `check_release.py` / pytest（3.14 带分支覆盖率与 `scripts/coverage_trend.py`），并运行 quick UI 预算门禁与 `package-windows` 冻结构建 + `--self-check` 冒烟；可用 `packaging\build.ps1 -Python <python>`（或 `MEDIA_LIBRARY_PYTHON`）指定干净 runner 的解释器。2026-12-23 发布基线的分支覆盖率为 **85.26%**（175 个文件、41,744 statements / 36,783 covered、10,624 branches / 7,868 covered；13 个关键服务相对基线均无回退）；早期 2026-12-22 候选为 85.16%（173 个文件；阶段 7 为 85.19%）。CI 默认允许关键服务回退 1.0 个百分点；更新基线的命令为 `scripts\coverage_trend.py .local\v1.17.1\coverage_release.json --update-baseline`。文档分层、权威顺序与更新时机见 [docs/README.md](docs/README.md)。
+Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前 1.17.1 已发布版本的全量测试基线为 **1167 passed, 4 skipped**（`-W error`；341.51s；早期 2026-12-22 候选为 1155 passed；阶段 7 为 418.52s；v1.17.0 发布时为 1015）；**维护批次最新全量基线为 1709 passed, 4 skipped**（`-W error`；628.61s，2026-12-26 在官方 Python 3.14.11 独立干净环境 + CI 同款 Noto 字体复跑，日志 `.local/v1.17.2/maint_coverage.log`；4 skipped 即上述 3 个符号链接权限 `WinError 1314` + 1 个 POSIX FIFO；此前发布页定稿 `5f076fc` 为 1700 passed / 4 skipped（755.88s），再早 `7df21fb` 为 1636 passed / 4 skipped（736.73s），批次 1C 收口为 1510 passed / 4 skipped（677.01s，代码 `5721053`），N-07 为 1502 passed / 4 skipped（999.97s，代码 `b69fb5d`），N-06 为 1497 passed / 4 skipped（899.65s），N-05 为 1492 passed / 4 skipped，N-04 为 1482 passed / 4 skipped，N-03 为 1457 passed / 4 skipped，9D 收口为 1411 passed / 4 skipped（代码 `e544ef8`，664.84s），9C 收口为 1410 passed / 4 skipped（代码 `2e02764`，765.58s），9B 为 1336 passed / 4 skipped，N-02 为 1238 passed / 4 skipped）。`dev` 依赖固定 `mypy==1.20.2` 与 `coverage==7.18.0`；CI 在 Windows Python 3.12 / 3.13 / 3.14 上运行同样的 Ruff / mypy / `check_release.py` / pytest（3.14 带分支覆盖率与 `scripts/coverage_trend.py`），并运行 quick UI 预算门禁与 `package-windows` 冻结构建 + `--self-check` 冒烟；可用 `packaging\build.ps1 -Python <python>`（或 `MEDIA_LIBRARY_PYTHON`）指定干净 runner 的解释器。2026-12-23 发布基线的分支覆盖率为 **85.26%**（175 个文件、41,744 statements / 36,783 covered、10,624 branches / 7,868 covered；13 个关键服务相对基线均无回退）；早期 2026-12-22 候选为 85.16%（173 个文件；阶段 7 为 85.19%）。CI 默认允许关键服务回退 1.0 个百分点；更新基线的命令为 `scripts\coverage_trend.py .local\v1.17.1\coverage_release.json --update-baseline`。文档分层、权威顺序与更新时机见 [docs/README.md](docs/README.md)。
 
 ## 工程约定
 
@@ -44,12 +44,14 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
   1. `docs/CHANGELOG.md` 新增 `### ...（vX.Y.Z）` 小节；
   2. 新增 `docs/releases/vX.Y.Z.md`（Release 正文）；
   3. 更新 `docs/PACKAGING.md` 的当前发布、哈希与验证摘要；
-  4. `tests/test_version.py` 与 `scripts/check_release.py` 校验以上条件。
+  4. 更新 `docs/STATUS.md` 的当前正式发布与基线；
+  5. `tests/test_version.py` 与 `scripts/check_release.py` 校验以上条件。
+- **main 分支保护**：`main` 上的改动必须经分支 + Pull Request；必需检查为 Windows Python 3.12 / 3.13 / 3.14 测试与 `package-windows` 四项，管理员同样受保护。合并后等 `main` 上最终提交的 CI 全绿，再把该提交作为 tag / 发布目标。
 - **发布流程**（未获维护者明确授权，不 commit / tag / push / 创建 Release）：
   1. 提交并推送最终发布变更，先在 GitHub Actions 上等待 Windows 3.12 / 3.13 / 3.14 与 `package-windows` 全部 `success`；未通过 CI 不得创建 tag 或 Release，不得绕过必需状态检查。
   2. 用与 CI 同构的干净环境复跑测试、Ruff、mypy 与 `check_release.py`（本地复用 Anaconda PySide6 的 `.venv` mypy 通过不算证据，见 [PACKAGING.md](docs/PACKAGING.md) 的发布复盘与硬门禁）；通过后创建 **annotated** tag `vX.Y.Z`。
   3. `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1`：默认执行校验、测试、构建，并生成 `dist\SHA256SUMS.txt`，不推送不上传。
-  4. 仅 `-Publish` 才推送缺失 tag（绝不 force / 移动已有 tag）、创建 draft Release、上传安装器 / 便携 zip / `SHA256SUMS.txt` 并回查；脚本不验证 CI 和 latest 状态，发布人必须自行确认。
+  4. 正式发布使用 `scripts\publish_frozen_release.ps1 -Version <版本> -DistDir <最终构建目录>`：默认只读预检；维护者授权后加 `-Publish` 才会创建 draft、上传安装器 / 便携 zip / `SHA256SUMS.txt`、发布并回查 latest / digest。不要用带固定哈希正文的 `release.ps1 -Publish`（脚本会拒绝）。
   5. 发布后回查 GitHub 页面 / API：tag 指向通过 CI 的提交，`releases/latest` 为当前版本，资产名称 / 大小 / SHA-256 与本地一致；仅推送 `main` 不算发布完成。
 - **重建会改变哈希**：任何重新构建都必须重新生成 `SHA256SUMS.txt`、刷新 winget / Scoop 清单并同步全部文档中的大小与哈希；不要覆盖 `dist/` 中既有已发布资产。
 - 详细流程与隔离验证见 [PACKAGING.md](docs/PACKAGING.md)；未签名现状见 [CODE_SIGNING.md](docs/CODE_SIGNING.md)。

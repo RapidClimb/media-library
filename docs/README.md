@@ -6,7 +6,7 @@
 
 | 目的 | 建议顺序 |
 |---|---|
-| 第一次了解产品 | [../README.md](../README.md) → [ARCHITECTURE.md](ARCHITECTURE.md) → [DECISIONS.md](DECISIONS.md) → [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) |
+| 第一次了解产品 | [../README.md](../README.md) → [STATUS.md](STATUS.md) → [ARCHITECTURE.md](ARCHITECTURE.md) → [DECISIONS.md](DECISIONS.md) → [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) |
 | 接手开发 / 改代码 | [../CONTRIBUTING.md](../CONTRIBUTING.md) → [PROJECT_MAP.md](PROJECT_MAP.md) → [ARCHITECTURE.md](ARCHITECTURE.md) → [ROADMAP.md](ROADMAP.md) 的「当前状态」与阶段进度 |
 | 改 UI / 文案 | [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) → [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 接元数据 / 在线来源 | [METADATA.md](METADATA.md) → [DECISIONS.md](DECISIONS.md) §4 |
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | 入口 | [../README.md](../README.md)、[../README.en.md](../README.en.md) | 面向用户的已发布版本功能、下载与限制说明 | 以已发布版本为准；新功能验收后才更新 |
 | 规则 | [DECISIONS.md](DECISIONS.md)、[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | 已确认的产品 / 技术边界与界面约定 | 先改约定文档，再改代码 |
-| 现状 | [ARCHITECTURE.md](ARCHITECTURE.md) §7、[PROJECT_MAP.md](PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步 |
+| 现状 | [STATUS.md](STATUS.md)（快速入口）、[ARCHITECTURE.md](ARCHITECTURE.md) §7、[PROJECT_MAP.md](PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步；STATUS 是精简入口，详细出处仍按本表 |
 | 专题指南 | [PACKAGING.md](PACKAGING.md)、[METADATA.md](METADATA.md)、[JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
 | 历史归档 | [BENCHMARK.md](BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、[ROADMAP_HISTORY.md](ROADMAP_HISTORY.md)（阶段 0–7 已交付明细） | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
 | 内部交接 | `docs/HANDOFF.md`（`.git/info/exclude` 忽略） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
@@ -29,13 +29,14 @@
 
 | 事实 | 唯一来源 | 需要同步的位置 |
 |---|---|---|
-| 版本号 | `src/media_library/__init__.py::__version__` | CHANGELOG 当前小节、`docs/releases/vX.Y.Z.md`、PACKAGING 摘要、ARCHITECTURE / ROADMAP / PROJECT_MAP / HANDOFF |
+| 版本号 | `src/media_library/__init__.py::__version__` | CHANGELOG 当前小节、`docs/releases/vX.Y.Z.md`、STATUS、PACKAGING 摘要、ARCHITECTURE / ROADMAP / PROJECT_MAP / HANDOFF |
 | 数据库 / 设置 schema | `database.py` / `settings.py` | PROJECT_MAP、ARCHITECTURE、PACKAGING、CONTRIBUTING、ROADMAP「当前状态」、HANDOFF |
 | 测试基线（passed / skipped / 覆盖率） | 最新 `.local/.../pytest_final.log` 与 `coverage_final.json` | CHANGELOG 候选验证、`releases/vX.Y.Z.md`、ROADMAP「当前状态」、ARCHITECTURE §7、HANDOFF、CONTRIBUTING |
 | 关键服务覆盖率基线 | [coverage_baseline.json](coverage_baseline.json) | `scripts/coverage_trend.py` 对照 |
 | 发布产物大小与哈希 | 正式 Release / `SHA256SUMS.txt` | PACKAGING、`releases/vX.Y.Z.md`、winget / Scoop 清单、`.local/v1.17.0/final-dist/` |
 | 翻译键数 | `src/media_library/locales/{zh_CN,en,ja}.json` | DESIGN_SYSTEM §5、PROJECT_MAP、CONTRIBUTING、ROADMAP「当前状态」、CHANGELOG（当前未发布小节）、HANDOFF |
 | 文件 / 测试计数 | `src/` 与 `tests/` 实际文件 | PROJECT_MAP、ARCHITECTURE、ROADMAP、CONTRIBUTING |
+| 当前发布快照 | 本表现有权威来源 + 正式 Release | [STATUS.md](STATUS.md)（精简入口）；每次发布或重要维护后先更新它，再同步详细文档 |
 
 ## 4. 维护约定
 
@@ -47,3 +48,4 @@
 - **当前事实自动校验**：修改数据库迁移（schema 版本）或 locale key 集合的提交必须通过 `scripts/check_release.py` 的「当前事实」校验（CI 已自动调用，无需新增依赖）；同时校验设置 schema 当前值。同步当前值时更新以下指定锚点句，**不要**改历史段落：`CONTRIBUTING.md` 的「当前数据库 schema … 设置 schema …」与「当前各 **N keys**」、`docs/DESIGN_SYSTEM.md` §5 的「当前各 **N keys**」、`docs/ROADMAP.md`「当前状态」首条 `- 基线：数据库 schema` 行、`docs/ARCHITECTURE.md` §7 的 `| 数据库 / 设置 schema |` 与 `| 翻译 |`（该行「当前各 N keys」片段）。删除或改名上述锚点同样会使校验失败；`ROADMAP_HISTORY.md`、`CHANGELOG.md` 历史条目、`JAPANESE_UI_TERMINOLOGY.md` 注明口径段与带日期历史记录中的 `v24` / `2,009` / `2,027` / `1238` / `1336` 等旧数字一律保留。
 - **改动文档后**：同步上表对应位置，并运行 `scripts/check_release.py`、`git diff --check`；发布前按 [PACKAGING.md](PACKAGING.md) 跑完整验证。
 - **新增 / 删除文档**：同步更新 [PROJECT_MAP.md](PROJECT_MAP.md)、本页与根 README 的「项目文档」区块。
+- **快速状态入口**：[STATUS.md](STATUS.md) 汇总当前正式发布、基线、未发布维护改动与仍需关注事项；不要在其中复制会长期膨胀的逐次验证日志。

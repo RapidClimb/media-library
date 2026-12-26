@@ -79,6 +79,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 
 ## Documentation
 
+- [Current status and release snapshot](docs/STATUS.md) — current public release, baseline facts, unreleased maintenance changes, and open watch items.
 - [Documentation index](docs/README.md) — how the docs are layered, which one is authoritative, and when to update them.
 - [Architecture and design principles](docs/ARCHITECTURE.md) — product principles, domain model, layers, and key data flows.
 - [Project map](docs/PROJECT_MAP.md) — source, tests, scripts, and documentation index.
