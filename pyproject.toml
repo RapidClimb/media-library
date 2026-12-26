@@ -22,7 +22,7 @@ dependencies = [
 dev = [
   "coverage==7.18.0",
   "imageio-ffmpeg==0.8.2",
-  "mypy==1.20.2",
+  "mypy==2.5.0",
   "pytest>=8.4",
   "ruff>=0.9",
 ]
