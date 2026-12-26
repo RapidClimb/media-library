@@ -46,6 +46,6 @@
 - **链接可点**：相对链接必须指向仓库内真实文件；`.local/` 证据只写路径，不提交文件。
 - **内部交接隔离**：`docs/HANDOFF*.md` 位于 `.git/info/exclude`，不得提交或 `git add -f`。
 - **当前事实自动校验**：修改数据库迁移（schema 版本）或 locale key 集合的提交必须通过 `scripts/check_release.py` 的「当前事实」校验（CI 已自动调用，无需新增依赖）；同时校验设置 schema 当前值。同步当前值时更新以下指定锚点句，**不要**改历史段落：`CONTRIBUTING.md` 的「当前数据库 schema … 设置 schema …」与「当前各 **N keys**」、`docs/DESIGN_SYSTEM.md` §5 的「当前各 **N keys**」、`docs/ROADMAP.md`「当前状态」首条 `- 基线：数据库 schema` 行、`docs/ARCHITECTURE.md` §7 的 `| 数据库 / 设置 schema |` 与 `| 翻译 |`（该行「当前各 N keys」片段）。删除或改名上述锚点同样会使校验失败；`ROADMAP_HISTORY.md`、`CHANGELOG.md` 历史条目、`JAPANESE_UI_TERMINOLOGY.md` 注明口径段与带日期历史记录中的 `v24` / `2,009` / `2,027` / `1238` / `1336` 等旧数字一律保留。
-- **改动文档后**：同步上表对应位置，并运行 `scripts/check_release.py`、`git diff --check`；发布前按 [PACKAGING.md](PACKAGING.md) 跑完整验证。
+- **改动文档后**：同步上表对应位置，并运行 `scripts/check_release.py`、`scripts/check_repo_hygiene.py`、`git diff --check`；发布前按 [PACKAGING.md](PACKAGING.md) 跑完整验证。
 - **新增 / 删除文档**：同步更新 [PROJECT_MAP.md](PROJECT_MAP.md)、本页与根 README 的「项目文档」区块。
 - **快速状态入口**：[STATUS.md](STATUS.md) 汇总当前正式发布、基线、未发布维护改动与仍需关注事项；不要在其中复制会长期膨胀的逐次验证日志。

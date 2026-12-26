@@ -6,6 +6,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.json
 
 # Local development runtime data (never part of the repository)
 .dev-home/
@@ -29,6 +33,12 @@ logs/
 config.json
 *.db
 *.sqlite*
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+*~
 
 # Editors / operating system
 .vscode/

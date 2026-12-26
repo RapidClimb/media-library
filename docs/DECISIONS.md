@@ -119,3 +119,10 @@
 - **构建复现**：发布构建使用脚本引导的官方 Python 3.14.11 干净环境（`.local\release-env` 或 `.local\tooling\python-3.14.11`），不复用 Anaconda `.venv` 作为最终验证环境；CI 覆盖率步骤拆分，测试失败不得被后续趋势命令覆盖。
 - **依赖审计**：新增 Dependabot 与每周 `pip-audit` 工作流；当前 Pillow 13.0.0 无修复版，显式忽略 `GHSA-rr9w-vmjp-9cg9`（代码未使用 `ImageMath`），上游修复后升级并移除忽略。
 - **状态文档**：新增 [STATUS.md](STATUS.md) 作为精简当前状态入口；版本发布、重要维护或安全状态变化时更新，详细历史仍保留在 CHANGELOG、ROADMAP 与发布说明中，不改写已发布版本的结论。
+
+## 12. 仓库文件卫生与换行门禁（2026-12-27）
+
+- **不跟踪生成物**：`.local/`、`.venv/`、`.dev-home/`、`dist/`、缓存、日志、临时脚本、构建产物与用户数据不入库。`.gitignore` 补充 coverage / 日志 / 临时文件模式；`.gitattributes` 用 `* text=auto eol=lf` 统一文本换行，避免 Windows 与 API 写入路径产生 CRLF。
+- **文本规范**：跟踪文本文件必须为合法 UTF-8、LF 换行、末尾有换行；除 `__init__.py` / `.gitkeep` 外不允许空文件；路径不得大小写碰撞或包含禁止的缓存 / 构建目录。含非 ASCII 的 Windows PowerShell 5.1 / Inno 脚本保留 UTF-8 BOM；其他文本文件不允许 BOM。
+- **自动门禁**：`scripts/check_repo_hygiene.py` 检查全部跟踪文件，并在三套 Windows 测试矩阵的 `Repository hygiene` step 中执行；`tests/test_ci_alignment.py` 验证扫描器拒绝常见回归并确认当前仓库干净。
+- **清理边界**：本轮只清除 `.local/v1.17.2` 可重建缓存、一次性 API / CI 辅助脚本、旧安装包残留与临时摘要（约 118 MiB）；用户确认历史阶段证据、旧测试包、旧版 winget 清单与历史基准脚本保留，不以“清理”为由删除被文档引用的历史材料。
