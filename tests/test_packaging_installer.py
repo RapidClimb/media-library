@@ -64,23 +64,48 @@ def test_release_script_defaults_to_local_build_and_requires_publish_flag() -> N
     assert "-Publish requires a full clean run" in script
     assert "if ($Publish -and ($AllowDirty -or $SkipTests -or $SkipBuild))" in script
     assert "SHA256SUMS.txt" in script
+    assert "publish_frozen_release.ps1" in script
+    assert "contain pinned artifact hashes" in script
     # Keep the script runnable with the stock Windows PowerShell 5.1.
     assert "-SkipHttpErrorCheck" not in script
+    frozen = (PROJECT_ROOT / "scripts" / "publish_frozen_release.ps1").read_text(encoding="utf-8")
+    assert "[switch]$Publish" in frozen
+    assert "Get-FileHash" in frozen
+    assert "SHA256SUMS.txt" in frozen
+    assert "releases/tags/$tag" in frozen
+    assert "release is missing asset" in frozen
+    assert "ci_run=" in frozen
+    assert "Invoke-WebRequest -UseBasicParsing -Method Post" in frozen
+    assert "git push" not in frozen
+    bootstrap = (PROJECT_ROOT / "scripts" / "bootstrap_release_env.ps1").read_text(encoding="utf-8")
+    assert (
+        "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-amd64.exe"
+        in bootstrap
+    )
+    assert "if ($actualHash -ne $ExpectedSha256.ToLowerInvariant())" in bootstrap
+    assert "Get-FileHash" in bootstrap
+    assert "Include_launcher=0" in bootstrap
+    assert "-e '.[dev,build]'" in bootstrap
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell parser check")
 def test_release_script_parses_under_windows_powershell() -> None:
-    path = PROJECT_ROOT / "scripts" / "release.ps1"
-    command = (
-        "$t=$null;$e=$null;"
-        f"[void][System.Management.Automation.Language.Parser]::ParseFile('{path}',[ref]$t,[ref]$e);"
-        "if($e -and $e.Count){ $e | ForEach-Object { $_.Message }; exit 1 }"
-    )
-    result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-Command", command],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    for relative in (
+        "scripts/release.ps1",
+        "scripts/publish_frozen_release.ps1",
+        "scripts/bootstrap_release_env.ps1",
+    ):
+        path = PROJECT_ROOT / relative
+        command = (
+            "$t=$null;$e=$null;"
+            f"[void][System.Management.Automation.Language.Parser]::ParseFile('{path}',[ref]$t,[ref]$e);"
+            "if($e -and $e.Count){ $e | ForEach-Object { $_.Message }; exit 1 }"
+        )
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", command],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        assert result.returncode == 0, relative + ": " + result.stdout + result.stderr

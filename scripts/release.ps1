@@ -104,6 +104,14 @@ if ($Publish) {
         throw "Tag $tag does not point at HEAD ($head). Refusing to move or reuse a tag."
     }
     Write-Host "Annotated tag $tag verified at $head"
+
+    $pinnedNotesPath = Join-Path $projectRoot "docs\releases\$tag.md"
+    if (Test-Path -LiteralPath $pinnedNotesPath -PathType Leaf) {
+        $pinnedNotes = [IO.File]::ReadAllText($pinnedNotesPath, [Text.Encoding]::UTF8)
+        if ($pinnedNotes -match '[0-9a-fA-F]{64}') {
+            throw "Release notes for $tag contain pinned artifact hashes. -Publish rebuilds before upload and would invalidate them; use scripts/publish_frozen_release.ps1 with the verified frozen artifacts instead."
+        }
+    }
 }
 
 # ---------------------------------------------------------------- checks
