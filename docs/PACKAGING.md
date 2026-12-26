@@ -120,11 +120,11 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 
 ### v1.17.2 测试候选（2026-12-25 首次打包，2026-12-26 在 `6b12d60` 上重新打包，未发布，未签名）
 
-- **状态**：仅按维护者要求把当前源码命名为 `1.17.2` 并本地打包供测试；**未 commit tag / 未 push / 未发布 GitHub Release / 未刷新 winget 与 Scoop 清单**，安装器与 `MediaLibrary.exe` 仍为 `NotSigned`。2026-12-26 按「整理代码，打包供我测试」在 `e3d1aa7` 上重建后，按「打包」在干净 `01b0caf` 上重新打包；随后按「打包完再编写交接文档」在干净 `6b12d60`（代码 `6a9a4f8` 的 URL 安全加固与全项目代码审阅修复 + 此前全部 1.17.2 改动）上再次重新打包并替换旧字节。
+- **状态**：仅按维护者要求把当前源码命名为 `1.17.2` 并本地打包供测试；**未创建 tag / 未 push / 未发布 GitHub Release / 未刷新 winget 与 Scoop 清单**，安装器与 `MediaLibrary.exe` 仍为 `NotSigned`。2026-12-26 按「整理代码，打包供我测试」在 `e3d1aa7` 上重建后，按「打包」在干净 `01b0caf` 上重新打包；随后按「打包完再编写交接文档」在干净 `6b12d60`（代码 `6a9a4f8` 的 URL 安全加固与全项目代码审阅修复 + 此前全部 1.17.2 改动）上再次重新打包并替换旧字节。
 - **范围**：v1.17.1 之后全部内容（N-02–N-19、阶段 8 / 9 审阅修复、RV-38–RV-42 代码健康审查、2026-12-25 审阅修复与分类页顶部 UI 一致性、2026-12-26 扫描回执 5 秒 `signal` 黄条倒计时自动关闭、封面 / 默认网络传输 URL 安全加固与全项目代码审阅修复）；数据库 schema v25、设置 schema v13、界面状态 schema v2、三语各 2,371 keys。
 - **打包输出**：`.local/v1.17.2/test-dist/`（`MediaLibrary/` 冻结目录、`MediaLibrary-1.17.2-portable.zip`、`installer/MediaLibrary-Setup-1.17.2.exe`、`SHA256SUMS.txt`）；该目录为本地测试产物，不进入仓库，也不替代正式发布证据。
 - **验证**：版本变更前代码基线全量 pytest **1636 passed / 4 skipped**（`-W error`，736.73s，代码 `7df21fb`，`.local/v1.17.2/rv42/full_pytest.log`）、Ruff check / format 463 files、ci-venv mypy `--check-untyped-defs` 267 source files 零问题、quick UI `budgets_ok=true`、原生 `windows --no-show` 三档各 687 / 合计 2,061 布局 0 finding；版本变更后 `check_release.py` → `1.17.2`、`test_version.py` 18 passed、Ruff check / format 464 files；2026-12-25 审阅修复定向 15 文件 199 passed（修订后 6 文件 70 passed）；扫描回执倒计时条 `test_first_run_wizard.py` 17 passed（与 `test_version.py` 合并 35 passed，`-W error`）、UI 守卫 / chrome / 调色板 / 动效 / 页头 / 主题 49 passed、离屏截图核对满格 / 半程 / 20%；**2026-12-26 最新重建（源码 `6b12d60`，含 URL 安全加固与全项目审阅修复）**退出码 0（122.54s，日志 `.local/v1.17.2/build_test.log` 记录 `EXITCODE=0 ELAPSED_S=122.54 HEAD=6b12d60`），新冻结 home `--self-check` 退出码 0（`ok=true`、`frozen=true`、`app_version=1.17.2`、schema 25、settings 13、2,371 keys、libmpv / AVIF / HEIF / PDF（QtPdf 6.11.0）与数据库完整性通过；报告 `.local/v1.17.2/test-dist/frozen-home/data/self-check.json`），便携 zip 163 项（含 `app/MediaLibrary.exe`、`README-PORTABLE.txt`、`app/libmpv/libmpv-2.dll`），`SHA256SUMS.txt` 回读校验通过。最新安装器 `MediaLibrary-Setup-1.17.2.exe`（95,218,704 B，SHA-256 `5760cf04d346f3247414e8e7151f57ece78101a85fcd057ad96e925682afb106`）与便携包 `MediaLibrary-1.17.2-portable.zip`（133,792,176 B，SHA-256 `513026c584c22e3f90ec9d1e0539e8ae827070363d46b3498bc117d2e8cb30ef`）位于 `.local/v1.17.2/test-dist/`；`SHA256SUMS.txt`（195 B，SHA-256 `278ebba2ded45c6fdd35238100e51089cbafc7c749ef9480232484f3a1a390b8`）已回读校验，详见 [releases/v1.17.2.md](releases/v1.17.2.md)。
-- **正式发布前**：仍需按本文「发布复盘与硬门禁」完成 CI、同构 mypy、全量测试与隔离安装验证；本测试包不可直接当作正式发布资产。
+- **正式发布前**：仍需按本文「发布复盘与硬门禁」完成 CI、最终干净环境构建与隔离安装验证；本测试包不可直接当作正式发布资产。2026-12-26 发布页定稿复核（源码不变，工作树 `5f076fc`）：全量 pytest **1700 passed / 4 skipped**（`-W error`，755.88s，`.local/v1.17.2/release-prep/full_pytest.log`）；带分支覆盖率复跑同样 1700 passed / 4 skipped，总体 **86.61%**、13 个关键服务回退均未超过 1.0 个百分点阈值；Ruff check / format 467 files、ci-venv mypy 268 files、`check_release.py` 1.17.2、`tests/test_version.py` 18 passed；quick UI `budgets_ok=true`、原生三档各 687 / 合计 2,061 布局 0 finding。
 
 ### v1.17.1 正式发布（2026-12-23，已发布，未签名）
 
@@ -177,7 +177,7 @@ v1.17.1 在本地构建、冻结自检和隔离安装验证通过后发布，但
 - CI 使用 Python 3.12.10 / SQLite 3.49.1；在 FTS 使用后重复调用 `create_function` 会抛 `sqlite3.OperationalError: Error creating function`。本地 Python 3.14.11 / SQLite 3.54.1 较宽松，未暴露该问题。
 - GitHub Windows runner 缺少 Microsoft YaHei UI / Yu Gothic UI，离屏测试出现缺字；同时更新检查对话框的布局审计触发了真实 GitHub API 请求。CI 后续改为下载 Noto Sans SC / JP 字体并设置 `QT_QPA_FONTDIR`，更新检查审计改用离线 fake checker。
 - 发布时绕过了尚未通过的必需检查（`Test (Windows, Python 3.12)`），且只推送 `main` 被误当成了发布完成；补发 Release 又曾在 draft 阶段出现 `untagged-…` 临时标签。`release.ps1 -Publish` 本身不会验证 CI 状态或 GitHub 的 latest / tag 关联，因此这些必须作为发布人的强制检查。
-- 发布后已修复上述问题并合入 `main`（最新 CI run `51256558397` attempt 2 全绿）；`v1.17.2` 及以后版本必须包含这些修复，`v1.17.1` 已发布的 tag / 资产不可改写。
+- 发布后已修复上述问题并合入 `main`（发布复盘时 CI run `51256558397` attempt 2 全绿）；`v1.17.2` 及以后版本必须包含这些修复，`v1.17.1` 已发布的 tag / 资产不可改写。
 
 **发布硬门禁（每次发布必做）：**
 
