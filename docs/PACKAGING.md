@@ -192,7 +192,7 @@ v1.17.1 在本地构建、冻结自检和隔离安装验证通过后发布，但
 
 1. 先推送待发布 commit，等待 GitHub Actions 的 Windows 3.12 / 3.13 / 3.14 测试和 `package-windows` 全部 `success`。必需检查未完成或失败时不得创建 tag / Release，不得绕过分支保护。
 2. 只有与 CI 同构的验证可作为发布依据：mypy 必须在从 PyPI 安装依赖（PySide6 含 `py.typed`）的干净环境通过；复用 Anaconda PySide6 的 `.venv` mypy 结果不算证据。同时复跑全量 pytest、Ruff、`check_release.py` 与 quick UI 预算。
-3. 测试必须离线且环境可重复：更新检查等使用 fake，不得依赖真实网络；CJK 布局测试所需字体由 CI 准备（当前为 Noto Sans SC / JP）；共享 runner 的基准抖动不得用放宽预算掩盖，重跑结果记录在案。
+3. 测试必须离线且环境可重复：更新检查等使用 fake，不得依赖真实网络；CJK 布局测试所需字体由 CI 准备（当前为 Noto Sans SC / JP）；共享 runner 的基准抖动不得用放宽预算掩盖，重跑结果记录在案。多命令的 PowerShell 步骤必须显式检查每条原生命令的 `$LASTEXITCODE` 并退出，防止覆盖率导出或趋势脚本把失败的 pytest 结果覆盖成假绿（2026-12-26 修复并加入 `tests/test_ci_alignment.py` 守卫）。
 4. 创建 tag 前确认 `git rev-parse vX.Y.Z^{commit}` 等于已通过 CI 的提交；创建 draft Release 后先确认其 `tag_name` 为 `vX.Y.Z`（拒绝 `untagged-…`），上传后再 publish。
 5. 发布完成后用 GitHub 页面 / API 回查：tag 指向正确提交、`releases/latest` 为当前版本、安装器 / 便携 zip / `SHA256SUMS.txt` 的名称、大小与 SHA-256 一致。仅推送 `main` 不算发布完成。
 6. 已发布 tag / Release / 资产绝不移动或覆盖；发现缺陷在 `main` 修复，并以新的 patch 版本重新构建、验证、发布。

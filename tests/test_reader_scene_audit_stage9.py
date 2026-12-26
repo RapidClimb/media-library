@@ -550,7 +550,7 @@ def test_ui_layout_smoke_scenes_and_summary_json(tmp_path) -> None:
         {
             "PYTHONUTF8": "1",
             "QT_QPA_PLATFORM": "offscreen",
-            "QT_QPA_FONTDIR": r"C:\Windows\Fonts",
+            "QT_QPA_FONTDIR": os.environ.get("QT_QPA_FONTDIR", r"C:\Windows\Fonts"),
             "PYTHONPATH": f"{ROOT / 'src'};{ROOT / 'tests'}",
             "MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE": "1",
         }

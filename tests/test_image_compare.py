@@ -322,8 +322,12 @@ def test_three_and_four_image_grid_geometry(
         assert geos[0].x() == geos[2].x()
         assert geos[1].x() == geos[3].x()
         assert geos[0].x() < geos[1].x()
-        assert geos[0].width() == geos[1].width() == geos[2].width() == geos[3].width()
-        assert geos[0].height() == geos[1].height() == geos[2].height() == geos[3].height()
+        widths = [geo.width() for geo in geos]
+        heights = [geo.height() for geo in geos]
+        # QGridLayout distributes an odd number of pixels between equal-stretch rows
+        # with a one-pixel rounding difference; no visibly uneven grid is accepted.
+        assert max(widths) - min(widths) <= 1
+        assert max(heights) - min(heights) <= 1
         assert all(cell.name_label.text().startswith("pic") for cell in cells)
     finally:
         _close(qapp, dialog)

@@ -40,6 +40,12 @@ def test_ci_matrix_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
     assert "packaging\\build.ps1" in workflow
     assert "frozen self-check" in workflow.lower()
     assert "self-check.json" in workflow
+    coverage_start = workflow.index("- name: Run tests with coverage and trend (Python 3.14)")
+    coverage_end = workflow.index("- name: Run tests (warnings are errors)", coverage_start)
+    coverage_step = workflow[coverage_start:coverage_end]
+    # Three native commands run in this pwsh step; pytest's non-zero exit must not be
+    # overwritten by a successful coverage export / trend command.
+    assert coverage_step.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 3
 
 
 def test_build_script_accepts_explicit_python_for_clean_runners() -> None:
