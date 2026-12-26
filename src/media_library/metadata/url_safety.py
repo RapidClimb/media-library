@@ -9,8 +9,10 @@ untrusted input.  The shared policy below:
   whitespace, backslashes and non-ASCII input;
 * optionally enforces a per-provider host allowlist (exact host or ``.domain``
   subdomain suffix);
-* requires every resolved address to be public, blocking loopback / private /
-  link-local targets;
+* for direct connections (including hosts bypassing the proxy), requires every
+  locally resolved address to be public, blocking loopback / private /
+  link-local targets; when an HTTPS proxy actually handles the request,
+  target DNS resolution is delegated to that proxy;
 * re-validates every redirect target instead of following ``urllib`` redirects
   blindly.
 """
@@ -30,6 +32,7 @@ from urllib.request import (
     ProxyHandler,
     Request,
     build_opener,
+    proxy_bypass,
 )
 
 MAX_URL_LENGTH = 2048
@@ -205,13 +208,41 @@ def ensure_public_host(host: str) -> None:
             raise UrlSafetyError("Host resolved to a non-public address")
 
 
+def _needs_local_dns_check(safe_url: str, proxy_map: Mapping[str, str]) -> bool:
+    """Whether urllib will connect directly instead of using a configured proxy.
+
+    ``ProxyHandler`` still honours the platform / environment proxy-bypass
+    list for an explicit proxy mapping.  Mirror that decision here so bypassed
+    requests keep the public-DNS guard.  When an HTTPS proxy handles the
+    request, the proxy resolves the target hostname instead of this process.
+    """
+    if not proxy_map:
+        return True
+    parts = urlsplit(safe_url)
+    if not proxy_map.get(parts.scheme.lower(), ""):
+        return True
+    return bool(proxy_bypass(parts.hostname or ""))
+
+
 def public_https_url_validator(
     *,
     allowed_hosts: Iterable[str] | None = None,
     resolve_host: Callable[[str], None] = ensure_public_host,
+    proxy_map: Mapping[str, str] | None = None,
 ) -> Callable[[str], str]:
-    """Build a validator for an initial public HTTPS URL and every redirect target."""
+    """Build a validator for an initial HTTPS URL and every redirect target.
+
+    Requests that will use a configured HTTPS proxy delegate target DNS
+    resolution to that proxy.  Direct requests, requests for a scheme without
+    a proxy, and hosts on the platform / environment proxy-bypass list still
+    require locally resolved public addresses.
+    """
     patterns = tuple(allowed_hosts) if allowed_hosts is not None else None
+    proxies = {
+        str(key).lower(): str(value)
+        for key, value in (proxy_map or {}).items()
+        if str(value).strip()
+    }
 
     def validate(candidate: str) -> str:
         safe = validate_https_url(
@@ -219,7 +250,8 @@ def public_https_url_validator(
             allowed_hosts=patterns,
             allow_protocol_relative=True,
         )
-        resolve_host(urlsplit(safe).hostname or "")
+        if _needs_local_dns_check(safe, proxies):
+            resolve_host(urlsplit(safe).hostname or "")
         return safe
 
     return validate
@@ -230,6 +262,7 @@ def cover_url_validator(
     *,
     allowed_hosts: Iterable[str] | None = None,
     resolve_host: Callable[[str], None] = ensure_public_host,
+    proxy_map: Mapping[str, str] | None = None,
 ) -> Callable[[str], str]:
     """Build the validator used for cover downloads and redirects."""
     patterns = (
@@ -237,7 +270,9 @@ def cover_url_validator(
     )
     if not patterns:
         raise UrlSafetyError(f"Provider {provider_id!r} has no cover host allowlist")
-    return public_https_url_validator(allowed_hosts=patterns, resolve_host=resolve_host)
+    return public_https_url_validator(
+        allowed_hosts=patterns, resolve_host=resolve_host, proxy_map=proxy_map
+    )
 
 
 class _GuardedRedirectHandler(HTTPRedirectHandler):
@@ -309,8 +344,8 @@ def open_public_https_url(
     method: str = "GET",
     body: bytes | None = None,
 ) -> tuple[int, bytes]:
-    """Fetch a public HTTPS URL, guarding DNS and every redirect."""
-    validate = public_https_url_validator(allowed_hosts=allowed_hosts)
+    """Fetch a public HTTPS URL, guarding direct DNS and every redirect."""
+    validate = public_https_url_validator(allowed_hosts=allowed_hosts, proxy_map=proxy_map)
     return _open_guarded(
         validate,
         url=url,
@@ -333,8 +368,8 @@ def open_cover_url(
     max_bytes: int,
     allowed_hosts: Iterable[str] | None = None,
 ) -> tuple[int, bytes]:
-    """GET an allowlisted HTTPS cover URL, guarding DNS and every redirect."""
-    validate = cover_url_validator(provider_id, allowed_hosts=allowed_hosts)
+    """GET an allowlisted HTTPS cover URL, guarding direct DNS and every redirect."""
+    validate = cover_url_validator(provider_id, allowed_hosts=allowed_hosts, proxy_map=proxy_map)
     return _open_guarded(
         validate,
         url=url,

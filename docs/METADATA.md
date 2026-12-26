@@ -50,7 +50,7 @@
 ### 在线查询通用行为
 
 - 只用标准库 `urllib`；`OnlineMetadataProvider._request_json()` 统一加 `User-Agent`、读取当前代理、12 秒超时、4 MiB 响应上限、每次请求间隔 ≥0.8–0.9 秒，并转换 `SourceFetchError`；错误只保留异常类型，不回显 URL / 原始异常，避免泄露 `api_key`。
-- 代理每次请求动态读取设置（系统代理 / 不使用 / 自定义；`MEDIA_LIBRARY_METADATA_PROXY` 优先），保存后立即生效。
+- 代理每次请求动态读取设置（系统代理 / 不使用 / 自定义；`MEDIA_LIBRARY_METADATA_PROXY` 优先），保存后立即生效。实际经 HTTPS 代理的请求由代理解析目标域名；直连以及被 `NO_PROXY` / 系统代理绕过规则排除的请求，仍由 `metadata/url_safety.py` 校验本地解析得到的地址全部为公网地址。
 - 在线查询结果进入内存 TTL 缓存与 SQLite 持久缓存（7 天），不写入 DLsite 30 天作品缓存，不混入自动绑定队列。
 - 批量匹配一次最多 30 条，后台线程，逐条手动绑定；自动批量 / 自动绑定不做。
 

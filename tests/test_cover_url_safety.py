@@ -27,6 +27,7 @@ from media_library.metadata.url_safety import (
     host_matches,
     normalize_cover_url,
     open_cover_url,
+    open_public_https_url,
     validate_cover_url,
     validate_https_url,
 )
@@ -359,6 +360,120 @@ def test_invalid_metadata_proxy_env_is_ignored(monkeypatch) -> None:
     assert SteamProvider(min_interval=0)._proxy_map() == {}
     client = DlsiteOnlineClient(min_interval=0, http_get=lambda url, headers: (200, b"{}"))
     assert client._proxy_map() == {}
+
+
+def test_proxy_aware_validators_delegate_dns_only_for_proxied_requests(monkeypatch) -> None:
+    resolved: list[str] = []
+    bypassed = False
+    monkeypatch.setattr(url_safety, "proxy_bypass", lambda host: bypassed)
+    proxies = {"HTTPS": "http://proxy.example:8080"}
+    validate = cover_url_validator("dlsite", resolve_host=resolved.append, proxy_map=proxies)
+
+    assert validate("https://img.dlsite.jp/a.jpg") == "https://img.dlsite.jp/a.jpg"
+    assert resolved == []
+    for bad in (
+        "http://img.dlsite.jp/a.jpg",
+        "https://evil.example/a.jpg",
+        "https://user@img.dlsite.jp/a.jpg",
+        "https://img.dlsite.jp:8443/a.jpg",
+    ):
+        with pytest.raises(UrlSafetyError):
+            validate(bad)
+    assert resolved == []
+
+    bypassed = True
+    assert validate("https://img.dlsite.jp/a.jpg") == "https://img.dlsite.jp/a.jpg"
+    assert resolved == ["img.dlsite.jp"]
+
+    bypassed = False
+    http_only = cover_url_validator(
+        "dlsite", resolve_host=resolved.append, proxy_map={"http": "http://proxy.example:8080"}
+    )
+    assert http_only("https://img.dlsite.jp/a.jpg") == "https://img.dlsite.jp/a.jpg"
+    assert resolved == ["img.dlsite.jp", "img.dlsite.jp"]
+
+    direct = cover_url_validator("dlsite", resolve_host=resolved.append)
+    assert direct("https://img.dlsite.jp/a.jpg") == "https://img.dlsite.jp/a.jpg"
+    assert resolved == ["img.dlsite.jp", "img.dlsite.jp", "img.dlsite.jp"]
+
+
+def test_proxied_transports_skip_local_dns_but_bypassed_requests_stay_guarded(
+    monkeypatch,
+) -> None:
+    dns_calls: list[str] = []
+
+    def unavailable_local_dns(host: str, *args, **kwargs) -> list[tuple]:
+        del args, kwargs
+        dns_calls.append(host)
+        raise socket.gaierror("local DNS unavailable")
+
+    monkeypatch.setattr(url_safety.socket, "getaddrinfo", unavailable_local_dns)
+    proxied = {"img.dlsite.jp": False, "api.github.com": False}
+    monkeypatch.setattr(url_safety, "proxy_bypass", lambda host: proxied.get(host, False))
+
+    captured: dict[str, object] = {}
+
+    class FakeResponse:
+        status = 200
+
+        def read(self, amount: int = -1) -> bytes:
+            captured["read_amount"] = amount
+            return b"abcdef"[:amount]
+
+        def __enter__(self) -> FakeResponse:
+            return self
+
+        def __exit__(self, *args: object) -> bool:
+            return False
+
+    class FakeOpener:
+        def open(self, request, timeout=None):
+            captured["request"] = request
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+    def fake_opener(proxy_map, *, validate):
+        captured["proxy_map"] = proxy_map
+        captured["validate"] = validate
+        return FakeOpener()
+
+    monkeypatch.setattr(url_safety, "guarded_opener", fake_opener)
+    proxy_map = {"https": "http://proxy.example:8080"}
+    status, payload = open_cover_url(
+        provider_id="dlsite",
+        url="https://img.dlsite.jp/a.jpg",
+        headers={},
+        timeout=1.0,
+        proxy_map=proxy_map,
+        max_bytes=3,
+    )
+    assert (status, payload) == (200, b"abcd")
+    assert dns_calls == []
+    assert captured["proxy_map"] == proxy_map
+    assert captured["request"].full_url == "https://img.dlsite.jp/a.jpg"
+    assert captured["request"].host == "img.dlsite.jp"
+
+    status, payload = open_public_https_url(
+        url="https://api.github.com/repos/RapidClimb/media-library/releases/latest",
+        headers={},
+        timeout=1.0,
+        proxy_map=proxy_map,
+        max_bytes=4,
+    )
+    assert (status, payload) == (200, b"abcde")
+    assert dns_calls == []
+
+    proxied["img.dlsite.jp"] = True
+    with pytest.raises(UrlSafetyError, match="Could not resolve host"):
+        open_cover_url(
+            provider_id="dlsite",
+            url="https://img.dlsite.jp/a.jpg",
+            headers={},
+            timeout=1.0,
+            proxy_map=proxy_map,
+            max_bytes=3,
+        )
+    assert dns_calls == ["img.dlsite.jp"]
 
 
 def test_redirect_validator_and_handler_reject_unsafe_targets() -> None:
