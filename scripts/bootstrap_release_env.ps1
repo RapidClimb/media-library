@@ -29,6 +29,12 @@ if ([string]::IsNullOrWhiteSpace($ToolsDir)) { $ToolsDir = Join-Path $projectRoo
 if ([string]::IsNullOrWhiteSpace($VenvDir)) { $VenvDir = Join-Path $projectRoot '.local\release-env' }
 $ToolsDir = [IO.Path]::GetFullPath($ToolsDir)
 $VenvDir = [IO.Path]::GetFullPath($VenvDir)
+$localRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.local'))
+foreach ($managedPath in @($ToolsDir, $VenvDir)) {
+    if (-not $managedPath.StartsWith($localRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to manage a path outside the project .local folder: $managedPath"
+    }
+}
 if ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'ExpectedSha256 must be a 64-hex SHA-256 value.' }
 if ($PythonVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'PythonVersion must look like 3.14.11.' }
 
@@ -79,10 +85,6 @@ if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) {
 }
 
 if ($Force -and (Test-Path -LiteralPath $VenvDir)) {
-    $localRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.local'))
-    if (-not $VenvDir.StartsWith($localRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to remove a venv outside the project .local folder: $VenvDir"
-    }
     Remove-Item -LiteralPath $VenvDir -Recurse -Force
 }
 
