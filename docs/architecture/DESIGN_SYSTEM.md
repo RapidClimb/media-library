@@ -65,7 +65,7 @@
 
 ## 7. 信息架构与命令层级
 
-> 2026-12-21 起允许按用户任务重排主窗口与设置页；旧“不重排信息架构”的约定已由 [DECISIONS.md](DECISIONS.md) 修订。本节是目标规则，未实施部分按 [ROADMAP_HISTORY.md](ROADMAP_HISTORY.md) 的 UI-1 至 UI-3 与体验工程工作包 A–G 推进；不得把规划态写成已完成或据此宣称截图已更新。
+> 2026-12-21 起允许按用户任务重排主窗口与设置页；旧“不重排信息架构”的约定已由 [DECISIONS.md](DECISIONS.md) 修订。本节是目标规则，未实施部分按 [ROADMAP_HISTORY.md](../history/ROADMAP_HISTORY.md) 的 UI-1 至 UI-3 与体验工程工作包 A–G 推进；不得把规划态写成已完成或据此宣称截图已更新。
 
 ### 7.1 页面类型与优先级
 

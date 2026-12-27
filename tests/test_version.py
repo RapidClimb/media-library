@@ -115,9 +115,9 @@ def _prepare_fact_tree(tmp_path: Path) -> Path:
         "src/media_library/locales/en.json",
         "src/media_library/locales/ja.json",
         "docs/CHANGELOG.md",
-        "docs/ARCHITECTURE.md",
+        "docs/architecture/ARCHITECTURE.md",
         "docs/ROADMAP.md",
-        "docs/DESIGN_SYSTEM.md",
+        "docs/architecture/DESIGN_SYSTEM.md",
         f"docs/releases/v{__version__}.md",
     ]
     for rel in rel_files:
@@ -172,7 +172,7 @@ def test_current_facts_validator_passes_and_reads_authoritative_values() -> None
             "当前各 **{m:,} keys**",
         ),
         (
-            "docs/DESIGN_SYSTEM.md",
+            "docs/architecture/DESIGN_SYSTEM.md",
             "当前各",
             "locale_keys",
             "当前各 **{n:,} keys**",
@@ -200,21 +200,21 @@ def test_current_facts_validator_passes_and_reads_authoritative_values() -> None
             "三语各 **{m:,} keys**",
         ),
         (
-            "docs/ARCHITECTURE.md",
+            "docs/architecture/ARCHITECTURE.md",
             "| 数据库 / 设置 schema |",
             "db_schema",
             "| 数据库 / 设置 schema | v{n} /",
             "| 数据库 / 设置 schema | v{m} /",
         ),
         (
-            "docs/ARCHITECTURE.md",
+            "docs/architecture/ARCHITECTURE.md",
             "| 数据库 / 设置 schema |",
             "settings_schema",
             "/ v{n} |",
             "/ v{m} |",
         ),
         (
-            "docs/ARCHITECTURE.md",
+            "docs/architecture/ARCHITECTURE.md",
             "| 翻译 |",
             "locale_keys",
             "当前各 {n:,} keys",
@@ -269,8 +269,8 @@ def test_current_facts_validator_ignores_history_exempts_files_and_requires_anch
     for rel in (
         "CONTRIBUTING.md",
         "docs/ROADMAP.md",
-        "docs/DESIGN_SYSTEM.md",
-        "docs/ARCHITECTURE.md",
+        "docs/architecture/DESIGN_SYSTEM.md",
+        "docs/architecture/ARCHITECTURE.md",
     ):
         p = root / rel
         p.write_text(p.read_text(encoding="utf-8") + historical_block, encoding="utf-8")

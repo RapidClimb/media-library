@@ -20,6 +20,7 @@
 - 仓库卫生批次验证（2026-12-27，工作树基于 `fb096a3` + 本轮改动，使用官方 Python 3.14.11 干净环境与 CI 同款 Noto 字体）：全量 pytest **1710 passed / 4 skipped**（`-W error`，558.75s，`.local/v1.17.2/hygiene_coverage.log`），总体覆盖率 **86.61%**（46,610 / 52,166 statements、9,889 / 13,068 branches），13 个关键服务回退均未超过 1.0 个百分点阈值；Ruff check / format 469 files、mypy 268 source files；新增 1 个卫生守卫测试（原 1709 + 1），不改变产品代码。
 - Python 3.14-only 验证（2026-12-27，使用官方 Python 3.14.11 干净环境 + CI 同款 Noto 字体）：全量 pytest **1710 passed / 4 skipped**（`-W error`，593.42s，`.local/v1.17.2/py314_only_pytest.log`）；按 `py314` 目标运行 Ruff 格式化 51 个文件（PEP 758 异常语法风格），Ruff check / format 469 files、mypy 268 source files 通过。
 - 历史文档压缩（2026-12-27）：本文件只保留未发布、当前版本与最近两个版本的摘要；完整旧日志归档到 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。
+- GitHub 页面与文档结构（2026-12-27）：README 中 / 英文增加 Python 3.14+ 徽章、分类文档入口与「参与与反馈」；`docs/` 重组为 `architecture/`、`guides/`、`reference/`、`history/`（根目录只留 README / STATUS / ROADMAP / CHANGELOG），全仓链接、当前事实锚点与测试路径同步；新增 PR 模板；GitHub About 简介更新为三语并补齐 topics（不启用 GitHub Pages）。
 
 ## v1.17.2（2026-12-26，已发布，未签名）
 
@@ -51,4 +52,4 @@
 - **v1.1.0（2026-12-15）**：PotPlayer 风格播放器、安装器默认非系统盘、整理记录与安装器写探针。
 - **v1.0.0（2026-12-15）**：阶段 1–10 完成——馆藏扫描、内嵌播放、游戏计时、元数据、标签、书签、整理移动、书签 / 备份、打包与自检。
 
-旧版本的逐项记录、完整测试数字和当时证据路径不再复制到本页；需要时查 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)、[ROADMAP_HISTORY.md](ROADMAP_HISTORY.md) 或 git 历史。
+旧版本的逐项记录、完整测试数字和当时证据路径不再复制到本页；需要时查 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)、[ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md) 或 git 历史。

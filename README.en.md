@@ -12,11 +12,12 @@
   <a href="https://github.com/RapidClimb/media-library/releases/latest"><img src="https://img.shields.io/github/v/release/RapidClimb/media-library?style=flat-square" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square" alt="License: GPL-3.0-only">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/Python-3.14%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14+">
 </p>
 
 ![Media Library main window](docs/screenshots/default-light.png)
 
-[中文 README](README.md) · [Features](#features) · [Install](#install) · [Quick start](#quick-start) · [Known limitations](#known-limitations) · [Documentation](#documentation)
+[中文 README](README.md) · [Features](#features) · [Install](#install) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing and feedback](#contributing-and-feedback) · [Known limitations](#known-limitations)
 
 > **Version note:** **1.17.2** is the current public release (published 2026-12-26). Download the Windows 10/11 x64 installer or portable package from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest), and verify it against `SHA256SUMS.txt`.
 
@@ -79,18 +80,19 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 
 ## Documentation
 
-- [Current status and release snapshot](docs/STATUS.md) — current public release, baseline facts, unreleased maintenance changes, and open watch items.
-- [Documentation index](docs/README.md) — how the docs are layered, which one is authoritative, and when to update them.
-- [Architecture and design principles](docs/ARCHITECTURE.md) — product principles, domain model, layers, and key data flows.
-- [Project map](docs/PROJECT_MAP.md) — source, tests, scripts, and documentation index.
-- [Design system](docs/DESIGN_SYSTEM.md) · [Development and contributing guide](CONTRIBUTING.md)
-- [Product and technical decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md) · [Roadmap history](docs/ROADMAP_HISTORY.md) · [Changelog](docs/CHANGELOG.md)
-- [v1.17.2 release notes](docs/releases/v1.17.2.md) · [v1.17.1 release notes](docs/releases/v1.17.1.md) · [v1.17.0 release notes](docs/releases/v1.17.0.md) · [Large-library benchmarks](docs/BENCHMARK.md)
-- [Metadata guide](docs/METADATA.md) · [Packaging and self-checks](docs/PACKAGING.md)
-- [Third-party components](docs/THIRD_PARTY.md) · [Code-signing assessment](docs/CODE_SIGNING.md)
-- [中文 README](README.md) · [Security policy](SECURITY.md)
+- [Current status and release snapshot](docs/STATUS.md) · [Documentation index](docs/README.md)
+- [Architecture](docs/architecture/ARCHITECTURE.md) · [Design system](docs/architecture/DESIGN_SYSTEM.md) · [Product and technical decisions](docs/architecture/DECISIONS.md)
+- [Project map](docs/reference/PROJECT_MAP.md) · [Benchmarks](docs/reference/BENCHMARK.md) · [Third-party components](docs/reference/THIRD_PARTY.md)
+- [Metadata guide](docs/guides/METADATA.md) · [Packaging and self-checks](docs/guides/PACKAGING.md) · [Code-signing assessment](docs/guides/CODE_SIGNING.md)
+- [Contributing guide](CONTRIBUTING.md) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Japanese UI terminology](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)
+- [v1.17.2 release notes](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
+- [History archive](docs/history/) (full historical documents and pre-compression snapshots)
 
-Detailed project documents are currently maintained in Chinese; this README is the English overview.
+## Contributing and feedback
+
+- For bugs or feature ideas, check the [issue templates](https://github.com/RapidClimb/media-library/issues/new/choose) and [SECURITY.md](SECURITY.md), then open a GitHub Issue; report vulnerabilities privately.
+- For code contributions, read [CONTRIBUTING.md](CONTRIBUTING.md). `main` requires a branch, a pull request, and all required checks.
+- This is a local-first, no-telemetry Windows desktop tool. Before design or data-related changes, read [DECISIONS.md](docs/architecture/DECISIONS.md) and [DESIGN_SYSTEM.md](docs/architecture/DESIGN_SYSTEM.md).
 
 ## Known limitations
 
@@ -103,4 +105,4 @@ Detailed project documents are currently maintained in Chinese; this README is t
 
 ## License
 
-Source code is licensed under [GPL-3.0-only](LICENSE). Third-party libraries, fonts, and logo attribution are documented in [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md). Logo image assets are provided by the project owner and are not automatically covered by the source-code license.
+Source code is licensed under [GPL-3.0-only](LICENSE). Third-party libraries, fonts, and logo attribution are documented in [docs/reference/THIRD_PARTY.md](docs/reference/THIRD_PARTY.md). Logo image assets are provided by the project owner and are not automatically covered by the source-code license.

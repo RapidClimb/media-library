@@ -12,11 +12,12 @@
   <a href="https://github.com/RapidClimb/media-library/releases/latest"><img src="https://img.shields.io/github/v/release/RapidClimb/media-library?style=flat-square" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square" alt="License: GPL-3.0-only">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/Python-3.14%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14+">
 </p>
 
 ![Media Library 主界面](docs/screenshots/default-light.png)
 
-[English README](README.en.md) · [功能](#功能) · [下载](#下载与安装) · [快速开始](#快速开始) · [已知限制](#已知限制) · [项目文档](#项目文档)
+[English README](README.en.md) · [功能](#功能) · [下载](#下载与安装) · [快速开始](#快速开始) · [项目文档](#项目文档) · [参与与反馈](#参与与反馈) · [已知限制](#已知限制)
 
 > **版本说明**：当前正式版为 **1.17.2**（2026-12-26 发布）。Windows 10 / 11 x64 安装包与便携包见 [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest)，请用 Release 中的 `SHA256SUMS.txt` 核对下载。
 
@@ -79,16 +80,19 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 
 ## 项目文档
 
-- [当前状态与发布快照](docs/STATUS.md) — 当前正式版、基线、未发布改动与仍需关注事项。
-- [文档总索引](docs/README.md) — 文档分层、权威顺序与维护约定。
-- [项目思路与架构](docs/ARCHITECTURE.md) — 产品原则、领域模型、分层架构与关键数据流。
-- [项目文件地图](docs/PROJECT_MAP.md) — 源码、测试、脚本与文档索引。
-- [设计系统](docs/DESIGN_SYSTEM.md) · [开发与贡献指南](CONTRIBUTING.md)
-- [产品与技术决策](docs/DECISIONS.md) · [路线图](docs/ROADMAP.md) · [路线图历史](docs/ROADMAP_HISTORY.md) · [更新日志](docs/CHANGELOG.md)
-- [v1.17.2 发布说明](docs/releases/v1.17.2.md) · [v1.17.1 发布说明](docs/releases/v1.17.1.md) · [v1.17.0 发布说明](docs/releases/v1.17.0.md) · [大库基准](docs/BENCHMARK.md)
-- [元数据指南](docs/METADATA.md) · [打包与自检](docs/PACKAGING.md)
-- [第三方组件与许可](docs/THIRD_PARTY.md) · [代码签名评估](docs/CODE_SIGNING.md)
-- [English README](README.en.md) · [安全策略](SECURITY.md)
+- [当前状态与发布快照](docs/STATUS.md) · [文档总索引](docs/README.md)
+- [项目架构](docs/architecture/ARCHITECTURE.md) · [设计系统](docs/architecture/DESIGN_SYSTEM.md) · [产品与技术决策](docs/architecture/DECISIONS.md)
+- [项目文件地图](docs/reference/PROJECT_MAP.md) · [性能基准](docs/reference/BENCHMARK.md) · [第三方组件与许可](docs/reference/THIRD_PARTY.md)
+- [元数据指南](docs/guides/METADATA.md) · [打包与自检](docs/guides/PACKAGING.md) · [代码签名评估](docs/guides/CODE_SIGNING.md)
+- [开发与贡献指南](CONTRIBUTING.md) · [更新日志](docs/CHANGELOG.md) · [路线图](docs/ROADMAP.md) · [日语 UI 术语](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)
+- [v1.17.2 发布说明](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
+- [历史归档目录](docs/history/)（完整历史文档与压缩前快照）
+
+## 参与与反馈
+
+- 发现问题或有功能建议：请查看 [问题模板](https://github.com/RapidClimb/media-library/issues/new/choose) 与 [SECURITY.md](SECURITY.md)，再通过 GitHub Issues 提交；安全漏洞请不要公开。
+- 想提交代码：请先读 [CONTRIBUTING.md](CONTRIBUTING.md)。`main` 需要分支、Pull Request 并通过全部必需检查。
+- 本项目是本地优先、无遥测的 Windows 桌面工具；提交设计或数据相关改动前，请先看 [DECISIONS.md](docs/architecture/DECISIONS.md) 与 [DESIGN_SYSTEM.md](docs/architecture/DESIGN_SYSTEM.md)。
 
 ## 已知限制
 
@@ -101,4 +105,4 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 
 ## 许可证
 
-源代码采用 [GPL-3.0-only](LICENSE)。第三方运行库、字体与 Logo 的来源和许可说明见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。Logo 图片素材由项目所有者提供，不自动适用源代码许可证。
+源代码采用 [GPL-3.0-only](LICENSE)。第三方运行库、字体与 Logo 的来源和许可说明见 [docs/reference/THIRD_PARTY.md](docs/reference/THIRD_PARTY.md)。Logo 图片素材由项目所有者提供，不自动适用源代码许可证。

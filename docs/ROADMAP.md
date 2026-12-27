@@ -1,13 +1,13 @@
 # 路线图与当前状态
 
-> 快速状态快照见 [STATUS.md](STATUS.md)。完整历史工作项与逐项验证在 [ROADMAP_HISTORY.md](ROADMAP_HISTORY.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)；本页只保留当前状态、版本里程碑与长期护栏。
+> 快速状态快照见 [STATUS.md](STATUS.md)。完整历史工作项与逐项验证在 [ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)；本页只保留当前状态、版本里程碑与长期护栏。
 
 ## 当前状态（2026-12-27）
 
 - 版本：**源码 1.17.2**（2026-12-26 已正式发布，未签名；GitHub Latest 为 `v1.17.2`，tag → `a4ff250`；[Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.2)）。`main` 已包含发布后维护、仓库卫生、Python 3.14-only 与依赖升级，但尚未提升版本号。
 - 基线：数据库 schema **v25**、设置 schema **v13**、界面状态 schema **v2**、三语各 **2,371 keys**；268 个源文件（`ui/` 152 个）、154 个测试文件；Ruff 469 files。
-- 运行 / 工程基线：Python 最低 **3.14**（当前 CI 只验证 3.14；3.15 尚无 CI 证据）；PySide6 6.12.1；mypy 2.5.0；libmpv 1.0.8（固定哈希见 [THIRD_PARTY.md](THIRD_PARTY.md)）。CI 只有 `Test (Windows, Python 3.14)` 与 `Package and frozen self-check (Windows, Python 3.14)` 两个 job，`main` 两项必需检查对应这两个 job。
-- 发布与证据：当前发布状态以 [STATUS.md](STATUS.md) 为准；发布流程、冻结字节与安装验证见 [PACKAGING.md](PACKAGING.md)；历史发布说明在 [releases/](releases/)。
+- 运行 / 工程基线：Python 最低 **3.14**（当前 CI 只验证 3.14；3.15 尚无 CI 证据）；PySide6 6.12.1；mypy 2.5.0；libmpv 1.0.8（固定哈希见 [THIRD_PARTY.md](reference/THIRD_PARTY.md)）。CI 只有 `Test (Windows, Python 3.14)` 与 `Package and frozen self-check (Windows, Python 3.14)` 两个 job，`main` 两项必需检查对应这两个 job。
+- 发布与证据：当前发布状态以 [STATUS.md](STATUS.md) 为准；发布流程、冻结字节与安装验证见 [PACKAGING.md](guides/PACKAGING.md)；历史发布说明在 [releases/](releases/)。
 - 当前工作：发布后维护、仓库卫生、Python 3.14-only 与 Dependabot 升级已完成；暂无已承诺的新功能，下一版先由维护者决定是否需要 patch 版本。新功能开工仍需明确指令。
 
 ## 版本里程碑
@@ -31,14 +31,14 @@
 
 ## 历史规划归档
 
-压缩前的完整规划、逐项验收与当时测试数字在 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)；更早的阶段 0–7 细节在 [ROADMAP_HISTORY.md](ROADMAP_HISTORY.md)。历史归档只读，当前状态以本页与 [STATUS.md](STATUS.md) 为准。
+压缩前的完整规划、逐项验收与当时测试数字在 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)；更早的阶段 0–7 细节在 [ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md)。历史归档只读，当前状态以本页与 [STATUS.md](STATUS.md) 为准。
 
 ## 其他候选方向（非承诺）
 
 - **真实大库与目标机器验收**：在目标机器上以真实数万条馆藏复测扫描、列表模型刷新 / 绘制、缩略图与全文索引；根据结果继续评估列表虚拟化、分页与增量渲染。
 - **维护与整理工作流**：批量移动预览 / 进度 / 取消、馆藏体检的错误恢复与日志可见性（重复与相似图片的人工决策流程已纳入 v1.17.2 的 N-13）。
 - **阅读与搜索细节**：更多阅读格式仅在有明确需求时评估（CBR / RAR、MOBI / AZW3 等）；字幕 / LRC 命中到时间轴定位；大文本搜索体验优化；PDF / DOCX 的全文索引与搜索。
-- **分发与工程**：代码签名（v1.17.1 决定不签名，继续评估，见 [CODE_SIGNING.md](CODE_SIGNING.md)；未来可优先考察 SignPath Foundation 等 OSS 免费方案）、第二台干净机器验证（按维护者决定暂缓）、可选依赖审计与打包体积优化。
+- **分发与工程**：代码签名（v1.17.1 决定不签名，继续评估，见 [CODE_SIGNING.md](guides/CODE_SIGNING.md)；未来可优先考察 SignPath Foundation 等 OSS 免费方案）、第二台干净机器验证（按维护者决定暂缓）、可选依赖审计与打包体积优化。
 
 ## 工程护栏（每个版本都适用）
 
