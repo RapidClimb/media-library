@@ -86,7 +86,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [元数据指南](docs/guides/METADATA.md) · [打包与自检](docs/guides/PACKAGING.md) · [代码签名评估](docs/guides/CODE_SIGNING.md)
 - [开发与贡献指南](CONTRIBUTING.md) · [更新日志](docs/CHANGELOG.md) · [路线图](docs/ROADMAP.md) · [日语 UI 术语](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)
 - [v1.17.2 发布说明](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
-- [历史归档目录](docs/history/)（完整历史文档与压缩前快照）
+- [历史归档目录](docs/history/)（历史文档与已脱敏压缩前归档）
 
 ## 参与与反馈
 

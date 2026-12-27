@@ -13,7 +13,7 @@
 
 ## 字体与界面资源
 
-- `Saira.ttf`（The Saira Project Authors，SIL OFL 1.1）：用于拉丁字母、数字与宽体标签；随包放在 `src/media_library/assets/fonts/` 并附 `Saira-OFL.txt`。来源：`hhikr/endfield-ui-skill` 模板（仅作设计参考与开源字体来源，不使用游戏素材）。
+- `Saira.ttf`（The Saira Project Authors，SIL OFL 1.1）：用于拉丁字母、数字与宽体标签；随包放在 `src/media_library/assets/fonts/` 并附 `Saira-OFL.txt`。来源：Saira 开源字体项目（仅使用字体文件与 SIL OFL 许可文本，不使用外部 UI 素材）。
 - 中文 / 日文使用 Windows 系统字体回退（Microsoft YaHei UI / Segoe UI；Yu Gothic UI / Meiryo UI），不随包分发字体文件。
 
 ## Python 依赖

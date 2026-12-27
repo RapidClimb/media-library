@@ -19,8 +19,9 @@
 - 维护批次验证（工作树基于 `ee08e04` + 本轮改动，使用官方 Python 3.14.11 干净环境与 CI 同款 Noto 字体）：全量 pytest **1709 passed / 4 skipped**（`-W error`，628.61s，`.local/v1.17.2/maint_coverage.log`），总体覆盖率 **86.59%**（46,600 / 52,166 statements、9,886 / 13,068 branches），13 个关键服务回退均未超过 1.0 个百分点阈值；Ruff check / format 468 files、mypy 268 source files、`test_version.py` 18 passed。相关 UI / 备份 / 发布脚本 / CI 守卫测试 46 passed（见各提交记录）。
 - 仓库卫生批次验证（2026-12-27，工作树基于 `fb096a3` + 本轮改动，使用官方 Python 3.14.11 干净环境与 CI 同款 Noto 字体）：全量 pytest **1710 passed / 4 skipped**（`-W error`，558.75s，`.local/v1.17.2/hygiene_coverage.log`），总体覆盖率 **86.61%**（46,610 / 52,166 statements、9,889 / 13,068 branches），13 个关键服务回退均未超过 1.0 个百分点阈值；Ruff check / format 469 files、mypy 268 source files；新增 1 个卫生守卫测试（原 1709 + 1），不改变产品代码。
 - Python 3.14-only 验证（2026-12-27，使用官方 Python 3.14.11 干净环境 + CI 同款 Noto 字体）：全量 pytest **1710 passed / 4 skipped**（`-W error`，593.42s，`.local/v1.17.2/py314_only_pytest.log`）；按 `py314` 目标运行 Ruff 格式化 51 个文件（PEP 758 异常语法风格），Ruff check / format 469 files、mypy 268 source files 通过。
-- 历史文档压缩（2026-12-27）：本文件只保留未发布、当前版本与最近两个版本的摘要；完整旧日志归档到 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。
+- 历史文档压缩（2026-12-27）：本文件只保留未发布、当前版本与最近两个版本的摘要；脱敏后的历史日志归档到 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。归档中的用户 / 助手对话原话、指令过程与外部设计参考名称已移除。
 - GitHub 页面与文档结构（2026-12-27）：README 中 / 英文增加 Python 3.14+ 徽章、分类文档入口与「参与与反馈」；`docs/` 重组为 `architecture/`、`guides/`、`reference/`、`history/`（根目录只留 README / STATUS / ROADMAP / CHANGELOG），全仓链接、当前事实锚点与测试路径同步；新增 PR 模板；GitHub About 简介更新为三语并补齐 topics（不启用 GitHub Pages）。
+- 公开文档脱敏（2026-12-27）：清理历史文档与设计记录中针对维护者的逐轮对话原话、指令过程、外部设计参考名称与“借某软件布局”的表述；统一改为项目范围、设计规范与验证结果记录。`docs/` 当前文档、历史归档、`README` / `README.en` 与 `docs/releases/` 同步；代码模块 / 类的既有 `endfield_*` / `Endfield*` API 名称不改。
 
 ## v1.17.2（2026-12-26，已发布，未签名）
 
@@ -44,7 +45,7 @@
 - **v1.14.x（2026-12-16）**：猫娘 Logo；批量元数据、7 天持久缓存、画师 / 声优字段与封面缓存；FTS5 搜索与高级筛选、保存的筛选方案；标签树 / 别名 / 合并、0–5 星评分；`v1.14.1` 空态换行修复。
 - **v1.13.0（2026-12-16）**：全量去 QSS，QPainter 自绘；多来源在线元数据（Steam / Bangumi / VNDB / TMDB）。
 - **v1.12.0（2026-12-16）**：QSS → QPainter 自绘控件。
-- **v1.11.0（2026-12-16）**：Endfield 工业机能风 UI 重构。
+- **v1.11.0（2026-12-16）**：工业机能风 UI 重构。
 - **v1.10.0 / v1.9.0（2026-12-15）**：目录监视、后台缩略图预取、大库基准、自检优化。
 - **v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0（2026-12-15）**：设置页版本概要与指南、封面缩略图缓存、备份 / 导出 / 恢复、播放位置记忆。
 - **v1.4.x / v1.3.x（2026-12-15）**：任务中心与控制器拆分；元数据缓存、网络设置与失败重试；Steam 风格设置页、浅色 / 深色主题与版本徽标。

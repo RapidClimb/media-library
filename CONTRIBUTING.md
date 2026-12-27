@@ -52,7 +52,7 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
   1. 提交并推送最终发布变更，先在 GitHub Actions 上等待 Windows Python 3.14 与 `package-windows` 全部 `success`；未通过 CI 不得创建 tag 或 Release，不得绕过必需状态检查。
   2. 用与 CI 同构的干净环境复跑测试、Ruff、mypy 与 `check_release.py`（本地复用 Anaconda PySide6 的 `.venv` mypy 通过不算证据，见 [PACKAGING.md](docs/guides/PACKAGING.md) 的发布复盘与硬门禁）；通过后创建 **annotated** tag `vX.Y.Z`。
   3. `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1`：默认执行校验、测试、构建，并生成 `dist\SHA256SUMS.txt`，不推送不上传。
-  4. 正式发布使用 `scripts\publish_frozen_release.ps1 -Version <版本> -DistDir <最终构建目录>`：默认只读预检；维护者授权后加 `-Publish` 才会创建 draft、上传安装器 / 便携 zip / `SHA256SUMS.txt`、发布并回查 latest / digest。不要用带固定哈希正文的 `release.ps1 -Publish`（脚本会拒绝）。
+  4. 正式发布使用 `scripts\publish_frozen_release.ps1 -Version <版本> -DistDir <最终构建目录>`：默认只读预检；经确认后加 `-Publish` 才会创建 draft、上传安装器 / 便携 zip / `SHA256SUMS.txt`、发布并回查 latest / digest。不要用带固定哈希正文的 `release.ps1 -Publish`（脚本会拒绝）。
   5. 发布后回查 GitHub 页面 / API：tag 指向通过 CI 的提交，`releases/latest` 为当前版本，资产名称 / 大小 / SHA-256 与本地一致；仅推送 `main` 不算发布完成。
 - **重建会改变哈希**：任何重新构建都必须重新生成 `SHA256SUMS.txt`、刷新 winget / Scoop 清单并同步全部文档中的大小与哈希；不要覆盖 `dist/` 中既有已发布资产。
 - 详细流程与隔离验证见 [PACKAGING.md](docs/guides/PACKAGING.md)；未签名现状见 [CODE_SIGNING.md](docs/guides/CODE_SIGNING.md)。

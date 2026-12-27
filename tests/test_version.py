@@ -47,6 +47,36 @@ def test_changelog_has_heading_for_current_version() -> None:
         archive = PROJECT_ROOT / "docs" / "history" / archive_name
         assert archive.is_file()
         assert archive.stat().st_size > 50_000
+    public_docs = [
+        PROJECT_ROOT / "README.md",
+        PROJECT_ROOT / "README.en.md",
+        PROJECT_ROOT / "CONTRIBUTING.md",
+        PROJECT_ROOT / "SECURITY.md",
+        *sorted((PROJECT_ROOT / "docs").rglob("*.md")),
+    ]
+    # HANDOFF is intentionally ignored / not part of the public GitHub docs.
+    public_docs = [path for path in public_docs if not path.name.startswith("HANDOFF")]
+    forbidden_dialogue = (
+        r"维护者(?:发送|要求|只发|拍板|确认|下达|本轮授权|已拍板)",
+        r"(?:按维护者|按用户)「",
+        r"按维护者指令",
+        r"等待维护者",
+        r"用户要求",
+        r"endfield-ui",
+        r"refactoring-ui",
+        r"Workflow D",
+        r"Windows 11 看图",
+        r"Steam 素材",
+        r"供我|我前台",
+        r"Endfield\s*(?:工业|风格|设计|视觉|菜单|主题|UI|约束|卡片)",
+    )
+    for doc in public_docs:
+        text = doc.read_text(encoding="utf-8")
+        for pattern in forbidden_dialogue:
+            assert not re.search(pattern, text), (
+                f"{doc.relative_to(PROJECT_ROOT)} contains private review-dialogue "
+                f"wording: {pattern}"
+            )
 
 
 def test_release_notes_file_exists_for_current_version() -> None:
