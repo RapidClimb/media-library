@@ -24,13 +24,20 @@ def _load_script(name: str):
 def test_dev_dependencies_pin_the_documented_checks() -> None:
     payload = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dev = payload["project"]["optional-dependencies"]["dev"]
+    assert payload["project"]["requires-python"] == ">=3.14"
+    assert payload["tool"]["ruff"]["target-version"] == "py314"
+    assert payload["tool"]["mypy"]["python_version"] == "3.14"
     assert any(entry.startswith("mypy==") for entry in dev)
     assert any(entry.startswith("coverage==") for entry in dev)
 
 
-def test_ci_matrix_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
+def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
     workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert '["3.12", "3.13", "3.14"]' in workflow
+    assert "name: Test (Windows, Python 3.14)" in workflow
+    assert 'python-version: "3.14"' in workflow
+    assert "3.12" not in workflow
+    assert "3.13" not in workflow
+    assert "matrix.python-version" not in workflow
     assert "mypy --ignore-missing-imports src\\media_library" in workflow
     assert "scripts/check_release.py" in workflow
     assert "scripts/check_repo_hygiene.py" in workflow
@@ -42,14 +49,14 @@ def test_ci_matrix_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
     assert "packaging\\build.ps1" in workflow
     assert "frozen self-check" in workflow.lower()
     assert "self-check.json" in workflow
-    coverage_start = workflow.index("- name: Run tests with coverage (Python 3.14)")
-    coverage_end = workflow.index("- name: Run tests (warnings are errors)", coverage_start)
+    coverage_start = workflow.index("- name: Run tests with coverage")
+    coverage_end = workflow.index("- name: Upload coverage data", coverage_start)
     coverage_block = workflow[coverage_start:coverage_end]
     assert "python -m coverage run --branch" in coverage_block
-    assert "- name: Export coverage and check trend (Python 3.14)" in coverage_block
+    assert "- name: Export coverage and check trend" in coverage_block
     # pytest is now its own step, so its non-zero exit cannot be overwritten by a
     # successful coverage export. The remaining pwsh step still checks both commands.
-    trend_start = coverage_block.index("- name: Export coverage and check trend (Python 3.14)")
+    trend_start = coverage_block.index("- name: Export coverage and check trend")
     trend_block = coverage_block[trend_start:]
     assert trend_block.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 2
     assert (PROJECT_ROOT / ".github" / "dependabot.yml").is_file()

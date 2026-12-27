@@ -686,7 +686,7 @@ class BackupService:
             return None
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return None
 
     def _plan_metadata_import(

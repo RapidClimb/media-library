@@ -266,7 +266,7 @@ class SettingsStore:
     def _stored_api_key(self) -> str:
         try:
             stored = self.credential_store.get(TMDB_CREDENTIAL_NAME)
-        except (CredentialError, OSError):
+        except CredentialError, OSError:
             logger.warning("Could not read the TMDB credential from Windows Credential Manager")
             return ""
         if not isinstance(stored, str) or not stored:
@@ -298,7 +298,7 @@ class SettingsStore:
         if migrated_value:
             try:
                 self.credential_store.set(TMDB_CREDENTIAL_NAME, migrated_value)
-            except (CredentialError, OSError):
+            except CredentialError, OSError:
                 logger.warning(
                     "Could not migrate the TMDB credential to Windows Credential Manager; "
                     "keeping the existing settings value for this session"
@@ -331,7 +331,7 @@ class SettingsStore:
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             logger.exception("Could not read settings at %s; using defaults", self.path)
             return self._fallback_settings()
         if not isinstance(raw, dict):

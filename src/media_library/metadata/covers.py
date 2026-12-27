@@ -102,7 +102,7 @@ def _store_cover_image(image: Image.Image, destination: Path) -> bool:
         converted.save(temporary, format="JPEG", quality=88)
         os.replace(temporary, destination)
         return True
-    except (UnidentifiedImageError, OSError, ValueError):
+    except UnidentifiedImageError, OSError, ValueError:
         logger.info("Could not decode or store cover image at %s", destination)
         return False
     finally:
@@ -123,7 +123,7 @@ def save_cover_jpeg(data: bytes, destination: Path) -> bool:
             if image.width <= 0 or image.height <= 0:
                 return False
             return _store_cover_image(image, Path(destination))
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
         logger.info("Could not decode cover image bytes for %s", destination)
         return False
 
@@ -140,7 +140,7 @@ def save_cover_from_path(source: Path, destination: Path) -> bool:
             if image.width <= 0 or image.height <= 0:
                 return False
             return _store_cover_image(image, Path(destination))
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
         logger.info("Could not decode manual cover image %s", source)
         return False
 

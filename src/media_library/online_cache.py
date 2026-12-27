@@ -62,7 +62,7 @@ class OnlineSearchCache:
             if fetched.tzinfo is None:
                 fetched = fetched.replace(tzinfo=UTC)
             age = (datetime.now(UTC) - fetched).total_seconds()
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             age = self.ttl_seconds + 1
         if age > self.ttl_seconds:
             return None
@@ -92,7 +92,7 @@ class OnlineSearchCache:
                     )
                 )
             return candidates
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             logger.warning("Ignoring malformed online metadata cache entry %s", cache_key)
             return None
 
@@ -141,7 +141,7 @@ class OnlineSearchCache:
                 connection.commit()
             finally:
                 connection.close()
-        except (sqlite3.Error, TypeError, ValueError):
+        except sqlite3.Error, TypeError, ValueError:
             logger.exception("Could not persist the online metadata cache")
 
     def clear(self) -> int:
@@ -172,6 +172,6 @@ class OnlineSearchCache:
                     fetched = fetched.replace(tzinfo=UTC)
                 if fetched >= cutoff:
                     fresh += 1
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
         return OnlineCacheStats(total=len(rows), fresh=fresh)

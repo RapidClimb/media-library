@@ -249,7 +249,7 @@ class TagDropBar(ToneFrame):
         for raw in item_ids:
             try:
                 item_id = int(raw)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if item_id >= 0 and item_id not in values:
                 values.append(item_id)

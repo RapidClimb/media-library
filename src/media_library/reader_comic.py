@@ -105,10 +105,10 @@ def probe_comic_page_sizes(
                                 label=f"漫画页面 {page}",
                             )
                             size = _probe_image_size(data)
-                except (KeyError, zipfile.BadZipFile, OSError, RuntimeError, ReaderError):
+                except KeyError, zipfile.BadZipFile, OSError, RuntimeError, ReaderError:
                     size = None
                 result.append(size)
-    except (zipfile.BadZipFile, OSError, RuntimeError):
+    except zipfile.BadZipFile, OSError, RuntimeError:
         return tuple(None for _ in pages)
     return tuple(result)
 

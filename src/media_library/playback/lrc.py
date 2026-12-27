@@ -192,7 +192,7 @@ class LyricsTimeline:
             return -1
         try:
             seconds = float(position)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return -1
         if seconds < self._times[0]:
             return -1

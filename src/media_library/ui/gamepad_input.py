@@ -77,7 +77,7 @@ def _load_xinput_get_state() -> Any:
             function.argtypes = [ctypes.c_uint, ctypes.POINTER(_XInputState)]
             function.restype = ctypes.c_uint
             return function
-        except (OSError, AttributeError):
+        except OSError, AttributeError:
             continue
     return None
 

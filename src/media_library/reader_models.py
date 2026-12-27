@@ -154,7 +154,7 @@ def decode_text(data: bytes, encodings: Sequence[str] = TEXT_ENCODINGS) -> str:
     for encoding in candidates:
         try:
             text = data.decode(encoding)
-        except (UnicodeDecodeError, LookupError):
+        except UnicodeDecodeError, LookupError:
             continue
         return text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     tried = ", ".join(encodings)

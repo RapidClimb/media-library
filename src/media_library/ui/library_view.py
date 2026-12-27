@@ -353,7 +353,7 @@ class LibraryTableView(ItemDragMixin, QTableView):
         if previous is not None:
             try:
                 previous.headerDataChanged.disconnect(self._on_header_data_changed)
-            except (RuntimeError, TypeError):
+            except RuntimeError, TypeError:
                 pass
         super().setModel(model)
         self._bound_model = model

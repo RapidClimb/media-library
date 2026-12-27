@@ -510,7 +510,7 @@ def _ids_from_rows(rows: list[sqlite3.Row] | list[tuple]) -> set[int]:
     for row in rows:
         try:
             ids.add(int(row[0]))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
     return ids
 

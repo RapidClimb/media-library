@@ -52,7 +52,7 @@ def reduce_motion_requested() -> bool:
         ok = ctypes.windll.user32.SystemParametersInfoW(
             _SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0
         )
-    except (AttributeError, OSError, ValueError):
+    except AttributeError, OSError, ValueError:
         return False
     return bool(ok) and not bool(enabled.value)
 

@@ -531,7 +531,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
             return None
         try:
             data = json.loads(position.locator)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             logger.warning("Ignoring malformed reading locator for %s", self._path)
             return None
         return data if isinstance(data, dict) else None

@@ -89,7 +89,7 @@ class DlsiteMetadataCache:
                     if work.product_id.upper() != code:
                         logger.warning("Ignoring cached DLsite work with mismatched product id")
                         work = None
-            except (ValueError, TypeError, DlsiteFetchError):
+            except ValueError, TypeError, DlsiteFetchError:
                 logger.warning("Ignoring unreadable cached DLsite work for %s", code)
         return DlsiteCacheEntry(
             product_id=code,

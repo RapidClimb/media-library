@@ -152,7 +152,7 @@ def parse_profile_json(raw: object) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return {}
     if not isinstance(data, dict):
         return {}

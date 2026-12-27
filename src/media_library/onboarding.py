@@ -55,7 +55,7 @@ class OnboardingStore:
             return OnboardingState()
         try:
             payload = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
+        except OSError, ValueError, TypeError:
             self.last_error = "read"
             logger.warning("Could not read onboarding state; starting fresh.")
             return OnboardingState()
@@ -178,7 +178,7 @@ def _elapsed_seconds(record: ActivityRecord) -> float:
         return 0.0
     try:
         return max(0.0, float(record.finished_at) - float(record.started_at))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0.0
 
 

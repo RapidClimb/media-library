@@ -23,7 +23,7 @@ def encode_item_ids(item_ids: Sequence[int]) -> bytes:
 def decode_item_ids(data: bytes | bytearray) -> tuple[int, ...]:
     try:
         payload = json.loads(bytes(data).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
+    except UnicodeDecodeError, json.JSONDecodeError, TypeError:
         return ()
     if not isinstance(payload, list):
         return ()
@@ -54,7 +54,7 @@ class ItemDragMixin:
         for raw in raw_ids:
             try:
                 item_id = int(raw)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if item_id >= 0 and item_id not in values:
                 values.append(item_id)

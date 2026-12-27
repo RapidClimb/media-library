@@ -209,7 +209,7 @@ class UpdateCheckDialog(CenteredDialog):
             self._language_connected = False
             try:
                 self._context.translator.language_changed.disconnect(self._on_language_changed)
-            except (RuntimeError, TypeError):
+            except RuntimeError, TypeError:
                 pass
 
     def _on_finished(self, _result: int) -> None:
