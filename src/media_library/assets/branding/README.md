@@ -1,4 +1,4 @@
-﻿# Logo artwork provenance
+# Logo artwork provenance
 
 - Files: `catgirl_icon_rounded_dark.ico`, `catgirl_icon_transparent.png`.
 - Source: supplied by the project owner **迅猛攀登** (GitHub: RapidClimb) from `catgirl_icons_pack.zip`.

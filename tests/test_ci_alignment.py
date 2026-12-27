@@ -33,6 +33,8 @@ def test_ci_matrix_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
     assert '["3.12", "3.13", "3.14"]' in workflow
     assert "mypy --ignore-missing-imports src\\media_library" in workflow
     assert "scripts/check_release.py" in workflow
+    assert "scripts/check_repo_hygiene.py" in workflow
+    assert "- name: Repository hygiene" in workflow
     assert "coverage run --branch" in workflow
     assert "scripts/coverage_trend.py coverage.json" in workflow
     assert "package-windows" in workflow
@@ -57,6 +59,43 @@ def test_ci_matrix_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
     assert "pip-audit==" in audit_workflow
     assert "GHSA-rr9w-vmjp-9cg9" in audit_workflow
     assert "workflow_dispatch:" in audit_workflow
+
+
+def test_repository_hygiene_scanner_contract(tmp_path: Path) -> None:
+    module = _load_script("check_repo_hygiene")
+    assert any(
+        "forbidden directory" in item for item in module.path_issues("src/__pycache__/x.pyc")
+    )
+    assert any("forbidden directory" in item for item in module.path_issues(".local/evidence.txt"))
+    assert any("generated filename" in item for item in module.path_issues(".coverage"))
+    assert module.path_issues("src/media_library/app.py") == []
+
+    good = tmp_path / "good.md"
+    good.write_bytes(b"# Good\n")
+    assert module.content_issues(tmp_path, "good.md") == []
+    crlf = tmp_path / "crlf.md"
+    crlf.write_bytes(b"# Windows line ending\r\n")
+    assert any("non-LF" in item for item in module.content_issues(tmp_path, "crlf.md"))
+    no_final_newline = tmp_path / "nofinal.md"
+    no_final_newline.write_bytes(b"# No final newline")
+    assert any("final newline" in item for item in module.content_issues(tmp_path, "nofinal.md"))
+    empty = tmp_path / "empty.txt"
+    empty.write_bytes(b"")
+    assert any(
+        "empty tracked file" in item for item in module.content_issues(tmp_path, "empty.txt")
+    )
+    bom_markdown = tmp_path / "bom.md"
+    bom_markdown.write_bytes(b"\xef\xbb\xbf# BOM\n")
+    assert any("BOM" in item for item in module.content_issues(tmp_path, "bom.md"))
+    ps1 = tmp_path / "sample.ps1"
+    ps1.write_bytes("Write-Host '中文'\n".encode())
+    assert any("UTF-8 BOM" in item for item in module.content_issues(tmp_path, "sample.ps1"))
+    ps1.write_bytes(b"\xef\xbb\xbf" + "Write-Host '中文'\n".encode())
+    assert module.content_issues(tmp_path, "sample.ps1") == []
+
+    attributes = (PROJECT_ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "* text=auto eol=lf" in attributes
+    assert module.repository_issues(PROJECT_ROOT) == []
 
 
 def test_build_script_accepts_explicit_python_for_clean_runners() -> None:
