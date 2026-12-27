@@ -114,7 +114,9 @@ def test_guide_uses_current_settings_section_names() -> None:
 
 
 def _deprecated_terms_from_terminology_doc() -> list[str]:
-    doc = Path(__file__).resolve().parents[1] / "docs" / "JAPANESE_UI_TERMINOLOGY.md"
+    doc = (
+        Path(__file__).resolve().parents[1] / "docs" / "architecture" / "JAPANESE_UI_TERMINOLOGY.md"
+    )
     assert doc.is_file()
     text = doc.read_text(encoding="utf-8")
     assert "| 采用 | 废弃 | 保留 | 备注 |" in text

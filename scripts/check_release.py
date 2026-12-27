@@ -150,7 +150,7 @@ _CURRENT_FACT_RULES: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ..
         ((r"当前各\s+" + _NUM, "locale_keys"),),
     ),
     (
-        "docs/DESIGN_SYSTEM.md",
+        "docs/architecture/DESIGN_SYSTEM.md",
         "§5 当前各 N keys 句",
         r"当前各\s+" + _NUM,
         ((r"当前各\s+" + _NUM, "locale_keys"),),
@@ -166,7 +166,7 @@ _CURRENT_FACT_RULES: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ..
         ),
     ),
     (
-        "docs/ARCHITECTURE.md",
+        "docs/architecture/ARCHITECTURE.md",
         "§7 | 数据库 / 设置 schema | 表格行",
         r"^\|\s*数据库 / 设置 schema\s*\|",
         (
@@ -179,7 +179,7 @@ _CURRENT_FACT_RULES: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ..
         ),
     ),
     (
-        "docs/ARCHITECTURE.md",
+        "docs/architecture/ARCHITECTURE.md",
         "§7 | 翻译 | 行内「当前各 N keys」",
         r"^\|\s*翻译\s*\|",
         ((r"当前各\s+" + _NUM, "locale_keys"),),

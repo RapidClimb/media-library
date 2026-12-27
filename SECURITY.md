@@ -25,4 +25,4 @@
 - 需要物理接触已解锁 Windows 账户、或依赖用户恶意修改本地数据库/JSON 配置的攻击。
 - 第三方站点（DLsite、Steam、Bangumi、VNDB、TMDB）的服务条款、账号问题与内容版权问题。
 
-本文件不构成法律意见；第三方运行库来源与许可证记录见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。
+本文件不构成法律意见；第三方运行库来源与许可证记录见 [docs/reference/THIRD_PARTY.md](docs/reference/THIRD_PARTY.md)。

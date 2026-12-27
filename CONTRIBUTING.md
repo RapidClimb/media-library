@@ -7,7 +7,7 @@
 - Windows 10/11 x64，Python 3.14+（当前 CI 只验证 3.14）。依赖见 [pyproject.toml](pyproject.toml)。
 - 推荐使用 `scripts/bootstrap_release_env.ps1` 创建的干净环境 `.local\release-env`（PyPI PySide6 6.12.1）。旧 `.venv` 为 Anaconda 环境，不作为验证 / 构建依据。
 - **mypy / 发布环境**：旧 `.venv` 复用 Anaconda PySide6 缺少 `py.typed`，直接运行 mypy 会跳过 Qt 类型并可能漏报；与 CI 等价的检查与最终构建使用 `scripts\bootstrap_release_env.ps1` 在 `.local\release-env` 建立的官方 Python 干净环境（安装包校验 SHA-256，随后安装 `.[dev,build]`）。
-- 播放测试与 `--self-check` 需要 Windows 版 libmpv 运行库，放在 `.local/libmpv/`（来源与哈希见 [THIRD_PARTY.md](docs/THIRD_PARTY.md)）；缺少时相关测试自动跳过。
+- 播放测试与 `--self-check` 需要 Windows 版 libmpv 运行库，放在 `.local/libmpv/`（来源与哈希见 [THIRD_PARTY.md](docs/reference/THIRD_PARTY.md)）；缺少时相关测试自动跳过。
 - 真实媒体、数据库、日志、缓存、API Key、Cookie、`.local/`、`dist/`、`.dev-home/` 一律不进入仓库。
 
 ```powershell
@@ -29,11 +29,11 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
 ## 工程约定
 
 - **不真实联网**：测试通过 fixture / 假 transport / fake HTTP 注入，默认设置 `MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE=1`；不访问真实凭据库（`memory_credential_store` autouse fixture），不在测试中调用外部接口。
-- **界面规范**：源码不使用 Qt 样式表（禁止 `setStyleSheet(`、`style_for(`、`QStyleSheetStyle`）。所有控件由 `ui/endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py` 以 QPainter / QPalette 绘制；完整规则见 [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)。
+- **界面规范**：源码不使用 Qt 样式表（禁止 `setStyleSheet(`、`style_for(`、`QStyleSheetStyle`）。所有控件由 `ui/endfield_style.py`、`endfield_widgets.py`、`endfield_polish.py`、`paint_kit.py` 以 QPainter / QPalette 绘制；完整规则见 [DESIGN_SYSTEM.md](docs/architecture/DESIGN_SYSTEM.md)。
 - **视觉改动必须看真实截图**：覆盖浅色 / 深色、简体中文 / English / 日本語、主窗口最小 1120×680（以及阅读器 / 看图器等组件自身最小与临界尺寸，如阅读器 880×620 与 960×640、看图器 640×420）与 Windows 150% 缩放；至少跑 `tests/test_ui_layout_audit.py`、`test_ui_stage1_guards.py` 与 `scripts/ui_layout_smoke.py`。深色与浅色截图需确认哈希不同。
-- **数据模型**：只新增递增迁移，不改写已发布迁移；同步更新迁移测试、`selfcheck.py` 最低版本断言与旧 schema 断言。当前数据库 schema **v25**、设置 schema **v13**（v1.17.2 既定表结构已合并进 v25 一次性迁移，N-03 / N-04 / N-05 / N-12 不再各自递增迁移，见 [docs/SCHEMA_V25.md](docs/SCHEMA_V25.md)；其后新版本的增量结构再按递增迁移规则）。
-- **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 **2,371 keys**）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/JAPANESE_UI_TERMINOLOGY.md](docs/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
-- **元数据边界**：provider 只返回候选，不自动绑定、不自动联网、不覆盖手动字段；在线来源遵循 [METADATA.md](docs/METADATA.md) 的限速、代理、缓存与凭据规则。
+- **数据模型**：只新增递增迁移，不改写已发布迁移；同步更新迁移测试、`selfcheck.py` 最低版本断言与旧 schema 断言。当前数据库 schema **v25**、设置 schema **v13**（v1.17.2 既定表结构已合并进 v25 一次性迁移，N-03 / N-04 / N-05 / N-12 不再各自递增迁移，见 [docs/architecture/SCHEMA_V25.md](docs/architecture/SCHEMA_V25.md)；其后新版本的增量结构再按递增迁移规则）。
+- **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 **2,371 keys**）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/architecture/JAPANESE_UI_TERMINOLOGY.md](docs/architecture/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
+- **元数据边界**：provider 只返回候选，不自动绑定、不自动联网、不覆盖手动字段；在线来源遵循 [METADATA.md](docs/guides/METADATA.md) 的限速、代理、缓存与凭据规则。
 - **安全文件操作**：移动 / 删除 / 批量写入先在合成数据上测试；不触碰真实媒体与真实安装目录；不提交 `docs/HANDOFF*.md` 等内部交接文档。
 - **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”；修改数据库迁移、设置 schema 或 locale 键集合的提交必须通过 `python scripts/check_release.py` 当前事实门禁（锚点清单见 [docs/README.md](docs/README.md) §4）。
 - **仓库卫生**：提交前运行 `python scripts/check_repo_hygiene.py`（CI 同样执行）。它会拒绝跟踪缓存、构建产物、日志、临时文件、空文件、重复大小写路径、CR / CRLF 换行、缺失末尾换行、非法 UTF-8 与无 BOM 的非 ASCII Windows 脚本；`.gitattributes` 全局使用 LF，带非 ASCII 的 PowerShell 5.1 / Inno 文件保留 UTF-8 BOM。`.local/`、`.venv/`、`dist/` 与历史证据不入库；历史文件是否删除由维护者决定，不能顺手清理。
@@ -44,20 +44,20 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
 - **唯一版本源**：只修改 `src/media_library/__init__.py` 的 `__version__`；`pyproject.toml` 动态读取。每次升版本必须同步：
   1. `docs/CHANGELOG.md` 新增 `### ...（vX.Y.Z）` 小节；
   2. 新增 `docs/releases/vX.Y.Z.md`（Release 正文）；
-  3. 更新 `docs/PACKAGING.md` 的当前发布、哈希与验证摘要；
+  3. 更新 `docs/guides/PACKAGING.md` 的当前发布、哈希与验证摘要；
   4. 更新 `docs/STATUS.md` 的当前正式发布与基线；
   5. `tests/test_version.py` 与 `scripts/check_release.py` 校验以上条件。
 - **main 分支保护**：`main` 上的改动必须经分支 + Pull Request；必需检查为 Windows Python 3.14 测试与 `package-windows` 两项，管理员同样受保护。合并后等 `main` 上最终提交的 CI 全绿，再把该提交作为 tag / 发布目标。
 - **发布流程**（未获维护者明确授权，不 commit / tag / push / 创建 Release）：
   1. 提交并推送最终发布变更，先在 GitHub Actions 上等待 Windows Python 3.14 与 `package-windows` 全部 `success`；未通过 CI 不得创建 tag 或 Release，不得绕过必需状态检查。
-  2. 用与 CI 同构的干净环境复跑测试、Ruff、mypy 与 `check_release.py`（本地复用 Anaconda PySide6 的 `.venv` mypy 通过不算证据，见 [PACKAGING.md](docs/PACKAGING.md) 的发布复盘与硬门禁）；通过后创建 **annotated** tag `vX.Y.Z`。
+  2. 用与 CI 同构的干净环境复跑测试、Ruff、mypy 与 `check_release.py`（本地复用 Anaconda PySide6 的 `.venv` mypy 通过不算证据，见 [PACKAGING.md](docs/guides/PACKAGING.md) 的发布复盘与硬门禁）；通过后创建 **annotated** tag `vX.Y.Z`。
   3. `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1`：默认执行校验、测试、构建，并生成 `dist\SHA256SUMS.txt`，不推送不上传。
   4. 正式发布使用 `scripts\publish_frozen_release.ps1 -Version <版本> -DistDir <最终构建目录>`：默认只读预检；维护者授权后加 `-Publish` 才会创建 draft、上传安装器 / 便携 zip / `SHA256SUMS.txt`、发布并回查 latest / digest。不要用带固定哈希正文的 `release.ps1 -Publish`（脚本会拒绝）。
   5. 发布后回查 GitHub 页面 / API：tag 指向通过 CI 的提交，`releases/latest` 为当前版本，资产名称 / 大小 / SHA-256 与本地一致；仅推送 `main` 不算发布完成。
 - **重建会改变哈希**：任何重新构建都必须重新生成 `SHA256SUMS.txt`、刷新 winget / Scoop 清单并同步全部文档中的大小与哈希；不要覆盖 `dist/` 中既有已发布资产。
-- 详细流程与隔离验证见 [PACKAGING.md](docs/PACKAGING.md)；未签名现状见 [CODE_SIGNING.md](docs/CODE_SIGNING.md)。
+- 详细流程与隔离验证见 [PACKAGING.md](docs/guides/PACKAGING.md)；未签名现状见 [CODE_SIGNING.md](docs/guides/CODE_SIGNING.md)。
 
 ## 提交与安全
 
-- 较大架构改动先读 [ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [DECISIONS.md](docs/DECISIONS.md)；提交说明写清改了什么、为什么、如何验证，UI 改动附截图。
+- 较大架构改动先读 [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) 与 [DECISIONS.md](docs/architecture/DECISIONS.md)；提交说明写清改了什么、为什么、如何验证，UI 改动附截图。
 - 安全漏洞与凭据不要发到公开 Issue；先读 [SECURITY.md](SECURITY.md)。

@@ -38,7 +38,7 @@
 
 - 仍未取得证书，构建流程未接入签名，也未引入自签名或绕过 SmartScreen 的做法。
 - 应用内「检查更新…」只在点击后读取 GitHub Releases 公开元数据与资产 SHA-256（优先 API asset `digest`，其次 `SHA256SUMS.txt`），不下载安装，也不能替代代码签名。
-- `packaging/build.ps1` 已复制 Pillow 插件许可文本到 `app\licenses\`；第三方许可来源见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+- `packaging/build.ps1` 已复制 Pillow 插件许可文本到 `app\licenses\`；第三方许可来源见 [THIRD_PARTY.md](../reference/THIRD_PARTY.md)。
 
 ## v1.17.1 复核
 
