@@ -255,7 +255,7 @@ def _format_release_date(value: Any) -> str | None:
     if isinstance(value, (int, float)):
         try:
             return datetime.fromtimestamp(int(value), tz=_JST).date().isoformat()
-        except (OverflowError, OSError, ValueError):
+        except OverflowError, OSError, ValueError:
             return None
     text = _text(value)
     if not text:
@@ -465,7 +465,7 @@ class DlsiteOnlineClient:
     def _parse_json(body: bytes) -> dict[str, Any] | None:
         try:
             payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError, json.JSONDecodeError:
             return None
         return payload if isinstance(payload, dict) else None
 

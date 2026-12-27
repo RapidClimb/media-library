@@ -32,7 +32,7 @@ def is_completed_position(position_seconds: float, duration_seconds: float) -> b
     try:
         position = float(position_seconds)
         duration = float(duration_seconds)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     if not math.isfinite(position) or not math.isfinite(duration):
         return False

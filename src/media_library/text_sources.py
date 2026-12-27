@@ -242,7 +242,7 @@ def _parse_lrc(text: str) -> str:
 def _parse_nfo(data: bytes, text: str) -> str:
     try:
         root = ET.fromstring(data)
-    except (ET.ParseError, ValueError):
+    except ET.ParseError, ValueError:
         plain = _HTML_TAG.sub(" ", text)
         return html.unescape(plain)
     return " ".join(" ".join(root.itertext()).split())

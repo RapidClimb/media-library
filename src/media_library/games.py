@@ -502,7 +502,7 @@ class GameService:
             try:
                 working = (root_resolved / working_relative).resolve()
                 working.relative_to(root_resolved)
-            except (ValueError, OSError):
+            except ValueError, OSError:
                 return None
             if not working.is_dir():
                 return None

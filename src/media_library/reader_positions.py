@@ -91,7 +91,7 @@ def locate_in_book(
     if absolute_offset is not None:
         try:
             target = int(absolute_offset)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             target = None
         if target is not None:
             target = max(0, min(target, total))
@@ -156,7 +156,7 @@ def comic_locator(index: int, scroll_ratio: float | None = None) -> str:
     if scroll_ratio is not None:
         try:
             ratio = float(scroll_ratio)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             ratio = 0.0
         if not math.isfinite(ratio):
             ratio = 0.0
@@ -168,7 +168,7 @@ def pdf_locator(page: int, scroll_ratio: float = 0.0) -> str:
     """Encode a zero-based PDF page index and vertical scroll ratio."""
     try:
         ratio = float(scroll_ratio)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         ratio = 0.0
     if not math.isfinite(ratio):
         ratio = 0.0

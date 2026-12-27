@@ -35,7 +35,7 @@ def _format_timestamp(value: float | None) -> str:
         return "—"
     try:
         return datetime.fromtimestamp(value).strftime("%Y.%m.%d %H:%M")
-    except (OverflowError, OSError, ValueError):
+    except OverflowError, OSError, ValueError:
         return "—"
 
 
@@ -69,7 +69,7 @@ def _activity_duration_text(t: Callable[..., str], record: ActivityRecord) -> st
     end = record.finished_at if record.finished_at else datetime.now().timestamp()
     try:
         elapsed = max(0.0, float(end) - float(record.started_at))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return ""
     return _format_duration(t, elapsed)
 

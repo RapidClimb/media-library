@@ -16,7 +16,7 @@ def _path_key(path: Path | str) -> str:
     """Normalised absolute path key (case-insensitive on Windows)."""
     try:
         resolved = Path(path).expanduser().resolve(strict=False)
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         resolved = Path(os.path.abspath(os.fspath(path)))
     return os.path.normcase(str(resolved))
 

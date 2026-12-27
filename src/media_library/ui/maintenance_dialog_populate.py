@@ -254,7 +254,7 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
         )
         try:
             status = self._fingerprints.count_status()
-        except (FingerprintIndexError, sqlite3.Error):
+        except FingerprintIndexError, sqlite3.Error:
             logger.exception("Could not read fingerprint statistics")
             self._fingerprint_summary_label.setText(t("maintenance.fingerprint.stats_failed"))
             self._fingerprint_section_summary_label.setText(

@@ -165,7 +165,7 @@ def parse_nfo(data: bytes, source_ref: str) -> LocalMetadataCandidate | None:
     parsed_xml = False
     try:
         root = ET.fromstring(data)
-    except (ET.ParseError, ValueError):
+    except ET.ParseError, ValueError:
         root = None
     if root is not None:
         parsed_xml = True
@@ -262,7 +262,7 @@ def parse_comic_info(data: bytes, source_ref: str) -> LocalMetadataCandidate | N
     data = data[:MAX_XML_BYTES]
     try:
         root = ET.fromstring(data)
-    except (ET.ParseError, ValueError):
+    except ET.ParseError, ValueError:
         return None
     values: dict[str, str] = {}
     for node in root.iter():
@@ -310,7 +310,7 @@ def parse_epub_opf(data: bytes, source_ref: str) -> LocalMetadataCandidate | Non
     data = data[:MAX_XML_BYTES]
     try:
         root = ET.fromstring(data)
-    except (ET.ParseError, ValueError):
+    except ET.ParseError, ValueError:
         return None
     titles: list[str] = []
     creators: list[str] = []
@@ -346,7 +346,7 @@ def _read_zip_member(
     try:
         with archive.open(info) as handle:
             data = handle.read(limit + 1)
-    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, EOFError):
+    except OSError, RuntimeError, ValueError, zipfile.BadZipFile, EOFError:
         return None
     if len(data) > limit:
         return None
@@ -366,7 +366,7 @@ def _epub_rootfile_name(archive: zipfile.ZipFile) -> str | None:
                         for key, value in node.attrib.items():
                             if _local_name(key) == "full-path" and value:
                                 return str(value)
-        except (ET.ParseError, KeyError, ValueError, zipfile.BadZipFile):
+        except ET.ParseError, KeyError, ValueError, zipfile.BadZipFile:
             pass
     for name in archive.namelist():
         if name.casefold().endswith(".opf"):
@@ -391,7 +391,7 @@ def parse_epub_file(path: Path) -> LocalMetadataCandidate | None:
             if not data:
                 return None
             return parse_epub_opf(data, path.name)
-    except (OSError, zipfile.BadZipFile, ValueError):
+    except OSError, zipfile.BadZipFile, ValueError:
         return None
 
 
@@ -415,7 +415,7 @@ def parse_comic_archive(path: Path) -> LocalMetadataCandidate | None:
                 return None
             source_ref = f"{path.name}!/{info.filename}"
             return parse_comic_info(data, source_ref)
-    except (OSError, zipfile.BadZipFile, ValueError):
+    except OSError, zipfile.BadZipFile, ValueError:
         return None
 
 

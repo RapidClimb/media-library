@@ -257,7 +257,7 @@ class SavedFilterService:
     def _payload(raw: sqlite3.Row) -> tuple[object, object]:
         try:
             payload = json.loads(str(raw["payload_json"]))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             payload = {}
         return payload, raw["payload_json"]
 
@@ -456,7 +456,7 @@ class SavedFilterService:
                 return ("corrupt",)
             try:
                 payload = json.loads(str(row["payload_json"]))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return ("corrupt",)
             if not isinstance(payload, dict):
                 return ("corrupt",)

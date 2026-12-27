@@ -336,7 +336,7 @@ class TagCatalogMixin(TagServiceBase):
         for row in rows:
             try:
                 payload = json.loads(str(row["payload_json"]))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if not isinstance(payload, dict):
                 continue

@@ -285,7 +285,7 @@ class MetadataRuleService:
     def _row_to_rule(self, row) -> DerivationRule:
         try:
             fields_raw = json.loads(str(row["fields_json"] or "{}"))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             fields_raw = {}
         fields = (
             {str(key): str(value) for key, value in fields_raw.items()}

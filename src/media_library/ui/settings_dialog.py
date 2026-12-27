@@ -222,11 +222,11 @@ class SettingsDialog(
         self._closed = True
         try:
             self._context.translator.language_changed.disconnect(self._on_external_language)
-        except (RuntimeError, TypeError):
+        except RuntimeError, TypeError:
             pass
         signal = getattr(self._host, "text_index_changed", None)
         if signal is not None:
             try:
                 signal.disconnect(self._on_text_index_changed)
-            except (RuntimeError, TypeError):
+            except RuntimeError, TypeError:
                 pass

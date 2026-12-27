@@ -27,7 +27,7 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 4.0) -> bool:
         try:
             if predicate():
                 return True
-        except (AttributeError, KeyError, TypeError):
+        except AttributeError, KeyError, TypeError:
             pass
         time.sleep(0.03)
     return False

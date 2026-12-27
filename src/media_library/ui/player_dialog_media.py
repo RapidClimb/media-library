@@ -96,7 +96,7 @@ class PlayerDialogMediaMixin:
             return
         try:
             seconds = float(raw_seconds)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return
         self._seek_to(seconds)
 

@@ -447,7 +447,7 @@ class MetadataDialog(CenteredDialog):
             return
         try:
             self._context.metadata_covers.set_manual_cover(self._item.id, path)
-        except (CoverError, OSError):
+        except CoverError, OSError:
             title = self._t("metadata.cover.failed_title")
             QMessageBox.warning(self, title, self._t("metadata.cover.failed"))
             return

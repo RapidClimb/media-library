@@ -116,7 +116,7 @@ def _credential_secrets(context: AppContext) -> tuple[str, ...]:
     )
     try:
         stored = context.settings_store.credential_store.get(TMDB_CREDENTIAL_NAME)
-    except (CredentialError, OSError, AttributeError, ValueError):
+    except CredentialError, OSError, AttributeError, ValueError:
         stored = None
     if isinstance(stored, str):
         values.append(stored)
@@ -160,7 +160,7 @@ def _database_section(context: AppContext) -> dict[str, object]:
                 section[table] = int(row[0]) if row is not None else None
             except sqlite3.Error:
                 section[table] = None
-    except (sqlite3.Error, OSError):
+    except sqlite3.Error, OSError:
         section["available"] = False
         section["integrity_ok"] = False
     else:

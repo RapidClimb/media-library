@@ -51,6 +51,6 @@ def format_modified_ns(value: int | None) -> str:
         return "—"
     try:
         parsed = datetime.fromtimestamp(value / 1_000_000_000)
-    except (OverflowError, OSError, ValueError):
+    except OverflowError, OSError, ValueError:
         return "—"
     return parsed.strftime("%Y.%m.%d %H:%M")

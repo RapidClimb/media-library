@@ -47,7 +47,7 @@ class ProcessInfo:
 kernel32: Any
 try:  # Windows-only; importing the module elsewhere keeps the pure helpers usable.
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-except (AttributeError, OSError):
+except AttributeError, OSError:
     kernel32 = None
 
 
@@ -365,7 +365,7 @@ def count_processes_in_directory(
         try:
             image = Path(process.executable_path).resolve()
             image.relative_to(target)
-        except (ValueError, OSError):
+        except ValueError, OSError:
             continue
         count += 1
     return count

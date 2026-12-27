@@ -354,7 +354,7 @@ class DuplicatePageScanner:
         limits = self.limits
         try:
             archive = zipfile.ZipFile(target.path, "r")
-        except (zipfile.BadZipFile, OSError):
+        except zipfile.BadZipFile, OSError:
             raise _FileIssue(ISSUE_CORRUPT) from None
         with archive:
             infos: list[zipfile.ZipInfo] = []
@@ -392,7 +392,7 @@ class DuplicatePageScanner:
                 try:
                     with archive.open(info, "r") as handle:
                         data = handle.read(limits.max_entry_bytes + 1)
-                except (RuntimeError, OSError, zipfile.BadZipFile, zlib.error):
+                except RuntimeError, OSError, zipfile.BadZipFile, zlib.error:
                     issues.append(DuplicatePageIssue(target.path, ISSUE_CORRUPT))
                     continue
                 if len(data) > limits.max_entry_bytes:
@@ -416,12 +416,12 @@ class DuplicatePageScanner:
                 ):
                     issues.append(DuplicatePageIssue(target.path, ISSUE_LIMIT))
                     continue
-                except (OSError, ValueError, UnidentifiedImageError):
+                except OSError, ValueError, UnidentifiedImageError:
                     issues.append(DuplicatePageIssue(target.path, ISSUE_UNREADABLE))
                     continue
                 try:
                     fingerprint = _fingerprint_rgb(rgb)
-                except (OSError, ValueError):
+                except OSError, ValueError:
                     issues.append(DuplicatePageIssue(target.path, ISSUE_UNREADABLE))
                     continue
                 if fingerprint.blank:
@@ -475,7 +475,7 @@ class DuplicatePageScanner:
                 try:
                     rgb = _qimage_to_rgb(image, QImage)
                     fingerprint = _fingerprint_rgb(rgb)
-                except (OSError, ValueError):
+                except OSError, ValueError:
                     issues.append(DuplicatePageIssue(target.path, ISSUE_UNREADABLE))
                     continue
                 if fingerprint.blank:

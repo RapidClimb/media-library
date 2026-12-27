@@ -23,7 +23,7 @@ def _make_directory_link(target: Path, link: Path) -> bool:
     try:
         os.symlink(target, link, target_is_directory=True)
         return True
-    except (OSError, NotImplementedError):
+    except OSError, NotImplementedError:
         pass
     if os.name == "nt":
         try:
@@ -31,7 +31,7 @@ def _make_directory_link(target: Path, link: Path) -> bool:
 
             _winapi.CreateJunction(str(target), str(link))
             return True
-        except (OSError, AttributeError):
+        except OSError, AttributeError:
             return False
     return False
 
@@ -249,7 +249,7 @@ def test_inventory_does_not_follow_symlinks_or_junctions(tmp_path, resolver_clas
     file_alias = videos / "alias.mkv"
     try:
         os.symlink(outside / "leak.mkv", file_alias)
-    except (OSError, NotImplementedError):
+    except OSError, NotImplementedError:
         pass
 
     report = world.inventory.scan()

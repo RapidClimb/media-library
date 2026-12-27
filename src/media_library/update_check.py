@@ -243,7 +243,7 @@ class UpdateChecker:
         raw = self._request(LATEST_RELEASE_API_URL, max_bytes=MAX_RELEASE_RESPONSE_BYTES)
         try:
             payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError, json.JSONDecodeError:
             raise UpdateCheckError("invalid_response", "json") from None
         if not isinstance(payload, dict):
             raise UpdateCheckError("invalid_response", "json")
@@ -286,7 +286,7 @@ class UpdateChecker:
                 continue
             try:
                 size_bytes = max(0, int(entry.get("size") or 0))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 size_bytes = 0
             digest = _valid_sha256(entry.get("digest")) or checksum_map.get(name.strip())
             assets.append(

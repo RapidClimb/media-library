@@ -180,6 +180,6 @@ def _parse_evidence(raw: Any) -> dict[str, Any] | None:
         return None
     try:
         value = json.loads(text)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return value if isinstance(value, dict) else None

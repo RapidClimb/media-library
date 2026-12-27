@@ -70,7 +70,7 @@ class Translator(QObject):
             return template
         try:
             return template.format(**values)
-        except (KeyError, IndexError, ValueError):
+        except KeyError, IndexError, ValueError:
             logger.exception("Bad translation placeholder for key %r", key)
             return template
 

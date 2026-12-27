@@ -287,7 +287,7 @@ class DlsiteMetadataSync:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 converted.save(temp_path, "JPEG", quality=88)
             os.replace(temp_path, target)
-        except (UnidentifiedImageError, OSError, ValueError):
+        except UnidentifiedImageError, OSError, ValueError:
             try:
                 temp_path.unlink(missing_ok=True)
             except OSError:

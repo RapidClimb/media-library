@@ -46,7 +46,7 @@ def _optional_int(value: Any) -> int | None:
         return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -76,7 +76,7 @@ def _chapter_entries(raw: Any) -> tuple[Chapter, ...]:
             continue
         try:
             start = max(0.0, float(entry.get("time", 0.0) or 0.0))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         title = str(entry.get("title") or "").strip()
         chapters.append(Chapter(index=len(chapters), title=title, time=start))

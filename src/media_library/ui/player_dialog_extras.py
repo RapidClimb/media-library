@@ -101,7 +101,7 @@ class PlayerDialogExtrasMixin:
         raw_index = item.data(Qt.ItemDataRole.UserRole)
         try:
             index = int(raw_index)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return
         self._seek_chapter(index)
 
@@ -151,7 +151,7 @@ class PlayerDialogExtrasMixin:
         if raw_index is not None:
             try:
                 current = int(raw_index)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 current = None
         if current is None and position is not None:
             for chapter in self._chapters:

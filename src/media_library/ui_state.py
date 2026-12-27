@@ -233,7 +233,7 @@ class UiStateStore:
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             self.last_error = "read"
             logger.warning(
                 "Could not read UI state at %s; using defaults", self.path, exc_info=True
@@ -256,7 +256,7 @@ class UiStateStore:
             migrated = UiState(window=window, detail_panel_collapsed=collapsed, categories={})
             try:
                 write_json_atomic(self.path, migrated.to_dict())
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 # A read-only home still loads successfully; the next save retries.
                 logger.warning("Could not migrate legacy UI state at %s", self.path, exc_info=True)
             return migrated
@@ -290,7 +290,7 @@ class UiStateStore:
         self.last_error = None
         try:
             write_json_atomic(self.path, state.to_dict())
-        except (OSError, ValueError):
+        except OSError, ValueError:
             self.last_error = "write"
             logger.warning("Could not save UI state at %s", self.path, exc_info=True)
             return False

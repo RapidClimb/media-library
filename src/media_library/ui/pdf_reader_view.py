@@ -172,7 +172,7 @@ class PdfReaderView(QWidget):
         self._restore_page = max(0, min(int(page), max(0, self.page_count - 1)))
         try:
             ratio = float(scroll_ratio)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             ratio = 0.0
         self._restore_ratio = max(0.0, min(1.0, ratio))
         self._restore_pending = True

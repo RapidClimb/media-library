@@ -45,7 +45,7 @@ class SettingsController(QObject):
         self.last_error_key = None
         try:
             self.store.save(candidate)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             logger.exception("Could not save settings (%s)", error_key)
             self.last_error_key = error_key
             return False
