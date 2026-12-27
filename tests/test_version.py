@@ -38,6 +38,15 @@ def test_changelog_has_heading_for_current_version() -> None:
     changelog = (PROJECT_ROOT / "docs" / "CHANGELOG.md").read_text(encoding="utf-8")
     pattern = re.compile(rf"^### .*v{re.escape(__version__)}\b", re.MULTILINE)
     assert pattern.search(changelog), f"docs/CHANGELOG.md has no section for v{__version__}"
+    assert len(changelog.encode("utf-8")) < 40_000, "CHANGELOG.md is growing back into an archive"
+    assert "history/CHANGELOG_ARCHIVE.md" in changelog
+    roadmap = (PROJECT_ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8")
+    assert len(roadmap.encode("utf-8")) < 30_000, "ROADMAP.md is growing back into an archive"
+    assert "history/ROADMAP_ARCHIVE.md" in roadmap
+    for archive_name in ("CHANGELOG_ARCHIVE.md", "ROADMAP_ARCHIVE.md"):
+        archive = PROJECT_ROOT / "docs" / "history" / archive_name
+        assert archive.is_file()
+        assert archive.stat().st_size > 50_000
 
 
 def test_release_notes_file_exists_for_current_version() -> None:

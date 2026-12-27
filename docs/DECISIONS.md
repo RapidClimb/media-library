@@ -133,3 +133,10 @@
 - CI 的测试 job 收敛为单个 `Test (Windows, Python 3.14)`（不再使用版本 matrix）：Ruff、mypy、`check_release.py`、仓库卫生、带分支覆盖率的 pytest、覆盖率趋势与 quick UI 都在这一 job 执行；`Package and frozen self-check (Windows, Python 3.14)` 保持不变。
 - `main` 分支保护的必需检查同步收敛为 `Test (Windows, Python 3.14)` 与 `Package and frozen self-check (Windows, Python 3.14)` 两项，管理员强制与 PR 流程保持不变。
 - 以前的 3.12 / 3.13 矩阵、相关事故与验证是历史记录（`CHANGELOG`、`ROADMAP_HISTORY`、`releases/` 等），不重写；当前支持声明与 CI 以本节为准。
+
+## 14. 历史文档归档与当前文档瘦身（2026-12-27）
+
+- 维护者要求压缩历史文档。`docs/CHANGELOG.md` 只保留未发布维护、当前发布版本与最近两个历史版本的摘要；`docs/ROADMAP.md` 只保留当前状态、版本里程碑、长期护栏与不做项。
+- 压缩前原文完整保存在 `docs/history/CHANGELOG_ARCHIVE.md` 与 `docs/history/ROADMAP_ARCHIVE.md`，归档内相对链接已按新位置改写；`docs/releases/vX.Y.Z.md` 原文、`ROADMAP_HISTORY.md` 与更早的阶段记录不改写。
+- `check_release.py` 使用的 ROADMAP 当前事实锚点保留；新增 / 维护测试断言归档存在且当前 CHANGELOG / ROADMAP 保持精简，防止历史日志重新堆回主文档。
+
