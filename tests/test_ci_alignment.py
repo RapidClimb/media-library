@@ -24,7 +24,7 @@ def _load_script(name: str):
 def test_dev_dependencies_pin_the_documented_checks() -> None:
     payload = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dev = payload["project"]["optional-dependencies"]["dev"]
-    assert payload["project"]["requires-python"] == ">=3.14,<3.15"
+    assert payload["project"]["requires-python"] == ">=3.14"
     assert payload["tool"]["ruff"]["target-version"] == "py314"
     assert payload["tool"]["mypy"]["python_version"] == "3.14"
     assert any(entry.startswith("mypy==") for entry in dev)

@@ -26,8 +26,8 @@
 ## 当前基线
 
 - 数据库 schema **v25**；设置 schema **v13**；界面状态 schema **v2**；三语 locale 各 **2,371 keys**。
-- 源码 **268** 个 Python 文件（`ui/` 152 个）；`tests/test_*.py` **154** 个；Ruff 口径 469 files（2026-12-27 仓库卫生批次）。
-- 运行时依赖：**仅 Python 3.14.x**（`requires-python = ">=3.14,<3.15"`）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
+- 源码 **268** 个 Python 文件（`ui/` 152 个）；`tests/test_*.py` **154** 个；Ruff 口径 471 files（2026-12-27 依赖 / 文档归档后）。
+- 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
 - 1.17.2 本地干净环境全量 pytest：**1706 passed / 4 skipped**（`-W error`，661.42s）；总体分支覆盖率 **86.61%**，13 个关键服务回退均在 1.0 个百分点阈值内。
 - 未发布维护批次本地干净环境全量 pytest：**1709 passed / 4 skipped**（`-W error`，628.61s）；总体分支覆盖率 **86.59%**，13 个关键服务回退均未超过 1.0 个百分点阈值（`.local/v1.17.2/maint_coverage.log`）。
 - 仓库卫生批次本地干净环境全量 pytest：**1710 passed / 4 skipped**（`-W error`，558.75s）；总体分支覆盖率 **86.61%**（46,610 / 52,166 statements、9,889 / 13,068 branches），13 个关键服务回退均未超过 1.0 个百分点阈值（`.local/v1.17.2/hygiene_coverage.log`）。
