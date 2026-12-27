@@ -20,7 +20,7 @@
 
 | 组件 | 版本 | 许可 / 说明 |
 |---|---|---|
-| PySide6 | 6.11.0 | LGPLv3（或商业 / GPL，以实际安装包为准）；本机由 Anaconda base 提供，项目 `.venv` 以 `--system-site-packages` 复用；分发二进制需随附 Qt / PySide6 许可与署名。PDF 只读查看使用随 PySide6 分发的 QtPdf / QtPdfWidgets（Qt6Pdf DLL），未新增 pip 运行时依赖 |
+| PySide6 | 6.12.1 | LGPLv3（或商业 / GPL，以实际安装包为准）；由 PyPI wheel 安装到干净 `.local\release-env`；分发二进制需随附 Qt / PySide6 许可与署名。PDF 只读查看使用随 PySide6 分发的 QtPdf / QtPdfWidgets（Qt6Pdf DLL），未新增 pip 运行时依赖 |
 | Pillow | 13.0.0 | HPND |
 | pillow-avif-plugin | 1.6.0 | MIT；`_avif` 原生扩展随 PyInstaller 收集，许可复制到 `app\licenses\pillow-avif-plugin\` |
 | pillow-heif | 1.9.0 | BSD-3-Clause；wheel 附带 libheif 1.23.7（LGPLv3）、libde265 1.1.3（LGPLv3）、x265 4.3（GPLv2）与 MinGW DLL；许可复制到 `app\licenses\pillow-heif\` |

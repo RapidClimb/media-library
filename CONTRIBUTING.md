@@ -5,23 +5,23 @@
 ## 开发环境
 
 - Windows 10/11 x64，Python 3.14（唯一支持版本）。依赖见 [pyproject.toml](pyproject.toml)。
-- 推荐使用项目 `.venv`（本机以 `--system-site-packages` 复用已验证的 PySide6 6.11.0，原因见 [DECISIONS.md](docs/DECISIONS.md)）。
-- **mypy / 发布环境**：本机 `.venv` 复用的 Anaconda PySide6 缺少 `py.typed`，直接运行 mypy 会跳过 Qt 类型并可能漏报；与 CI 等价的检查和最终构建需使用从 PyPI 安装依赖的官方 Python 独立环境。运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_release_env.ps1` 可在 `.local\release-env` 建立该环境（官方 Python 安装包会校验 SHA-256，随后安装 `.[dev,build]`）。
+- 推荐使用 `scripts/bootstrap_release_env.ps1` 创建的干净环境 `.local\release-env`（PyPI PySide6 6.12.1）。旧 `.venv` 为 Anaconda 环境，不作为验证 / 构建依据。
+- **mypy / 发布环境**：旧 `.venv` 复用 Anaconda PySide6 缺少 `py.typed`，直接运行 mypy 会跳过 Qt 类型并可能漏报；与 CI 等价的检查与最终构建使用 `scripts\bootstrap_release_env.ps1` 在 `.local\release-env` 建立的官方 Python 干净环境（安装包校验 SHA-256，随后安装 `.[dev,build]`）。
 - 播放测试与 `--self-check` 需要 Windows 版 libmpv 运行库，放在 `.local/libmpv/`（来源与哈希见 [THIRD_PARTY.md](docs/THIRD_PARTY.md)）；缺少时相关测试自动跳过。
 - 真实媒体、数据库、日志、缓存、API Key、Cookie、`.local/`、`dist/`、`.dev-home/` 一律不进入仓库。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e '.[dev]'
+.\.local\release-env\Scripts\python.exe -m pip install -e '.[dev]'
 $env:PYTHONUTF8 = '1'
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:QT_QPA_FONTDIR = 'C:\Windows\Fonts'
 $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
-.\.venv\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m ruff format --check .
-.\.venv\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
-.\.venv\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
-.\.venv\Scripts\python.exe scripts\check_release.py
+.\.local\release-env\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider
+.\.local\release-env\Scripts\python.exe -m ruff check .
+.\.local\release-env\Scripts\python.exe -m ruff format --check .
+.\.local\release-env\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
+.\.local\release-env\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
+.\.local\release-env\Scripts\python.exe scripts\check_release.py
 ```
 
 Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 POSIX FIFO 测试）。当前 1.17.1 已发布版本的全量测试基线为 **1167 passed, 4 skipped**（`-W error`；341.51s；早期 2026-12-22 候选为 1155 passed；阶段 7 为 418.52s；v1.17.0 发布时为 1015）；**Python 3.14-only 批次最新全量基线为 1710 passed, 4 skipped**（`-W error`；593.42s，2026-12-27 在官方 Python 3.14.11 独立干净环境 + CI 同款 Noto 字体复跑，日志 `.local/v1.17.2/py314_only_pytest.log`；4 skipped 即上述 3 个符号链接权限 `WinError 1314` + 1 个 POSIX FIFO；此前发布页定稿 `5f076fc` 为 1700 passed / 4 skipped（755.88s），再早 `7df21fb` 为 1636 passed / 4 skipped（736.73s），批次 1C 收口为 1510 passed / 4 skipped（677.01s，代码 `5721053`），N-07 为 1502 passed / 4 skipped（999.97s，代码 `b69fb5d`），N-06 为 1497 passed / 4 skipped（899.65s），N-05 为 1492 passed / 4 skipped，N-04 为 1482 passed / 4 skipped，N-03 为 1457 passed / 4 skipped，9D 收口为 1411 passed / 4 skipped（代码 `e544ef8`，664.84s），9C 收口为 1410 passed / 4 skipped（代码 `2e02764`，765.58s），9B 为 1336 passed / 4 skipped，N-02 为 1238 passed / 4 skipped）。`dev` 依赖固定 `mypy==1.20.2` 与 `coverage==7.18.0`；CI 仅在 Windows Python 3.14 上运行 Ruff / mypy / `check_release.py` / pytest（带分支覆盖率与 `scripts/coverage_trend.py`），并运行 quick UI 预算门禁与 `package-windows` 冻结构建 + `--self-check` 冒烟；可用 `packaging\build.ps1 -Python <python>`（或 `MEDIA_LIBRARY_PYTHON`）指定干净 runner 的解释器。2026-12-23 发布基线的分支覆盖率为 **85.26%**（175 个文件、41,744 statements / 36,783 covered、10,624 branches / 7,868 covered；13 个关键服务相对基线均无回退）；早期 2026-12-22 候选为 85.16%（173 个文件；阶段 7 为 85.19%）。CI 默认允许关键服务回退 1.0 个百分点；更新基线的命令为 `scripts\coverage_trend.py .local\v1.17.1\coverage_release.json --update-baseline`。文档分层、权威顺序与更新时机见 [docs/README.md](docs/README.md)。
