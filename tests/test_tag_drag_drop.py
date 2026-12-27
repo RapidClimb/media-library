@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QItemSelectionModel, QMimeData, QPoint, QPointF, Qt
+from PySide6.QtCore import QItemSelectionModel, QMimeData, QPointF, Qt
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent
 
 from media_library.app import bootstrap
@@ -81,7 +81,7 @@ def _mime_for(item_ids: list[int]) -> QMimeData:
 
 def _enter_chip(chip, mime: QMimeData) -> QDragEnterEvent:
     event = QDragEnterEvent(
-        QPoint(4, 4),
+        QPointF(4, 4),
         Qt.DropAction.CopyAction,
         mime,
         Qt.MouseButton.LeftButton,

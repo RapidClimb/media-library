@@ -23,7 +23,7 @@
 
 ## 2. 构建前提
 
-- Windows x64。最终发布构建使用官方 Python 3.14.11 的独立干净环境（`.local\release-env`，`include-system-site-packages=false`，PyPI PySide6 6.11.0）。可运行 `scripts\bootstrap_release_env.ps1` 下载并校验官方安装包、安装到 `.local\tooling\python-3.14.11`、创建 venv 并安装 `.[dev,build]`；该脚本不修改系统 PATH 或启动器。仅开发用途的 `.venv`（当前复用 Anaconda PySide6）可用于日常运行，但不作为最终构建 / mypy 证据。
+- Windows x64。最终发布构建使用官方 Python 3.14.11 的独立干净环境（`.local\release-env`，`include-system-site-packages=false`，PyPI PySide6 6.12.1）。可运行 `scripts\bootstrap_release_env.ps1` 下载并校验官方安装包、安装到 `.local\tooling\python-3.14.11`、创建 venv 并安装 `.[dev,build]`；该脚本不修改系统 PATH 或启动器。仅开发用途的 `.venv`（当前复用 Anaconda PySide6）可用于日常运行，但不作为最终构建 / mypy 证据。
 - 安装依赖：
 
   ```powershell
