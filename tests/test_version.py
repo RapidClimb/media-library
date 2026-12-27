@@ -274,12 +274,14 @@ def test_current_facts_validator_ignores_history_exempts_files_and_requires_anch
     ):
         p = root / rel
         p.write_text(p.read_text(encoding="utf-8") + historical_block, encoding="utf-8")
-    (root / "docs" / "ROADMAP_HISTORY.md").write_text(
+    history_dir = root / "docs" / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / "ROADMAP_HISTORY.md").write_text(
         "- 基线：数据库 schema **v99**、设置 schema **v99**、三语各 **9,999 keys**\n"
         "当前各 **9,999 keys**\n",
         encoding="utf-8",
     )
-    (root / "docs" / "JAPANESE_UI_TERMINOLOGY.md").write_text(
+    (root / "docs" / "architecture" / "JAPANESE_UI_TERMINOLOGY.md").write_text(
         "P2-4 口径：当前各 **9,999 keys**\n", encoding="utf-8"
     )
     changelog = root / "docs" / "CHANGELOG.md"

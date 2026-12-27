@@ -39,12 +39,12 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
 $libmpvSource = Join-Path $projectRoot '.local\libmpv'
 $libmpvDll = Join-Path $libmpvSource 'libmpv-2.dll'
 if (-not (Test-Path -LiteralPath $libmpvDll)) {
-    throw "libmpv runtime missing: $libmpvDll. See docs\THIRD_PARTY.md."
+    throw "libmpv runtime missing: $libmpvDll. See docs\reference\THIRD_PARTY.md."
 }
 $expectedHash = 'c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5'
 $actualHash = (Get-FileHash -LiteralPath $libmpvDll -Algorithm SHA256).Hash.ToLowerInvariant()
 if (-not $SkipLibmpvHashCheck -and $actualHash -ne $expectedHash) {
-    throw "libmpv SHA-256 mismatch: $actualHash (expected $expectedHash). Use -SkipLibmpvHashCheck only after recording a new verified runtime in docs\THIRD_PARTY.md."
+    throw "libmpv SHA-256 mismatch: $actualHash (expected $expectedHash). Use -SkipLibmpvHashCheck only after recording a new verified runtime in docs\reference\THIRD_PARTY.md."
 }
 
 $distDir = if ([string]::IsNullOrWhiteSpace($DistDir)) {
@@ -78,7 +78,7 @@ foreach ($name in @('libmpv-2.dll', 'LICENSE.LGPL', 'build-details.md')) {
     if (-not (Test-Path -LiteralPath $source)) { throw "Missing runtime file: $source" }
     Copy-Item -LiteralPath $source -Destination (Join-Path $runtimeDir $name) -Force
 }
-Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\THIRD_PARTY.md') -Destination (Join-Path $appDir 'THIRD_PARTY.md') -Force
+Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\reference\THIRD_PARTY.md') -Destination (Join-Path $appDir 'THIRD_PARTY.md') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $appDir 'LICENSE') -Force
 
 Write-Host '== Copy Pillow plugin license notices =='
@@ -164,7 +164,7 @@ if (-not $SkipInstaller) {
         }
     }
     if ([string]::IsNullOrWhiteSpace($iscc) -or -not (Test-Path -LiteralPath $iscc)) {
-        throw 'ISCC.exe (Inno Setup) not found. Install Inno Setup 7, pass -InnoCompiler <path>, or use -SkipInstaller. See docs\PACKAGING.md.'
+        throw 'ISCC.exe (Inno Setup) not found. Install Inno Setup 7, pass -InnoCompiler <path>, or use -SkipInstaller. See docs\guides\PACKAGING.md.'
     }
     $iss = Join-Path $PSScriptRoot 'MediaLibrary.iss'
     & $iscc "/DAppVersion=$version" "/DSourceDir=$appDir" "/DOutputDir=$installerDir" $iss
