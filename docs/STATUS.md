@@ -51,7 +51,7 @@
 - 正式化冻结字节发布工具 `scripts/publish_frozen_release.ps1`；原 `release.ps1 -Publish` 拒绝含固定哈希的发布说明，防止重建导致哈希不一致。
 - CI 覆盖率测试步骤拆分、依赖审计 workflow、Dependabot 配置、独立官方 Python 发布环境引导脚本。
 - 新增本页作为当前状态入口，并收敛文档索引。
-- 仓库卫生（2026-12-27）：清除 `.local` 下可再生缓存与一次性脚本；新增 `scripts/check_repo_hygiene.py` 并在 CI 执行；`.gitattributes` 统一 LF、`.gitignore` 补齐 coverage / 日志 / 临时文件模式；不删除用户要求保留的历史阶段证据与旧版清单。
+- 仓库卫生（2026-12-27）：清除 `.local` 下可再生缓存与一次性脚本；新增 `scripts/check_repo_hygiene.py` 并在 CI 执行；`.gitattributes` 统一 LF、`.gitignore` 补齐 coverage / 日志 / 临时文件模式；不删除保留的历史阶段证据与旧版清单。
 - 支持范围（2026-12-27）：仅保留 Python 3.14；CI 单版本 test job，必需检查收敛为 3.14 测试与 `package-windows` 两项。
 
 ## 仍需关注（不阻塞 1.17.2 使用）

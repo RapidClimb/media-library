@@ -34,7 +34,7 @@
 | 规则 | [DECISIONS.md](architecture/DECISIONS.md)、[DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) | 已确认的产品 / 技术边界与界面约定 | 先改约定文档，再改代码 |
 | 现状 | [STATUS.md](STATUS.md)（快速入口）、[ARCHITECTURE.md](architecture/ARCHITECTURE.md) §7、[PROJECT_MAP.md](reference/PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步；STATUS 是精简入口，详细出处仍按本表 |
 | 专题指南 | [PACKAGING.md](guides/PACKAGING.md)、[METADATA.md](guides/METADATA.md)、[JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](guides/CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](reference/THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
-| 历史归档 | [BENCHMARK.md](reference/BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、[ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md)（阶段 0–7 已交付明细）、[history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)（2026-12-27 压缩前快照） | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
+| 历史归档 | [BENCHMARK.md](reference/BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、[ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md)（阶段 0–7 已交付明细）、[history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)（2026-12-27 压缩前快照，已脱敏） | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
 | 内部交接 | `docs/HANDOFF.md`（`.git/info/exclude` 忽略） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
 
 ## 3. 单一事实来源
@@ -61,3 +61,4 @@
 - **改动文档后**：同步上表对应位置，并运行 `scripts/check_release.py`、`scripts/check_repo_hygiene.py`、`git diff --check`；发布前按 [PACKAGING.md](guides/PACKAGING.md) 跑完整验证。
 - **新增 / 删除文档**：同步更新 [PROJECT_MAP.md](reference/PROJECT_MAP.md)、本页与根 README 的「项目文档」区块。
 - **快速状态入口**：[STATUS.md](STATUS.md) 汇总当前正式发布、基线、未发布维护改动与仍需关注事项；不要在其中复制会长期膨胀的逐次验证日志。
+- **公开文档脱敏**：只写项目规则、任务范围、结果与验证；不得粘贴与用户 / 助手的逐轮对话、指令原话或授权原话，也不得写设计参考的软件 / 作品 / 模板 / 技能名称。第三方依赖、字体与资源的许可来源按必要范围保留。

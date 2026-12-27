@@ -9,7 +9,7 @@
 **阶段 0 · 修复复审发现并收口当前批次**
 
 - 修复 RV-1、RV-2（见「复审发现」），补回归测试（懒页面字体断言、同布局兄弟控件重叠检查），并重拍 `docs/screenshots/metadata.png`。**已完成（2026-12-21）**：懒页构造后补 `polish_endfield(page)`；元数据对话框左列改为 `QScrollArea` + 固定底部状态 / 保存按钮；审计新增 `sibling-overlap` 并修复合集对话框在 1080×760 下被挤压重叠；补 `test_window.py` / `test_ui_typography.py` / `test_metadata_ui.py` / `test_ui_layout_audit.py` 回归测试；`metadata.png` 以 150% 重拍为 1680×1200。
-- 把当前未提交工作拆成两个提交：① 性能代码 + 测试 + 文件地图 / 计数（含两个未跟踪新文件，不含交接文档），并带上 RV-1 / RV-2 修复、回归测试与重拍截图；② 规划文档（含本次整合）。提交前复跑全量测试、Ruff 与 mypy（已通过：1023 passed / 4 skipped、Ruff check / format、mypy 154 files）。**已完成（2026-12-21）**：获授权后本地提交 `9f9b947`（`perf: ... RV-1/RV-2 fixes`）与 `8bab295`（`docs: plan ...`），未推送、未打 tag。
+- 把当前未提交工作拆成两个提交：① 性能代码 + 测试 + 文件地图 / 计数（含两个未跟踪新文件，不含交接文档），并带上 RV-1 / RV-2 修复、回归测试与重拍截图；② 规划文档（含本次整合）。提交前复跑全量测试、Ruff 与 mypy（已通过：1023 passed / 4 skipped、Ruff check / format、mypy 154 files）。**已完成（2026-12-21）**：在确认后本地提交 `9f9b947`（`perf: ... RV-1/RV-2 fixes`）与 `8bab295`（`docs: plan ...`），未推送、未打 tag。
 - 退出：RV-1 / RV-2 关闭；工作树除本地忽略文件外干净。
 
 **阶段 1 · 先量基线（PF-6）**
@@ -46,7 +46,7 @@
 
 - 交付：UI-3（浏览 / 整理导航、“合集”工作区与二级页签、统一菜单组件、卡片右键共用命令定义、`CommandSpec`）→ F（`Ctrl+K` 命令面板、F1 快捷键帮助）；设置页分组复审作为 UI-3 可延后子项。
 - 进展（2026-12-22 实现，已本地提交）：UI-3 与 F 全部落地。`ui/command_registry.py` 提供 `CommandRegistry` / `CommandSpec`（标题、分组、快捷键、关键词、surface、启用 / 禁用原因、勾选状态），`ui/endfield_menu.py` 用 QPainter / QProxyStyle 统一工具菜单、筛选方案、卡片右键、详情“更多”与路径菜单；`ui/collections_workspace.py` 将“合集”整合为独立工作区，页内“虚拟合集 / 混合合集”两个页签复用原两套模型，虚拟合集面板嵌入式复用 `CollectionsDialog` 全部操作，进入合集时隐藏详情栏以在 1120×680 保持全宽；`ui/command_palette.py` 提供 `Ctrl+K` 非破坏性命令面板（按当前语言搜索、分组、禁用原因、方向键 / Enter / Esc）；`ui/shortcut_help_dialog.py` 提供 `F1` 帮助并直接读取同一注册表；`ui/main_window_commands.py` 注册导航 9 项与 14 个窗口快捷键、9 个工具命令、7 个条目命令（卡片右键与详情“更多”共用，删除类不进入卡片）和阅读 / 播放帮助项。设置页分组复审仍为可延后子项，本轮未改。
-- 验证（2026-12-22，工作树）：全量 pytest **1134 passed / 4 skipped**（354.66s，`.local/stage6/full_pytest_pass.txt`）；新增 `tests/test_ui_stage6_commands.py`（8 项：注册表解析 / 搜索 / 破坏性过滤、Endfield 菜单、卡片与详情命令一致性、命令面板搜索 / 键盘 / 禁用原因、快捷键帮助同源、合集工作区页签 / 嵌入操作 / 回执 / 三语 1120×680 审计）；`tests/conftest.py` 新增 autouse 夹具在每个测试后分发 `DeferredDelete`、清理隐藏顶层窗口并 `gc.collect()`，修复长时间离屏会话中泄漏窗口耗尽 Qt 字体数据库导致的两项字体测量失败；Ruff check / format（293 files）、mypy（173 source files）、`git diff --check` 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage6.json`，`budgets_ok=true`）；三语各 1,989 keys；离屏三语 × 双主题 × 1120×680 / 1.25 / 1.5 缩放共 18 组 × 5 个 surface = 90 个阶段 6 布局审计 0 finding（`.local/stage6/layout_audit.jsonl`）；阶段 6 截图（工作区双页签、命令面板、快捷键帮助、卡片菜单、主窗口 150%）见 `.local/stage6/shots/`，其中 150% 浅色 / 深色主窗口重拍为 `docs/screenshots/default-light.png` 与 `dark.png`；`scripts/ui_audit_shots.py` 补齐 `--lang` 真实建窗语言与阶段 6 截图入口。未提升版本号；已本地提交 `630d562`（代码）与 `08c0588`（文档）；未 push、未打 tag。
+- 验证（2026-12-22，工作树）：全量 pytest **1134 passed / 4 skipped**（354.66s，`.local/stage6/full_pytest_pass.txt`）；新增 `tests/test_ui_stage6_commands.py`（8 项：注册表解析 / 搜索 / 破坏性过滤、项目菜单组件、卡片与详情命令一致性、命令面板搜索 / 键盘 / 禁用原因、快捷键帮助同源、合集工作区页签 / 嵌入操作 / 回执 / 三语 1120×680 审计）；`tests/conftest.py` 新增 autouse 夹具在每个测试后分发 `DeferredDelete`、清理隐藏顶层窗口并 `gc.collect()`，修复长时间离屏会话中泄漏窗口耗尽 Qt 字体数据库导致的两项字体测量失败；Ruff check / format（293 files）、mypy（173 source files）、`git diff --check` 通过；quick UI 预算门禁通过（`.local/ui_bench/benchmark_ui_quick_stage6.json`，`budgets_ok=true`）；三语各 1,989 keys；离屏三语 × 双主题 × 1120×680 / 1.25 / 1.5 缩放共 18 组 × 5 个 surface = 90 个阶段 6 布局审计 0 finding（`.local/stage6/layout_audit.jsonl`）；阶段 6 截图（工作区双页签、命令面板、快捷键帮助、卡片菜单、主窗口 150%）见 `.local/stage6/shots/`，其中 150% 浅色 / 深色主窗口重拍为 `docs/screenshots/default-light.png` 与 `dark.png`；`scripts/ui_audit_shots.py` 补齐 `--lang` 真实建窗语言与阶段 6 截图入口。未提升版本号；已本地提交 `630d562`（代码）与 `08c0588`（文档）；未 push、未打 tag。
 - 退出：UI-3 / F 验收通过；菜单、卡片右键、命令面板与快捷键帮助共用同一注册表；不出现第三层菜单。**以上退出条件已由测试、布局审计与截图验证。**
 
 **阶段 7 · 可读性修复、日语用字与发布门禁（2026-12-22 重排）**
@@ -56,7 +56,7 @@
 - **7A · UI 可读性修复（RV-7–RV-17；2026-12-22 UI 审计；先出方案、确认后分步执行）**
   - **7A-1 先消可读性硬伤（S–M）**：RV-8 中文按钮 `▾` 改由 QPainter 画三角 → RV-7 选中行文字随选中态切 `on_signal` → RV-14 星评空星提到 ≥3:1 → RV-12 统计带收为标题旁字段并收回到 `TYPE_SCALE`。
   - **7A-2 三语布局 P0（M）**：RV-9 en / ja 详情面板（key 列宽按语言测量，值 / 按钮可收缩或换行）→ RV-10 en / ja 侧栏（品牌标题、tagline、`RailNote` 改用 `WrappedLabel` / `heightForWidth`）。
-  - **7A-3 需先确认约定（M）**：RV-11 每屏唯一主操作归属（按 `DESIGN_SYSTEM.md` §6 / §7.1“同一区域只保留一个主操作”收口；**后续维护者决定取消，不执行**）；RV-13 选中态面积（先在 `DESIGN_SYSTEM.md` 写明选中态规则，再决定是否收窄列表 / 卡片 / 全文搜索的整块铺黄；**维护者确认执行并保留**）。
+  - **7A-3 需先确认约定（M）**：RV-11 每屏唯一主操作归属（按 `DESIGN_SYSTEM.md` §6 / §7.1“同一区域只保留一个主操作”收口；**后续维护者决定取消，不执行**）；RV-13 选中态面积（先在 `DESIGN_SYSTEM.md` 写明选中态规则，再决定是否收窄列表 / 卡片 / 全文搜索的整块铺黄；**已确认执行并保留**）。
   - **7A-4 收尾与门禁（S）**：RV-15 静态容量条改 `ink` / `trace`（≥阈值才换 `signal`）；RV-16 删除 `EmptyCanvas` 十字 / 圆环；RV-17 补齐文本适配与对比度守卫并纳入固定门禁。
   - 进度（2026-12-22，已本地提交 `0b92a03`；RV-7–RV-17 全部实现）：**7A-1** RV-8 按钮尾部 `▾` 改由 `EndfieldStyle._draw_push_button` 用 QPainter 自绘三角（`paint_kit.split_button_caret` / `button_caret_extra` 计算宽度，不依赖字体回退）；RV-7 列表 / 结果行选中态统一 `Highlight=chip`、`HighlightedText=ink` 并按选中态切子控件文字（`RowWidgetDelegate` / `list_rows` / 4 个行对话框）；RV-14 评分空星改为 `ink2` 描边（浅 / 深均 ≥3:1）；RV-12 `TelemetryBar` 收为标题旁 28 px 内联字段条，字号回到 `TYPE_SCALE`，仅非零缺失项垫 `signal` 小块。**7A-2** RV-9 详情 key 列按当前语言 `text_width` 动态计算（`DETAIL_KEY_MIN_WIDTH=68`、`DETAIL_KEY_MAX_WIDTH=132`），值与按钮可收缩 / 换行，`HEADER_TITLE_HEIGHT=82`；RV-10 侧栏品牌标题按 `BRAND_TITLE_SIZES=(18,15,13,11)` 适配宽度，tagline 与 `RailNote` 改用 `WrappedLabel` / `heightForWidth`。**7A-3** RV-11 原按推荐方案 A 实现的主操作收口已按维护者决定**取消**，工作树已撤回常驻扫描、选择条、合集、设置、元数据绑定、导入预览与维护归位中的主按钮降级及 `set_button_role` 动态切换，保留原有按钮角色；RV-13 按 [DESIGN_SYSTEM.md](../architecture/DESIGN_SYSTEM.md) §6 选中态规则实现并**保留**（列表 / 全文搜索选中：`chip` 底 + 4 px 左 `trace` 条；卡片选中：2 px `trace` 边框 + 底边 4 px `signal` 条 + `No.001` `signal` 小切角块；菜单 / 命令面板 / 侧栏 / 视图切换保留小块 `signal`；紧凑列表选中 `chip` + 左缘 `trace`）。**7A-4** RV-15 静态容量 / 磁盘进度条改用 `ink` / `trace`，达到告警阈值才换 `signal`，仅不确定进度用黄；RV-16 删除 `EmptyCanvas` 十字 / 圆环，保留黄顶条与说明文案；RV-17 扩展 `tests/ui_layout_audit.py` 与 `tests/test_ui_layout_audit.py`（普通 QLabel / WrappedLabel 文本适配、`QTextLayout` 缺字探针、主题 token 对比度守卫含选中 / 禁用 / 非文本，三语 × 双主题 × 1120×680 / 1280×800）——`tests/test_ui_layout_audit.py` **31 passed**。
   - 退出：RV-7、RV-8、RV-9、RV-10、RV-14、RV-12、RV-15、RV-16 修复并有回归守卫；RV-13 完成约定修订与实现并保留（RV-11 已由维护者取消，不纳入退出要求）；重拍受影响截图（含带 `▯` 的 `docs/screenshots/default-light.png`；RV-11 回退后需按最终按钮角色重拍受影响图）；按「统一验证与门禁」复跑全量、Ruff、mypy、quick 预算与三语 × 100%–150% 布局审计。
@@ -76,7 +76,7 @@
 
 ### 复审发现（2026-12-22，UI 审计 RV-7–RV-17）
 
-按 endfield-ui 固定规则与 refactoring-ui Workflow D（audit），复核 HEAD `08c0588` 的阶段 6 截图（`.local/stage6/shots/` 正式 12 组：zh_CN / en / ja × 浅 / 深 × 100% / 125% / 150%，1280×800 与 1120×680）、`docs/screenshots/` 5 张发布图与 `src/media_library/ui/` 源码；对缺字与对比度做了离屏复现与像素实测（以下行号以 `08c0588` 为准，界面位置在阶段 6 之后未变）。4 个 P0 均为渲染即存在的可读性缺陷，现有布局审计（`tests/ui_layout_audit.py` 只查兄弟控件重叠）与阶段 6 布局审计 90 项 0 finding 均未覆盖——该盲区由 RV-17 关闭。本节是 RV-7–RV-17 的排期与验收准绳。
+按项目设计规范与界面审阅流程（audit），复核 HEAD `08c0588` 的阶段 6 截图（`.local/stage6/shots/` 正式 12 组：zh_CN / en / ja × 浅 / 深 × 100% / 125% / 150%，1280×800 与 1120×680）、`docs/screenshots/` 5 张发布图与 `src/media_library/ui/` 源码；对缺字与对比度做了离屏复现与像素实测（以下行号以 `08c0588` 为准，界面位置在阶段 6 之后未变）。4 个 P0 均为渲染即存在的可读性缺陷，现有布局审计（`tests/ui_layout_audit.py` 只查兄弟控件重叠）与阶段 6 布局审计 90 项 0 finding 均未覆盖——该盲区由 RV-17 关闭。本节是 RV-7–RV-17 的排期与验收准绳。
 
 - **RV-7（P0，色彩 / 对比度）深色主题选中行子控件文字对比度崩坏**：`ui/list_rows.py:61-96` 的 `two_line_row_widget` 使用真实 QLabel 子控件并固定 tone（`ink` / `ink2`），不感知选中；选中底色由 `endfield_style.py:71-72`（Highlight=`signal`、HighlightedText=`on_signal`）与 `:346-360` `_draw_item_panel` 填 `signal`。深色下 `#EDEDED` 压 `#FFFA00` **1.15:1**、`#A3A3A3` 压黄 **2.27:1**，影响继续阅读（`continue_reading_dialog.py:173`）、继续观看（`continue_watching_dialog.py:166`）、全文搜索（`fulltext_search_dialog.py:574`）、目录管理（`roots_dialog.py:187`）4 个对话框；浅色 `ink2` 压黄 6.03:1 过 AA 但仍属灰字压彩色底。修法：选中时行内全部文字切 `on_signal`（参照 `command_palette.py:110-114`、菜单 `endfield_style.py:479-480`），或改自绘 delegate 统一按 selected 切色。验收：深 / 浅 × 三语 × 4 个对话框选中行对比度 ≥4.5:1，并纳入 RV-17 像素取色守卫。
 - **RV-8（P0，字体 / 字形）中文界面按钮 `▾` 缺字**：`ui/paint_kit.py:20-25` 字体栈决定含 CJK 的按钮文本（`button_font`，`paint_kit.py:123-137`）整段落到 Microsoft YaHei UI（无 U+25BE），`▾` 渲染成带问号方块；en 由 Saira、ja 由 Yu Gothic UI 绘制均正常。涉及 `locales/{zh_CN,en,ja}.json` 7 个键：`continue.merged.button`、`filter.button`、`filter.button_active`、`filter.saved.button`、`mixed.manager.collection_actions`、`mixed.manager.item_actions`、`receipt.details`，以及 `ui/main_window.py:504` 拼接的 `f"{tools_label} ▾"`（工具按钮）。`docs/screenshots/default-light.png` 可见 `继续 2 ▯ / 工具 ▯ / 筛选 ▯ / 筛选方案 ▯`。修法：`EndfieldStyle._draw_push_button`（`endfield_style.py:626-676`）用 QPainter 画 6px 小三角，不依赖字体（或给 zh 栈补含 ▾ 的回退字体）。验收：三语主界面离屏渲染无缺字方块，重拍主图。
@@ -133,7 +133,7 @@
 
 ### UI / 信息架构优化计划（UI-1–UI-3）
 
-依据 refactoring-ui 的层级、分组、空状态原则与 endfield-ui 的单强调色、切角、真实数字、细线、机械动效规则，在现有 archive 变体与 QPainter 设计系统内重排。UI-1 已完成（已提交 `c6f94f0`）；UI-2 已完成（阶段 4，已提交 `5c0d339`）；UI-3 已完成（阶段 6，已本地提交）。除 `DECISIONS.md` 已修订的原则外，不改数据模型、只读边界或视觉主题。配套的会话、活动、列表、撤销、拖放、命令面板与阅读器工作包见下；设计约束与排期以本文件的「前置约束」「依赖图」为准。
+依据界面可读性原则的层级、分组、空状态原则与项目设计规范的单强调色、切角、真实数字、细线、机械动效规则，在现有 archive 变体与 QPainter 设计系统内重排。UI-1 已完成（已提交 `c6f94f0`）；UI-2 已完成（阶段 4，已提交 `5c0d339`）；UI-3 已完成（阶段 6，已本地提交）。除 `DECISIONS.md` 已修订的原则外，不改数据模型、只读边界或视觉主题。配套的会话、活动、列表、撤销、拖放、命令面板与阅读器工作包见下；设计约束与排期以本文件的「前置约束」「依赖图」为准。
 
 **UI-1 · 收紧一级与二级入口（低风险，先做，已完成）**
 
@@ -158,7 +158,7 @@
 **UI-3 · 整合工作区与统一命令组件（结构）**
 
 - [x] 按新约定完成一级导航“浏览 / 整理”；`合集` 成为独立工作区，页内二级页签为“虚拟合集 / 混合合集”，虚拟合集管理从工具菜单提升到这里；`未分类` 保留在“整理”。不改两套合集的数据模型、归属规则或只读边界。
-- [x] 抽取统一的 Endfield 菜单组件，覆盖“工具”、筛选方案、卡片右键与详情更多菜单：分组标题、右侧快捷键、勾选或当前标记、键盘焦点、悬浮与当前填充一致；不以 QSS 实现，不再依赖基础样式拼外观。
+- [x] 抽取统一的 项目菜单组件，覆盖“工具”、筛选方案、卡片右键与详情更多菜单：分组标题、右侧快捷键、勾选或当前标记、键盘焦点、悬浮与当前填充一致；不以 QSS 实现，不再依赖基础样式拼外观。
 - [x] 卡片增加右键菜单（播放 / 打开 / 阅读、在文件夹中显示、复制路径、加入合集、标签、收藏 / 已看完），与详情“更多”共用命令定义；删除类动作不进入卡片右键。
 - [ ] 设置页分组复审（可独立延后）：在不增加一级分区的前提下，复核“元数据与网络 / 来源与搜索”等标题与目录监视、缓存、代理、全文索引的归属；用找入口任务做小样本走查，只移动有证据的项。**本轮未改，保留为可独立延后的后续项。**
 - **验收**：`合集` 页内二级页签能完成现有虚拟合集与混合合集全部操作；菜单全键盘可用、读屏可读、当前项不只靠颜色表达；卡片右键与详情动作结果一致；三语、双主题、1120×680、100%–150% 缩放通过并重拍受影响截图。

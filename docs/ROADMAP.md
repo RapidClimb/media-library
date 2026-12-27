@@ -1,6 +1,6 @@
 # 路线图与当前状态
 
-> 快速状态快照见 [STATUS.md](STATUS.md)。完整历史工作项与逐项验证在 [ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)；本页只保留当前状态、版本里程碑与长期护栏。
+> 快速状态快照见 [STATUS.md](STATUS.md)。历史工作项与逐项验证在 [ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)（已脱敏）；本页只保留当前状态、版本里程碑与长期护栏。
 
 ## 当前状态（2026-12-27）
 
@@ -19,11 +19,11 @@
 | v1.2.x | DLsite 元数据：从自动抓取改为手动触发，最终切换公开只读 API + 可配置代理 |
 | v1.3.x | 设置页、浅色 / 深色主题、版本号徽标 |
 | v1.4.x–v1.10.x | 任务中心、控制器拆分、备份 / 导出 / 恢复、封面缓存、使用指南、目录监视、后台预取与基准 |
-| v1.11.0–v1.13.0 | Endfield 工业风 UI、QSS → QPainter、全面去 QSS、多来源在线元数据 |
+| v1.11.0–v1.13.0 | 工业机能风 UI、QSS → QPainter、全面去 QSS、多来源在线元数据 |
 | v1.14.x | 猫娘 Logo、批量元数据、持久缓存、FTS5 搜索与高级筛选、标签树 / 别名 / 评分、空态换行修复 |
 | v1.15.x | 在线来源开关、凭据迁入 Windows 凭据管理器、公开仓库审计与脱敏、Pillow 安全更新 |
 | v1.16.0 | 发布工程基线：动态版本、`release.ps1`、CI 3.12/3.13、诊断包、代码签名评估 |
-| v1.16.5 | 虚拟合集、馆藏体检、导入预览、阅读器、Endfield UI 重构 |
+| v1.16.5 | 虚拟合集、馆藏体检、导入预览、阅读器、工业机能风 UI 重构 |
 | v1.16.8 | 图片管理、混合合集、只读磁盘 / 重复查找、性能优化与代码精简 |
 | v1.17.0 | 三语、全文搜索跳转、阅读器与全局版式、本地元数据与派生规则、扫描规则 UI、AVIF/HEIF、手动更新检查、高 DPI UI 收口、10k/30k/50k 合成基准 |
 | v1.17.1 | 可读性、日语用字、短词搜索、完整备份、图片查看器与发布门禁 |

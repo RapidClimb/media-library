@@ -86,7 +86,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [Metadata guide](docs/guides/METADATA.md) · [Packaging and self-checks](docs/guides/PACKAGING.md) · [Code-signing assessment](docs/guides/CODE_SIGNING.md)
 - [Contributing guide](CONTRIBUTING.md) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Japanese UI terminology](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)
 - [v1.17.2 release notes](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
-- [History archive](docs/history/) (full historical documents and pre-compression snapshots)
+- [History archive](docs/history/) (redacted historical documents and pre-compression snapshots)
 
 ## Contributing and feedback
 
