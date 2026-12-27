@@ -127,9 +127,9 @@
 - **自动门禁**：`scripts/check_repo_hygiene.py` 检查全部跟踪文件，并在三套 Windows 测试矩阵的 `Repository hygiene` step 中执行；`tests/test_ci_alignment.py` 验证扫描器拒绝常见回归并确认当前仓库干净。
 - **清理边界**：本轮只清除 `.local/v1.17.2` 可重建缓存、一次性 API / CI 辅助脚本、旧安装包残留与临时摘要（约 118 MiB）；用户确认历史阶段证据、旧测试包、旧版 winget 清单与历史基准脚本保留，不以“清理”为由删除被文档引用的历史材料。
 
-## 13. 支持范围收敛到 Python 3.14（2026-12-27）
+## 13. Python 支持基线收敛到 3.14（2026-12-27）
 
-- 维护者决定不再保留 3.12 / 3.13 兼容矩阵，项目只支持 **Python 3.14**。`pyproject.toml` 的 `requires-python` 改为 `>=3.14,<3.15`（仅支持 3.14.x），Ruff `target-version = "py314"`，mypy `python_version = "3.14"`。
+- 维护者决定不再保留 3.12 / 3.13 兼容矩阵，项目支持基线为 **Python 3.14**。`pyproject.toml` 的 `requires-python = ">=3.14"`（允许 3.15 安装但尚未在 CI 验证；3.15 进入支持前必须补验证），Ruff `target-version = "py314"`，mypy `python_version = "3.14"`。
 - CI 的测试 job 收敛为单个 `Test (Windows, Python 3.14)`（不再使用版本 matrix）：Ruff、mypy、`check_release.py`、仓库卫生、带分支覆盖率的 pytest、覆盖率趋势与 quick UI 都在这一 job 执行；`Package and frozen self-check (Windows, Python 3.14)` 保持不变。
 - `main` 分支保护的必需检查同步收敛为 `Test (Windows, Python 3.14)` 与 `Package and frozen self-check (Windows, Python 3.14)` 两项，管理员强制与 PR 流程保持不变。
 - 以前的 3.12 / 3.13 矩阵、相关事故与验证是历史记录（`CHANGELOG`、`ROADMAP_HISTORY`、`releases/` 等），不重写；当前支持声明与 CI 以本节为准。

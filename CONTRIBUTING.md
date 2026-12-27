@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Windows 10/11 x64，Python 3.14（唯一支持版本）。依赖见 [pyproject.toml](pyproject.toml)。
+- Windows 10/11 x64，Python 3.14+（当前 CI 只验证 3.14）。依赖见 [pyproject.toml](pyproject.toml)。
 - 推荐使用 `scripts/bootstrap_release_env.ps1` 创建的干净环境 `.local\release-env`（PyPI PySide6 6.12.1）。旧 `.venv` 为 Anaconda 环境，不作为验证 / 构建依据。
 - **mypy / 发布环境**：旧 `.venv` 复用 Anaconda PySide6 缺少 `py.typed`，直接运行 mypy 会跳过 Qt 类型并可能漏报；与 CI 等价的检查与最终构建使用 `scripts\bootstrap_release_env.ps1` 在 `.local\release-env` 建立的官方 Python 干净环境（安装包校验 SHA-256，随后安装 `.[dev,build]`）。
 - 播放测试与 `--self-check` 需要 Windows 版 libmpv 运行库，放在 `.local/libmpv/`（来源与哈希见 [THIRD_PARTY.md](docs/THIRD_PARTY.md)）；缺少时相关测试自动跳过。
