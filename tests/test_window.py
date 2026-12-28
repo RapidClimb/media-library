@@ -6,11 +6,12 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QLabel, QMessageBox, QScrollArea
+from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox, QScrollArea
 
 from media_library import __version__
 from media_library.app import bootstrap
-from media_library.settings import TMDB_CREDENTIAL_NAME, SettingsStore
+from media_library.credentials import MemoryCredentialStore
+from media_library.settings import PROXY_CREDENTIAL_NAME, TMDB_CREDENTIAL_NAME, SettingsStore
 from media_library.ui.dialog_scaffold import WrappedLabel
 from media_library.ui.main_window import ALL_VIEW, MIXED_VIEW, NAV_ENTRIES, MainWindow
 from media_library.ui.paint_kit import TYPE_SCALE
@@ -431,6 +432,56 @@ def test_settings_dialog_network_section_saves_and_tests_connection(
         dialog.close()
         qapp.processEvents()
         window.set_network_settings("system", "")
+
+
+def test_settings_dialog_proxy_credentials_are_not_echoed_or_persisted(
+    qapp, window: MainWindow, tmp_path: Path
+) -> None:
+    memory = MemoryCredentialStore()
+    store = SettingsStore(tmp_path / "home" / "data" / "config.json", credential_store=memory)
+    window._context.settings_store = store
+    window._settings_ctl.store = store
+    try:
+        assert (
+            window.set_network_settings(
+                "custom",
+                "http://proxy.local:8080",
+                proxy_username="alice",
+                proxy_password="hunter2",
+            )
+            is True
+        )
+        saved_path = tmp_path / "home" / "data" / "config.json"
+        saved_text = saved_path.read_text(encoding="utf-8")
+        assert "hunter2" not in saved_text
+        assert "alice" not in saved_text
+        assert memory.get(PROXY_CREDENTIAL_NAME) is not None
+
+        dialog = SettingsDialog(window._context, window)
+        try:
+            assert dialog._proxy_url_edit.text() == "http://proxy.local:8080"
+            assert dialog._proxy_username_edit.text() == "alice"
+            assert dialog._proxy_password_edit.text() == ""
+            assert dialog._proxy_password_edit.echoMode() == QLineEdit.EchoMode.Password
+
+            dialog._proxy_password_edit.setText("new-secret")
+            dialog._on_save_network_clicked()
+            qapp.processEvents()
+            saved_text = saved_path.read_text(encoding="utf-8")
+            assert "new-secret" not in saved_text
+            assert "hunter2" not in saved_text
+            stored = memory.get(PROXY_CREDENTIAL_NAME) or ""
+            assert "new-secret" in stored
+            assert window._settings.runtime_proxy_url() == (
+                "http://alice:new-secret@proxy.local:8080"
+            )
+            assert dialog._proxy_password_edit.text() == ""
+        finally:
+            dialog.close()
+            qapp.processEvents()
+    finally:
+        window.set_network_settings("system", "")
+        assert memory.get(PROXY_CREDENTIAL_NAME) is None
 
 
 def test_settings_dialog_storage_backup_export_and_restore(

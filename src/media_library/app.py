@@ -201,7 +201,7 @@ def bootstrap(
             tags,
             paths,
             proxy_mode=settings.proxy_mode,
-            proxy_url=settings.proxy_url,
+            proxy_url=settings.runtime_proxy_url(),
             cache_ttl_days=settings.metadata_cache_ttl_days,
         )
         if online_metadata

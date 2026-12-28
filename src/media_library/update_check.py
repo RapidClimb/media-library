@@ -27,7 +27,7 @@ from .metadata.url_safety import (
     open_public_https_url,
     validate_https_url,
 )
-from .settings import PROXY_MODES, normalize_proxy_url
+from .settings import PROXY_MODES, effective_proxy_url, normalize_proxy_url
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +164,7 @@ class UpdateChecker:
             try:
                 settings = supplier()
                 mode = str(getattr(settings, "proxy_mode", "system"))
-                url = str(getattr(settings, "proxy_url", "") or "")
+                url = effective_proxy_url(settings)
             except Exception:
                 logger.debug("Could not read proxy settings for update check")
         if mode not in PROXY_MODES:

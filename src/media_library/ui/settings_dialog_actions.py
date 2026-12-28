@@ -8,7 +8,13 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QWidget
 
-from ..settings import ONLINE_METADATA_SOURCE_IDS, normalize_api_key, normalize_proxy_url
+from ..settings import (
+    ONLINE_METADATA_SOURCE_IDS,
+    build_proxy_url_with_credentials,
+    normalize_api_key,
+    normalize_proxy_url,
+    split_proxy_url_credentials,
+)
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time
@@ -40,7 +46,9 @@ class SettingsActionsMixin(QDialog):
         _network_status_label: Any
         _online_cache_label: Any
         _proxy_mode_combo: Any
+        _proxy_password_edit: Any
         _proxy_url_edit: Any
+        _proxy_username_edit: Any
         _remember_window_checkbox: Any
         _show_api_key_checkbox: Any
         _source_checkboxes: Any
@@ -73,6 +81,8 @@ class SettingsActionsMixin(QDialog):
             self._proxy_mode_combo.setCurrentIndex(mode_index)
             self._proxy_mode_combo.blockSignals(False)
         self._proxy_url_edit.setText(self._context.settings.proxy_url)
+        self._proxy_username_edit.setText(self._context.settings.proxy_username)
+        self._proxy_password_edit.clear()
         self._on_proxy_mode_changed()
         self._watch_checkbox.blockSignals(True)
         self._watch_checkbox.setChecked(self._context.settings.watch_folders)
@@ -113,17 +123,24 @@ class SettingsActionsMixin(QDialog):
 
     def _on_proxy_mode_changed(self, _index: int | None = None) -> None:
         mode = self._proxy_mode_combo.currentData()
-        self._proxy_url_edit.setEnabled(mode == "custom")
+        enabled = mode == "custom"
+        self._proxy_url_edit.setEnabled(enabled)
+        self._proxy_username_edit.setEnabled(enabled)
+        self._proxy_password_edit.setEnabled(enabled)
         self._proxy_url_edit.setAccessibleName(self._t("settings.network.proxy_url"))
+        self._proxy_username_edit.setAccessibleName(self._t("settings.network.proxy_username"))
+        self._proxy_password_edit.setAccessibleName(self._t("settings.network.proxy_password"))
         self._proxy_mode_combo.setAccessibleName(self._t("settings.network.proxy_mode"))
 
-    def _network_fields(self) -> tuple[str, str] | None:
-        """Return the validated (mode, URL) pair, or show the error and return None."""
+    def _network_fields(self) -> tuple[str, str, str, str] | None:
+        """Return validated (mode, URL, username, password), or show the error."""
         mode = str(self._proxy_mode_combo.currentData() or "system")
         url = self._proxy_url_edit.text().strip() if mode == "custom" else ""
+        username = ""
+        password = ""
         if mode == "custom":
             try:
-                url = normalize_proxy_url(url)
+                normalized = normalize_proxy_url(url)
             except ValueError:
                 announce_status(
                     self._network_status_label,
@@ -131,14 +148,25 @@ class SettingsActionsMixin(QDialog):
                     transient=False,
                 )
                 return None
-        return mode, url
+            url, inline_username, inline_password = split_proxy_url_credentials(normalized)
+            if inline_username or inline_password:
+                username, password = inline_username, inline_password
+            else:
+                username = self._proxy_username_edit.text().strip()
+                password = self._proxy_password_edit.text()
+        return mode, url, username, password
 
     def _on_save_network_clicked(self) -> None:
         fields = self._network_fields()
         if fields is None:
             return
-        mode, url = fields
-        if self._host.set_network_settings(mode, url):
+        mode, url, username, password = fields
+        if self._host.set_network_settings(
+            mode,
+            url,
+            proxy_username=username,
+            proxy_password=password,
+        ):
             announce_status(self._network_status_label, self._t("settings.network.saved"))
             self._sync_controls()
 
@@ -182,7 +210,12 @@ class SettingsActionsMixin(QDialog):
         fields = self._network_fields()
         if fields is None:
             return
-        mode, url = fields
+        mode, url, username, password = fields
+        test_url = (
+            build_proxy_url_with_credentials(url, username, password)
+            if url and (username or password)
+            else url
+        )
         self._test_connection_button.setEnabled(False)
         announce_status(
             self._network_status_label, self._t("settings.network.testing"), transient=False
@@ -190,7 +223,7 @@ class SettingsActionsMixin(QDialog):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         QApplication.processEvents()
         try:
-            ok, detail = self._run_connection_test(mode, url)
+            ok, detail = self._run_connection_test(mode, test_url)
         except Exception as exc:
             ok, detail = False, str(exc)
         finally:

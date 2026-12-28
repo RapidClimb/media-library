@@ -114,8 +114,12 @@ class SettingsBuildMixin(QDialog):
         _page_title: Any
         _proxy_mode_combo: Any
         _proxy_mode_label: Any
+        _proxy_password_edit: Any
+        _proxy_password_label: Any
         _proxy_url_edit: Any
         _proxy_url_label: Any
+        _proxy_username_edit: Any
+        _proxy_username_label: Any
         _remember_window_checkbox: Any
         _restore_button: Any
         _save_network_button: Any
@@ -330,6 +334,33 @@ class SettingsBuildMixin(QDialog):
         url_row.addWidget(self._proxy_url_edit)
         url_row.addStretch(1)
         layout.addLayout(url_row)
+
+        username_row = QHBoxLayout()
+        username_row.setSpacing(12)
+        self._proxy_username_label = self._new_label(card, "settingsHint")
+        self._proxy_username_label.setMinimumWidth(88)
+        self._proxy_username_edit = QLineEdit(card)
+        self._proxy_username_edit.setObjectName("metadataInput")
+        self._proxy_username_edit.setMinimumWidth(300)
+        self._proxy_username_edit.setMaximumWidth(430)
+        username_row.addWidget(self._proxy_username_label)
+        username_row.addWidget(self._proxy_username_edit)
+        username_row.addStretch(1)
+        layout.addLayout(username_row)
+
+        password_row = QHBoxLayout()
+        password_row.setSpacing(12)
+        self._proxy_password_label = self._new_label(card, "settingsHint")
+        self._proxy_password_label.setMinimumWidth(88)
+        self._proxy_password_edit = QLineEdit(card)
+        self._proxy_password_edit.setObjectName("metadataInput")
+        self._proxy_password_edit.setMinimumWidth(300)
+        self._proxy_password_edit.setMaximumWidth(430)
+        self._proxy_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        password_row.addWidget(self._proxy_password_label)
+        password_row.addWidget(self._proxy_password_edit)
+        password_row.addStretch(1)
+        layout.addLayout(password_row)
 
         actions = QHBoxLayout()
         actions.setSpacing(12)

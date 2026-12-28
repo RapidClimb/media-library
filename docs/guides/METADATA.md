@@ -8,7 +8,7 @@
 2. **不隐式联网**：打开元数据对话框、扫描、启动或改设置都不查询 Provider；查询只由用户点击（或明确启动批量匹配）触发。
 3. **手动字段优先**：有效元数据按字段合并，优先级 `手动 > 本地只读 > Provider > 占位`；Provider 不能覆盖手动或本地值。
 4. **来源可开关**：在线来源在「设置 → 在线来源」单独启用 / 停用；停用后不出现在下拉与“全部在线来源”，显式指定也不请求。
-5. **凭据不落盘、不入日志**：仅来自 Windows 凭据管理器（TMDB target `MediaLibrary/tmdb-api-key`）或环境变量，不写入 `data/config.json`、日志、错误消息、测试或截图。
+5. **凭据不落盘、不入日志**：仅来自 Windows 凭据管理器（TMDB target `MediaLibrary/tmdb-api-key`，自定义代理认证 target `MediaLibrary/proxy-credentials`）或环境变量，不写入 `data/config.json`、完整备份、日志、错误消息、测试或截图；代理 URL 本身脱敏保存，运行时才组装认证信息。
 
 ## 2. 模块与数据流
 
@@ -50,7 +50,7 @@
 ### 在线查询通用行为
 
 - 只用标准库 `urllib`；`OnlineMetadataProvider._request_json()` 统一加 `User-Agent`、读取当前代理、12 秒超时、4 MiB 响应上限、每次请求间隔 ≥0.8–0.9 秒，并转换 `SourceFetchError`；错误只保留异常类型，不回显 URL / 原始异常，避免泄露 `api_key`。
-- 代理每次请求动态读取设置（系统代理 / 不使用 / 自定义；`MEDIA_LIBRARY_METADATA_PROXY` 优先），保存后立即生效。实际经 HTTPS 代理的请求由代理解析目标域名；直连以及被 `NO_PROXY` / 系统代理绕过规则排除的请求，仍由 `metadata/url_safety.py` 校验本地解析得到的地址全部为公网地址。
+- 代理每次请求动态读取设置（系统代理 / 不使用 / 自定义；`MEDIA_LIBRARY_METADATA_PROXY` 优先），自定义代理凭据从 Windows 凭据管理器读取并在请求时组装；保存后立即生效。实际经 HTTPS 代理的请求由代理解析目标域名；直连以及被 `NO_PROXY` / 系统代理绕过规则排除的请求，仍由 `metadata/url_safety.py` 校验本地解析得到的地址全部为公网地址。
 - 在线查询结果进入内存 TTL 缓存与 SQLite 持久缓存（7 天），不写入 DLsite 30 天作品缓存，不混入自动绑定队列。
 - 批量匹配一次最多 30 条，后台线程，逐条手动绑定；自动批量 / 自动绑定不做。
 

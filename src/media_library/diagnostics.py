@@ -24,7 +24,12 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .credentials import CredentialError
-from .settings import SETTINGS_SCHEMA_VERSION, TMDB_CREDENTIAL_NAME
+from .settings import (
+    PROXY_CREDENTIAL_NAME,
+    SETTINGS_SCHEMA_VERSION,
+    TMDB_CREDENTIAL_NAME,
+    decode_proxy_credentials,
+)
 from .user_data import (
     Sensitivity,
     UserDataKind,
@@ -127,10 +132,24 @@ def _credential_secrets(context: AppContext) -> tuple[str, ...]:
         stored = None
     if isinstance(stored, str):
         values.append(stored)
+    values.append(getattr(context.settings, "proxy_username", "") or "")
+    values.append(getattr(context.settings, "proxy_password", "") or "")
     try:
-        proxy_password = urlsplit(getattr(context.settings, "proxy_url", "") or "").password
+        stored_proxy = context.settings_store.credential_store.get(PROXY_CREDENTIAL_NAME)
+    except CredentialError, OSError, AttributeError, ValueError:
+        stored_proxy = None
+    if isinstance(stored_proxy, str):
+        decoded = decode_proxy_credentials(stored_proxy)
+        if decoded is not None:
+            values.extend(decoded)
+    try:
+        parsed_proxy = urlsplit(getattr(context.settings, "proxy_url", "") or "")
+        proxy_username = parsed_proxy.username or ""
+        proxy_password = parsed_proxy.password or ""
     except ValueError:
-        proxy_password = None
+        proxy_username = proxy_password = ""
+    if proxy_username:
+        values.append(proxy_username)
     if proxy_password:
         values.append(proxy_password)
     # Longest first so a shorter secret cannot partially mask a longer one.
@@ -200,6 +219,9 @@ def _settings_section(context: AppContext) -> dict[str, object]:
         "theme": settings.theme,
         "proxy_mode": settings.proxy_mode,
         "custom_proxy_configured": bool(settings.proxy_url),
+        "proxy_credential_configured": bool(
+            getattr(settings, "proxy_username", "") or getattr(settings, "proxy_password", "")
+        ),
         "metadata_cache_ttl_days": settings.metadata_cache_ttl_days,
         "watch_folders": settings.watch_folders,
         "online_metadata_sources": list(settings.online_metadata_sources),

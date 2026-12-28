@@ -130,6 +130,13 @@ class SettingsDialog(
         self._proxy_url_label.setText(t("settings.network.proxy_url"))
         self._proxy_url_edit.setPlaceholderText(t("settings.network.proxy_placeholder"))
         self._proxy_url_edit.setAccessibleName(t("settings.network.proxy_url"))
+        self._proxy_username_label.setText(t("settings.network.proxy_username"))
+        self._proxy_username_edit.setAccessibleName(t("settings.network.proxy_username"))
+        self._proxy_password_label.setText(t("settings.network.proxy_password"))
+        self._proxy_password_edit.setPlaceholderText(
+            t("settings.network.proxy_password_placeholder")
+        )
+        self._proxy_password_edit.setAccessibleName(t("settings.network.proxy_password"))
         self._proxy_mode_combo.setAccessibleName(t("settings.network.proxy_mode"))
         self._test_connection_button.setText(t("settings.network.test"))
         self._save_network_button.setText(t("settings.network.save"))

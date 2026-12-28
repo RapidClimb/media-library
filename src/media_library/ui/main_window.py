@@ -419,9 +419,21 @@ class MainWindow(
         if self._current_item is not None:
             self._populate_detail(self._current_item)
 
-    def set_network_settings(self, proxy_mode: str, proxy_url: str = "") -> bool:
+    def set_network_settings(
+        self,
+        proxy_mode: str,
+        proxy_url: str = "",
+        *,
+        proxy_username: str | None = None,
+        proxy_password: str | None = None,
+    ) -> bool:
         """Persist metadata proxy settings and apply them to the live client."""
-        if not self._settings_ctl.set_network_settings(proxy_mode, proxy_url):
+        if not self._settings_ctl.set_network_settings(
+            proxy_mode,
+            proxy_url,
+            proxy_username=proxy_username,
+            proxy_password=proxy_password,
+        ):
             self._show_settings_error()
             return False
         return True

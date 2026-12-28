@@ -25,7 +25,7 @@ from urllib.request import getproxies
 
 from .. import __version__
 from ..cache_contract import ONLINE_SESSION_CACHE_VERSION
-from ..settings import PROXY_MODES, normalize_proxy_url
+from ..settings import PROXY_MODES, effective_proxy_url, normalize_proxy_url
 from .covers import MAX_COVER_BYTES, cover_filename, save_cover_jpeg
 from .models import METADATA_FIELD_MAX_LENGTHS, MetadataCandidate, MetadataQuery
 from .url_safety import (
@@ -178,7 +178,7 @@ class OnlineMetadataProvider:
             try:
                 settings = supplier()
                 mode = str(getattr(settings, "proxy_mode", "system"))
-                url = str(getattr(settings, "proxy_url", "") or "")
+                url = effective_proxy_url(settings)
             except Exception:
                 logger.debug("Could not read proxy settings for %s", self.provider_id)
         env_proxy = os.environ.get("MEDIA_LIBRARY_METADATA_PROXY", "").strip()
