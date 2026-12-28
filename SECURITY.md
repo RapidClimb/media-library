@@ -2,7 +2,9 @@
 
 ## 支持的版本
 
-安全修复以最新的 `main` 分支与最近发布的版本为准。旧版本不再单独维护。
+- 当前正式发布为 **v1.17.2**（2026-12-26，未签名，Windows 10 / 11 x64）；安全修复以最新 `main` 开发线与已发布的最新支持版本为准，更旧版本不再单独维护。
+- 开发线版本号目前仍为 1.17.2，**1.17.3 尚未发布**、未打 tag、未创建 GitHub Release；未发布分支的加固不能视为已对外发布。正式发布前会重新执行全量测试、quick UI 与原生冒烟并更新本文件与发布说明。
+- `v1.17.2` 的 tag、Release、资产与发布说明属于历史事实，不因未发布开发改动而改写。
 
 ## 报告漏洞
 
@@ -16,15 +18,59 @@
 
 - v1.16.0 起，TMDB API Key / Read Access Token 保存在当前用户的 **Windows 凭据管理器**（目标名 `MediaLibrary/tmdb-api-key`），不再写入 `data/config.json`；升级后首次启动会把旧配置里的明文 `tmdb_api_key` 自动迁入并从配置文件移除。凭据只对当前 Windows 用户可用，不随 `data/` 文件夹复制到其它机器。环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 会覆盖已保存的值。请勿提交或分享凭据导出、整个 `data/` 目录或含密钥的日志截图。
 - 如果怀疑密钥已泄露，请立即在 TMDB 账户中吊销并重新生成，然后更新本机设置或环境变量。
-- 自 v1.17.3 起，自定义 HTTP(S) 代理的 `proxy_url` 在 `data/config.json` 中不再保存用户名与密码；凭据改存当前用户的 **Windows 凭据管理器**（目标名 `MediaLibrary/proxy-credentials`），运行时才组装到请求代理 URL。升级后首次加载含 userinfo 的旧 `proxy_url` 会自动迁移并写回无 userinfo 的地址；若凭据管理器写入失败，会保留旧配置值并记录不含密码的警告，供下次启动重试。完整备份只包含脱敏后的配置，诊断包与日志同样脱敏，不包含代理密码。
+- 自 v1.17.3 开发线起，自定义 HTTP(S) 代理的 `proxy_url` 在 `data/config.json` 中不再保存用户名与密码；凭据改存当前用户的 **Windows 凭据管理器**（目标名 `MediaLibrary/proxy-credentials`），运行时才组装到请求代理 URL。升级后首次加载含 userinfo 的旧 `proxy_url` 会自动迁移并写回无 userinfo 的地址；若凭据管理器写入失败，会保留旧配置值并记录不含密码的警告，供下次启动重试。完整备份只包含脱敏后的配置，诊断包与日志同样脱敏，不包含代理密码。
 - 移除代理凭据：在「设置 → 元数据与网络」中清空用户名/密码并保存，或切换到「系统代理 / 不使用代理」并应用；也可在 Windows 凭据管理器中手动删除 `MediaLibrary/proxy-credentials`。环境变量 `MEDIA_LIBRARY_METADATA_PROXY` 可能含 userinfo，它只影响当前进程且不会写入配置或备份，请自行保管。
 - 应用不会读取或保存 DLsite 账号 Cookie，也不会登录在线来源。
 - 「导出脱敏诊断包」只收集白名单字段（版本、schema、计数、脱敏设置摘要）并对日志末尾做路径 / 凭据脱敏，不包含数据库、媒体文件、标题、文件名或绝对路径；导出前会显示文件清单。仍建议在分享前自行检查内容。
+- 本地 `data/`、数据库与完整备份依赖当前 Windows 用户的文件系统 ACL 保护；应用不额外加密数据库或备份包，请妥善保管账户与备份目录。
 
 ## 依赖与供应链
 
 - 依赖审计（2026-12-28，独立 Python 3.14.11 `release-env`，`pip-audit 2.10.1`）：除下述 Pillow 项外无已知漏洞。**Pillow 13.0.0** 命中 `CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9`（`ImageMath` 整数除 / 模的 `INT32_MIN / -1` 崩溃）；PyPI 当前无修复版，应用源码不使用 `ImageMath`，因此安全审计 workflow 仅保留这一条带复查日期与移除条件的显式忽略。上游发布修复版后必须升级 Pillow 并移除忽略。
 - 发布构建输入：官方 Python 3.14.11 安装包按固定 SHA-256 校验后才安装（`scripts/bootstrap_release_env.ps1`）；正式发布 libmpv 使用本地已审核固定 DLL SHA-256，由 `packaging/build.ps1` 默认强制校验；CI 冒烟辅助脚本 `scripts/fetch_ci_libmpv.py` 经统一 URL 策略限制 GitHub API / 资产 / CDN 主机，校验资产 digest 或显式 `--sha256`，并限制归档与解压成员大小。运行时与构建依赖均精确固定版本；CI 工作流权限保持 `contents: read`，Dependabot 每周检查 pip 与 GitHub Actions。GitHub Actions 当前按 major tag 引用并依赖 Dependabot 跟踪，未固定 commit SHA（残余风险登记于本地 `RISKS_FUTURE.md` R-16）。
+
+## 数据与完整备份范围
+
+- **完整备份**（`.mlfull.zip`，manifest v1 / v2）包含：`library.db`、脱敏后的 `config.json`（不含 TMDB Key、代理凭据或旧内联 userinfo）、`playback_volumes.json`、`covers/`、v2 起的 `bookmark_icons/`。**不包含**媒体文件、日志、活动 / 引导 / 待办 / 自检状态与 Windows 凭据管理器内容。
+- 完整备份创建只用不跟随符号链接 / junction / 未知重解析点的快照；恢复前校验 manifest 白名单路径、Windows 保留设备名与非法字符、条目 / 大小 / SHA-256 上限，并先创建安全备份、失败回滚。备份包不加密，请存放在受保护的用户目录，不要公开分享。
+- 元数据 JSON 导出 / 导入仅含元数据、标签、书签、合集与播放 / 阅读状态，不含媒体文件或凭据；导入受 32 MiB 文件、表 / 行 / 字段 / 字符串长度与嵌套深度上限约束，导入过程保持数据库与全文索引事务一致。
+- 便携元数据包只导出选中条目的元数据与可选 XMP 侧车，不改写源媒体文件。`config.json` 与数据库本身也未加密；同账户本地用户可直接读取，这是本机应用的信任边界。
+
+## 安全测试与发布门禁
+
+安全回归可重复执行，所有命令均在离屏模式（`QT_QPA_PLATFORM=offscreen`）、`-W error`、`-q`、`-p no:cacheprovider` 下运行。核心集合：
+
+```powershell
+& $py -m pytest -q -W error -p no:cacheprovider `
+  tests/test_cover_url_safety.py tests/test_network_policy.py `
+  tests/test_credentials.py tests/test_proxy_credentials.py `
+  tests/test_diagnostics.py tests/test_hardening_regressions.py `
+  tests/test_xml_parsing_limits.py tests/test_comic_input_budget.py `
+  tests/test_subtitle_parser_linear.py tests/test_metadata_import_bounds.py `
+  tests/test_link_boundaries.py tests/test_full_backup_v2.py `
+  tests/test_full_backup_and_metadata_import.py tests/test_supply_chain.py `
+  tests/test_security_regression.py
+& $py -m ruff check .
+& $py -m ruff format --check .
+& $py -m mypy --ignore-missing-imports src
+& $py scripts/repo_metrics.py --check
+& $py scripts/check_release.py
+& $py -m pytest -q -W error -p no:cacheprovider tests/test_version.py
+& $py scripts/check_repo_hygiene.py   # 在 git add 后
+```
+
+- 小模块 / 阶段 2 收口按上述核心集合与功能矩阵对应行验证；发布前（阶段 5 V1）必须执行全量 pytest、Ruff、mypy、发布元数据校验、quick UI 与原生三档冒烟，不能以小集合代替发布门禁。
+- 安全模型、信任边界、威胁矩阵与已接受残余风险见 [docs/architecture/SECURITY_MODEL.md](docs/architecture/SECURITY_MODEL.md)。
+
+## 已知限制
+
+- **DNS 重绑定**：直连或代理绕过时会在连接前本地解析并校验所有地址为公网，但校验与实际连接之间存在 DNS 重绑定窗口；应用未实现连接级 IP 固定。实际经 **HTTPS 代理** 的请求由代理解析目标主机，这是有意的代理兼容边界。
+- **worker 非沙箱**：当前后台任务（如恢复、导入、扫描、阅读器解码）运行在同一进程内的线程 / Qt 异步任务中，与应用共享用户权限、配置、凭据访问能力与网络，**不是安全沙箱**，也不是独立低权限进程。后续若引入独立 worker（W1），必须禁止其读取凭据或直接联网，并验证取消 / 退出无孤儿进程。
+- **Pillow 告警**：Pillow 13.0.0 尚无修复版；应用不导入 / 调用 `ImageMath`，所以当前无法通过应用路径触发该向量，但依赖库本身仍带该公告，详见「依赖与供应链」。
+- **未签名构建**：v1.17.2 安装器与便携包未进行 Windows 代码签名；下载后应使用 GitHub Release / `SHA256SUMS.txt` 校验哈希并自行评估 SmartScreen 提示。
+- **代理迁移失败**：Windows 凭据管理器写入失败时旧内联代理 userinfo 可能保留在旧 `config.json` 直到下次成功迁移（本地已记录 R-15）；完整备份、诊断与日志已脱敏。
+- **Actions 固定策略**：GitHub Actions 使用 major tag 并由 Dependabot 每周跟踪，未固定 commit SHA（已接受 R-16）。
+- **风险并非为零**：输入预算、URL 白名单与脱敏降低风险，但无法对第三方解码器 / 运行库漏洞或同账户恶意程序提供零风险保证；本地已解锁用户被视为可信边界内。
 
 ## 不在范围内
 

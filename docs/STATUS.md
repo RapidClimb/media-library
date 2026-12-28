@@ -29,7 +29,7 @@
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**275**（其中 `ui/`：**152**）
-- `tests/test_*.py` 测试文件：**178**
+- `tests/test_*.py` 测试文件：**179**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-27）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -59,6 +59,7 @@
 - 新增本页作为当前状态入口，并收敛文档索引。
 - 仓库卫生（2026-12-27）：清除 `.local` 下可再生缓存与一次性脚本；新增 `scripts/check_repo_hygiene.py` 并在 CI 执行；`.gitattributes` 统一 LF、`.gitignore` 补齐 coverage / 日志 / 临时文件模式；不删除保留的历史阶段证据与旧版清单。
 - 支持范围（2026-12-27）：仅保留 Python 3.14；CI 单版本 test job，必需检查收敛为 3.14 测试与 `package-windows` 两项。
+- 安全文档与回归集（2026-12-28）：新增 [architecture/SECURITY_MODEL.md](architecture/SECURITY_MODEL.md) 记录信任边界、威胁矩阵、备份范围与已接受残余风险；`SECURITY.md` 补齐支持版本、报告流程、凭据、供应链、备份范围、已知限制与可重复安全回归命令；`tests/test_security_regression.py` / `test_network_policy.py` / `test_supply_chain.py` 加入跨模块守卫，完整备份 manifest 拒绝 Windows 保留设备名 / 尾点空格并跳过链接式封面条目。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 

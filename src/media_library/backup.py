@@ -22,6 +22,7 @@ from typing import Any
 
 from . import __version__
 from .database import MIGRATIONS, Database, apply_migrations
+from .filesystem import directory_stat, regular_file_stat
 from .json_store import write_json_atomic
 from .operation_journal import OperationJournal
 from .paths import AppPaths
@@ -39,6 +40,17 @@ from .user_data import (
 
 logger = logging.getLogger(__name__)
 
+
+def _is_windows_safe_manifest_segment(segment: str) -> bool:
+    """Reject Windows device names, trailing dots/spaces and illegal characters."""
+    if not segment or segment != segment.rstrip(" ."):
+        return False
+    if any(char in _WINDOWS_FORBIDDEN_NAME_CHARS or ord(char) < 32 for char in segment):
+        return False
+    stem = segment.split(".", 1)[0].rstrip(" ").upper()
+    return stem not in _WINDOWS_RESERVED_NAMES
+
+
 FULL_BACKUP_FORMAT = "media-library-full-backup"
 FULL_BACKUP_VERSION = 2
 SUPPORTED_FULL_BACKUP_VERSIONS = (1, 2)
@@ -53,6 +65,12 @@ METADATA_IMPORT_ORIGINS = frozenset({"manual", "local", "provider"})
 MAX_FULL_BACKUP_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_FULL_BACKUP_ENTRIES = 50_000
 MAX_FULL_BACKUP_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"COM{index}" for index in range(1, 10)}
+    | {f"LPT{index}" for index in range(1, 10)}
+)
+_WINDOWS_FORBIDDEN_NAME_CHARS = frozenset('<>"|?*')
 MAX_METADATA_IMPORT_FILE_BYTES = 32 * 1024 * 1024
 MAX_METADATA_IMPORT_TABLES = 64
 MAX_METADATA_IMPORT_ROWS_PER_TABLE = 100_000
@@ -761,7 +779,7 @@ class BackupService:
                         continue
                     if spec.backup_inclusion is BackupInclusion.FILE:
                         source = spec.path_for(self.paths)
-                        if not source.is_file():
+                        if regular_file_stat(source) is None:
                             continue
                         staged = snapshot_root / spec.relative_path
                         if spec.id == "settings":
@@ -772,10 +790,13 @@ class BackupService:
                         entries[spec.relative_path] = staged
                     elif spec.backup_inclusion is BackupInclusion.DIRECTORY:
                         asset_dir = spec.path_for(self.paths)
-                        if not asset_dir.is_dir():
+                        if directory_stat(asset_dir) is None:
                             continue
                         for asset in sorted(asset_dir.iterdir()):
-                            if asset.is_file() and not asset.name.startswith("."):
+                            if (
+                                not asset.name.startswith(".")
+                                and regular_file_stat(asset) is not None
+                            ):
                                 name = f"{spec.relative_path}/{asset.name}"
                                 staged = snapshot_root / name
                                 _copy_snapshot_file(asset, staged)
@@ -867,6 +888,8 @@ class BackupService:
             normalized = name.replace("\\", "/")
             parts = normalized.split("/")
             if "\\" in name or ":" in name or any(part in ("", ".", "..") for part in parts):
+                raise BackupError(f"Full backup manifest has an unsafe path: {name}")
+            if any(not _is_windows_safe_manifest_segment(part) for part in parts):
                 raise BackupError(f"Full backup manifest has an unsafe path: {name}")
             if name not in file_entries and not (len(parts) == 2 and parts[0] in directory_entries):
                 raise BackupError(f"Full backup manifest has an unexpected path: {name}")

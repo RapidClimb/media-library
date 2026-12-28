@@ -7,7 +7,7 @@
 | 位置 | 内容 |
 |---|---|
 | 根目录（[README.md](README.md)、[STATUS.md](STATUS.md)、[ROADMAP.md](ROADMAP.md)、[CHANGELOG.md](CHANGELOG.md)） | 文档入口、当前状态、路线图、当前更新日志 |
-| [architecture/](architecture/) | 架构、产品决策、设计系统、日语 UI 术语、schema v25 设计 |
+| [architecture/](architecture/) | 架构、产品决策、设计系统、日语 UI 术语、安全模型与信任边界、schema v25 设计 |
 | [guides/](guides/) | 打包与发布、元数据、代码签名评估 |
 | [reference/](reference/) | 项目文件地图、性能基准、第三方组件与许可 |
 | [history/](history/) | 阶段历史、压缩前的 CHANGELOG / ROADMAP 完整归档 |
@@ -22,6 +22,7 @@
 | 接手开发 / 改代码 | [../CONTRIBUTING.md](../CONTRIBUTING.md) → [PROJECT_MAP.md](reference/PROJECT_MAP.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [ROADMAP.md](ROADMAP.md) 的「当前状态」与里程碑 |
 | 改 UI / 文案 | [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) → [JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 接元数据 / 在线来源 | [METADATA.md](guides/METADATA.md) → [DECISIONS.md](architecture/DECISIONS.md) §4 |
+| 安全 / 威胁边界 | [../SECURITY.md](../SECURITY.md) → [SECURITY_MODEL.md](architecture/SECURITY_MODEL.md) → [PROJECT_MAP.md](reference/PROJECT_MAP.md) |
 | 打包 / 发布 / 签名 | [PACKAGING.md](guides/PACKAGING.md) → [CODE_SIGNING.md](guides/CODE_SIGNING.md) → [CHANGELOG.md](CHANGELOG.md) 当前小节 → [releases/](releases/) |
 | 性能 / 基准 | [BENCHMARK.md](reference/BENCHMARK.md) |
 | 内部交接（本地忽略，不入库） | `docs/HANDOFF.md`（含当前事实速查、红线与接手步骤） |
