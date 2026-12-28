@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .filesystem import walk_without_links
+from .filesystem import directory_stat, regular_file_stat, walk_without_links
 from .library import LibraryItem
 from .path_identity import natural_key
 
@@ -97,10 +97,13 @@ def discover_media_files(item: LibraryItem) -> list[MediaFile]:
         return []
     root = Path(item.full_path)
     if item.kind != "folder":
-        if root.is_file() and Path(item.name).suffix.lower().lstrip(".") in extensions:
+        if (
+            Path(item.name).suffix.lower().lstrip(".") in extensions
+            and regular_file_stat(root) is not None
+        ):
             return [MediaFile(path=root, relative_path=item.name)]
         return []
-    if not root.is_dir():
+    if directory_stat(root) is None:
         return []
     found: list[MediaFile] = []
     for directory, _subdirectories, filenames in walk_without_links(

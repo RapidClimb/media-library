@@ -25,6 +25,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from ..filesystem import regular_file_stat
 from ..image_plugins import register_image_plugins
 from .local_sources import resolve_local_cover_path
 
@@ -177,7 +178,7 @@ def resolve_cover_source(
             )
         except ValueError:
             pass
-        if local_candidate is not None and local_candidate.is_file():
+        if local_candidate is not None and regular_file_stat(local_candidate) is not None:
             return CoverState(source="local", path=str(local_candidate), detail=str(local_relative))
     return CoverState(source="none")
 

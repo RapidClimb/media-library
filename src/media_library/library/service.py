@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import stat
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from ..database import Database
+from ..filesystem import entry_lstat, is_link_or_reparse
 from ..metadata.local_sources import discover_local_cover
 from ..paths import AppPaths
 from ..scan_rules import ScanRules, ScanRulesError
@@ -456,22 +458,31 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                 if ignored(entry.name):
                     skipped += 1
                     continue
-                try:
-                    is_directory = entry.is_dir()
-                    stat = entry.stat()
-                except OSError:
+                info = entry_lstat(entry)
+                if info is None:
                     failed += 1
                     logger.warning(
-                        "Skipping unreadable top-level entry %s", entry.path, exc_info=True
+                        "Skipping unreadable top-level entry %s in root %s",
+                        entry.name,
+                        root_id,
                     )
                     continue
+                if is_link_or_reparse(info):
+                    skipped += 1
+                    logger.warning(
+                        "Skipping linked or reparse top-level entry %s in root %s",
+                        entry.name,
+                        root_id,
+                    )
+                    continue
+                is_directory = stat.S_ISDIR(info.st_mode)
                 name = entry.name
                 kind = (
                     "folder" if is_directory else (Path(name).suffix.lower().lstrip(".") or "file")
                 )
                 title = name if is_directory else (Path(name).stem or name)
-                size_bytes = None if is_directory else int(stat.st_size)
-                modified_ns = int(stat.st_mtime_ns)
+                size_bytes = None if is_directory else int(info.st_size)
+                modified_ns = int(info.st_mtime_ns)
                 match = existing.get(name.casefold())
                 if match is not None:
                     item_id = int(match["id"])

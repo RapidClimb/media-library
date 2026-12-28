@@ -23,6 +23,7 @@ from __future__ import annotations
 import html
 import os
 import re
+import stat
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import BinaryIO
 from xml.etree import ElementTree as ET
 
+from ..filesystem import directory_stat, entry_stat, regular_file_stat
 from ..path_identity import natural_key
 from .models import METADATA_FIELD_MAX_LENGTHS, METADATA_FIELDS
 
@@ -898,16 +900,14 @@ def _extension(name: str) -> str:
 
 
 def _scandir_files(directory: Path) -> dict[str, str]:
-    """Return a casefolded-name -> actual-name map for top-level files."""
+    """Return a casefolded-name -> actual-name map for top-level regular files."""
     files: dict[str, str] = {}
     try:
         with os.scandir(directory) as iterator:
             for entry in iterator:
-                try:
-                    if entry.is_file():
-                        files.setdefault(entry.name.casefold(), entry.name)
-                except OSError:
-                    continue
+                info = entry_stat(entry)
+                if info is not None and stat.S_ISREG(info.st_mode):
+                    files.setdefault(entry.name.casefold(), entry.name)
     except OSError:
         return {}
     return files
@@ -942,7 +942,7 @@ def discover_local_cover(
 
     path = Path(item_path)
     if is_folder:
-        if not path.is_dir():
+        if directory_stat(path) is None:
             return None
         files = files_in(path)
         for stem in COVER_STEM_PRIORITY:
@@ -958,7 +958,7 @@ def discover_local_cover(
             if images:
                 return images[0]
         return None
-    if not path.is_file():
+    if regular_file_stat(path) is None:
         return None
     extension = _extension(path.name)
     if category == "images" and extension in IMAGE_EXTENSIONS:

@@ -7,10 +7,11 @@ import os
 import sqlite3
 import stat
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..filesystem import entry_stat
+from ..filesystem import entry_lstat, entry_stat, is_link_or_reparse
 from ..library import is_ignored_name
 from ..path_identity import extension_key, natural_key, normalize_relative_key
 from .models import (
@@ -30,6 +31,17 @@ from .service_common import (
     _source_key,
     _utc_now,
 )
+
+
+@dataclass(slots=True)
+class _TopDiscovery:
+    """Top-level discovery split into safe entries, ignore count and errors."""
+
+    discovered: dict[str, os.DirEntry[str]]
+    kinds: dict[str, str]
+    ignored: int
+    preserved: set[str]
+    errors: list[str]
 
 
 class MixedScanMixin:
@@ -179,30 +191,44 @@ class MixedScanMixin:
         top_entries: list[os.DirEntry[str]],
         existing_by_key: dict[str, Any],
         ignored: dict[str, str],
-    ) -> tuple[dict[str, os.DirEntry[str]], dict[str, str], int]:
+    ) -> _TopDiscovery:
         discovered: dict[str, os.DirEntry[str]] = {}
         discovered_kind: dict[str, str] = {}
         ignored_count = 0
+        preserved: set[str] = set()
+        errors: list[str] = []
         for entry in top_entries:
             name = entry.name
             if is_ignored_name(name):
                 continue
-            info = entry_stat(entry)
+            key = _source_key(name)
+            info = entry_lstat(entry)
             if info is None:
+                # Permission/transient stat failure: never treat it as a
+                # confirmed removal of an existing collection.
+                preserved.add(key)
+                errors.append(f"Cannot inspect top-level entry {name}")
+                continue
+            if is_link_or_reparse(info):
+                preserved.add(key)
+                errors.append(f"Skipping linked or reparse top-level entry {name}")
                 continue
             if stat.S_ISDIR(info.st_mode):
                 kind = "folder"
-            elif stat.S_ISREG(info.st_mode) and _file_category(name) is not None:
+            elif stat.S_ISREG(info.st_mode):
+                if _file_category(name) is None:
+                    continue
                 kind = "loose_file"
             else:
+                preserved.add(key)
+                errors.append(f"Unsupported top-level entry type {name}")
                 continue
-            key = _source_key(name)
             if key in ignored and not (key in existing_by_key and ignored[key] == "member"):
                 ignored_count += 1
                 continue
             discovered[key] = entry
             discovered_kind[key] = kind
-        return discovered, discovered_kind, ignored_count
+        return _TopDiscovery(discovered, discovered_kind, ignored_count, preserved, errors)
 
     @staticmethod
     def _remove_missing_collections(
@@ -210,11 +236,12 @@ class MixedScanMixin:
         existing_by_key: dict[str, Any],
         discovered: dict[str, os.DirEntry[str]],
         ignored: dict[str, str],
+        preserved: set[str] | None = None,
     ) -> tuple[int, int]:
         removed = 0
         ignored_count = 0
         for key, row in list(existing_by_key.items()):
-            if key in discovered:
+            if key in discovered or (preserved is not None and key in preserved):
                 continue
             if key in ignored:
                 ignored_count += 1
@@ -505,11 +532,13 @@ class MixedScanMixin:
                 "SELECT * FROM mixed_collections ORDER BY id"
             ).fetchall()
             existing_by_key = {str(row["source_key"]): row for row in existing_rows}
-            discovered, discovered_kind, ignored_count = self._discover_top_entries(
-                top_entries, existing_by_key, ignored
-            )
+            top = self._discover_top_entries(top_entries, existing_by_key, ignored)
+            discovered = top.discovered
+            discovered_kind = top.kinds
+            ignored_count = top.ignored
+            errors.extend(top.errors)
             removed, extra_ignored = self._remove_missing_collections(
-                connection, existing_by_key, discovered, ignored
+                connection, existing_by_key, discovered, ignored, top.preserved
             )
             ignored_count += extra_ignored
 

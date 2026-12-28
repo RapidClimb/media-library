@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .database import Database, escape_like
-from .filesystem import walk_without_links
+from .filesystem import directory_stat, regular_file_stat, walk_without_links
 from .library.models import IGNORED_NAMES, item_is_missing
 from .search_index import (
     TEXT_SHORT_TABLE,
@@ -180,33 +180,27 @@ class FullTextIndex:
             return None
         base = Path(item.full_path)
         if item.kind != "folder":
-            if not base.is_file():
+            info = regular_file_stat(base)
+            if info is None:
                 return None
             kind = source_kind_for(item.name)
             if kind is None or (item.category == "games" and is_book_source(item.name)):
                 return []
-            try:
-                stat = base.stat()
-            except OSError:
-                return None
             return [
                 _Candidate(
                     item_id=item.id,
                     path=base,
                     relative_path=item.name,
                     source_kind=kind,
-                    file_size=int(stat.st_size),
-                    modified_ns=int(stat.st_mtime_ns),
+                    file_size=int(info.st_size),
+                    modified_ns=int(info.st_mtime_ns),
                 )
             ]
-        if not base.is_dir():
+        folder_info = directory_stat(base)
+        if folder_info is None:
             self._folder_listing_cache.pop(base, None)
             return None
-        try:
-            folder_mtime_ns = int(base.stat().st_mtime_ns)
-        except OSError:
-            self._folder_listing_cache.pop(base, None)
-            return None
+        folder_mtime_ns = int(folder_info.st_mtime_ns)
         cached = self._folder_listing_cache.get(base)
         if cached is not None and cached[0] == folder_mtime_ns:
             found = cached[1]
@@ -235,11 +229,8 @@ class FullTextIndex:
         candidates: list[_Candidate] = []
         for relative, kind in found[:MAX_SOURCES_PER_ITEM]:
             full = base / relative
-            try:
-                stat = full.stat()
-            except OSError:
-                continue
-            if not full.is_file():
+            info = regular_file_stat(full)
+            if info is None:
                 continue
             candidates.append(
                 _Candidate(
@@ -247,8 +238,8 @@ class FullTextIndex:
                     path=full,
                     relative_path=relative,
                     source_kind=kind,
-                    file_size=int(stat.st_size),
-                    modified_ns=int(stat.st_mtime_ns),
+                    file_size=int(info.st_size),
+                    modified_ns=int(info.st_mtime_ns),
                 )
             )
         return candidates

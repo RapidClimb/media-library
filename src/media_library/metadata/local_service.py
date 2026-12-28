@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ..database import Database
+from ..filesystem import entry_stat, regular_file_stat
 from ..path_identity import natural_key
 from ..paths import AppPaths
 from ..settings import AppSettings
@@ -154,11 +156,9 @@ class LocalMetadataService:
         try:
             with os.scandir(directory) as iterator:
                 for entry in iterator:
-                    try:
-                        if entry.is_file():
-                            names.append(entry.name)
-                    except OSError:
-                        continue
+                    info = entry_stat(entry)
+                    if info is not None and stat.S_ISREG(info.st_mode):
+                        names.append(entry.name)
         except OSError:
             return []
         return sorted(names, key=natural_key)
@@ -169,9 +169,10 @@ class LocalMetadataService:
 
     @staticmethod
     def _read_limited(path: Path, limit: int) -> bytes | None:
+        info = regular_file_stat(path)
+        if info is None or info.st_size > limit:
+            return None
         try:
-            if not path.is_file() or path.stat().st_size > limit:
-                return None
             with path.open("rb") as handle:
                 data = handle.read(limit + 1)
         except OSError:
