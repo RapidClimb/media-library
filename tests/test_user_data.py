@@ -180,7 +180,7 @@ def test_manifest_validation_rejects_unsafe_or_duplicate_specs() -> None:
         )
 
 
-def test_full_backup_v1_entries_come_from_the_manifest(tmp_path: Path) -> None:
+def test_full_backup_v2_entries_come_from_the_manifest(tmp_path: Path) -> None:
     context = bootstrap(tmp_path / "home", console_log=False)
     context.settings_store.save(dataclasses.replace(context.settings_store.load(), language="en"))
     context.playback_volumes.set(context.paths.home / "m.mp4", 12)
@@ -191,18 +191,20 @@ def test_full_backup_v1_entries_come_from_the_manifest(tmp_path: Path) -> None:
 
     package = context.backup_service.backup_full()
     with zipfile.ZipFile(package) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
         names = set(archive.namelist())
+    assert manifest["version"] == 2
     assert {
         "manifest.json",
         "library.db",
         "config.json",
         "playback_volumes.json",
         "covers/one.png",
+        f"bookmark_icons/{icon_filename}",
     } <= names
-    assert not any(name.startswith("bookmark_icons/") for name in names)
     expected = frozenset(
         spec.relative_path
-        for spec in full_backup_specs(1)
+        for spec in full_backup_specs(2)
         if spec.backup_inclusion is BackupInclusion.FILE
     )
     assert expected == {"library.db", "config.json", "playback_volumes.json"}

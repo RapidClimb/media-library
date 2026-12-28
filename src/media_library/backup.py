@@ -36,7 +36,8 @@ from .user_data import (
 logger = logging.getLogger(__name__)
 
 FULL_BACKUP_FORMAT = "media-library-full-backup"
-FULL_BACKUP_VERSION = 1
+FULL_BACKUP_VERSION = 2
+SUPPORTED_FULL_BACKUP_VERSIONS = (1, 2)
 FULL_BACKUP_SUFFIX = ".mlfull.zip"
 ALLOWED_FULL_BACKUP_ENTRIES = frozenset(
     spec.relative_path
@@ -159,6 +160,61 @@ class _MetadataImportPlan:
     unchanged_fields: int
     conflicts: tuple[MetadataImportConflict, ...]
     changed_item_ids: tuple[int, ...]
+
+
+def _copy_snapshot_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
+
+
+def _verify_written_package(path: Path, manifest_bytes: bytes, manifest: dict[str, Any]) -> None:
+    """Re-open a freshly written zip and verify entries, sizes and hashes."""
+    files: dict[str, Any] = manifest["files"]
+    expected_names = {"manifest.json", *files}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_FULL_BACKUP_ENTRIES:
+                raise BackupError("Full backup verification failed: too many entries")
+            names = [info.filename for info in infos]
+            if len(names) != len(set(names)) or set(names) != expected_names:
+                raise BackupError("Full backup verification failed: unexpected entries")
+            with archive.open("manifest.json") as handle:
+                stored_manifest = handle.read(MAX_FULL_BACKUP_MANIFEST_BYTES + 1)
+            if stored_manifest != manifest_bytes:
+                raise BackupError("Full backup verification failed: manifest mismatch")
+            for name, info in files.items():
+                expected_size = int(info["size"])
+                expected_digest = str(info["sha256"]).lower()
+                digest = hashlib.sha256()
+                written = 0
+                with archive.open(name) as member:
+                    while True:
+                        chunk = member.read(_ZIP_COPY_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > expected_size:
+                            raise BackupError(
+                                f"Full backup verification failed: size mismatch for {name}"
+                            )
+                        digest.update(chunk)
+                if written != expected_size or digest.hexdigest() != expected_digest:
+                    raise BackupError(
+                        f"Full backup verification failed: checksum mismatch for {name}"
+                    )
+    except BackupError:
+        raise
+    except (
+        zipfile.BadZipFile,
+        OSError,
+        RuntimeError,
+        NotImplementedError,
+        ValueError,
+        EOFError,
+        zlib.error,
+    ) as exc:
+        raise BackupError(f"Full backup verification failed: {exc}") from exc
 
 
 def _sha256_file(path: Path) -> str:
@@ -409,29 +465,40 @@ class BackupService:
             destination.parent.mkdir(parents=True, exist_ok=True)
         try:
             with tempfile.TemporaryDirectory(prefix="ml-full-backup-") as tmp:
-                snapshot = Path(tmp) / library.relative_path
+                # Every source is copied into a private snapshot first; the
+                # manifest hashes and the zip both read only those fixed copies
+                # so concurrent live edits cannot produce an unrecoverable zip.
+                snapshot_root = Path(tmp) / "snapshot"
+                snapshot_root.mkdir(parents=True, exist_ok=True)
+                snapshot = snapshot_root / library.relative_path
                 connection = self.database.connect()
                 try:
                     self._write_verified_snapshot(connection, snapshot)
                 finally:
                     connection.close()
-                entries: dict[str, Path] = {}
+                entries: dict[str, Path] = {library.relative_path: snapshot}
                 for spec in full_backup_specs(FULL_BACKUP_VERSION, resolved):
+                    if spec.id == library.id:
+                        continue
                     if spec.backup_inclusion is BackupInclusion.FILE:
-                        if spec.id == library.id:
-                            entries[spec.relative_path] = snapshot
-                            continue
                         source = spec.path_for(self.paths)
-                        if source.is_file():
-                            entries[spec.relative_path] = source
+                        if not source.is_file():
+                            continue
+                        staged = snapshot_root / spec.relative_path
+                        _copy_snapshot_file(source, staged)
+                        self._validate_staged_optional_file(spec, staged)
+                        entries[spec.relative_path] = staged
                     elif spec.backup_inclusion is BackupInclusion.DIRECTORY:
                         asset_dir = spec.path_for(self.paths)
                         if not asset_dir.is_dir():
                             continue
                         for asset in sorted(asset_dir.iterdir()):
                             if asset.is_file() and not asset.name.startswith("."):
-                                entries[f"{spec.relative_path}/{asset.name}"] = asset
-                manifest = {
+                                name = f"{spec.relative_path}/{asset.name}"
+                                staged = snapshot_root / name
+                                _copy_snapshot_file(asset, staged)
+                                entries[name] = staged
+                manifest: dict[str, Any] = {
                     "format": FULL_BACKUP_FORMAT,
                     "version": FULL_BACKUP_VERSION,
                     "app_version": __version__,
@@ -445,15 +512,21 @@ class BackupService:
                 # Refuse to create a package that restore_full_backup() would
                 # reject. manifest.json itself also counts toward the zip limit.
                 self._validate_full_manifest(manifest, specs=resolved)
+                manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+                if len(manifest_bytes) > MAX_FULL_BACKUP_MANIFEST_BYTES:
+                    raise BackupError("Full backup manifest is too large")
+                declared_size = len(manifest_bytes) + sum(
+                    int(info["size"]) for info in manifest["files"].values()
+                )
+                if declared_size > MAX_FULL_BACKUP_UNCOMPRESSED_BYTES:
+                    raise BackupError("Full backup package is too large to restore")
                 temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
                 try:
                     with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
-                        archive.writestr(
-                            "manifest.json",
-                            json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
-                        )
+                        archive.writestr("manifest.json", manifest_bytes)
                         for name, path in entries.items():
                             archive.write(path, name)
+                    _verify_written_package(temporary, manifest_bytes, manifest)
                     os.replace(temporary, destination)
                 finally:
                     temporary.unlink(missing_ok=True)
@@ -463,6 +536,15 @@ class BackupService:
             raise BackupError(f"Could not create full backup: {exc}") from exc
         logger.info("Full backup created: %s", destination)
         return destination
+
+    @staticmethod
+    def _validate_staged_optional_file(spec: UserDataSpec, staged: Path) -> None:
+        if spec.validator is None:
+            return
+        try:
+            spec.validator(staged)
+        except ValueError as exc:
+            raise BackupError(f"Full backup {spec.relative_path} is invalid: {exc}") from exc
 
     @staticmethod
     def _validate_full_manifest(
@@ -476,10 +558,10 @@ class BackupService:
         version = manifest.get("version")
         if isinstance(version, bool) or not isinstance(version, int):
             raise BackupError("Full backup package has no valid version")
-        if version != FULL_BACKUP_VERSION:
+        if version not in SUPPORTED_FULL_BACKUP_VERSIONS:
+            supported = ", ".join(f"v{value}" for value in SUPPORTED_FULL_BACKUP_VERSIONS)
             raise BackupError(
-                f"Unsupported full backup package version v{version} "
-                f"(supported v{FULL_BACKUP_VERSION})"
+                f"Unsupported full backup package version v{version} (supported {supported})"
             )
         files = manifest.get("files")
         library_name = user_data_spec("library", resolved).relative_path

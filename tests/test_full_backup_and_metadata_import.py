@@ -80,7 +80,7 @@ def test_full_backup_restores_database_settings_covers_and_volumes_in_isolation(
         assert {"covers/manual-1.png", "covers/provider-c.jpg"} <= names
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["format"] == FULL_BACKUP_FORMAT
-        assert manifest["version"] == 1
+        assert manifest["version"] == 2
 
     target, target_home, _target_media = _world(tmp_path, "target", folder="旧作品")
     target.settings_store.save(
