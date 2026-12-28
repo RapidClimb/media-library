@@ -1288,6 +1288,7 @@
   "maintenance.overview.roots": "Roots: online {online} / volume offline {offline} / path missing {missing}",
   "maintenance.overview.roots_tooltip": "Root states: online; volume offline (normally offline); path missing (the volume is online but its folder is gone, so it can be relocated).",
   "maintenance.refresh": "Refresh",
+  "maintenance.attention.summary": "Operations need attention: {count} ({kinds}). Check the related files or backups before continuing.",
   "maintenance.refresh_failed": "Could not read the collection state: {detail}",
   "maintenance.relink.button": "Relink…",
   "maintenance.relink.confirm": "Relink the missing item “{source}” to this candidate:\n\nOld path: {source_path}\nNew path: {candidate_path}\n\nMatch: identical {algo} fingerprint.\nThe old item keeps its id, tags, rating, and history. If the candidate already has user data, the relink is refused instead of merging automatically. Only the catalog database changes; no file on disk is moved. Continue?",

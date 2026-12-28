@@ -19,6 +19,7 @@ from ..maintenance import (
     MaintenanceHistoryRecord,
     RootHealth,
 )
+from ..operation_journal import Operation, OperationJournalError
 from .dialog_base import ToolDialog
 from .formatting import format_local_time
 from .maintenance_dialog_common import _HISTORY_KINDS
@@ -33,6 +34,7 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
 
     if TYPE_CHECKING:
         _all_items: dict[int, LibraryItem]
+        _attention_label: Any
         _candidate_source_id: int | None
         _clear_candidates: Any
         _context: Any
@@ -49,6 +51,7 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
         _history_empty: Any
         _history_list: Any
         _history_stack: Any
+        _journal: Any
         _library: Any
         _maintenance: Any
         _missing_empty: Any
@@ -85,6 +88,12 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
         previous_missing_id = previous_missing.id if previous_missing is not None else None
         previous_history_id = self._selected_history_id()
         try:
+            self._journal.reconcile()
+            attention = self._journal.needs_attention()
+        except OperationJournalError, sqlite3.Error:
+            logger.exception("Could not reconcile the operation journal")
+            attention = ()
+        try:
             health = self._maintenance.list_root_health()
             missing_items = self._library.list_items("all", availability="missing")
             all_items = self._library.list_items()
@@ -93,6 +102,7 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
             logger.exception("Could not refresh the maintenance dialog")
             self._show_status(self._t("maintenance.refresh_failed", detail=str(exc)), error=True)
             return False
+        self._update_attention(attention)
         self._health = list(health)
         self._missing_items = list(missing_items)
         self._all_items = {item.id: item for item in all_items}
@@ -110,6 +120,21 @@ class MaintenanceDialogPopulateMixin(ToolDialog):
         self._update_overview()
         self._update_action_buttons()
         return True
+
+    def _update_attention(self, operations: tuple[Operation, ...]) -> None:
+        if operations:
+            kinds = ", ".join(sorted({operation.kind for operation in operations}))
+            self._attention_label.setText(
+                self._t(
+                    "maintenance.attention.summary",
+                    count=len(operations),
+                    kinds=kinds,
+                )
+            )
+            self._attention_label.setVisible(True)
+        else:
+            self._attention_label.clear()
+            self._attention_label.setVisible(False)
 
     def _populate_roots(self, *, select_root_id: int | None) -> None:
         t = self._t

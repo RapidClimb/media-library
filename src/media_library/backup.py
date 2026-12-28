@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import tempfile
 import threading
+import uuid
 import zipfile
 import zlib
 from collections.abc import Sequence
@@ -21,6 +22,7 @@ from typing import Any
 from . import __version__
 from .database import MIGRATIONS, Database, apply_migrations
 from .json_store import write_json_atomic
+from .operation_journal import OperationJournal
 from .paths import AppPaths
 from .portable_metadata import PortableExportResult, write_portable_package
 from .search_index import sync_items
@@ -244,6 +246,7 @@ class BackupService:
     def __init__(self, database: Database, paths: AppPaths) -> None:
         self.database = database
         self.paths = paths
+        self.journal = OperationJournal(database)
 
     @property
     def backups_dir(self) -> Path:
@@ -390,31 +393,50 @@ class BackupService:
             if destination.exists():
                 raise BackupError(f"Export destination already exists: {destination}")
             destination.parent.mkdir(parents=True, exist_ok=True)
-        connection = self.database.connect()
+        op_key = f"metadata-export:{uuid.uuid4()}"
+        op_id = self.journal.begin(
+            "metadata-export",
+            op_key,
+            {"format": "metadata-json", "version": 2},
+        )
+        self.journal.mark_prepared(op_id)
         try:
-            # One explicit read transaction gives every table the same
-            # snapshot, even while the watcher or a metadata sync writes.
-            connection.execute("BEGIN")
-            tables: dict[str, list[dict[str, object]]] = {}
-            for table in _EXPORT_TABLES:
-                rows = connection.execute(f'SELECT * FROM "{table}"').fetchall()
-                tables[table] = [dict(row) for row in rows]
-            connection.commit()
-        except Exception:
-            connection.rollback()
+            connection = self.database.connect()
+            try:
+                # One explicit read transaction gives every table the same
+                # snapshot, even while the watcher or a metadata sync writes.
+                connection.execute("BEGIN")
+                tables: dict[str, list[dict[str, object]]] = {}
+                for table in _EXPORT_TABLES:
+                    rows = connection.execute(f'SELECT * FROM "{table}"').fetchall()
+                    tables[table] = [dict(row) for row in rows]
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
+            payload = {
+                "format": "media-library-metadata",
+                "version": 2,
+                "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "tables": tables,
+            }
+            try:
+                write_json_atomic(destination, payload)
+            except OSError as exc:
+                raise BackupError(f"Could not export metadata: {exc}") from exc
+        except Exception as exc:
+            try:
+                self.journal.mark_failed(op_id, f"{type(exc).__name__}: {exc}", retryable=True)
+            except Exception:
+                logger.exception("Could not record failed metadata export")
             raise
-        finally:
-            connection.close()
-        payload = {
-            "format": "media-library-metadata",
-            "version": 2,
-            "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "tables": tables,
-        }
         try:
-            write_json_atomic(destination, payload)
-        except OSError as exc:
-            raise BackupError(f"Could not export metadata: {exc}") from exc
+            self.journal.mark_applied(op_id, "export", detail=destination.name)
+            self.journal.mark_done(op_id)
+        except Exception:
+            logger.exception("Could not finalize metadata export journal")
         logger.info("Metadata exported: %s", destination)
         return destination
 
@@ -434,7 +456,26 @@ class BackupService:
             if destination.exists():
                 raise BackupError(f"Export destination already exists: {destination}")
             destination.parent.mkdir(parents=True, exist_ok=True)
-        result = write_portable_package(self.database, destination, archive=archive)
+        op_key = f"portable-export:{uuid.uuid4()}"
+        op_id = self.journal.begin(
+            "portable-export",
+            op_key,
+            {"format": "portable-metadata", "archive": bool(archive)},
+        )
+        self.journal.mark_prepared(op_id)
+        try:
+            result = write_portable_package(self.database, destination, archive=archive)
+        except Exception as exc:
+            try:
+                self.journal.mark_failed(op_id, f"{type(exc).__name__}: {exc}", retryable=True)
+            except Exception:
+                logger.exception("Could not record failed portable metadata export")
+            raise
+        try:
+            self.journal.mark_applied(op_id, "export", detail="archive" if archive else "directory")
+            self.journal.mark_done(op_id)
+        except Exception:
+            logger.exception("Could not finalize portable metadata export journal")
         logger.info(
             "Portable metadata exported: %s (%d sidecars, %d skipped)",
             result.package,
@@ -715,15 +756,34 @@ class BackupService:
         manifest: dict[str, Any],
         *,
         specs: Sequence[UserDataSpec] | None = None,
+        journal: OperationJournal | None = None,
+        operation_key: str | None = None,
+        operation_payload: dict[str, Any] | None = None,
     ) -> None:
         resolved = resolve_user_data_specs(specs)
         library = user_data_spec("library", resolved)
+        restored_op_id: int | None = None
         source_db = sqlite3.connect(str(staging / library.relative_path))
         try:
             destination = self.database.connect()
             try:
                 source_db.backup(destination)
                 apply_migrations(destination, MIGRATIONS)
+                if journal is not None and operation_key is not None:
+                    restored_op_id = journal.begin(
+                        "full-restore",
+                        operation_key,
+                        operation_payload or {},
+                        connection=destination,
+                    )
+                    journal.mark_prepared(restored_op_id, connection=destination)
+                    journal.mark_applied(
+                        restored_op_id,
+                        "database",
+                        detail=library.relative_path,
+                        connection=destination,
+                    )
+                    destination.commit()
             finally:
                 destination.close()
         finally:
@@ -738,6 +798,8 @@ class BackupService:
                 and spec.relative_path in files
             ):
                 self._copy_atomic(staging / spec.relative_path, spec.path_for(self.paths))
+                if journal is not None and restored_op_id is not None:
+                    journal.mark_applied(restored_op_id, spec.id, detail=spec.relative_path)
             elif (
                 spec.backup_inclusion is BackupInclusion.DIRECTORY
                 and spec.restore_policy is RestorePolicy.REPLACE_DIRECTORY
@@ -748,10 +810,18 @@ class BackupService:
                     if existing.is_file() and not existing.name.startswith("."):
                         existing.unlink()
                 prefix = f"{spec.relative_path}/"
+                copied = 0
                 for name in sorted(files):
                     if not name.startswith(prefix):
                         continue
                     self._copy_atomic(staging / name, asset_dir / name[len(prefix) :])
+                    copied += 1
+                if journal is not None and restored_op_id is not None:
+                    journal.mark_applied(
+                        restored_op_id,
+                        spec.id,
+                        detail=f"{spec.relative_path} ({copied} files)",
+                    )
 
     def restore_full_backup(
         self, source: Path, *, specs: Sequence[UserDataSpec] | None = None
@@ -776,13 +846,49 @@ class BackupService:
                 raise BackupError(
                     f"Could not create a safety backup; nothing was restored. {exc}"
                 ) from exc
+            op_key = f"full-restore:{uuid.uuid4()}"
+            op_payload = {
+                "source_name": source_path.name,
+                "version": int(manifest["version"]),
+                "safety_backup_name": safety.name,
+                "files": len(manifest["files"]),
+            }
             try:
-                self._apply_full_restore(staging, manifest, specs=resolved)
+                op_id = self.journal.begin("full-restore", op_key, op_payload)
+                self.journal.mark_prepared(op_id)
+            except Exception as exc:
+                raise BackupError(
+                    f"Could not record the restore operation; nothing was restored. {exc}"
+                ) from exc
+            try:
+                self._apply_full_restore(
+                    staging,
+                    manifest,
+                    specs=resolved,
+                    journal=self.journal,
+                    operation_key=op_key,
+                    operation_payload=op_payload,
+                )
             except Exception as exc:
                 logger.exception("Full backup restore failed; safety backup: %s", safety)
+                try:
+                    current = self.journal.get_by_key(op_key)
+                    if current is not None and current.state != "done":
+                        self.journal.mark_needs_attention(
+                            current.id,
+                            f"Full restore failed: {type(exc).__name__}: {exc}"[:600],
+                        )
+                except Exception:
+                    logger.exception("Could not record failed full restore operation")
                 raise BackupError(
                     f"Could not restore full backup. Safety backup: {safety}. Error: {exc}"
                 ) from exc
+            try:
+                current = self.journal.get_by_key(op_key)
+                if current is not None and current.state != "done":
+                    self.journal.mark_done(current.id)
+            except Exception:
+                logger.exception("Could not finalize full restore operation journal")
         logger.info("Full backup restored from %s (safety backup %s)", source_path, safety)
         return FullRestoreResult(
             restored_from=source_path,
@@ -1024,6 +1130,13 @@ class BackupService:
     def import_metadata(self, source: Path) -> MetadataImportResult:
         """Merge exported metadata fields; existing manual fields always win."""
         payload = self._read_metadata_export(source)
+        op_key = f"metadata-import:{uuid.uuid4()}"
+        op_id = self.journal.begin(
+            "metadata-import",
+            op_key,
+            {"source_name": Path(source).name},
+        )
+        self.journal.mark_prepared(op_id)
         connection = self.database.connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -1052,9 +1165,29 @@ class BackupService:
                 )
             if plan.changed_item_ids:
                 sync_items(connection, list(plan.changed_item_ids))
+            self.journal.update_payload(
+                op_id,
+                {
+                    "matched_items": plan.matched_items,
+                    "applied_fields": len(plan.operations),
+                    "skipped_conflicts": len(plan.conflicts),
+                },
+                connection=connection,
+            )
+            self.journal.mark_applied(
+                op_id,
+                "metadata",
+                detail=f"{len(plan.operations)} fields",
+                connection=connection,
+            )
+            self.journal.mark_done(op_id, connection=connection)
             connection.commit()
-        except Exception:
+        except Exception as exc:
             connection.rollback()
+            try:
+                self.journal.mark_failed(op_id, f"{type(exc).__name__}: {exc}", retryable=True)
+            except Exception:
+                logger.exception("Could not record failed metadata import")
             raise
         finally:
             connection.close()

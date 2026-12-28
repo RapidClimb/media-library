@@ -1288,6 +1288,7 @@
   "maintenance.overview.roots": "根目录：在线 {online} / 卷未连接 {offline} / 路径缺失 {missing}",
   "maintenance.overview.roots_tooltip": "根目录状态：在线可用；卷未连接（正常离线）；路径缺失（卷在线但目录不在，可重新定位）。",
   "maintenance.refresh": "重新读取",
+  "maintenance.attention.summary": "有操作需要人工检查：{count} 项（{kinds}）。请核对相关文件或备份后再继续。",
   "maintenance.refresh_failed": "读取馆藏状态失败：{detail}",
   "maintenance.relink.button": "确认归位…",
   "maintenance.relink.confirm": "把缺失条目「{source}」归位到这个候选：\n\n旧路径：{source_path}\n新路径：{candidate_path}\n\n匹配依据：指纹 {algo} 完全一致。\n旧条目会保留 ID、标签、评分与历史；若候选已有用户数据，归位会被拒绝，不会自动合并。只修改馆藏数据库，不移动磁盘文件。继续吗？",

@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import shutil
+import sqlite3
 import stat
 import threading
 import uuid
@@ -18,6 +19,7 @@ from typing import cast
 from .database import Database
 from .filesystem import is_link_or_reparse
 from .library import FOLDER_CATEGORIES
+from .operation_journal import OperationJournal, OperationJournalError
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,7 @@ class MoveResult:
     bytes_moved: int
     message: str | None
     record_id: int | None
+    operation_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +99,7 @@ class UndoMoveResult:
     method: str
     file_count: int
     bytes_moved: int
+    operation_id: int | None = None
 
 
 def _utc_now() -> str:
@@ -233,6 +237,7 @@ class MoveService:
     def __init__(self, database: Database, inbox_dir: Path | str) -> None:
         self.database = database
         self.inbox_dir = Path(inbox_dir)
+        self.journal = OperationJournal(database)
         self._active_moves_lock = threading.Lock()
         self._active_moves: dict[int, ActiveMove] = {}
         self._active_move_seq = 0
@@ -333,17 +338,80 @@ class MoveService:
                 "Choose the destination again."
             )
 
-    def execute_move(self, plan: MovePlan) -> MoveResult:
+    def _existing_move_result(self, idempotency_key: str, plan: MovePlan) -> MoveResult | None:
+        existing = self.journal.get_by_key(idempotency_key)
+        if existing is None:
+            return None
+        if existing.kind != "move":
+            raise MoveError("This idempotency key belongs to a different operation.")
+        data = existing.payload
+        same_plan = str(data.get("source_path") or "") == str(plan.source) and str(
+            data.get("destination_path") or ""
+        ) == str(plan.destination)
+        if existing.state == "done":
+            if not same_plan:
+                raise MoveError("This idempotency key was already used for a different move.")
+            return MoveResult(
+                plan=plan,
+                method=str(data.get("method") or "rename"),
+                status=str(data.get("status") or "completed"),
+                file_count=int(data.get("file_count") or 0),
+                bytes_moved=int(data.get("bytes_moved") or 0),
+                message=data.get("message") if isinstance(data.get("message"), str) else None,
+                record_id=(int(data["record_id"]) if data.get("record_id") is not None else None),
+                operation_id=existing.id,
+            )
+        if existing.state == "failed":
+            raise MoveError(
+                "A move with this idempotency key already failed; check the source and "
+                "destination before starting a new move."
+            )
+        raise MoveError(
+            "A move with this idempotency key is already in progress or was interrupted; "
+            "inspect the operation journal before retrying."
+        )
+
+    def execute_move(self, plan: MovePlan, *, idempotency_key: str | None = None) -> MoveResult:
+        if idempotency_key is not None:
+            existing_result = self._existing_move_result(idempotency_key, plan)
+            if existing_result is not None:
+                return existing_result
         self._validate_plan(plan)
         source = Path(plan.source)
         destination = Path(plan.destination)
         started_at = _utc_now()
+        try:
+            file_count, total_bytes = _tree_stats(source)
+        except OSError as exc:
+            raise MoveError(f"Could not inspect source: {exc}") from exc
+        op_key = idempotency_key or f"move:{uuid.uuid4()}"
+        op_payload = {
+            "category": plan.category,
+            "source_path": str(source),
+            "destination_path": str(destination),
+            "original_name": plan.original_name,
+            "final_name": plan.final_name,
+            "conflict_renamed": bool(plan.conflict_renamed),
+            "method": "rename",
+            "status": "pending",
+            "started_at": started_at,
+        }
+        try:
+            op_id = self.journal.begin("move", op_key, op_payload)
+            current = self.journal.get(op_id)
+            if current is not None and current.state != "intent":
+                if idempotency_key is not None:
+                    existing_result = self._existing_move_result(idempotency_key, plan)
+                    if existing_result is not None:
+                        return existing_result
+                raise MoveError(
+                    "A move with this idempotency key is already in progress or was interrupted."
+                )
+            self.journal.mark_prepared(op_id)
+        except (OperationJournalError, sqlite3.Error) as exc:
+            raise MoveError("Could not record the move operation before starting.") from exc
         active_id = self._begin_active_move("move", plan, "rename", started_at)
         try:
-            try:
-                file_count, total_bytes = _tree_stats(source)
-            except OSError as exc:
-                raise MoveError(f"Could not inspect source: {exc}") from exc
             method = "rename"
             try:
                 try:
@@ -359,38 +427,117 @@ class MoveService:
             except Exception as exc:
                 error_message = f"{type(exc).__name__}: {exc}"[:600]
                 logger.exception("Safe move failed: %s -> %s", source, destination)
+                moved_unexpectedly = os.path.lexists(destination) and not os.path.lexists(source)
                 try:
-                    self._record(
-                        plan,
-                        method,
-                        "failed",
-                        0,
-                        0,
-                        error_message,
-                        started_at,
-                        _utc_now(),
-                    )
+                    with self.database.connection() as connection:
+                        try:
+                            connection.execute("BEGIN IMMEDIATE")
+                            self._record_on(
+                                connection,
+                                plan,
+                                method,
+                                "failed",
+                                0,
+                                0,
+                                error_message,
+                                started_at,
+                                _utc_now(),
+                            )
+                            if moved_unexpectedly:
+                                self.journal.mark_applied(
+                                    op_id,
+                                    "filesystem",
+                                    detail=f"{method}:unverified",
+                                    connection=connection,
+                                )
+                                self.journal.mark_needs_attention(
+                                    op_id, error_message, connection=connection
+                                )
+                            else:
+                                self.journal.mark_failed(
+                                    op_id,
+                                    error_message,
+                                    retryable=True,
+                                    connection=connection,
+                                )
+                            connection.commit()
+                        except Exception:
+                            connection.rollback()
+                            raise
                 except Exception:
                     logger.exception("Could not persist failed move history")
+                    try:
+                        if moved_unexpectedly:
+                            self.journal.mark_applied(
+                                op_id, "filesystem", detail=f"{method}:unverified"
+                            )
+                            self.journal.mark_needs_attention(op_id, error_message)
+                        else:
+                            self.journal.mark_failed(op_id, error_message, retryable=True)
+                    except Exception:
+                        logger.exception("Could not record failed move operation")
                 if isinstance(exc, MoveError):
                     raise
                 raise MoveError(error_message) from exc
 
-            record_id: int | None
+            finished_at = _utc_now()
             try:
-                record_id = self._record(
-                    plan,
-                    method,
-                    status,
-                    file_count,
-                    total_bytes,
-                    message,
-                    started_at,
-                    _utc_now(),
+                self.journal.update_payload(
+                    op_id,
+                    {
+                        "method": method,
+                        "status": status,
+                        "file_count": file_count,
+                        "bytes_moved": total_bytes,
+                        "message": message,
+                        "finished_at": finished_at,
+                    },
                 )
+                self.journal.mark_applied(op_id, "filesystem", detail=f"{method}:{status}")
+            except Exception:
+                logger.exception("Could not checkpoint the move operation journal")
+
+            record_id: int | None = None
+            try:
+                with self.database.connection() as connection:
+                    try:
+                        connection.execute("BEGIN IMMEDIATE")
+                        record_id = self._record_on(
+                            connection,
+                            plan,
+                            method,
+                            status,
+                            file_count,
+                            total_bytes,
+                            message,
+                            started_at,
+                            finished_at,
+                        )
+                        self.journal.update_payload(
+                            op_id, {"record_id": record_id}, connection=connection
+                        )
+                        self.journal.mark_done(op_id, connection=connection)
+                        connection.commit()
+                    except Exception:
+                        connection.rollback()
+                        raise
             except Exception:
                 logger.exception("Move succeeded but its history could not be saved")
                 record_id = None
+                try:
+                    record_id = self._record(
+                        plan,
+                        method,
+                        status,
+                        file_count,
+                        total_bytes,
+                        message,
+                        started_at,
+                        finished_at,
+                    )
+                except Exception:
+                    logger.exception("Could not persist move history on fallback")
+                    record_id = None
             logger.info(
                 "Inbox move %s: %s -> %s (%s, %s files, %s bytes)",
                 status,
@@ -408,6 +555,7 @@ class MoveService:
                 bytes_moved=total_bytes,
                 message=message,
                 record_id=record_id,
+                operation_id=op_id,
             )
         finally:
             self._end_active_move(active_id)
@@ -455,6 +603,44 @@ class MoveService:
             return "partial", message, file_count, total_bytes
         return "completed", None, file_count, total_bytes
 
+    def _record_on(
+        self,
+        connection: sqlite3.Connection,
+        plan: MovePlan,
+        method: str,
+        status: str,
+        file_count: int,
+        bytes_moved: int,
+        message: str | None,
+        started_at: str,
+        finished_at: str,
+    ) -> int:
+        cursor = connection.execute(
+            """
+            INSERT INTO move_history (
+                source_path, destination_path, original_name, final_name,
+                destination_category, method, conflict_renamed, status,
+                file_count, bytes_moved, message, started_at, finished_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(plan.source),
+                str(plan.destination),
+                plan.original_name,
+                plan.final_name,
+                plan.category,
+                method,
+                int(plan.conflict_renamed),
+                status,
+                file_count,
+                bytes_moved,
+                message,
+                started_at,
+                finished_at,
+            ),
+        )
+        return int(cast(int, cursor.lastrowid))
+
     def _record(
         self,
         plan: MovePlan,
@@ -467,32 +653,19 @@ class MoveService:
         finished_at: str,
     ) -> int:
         with self.database.connection() as connection:
-            cursor = connection.execute(
-                """
-                INSERT INTO move_history (
-                    source_path, destination_path, original_name, final_name,
-                    destination_category, method, conflict_renamed, status,
-                    file_count, bytes_moved, message, started_at, finished_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(plan.source),
-                    str(plan.destination),
-                    plan.original_name,
-                    plan.final_name,
-                    plan.category,
-                    method,
-                    int(plan.conflict_renamed),
-                    status,
-                    file_count,
-                    bytes_moved,
-                    message,
-                    started_at,
-                    finished_at,
-                ),
+            record_id = self._record_on(
+                connection,
+                plan,
+                method,
+                status,
+                file_count,
+                bytes_moved,
+                message,
+                started_at,
+                finished_at,
             )
             connection.commit()
-            return int(cast(int, cursor.lastrowid))
+            return record_id
 
     def _record_from_row(self, row) -> MoveRecord:
         return MoveRecord(
@@ -550,7 +723,47 @@ class MoveService:
             return "unavailable"
         return None
 
-    def undo_move(self, record_id: int) -> UndoMoveResult:
+    def _existing_undo_result(self, idempotency_key: str, record_id: int) -> UndoMoveResult | None:
+        existing = self.journal.get_by_key(idempotency_key)
+        if existing is None:
+            return None
+        if existing.kind != "undo":
+            raise MoveError("This idempotency key belongs to a different operation.")
+        data = existing.payload
+        if int(data.get("history_record_id") or 0) != int(record_id):
+            raise MoveError("This idempotency key was already used for a different undo.")
+        if existing.state == "done":
+            return UndoMoveResult(
+                record_id=int(record_id),
+                restored_path=Path(str(data.get("destination_path") or "")),
+                moved_from=Path(str(data.get("source_path") or "")),
+                method=str(data.get("method") or "rename"),
+                file_count=int(data.get("file_count") or 0),
+                bytes_moved=int(data.get("bytes_moved") or 0),
+                operation_id=existing.id,
+            )
+        if existing.state == "failed":
+            raise MoveError(
+                "An undo with this idempotency key already failed; inspect both folders "
+                "before retrying."
+            )
+        raise MoveError(
+            "An undo with this idempotency key is already in progress or was interrupted; "
+            "inspect the operation journal before retrying."
+        )
+
+    def _mark_undo_failure(self, op_id: int, source: Path, destination: Path, message: str) -> None:
+        try:
+            moved = os.path.lexists(destination) and not os.path.lexists(source)
+            if moved:
+                self.journal.mark_applied(op_id, "filesystem", detail="unverified")
+                self.journal.mark_needs_attention(op_id, message)
+            else:
+                self.journal.mark_failed(op_id, message, retryable=True)
+        except Exception:
+            logger.exception("Could not record failed undo operation")
+
+    def undo_move(self, record_id: int, *, idempotency_key: str | None = None) -> UndoMoveResult:
         """Move a completed inbox move back, verifying every byte afterwards.
 
         Undo never overwrites: the original inbox path must be free and the
@@ -558,6 +771,10 @@ class MoveService:
         undo stages the copy beside the inbox and removes the destination only
         after the manifest matches.
         """
+        if idempotency_key is not None:
+            existing_result = self._existing_undo_result(idempotency_key, record_id)
+            if existing_result is not None:
+                return existing_result
         record = self.get_record(record_id)
         if record is None:
             raise MoveError("The move history record does not exist.")
@@ -580,6 +797,32 @@ class MoveService:
             original_name=source.name,
             final_name=destination.name,
         )
+        op_key = idempotency_key or f"undo:{uuid.uuid4()}"
+        op_payload = {
+            "history_record_id": record.id,
+            "category": record.category,
+            "source_path": str(source),
+            "destination_path": str(destination),
+            "original_name": source.name,
+            "final_name": destination.name,
+            "method": "rename",
+            "status": "pending",
+            "started_at": started_at,
+        }
+        try:
+            op_id = self.journal.begin("undo", op_key, op_payload)
+            current = self.journal.get(op_id)
+            if current is not None and current.state != "intent":
+                if idempotency_key is not None:
+                    existing_result = self._existing_undo_result(idempotency_key, record_id)
+                    if existing_result is not None:
+                        return existing_result
+                raise MoveError(
+                    "An undo with this idempotency key is already in progress or was interrupted."
+                )
+            self.journal.mark_prepared(op_id)
+        except (OperationJournalError, sqlite3.Error) as exc:
+            raise MoveError("Could not record the undo operation before starting.") from exc
         method = "rename"
         active_id = self._begin_active_move("undo", inverse, "rename", started_at)
         try:
@@ -606,12 +849,30 @@ class MoveService:
                     raise MoveError(
                         "Post-move verification failed; inspect both folders before retrying."
                     )
-            except MoveError:
+            except MoveError as exc:
                 logger.exception("Undo of move %s failed", record_id)
+                self._mark_undo_failure(op_id, source, destination, str(exc))
                 raise
             except Exception as exc:
                 logger.exception("Undo of move %s failed", record_id)
-                raise MoveError(f"Undo failed: {type(exc).__name__}: {exc}") from exc
+                error = MoveError(f"Undo failed: {type(exc).__name__}: {exc}")
+                self._mark_undo_failure(op_id, source, destination, str(error))
+                raise error from exc
+            try:
+                self.journal.update_payload(
+                    op_id,
+                    {
+                        "method": method,
+                        "status": "completed",
+                        "file_count": file_count,
+                        "bytes_moved": total_bytes,
+                        "finished_at": _utc_now(),
+                    },
+                )
+                self.journal.mark_applied(op_id, "filesystem", detail=f"{method}:completed")
+                self.journal.mark_done(op_id)
+            except Exception:
+                logger.exception("Could not finalize undo operation journal")
             logger.info(
                 "Inbox move undone: %s -> %s (%s, %s files, %s bytes, started %s)",
                 source,
@@ -628,6 +889,7 @@ class MoveService:
                 method=method,
                 file_count=file_count,
                 bytes_moved=total_bytes,
+                operation_id=op_id,
             )
         finally:
             self._end_active_move(active_id)

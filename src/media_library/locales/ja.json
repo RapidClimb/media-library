@@ -1288,6 +1288,7 @@
   "maintenance.overview.roots": "ルート：接続中 {online} / ボリューム未接続 {offline} / 場所なし {missing}",
   "maintenance.overview.roots_tooltip": "ルートの状態：接続中、ボリューム未接続（通常は未接続）、場所なし（ボリュームは接続中だがフォルダーが消えており移動可能）。",
   "maintenance.refresh": "更新",
+  "maintenance.attention.summary": "確認が必要な操作：{count} 件（{kinds}）。続行する前に関連ファイルまたはバックアップを確認してください。",
   "maintenance.refresh_failed": "コレクション状態を読み取れませんでした：{detail}",
   "maintenance.relink.button": "再紐付け…",
   "maintenance.relink.confirm": "ファイルなしの項目「{source}」をこの候補に再紐付けします：\n\n以前の場所：{source_path}\n新しい場所：{candidate_path}\n\n一致：同一の {algo} 指紋。\n元の項目は ID、タグ、評価、履歴を保持します。候補にすでに利用者データがある場合は自動統合せず再紐付けを拒否します。一覧データベースだけが変更され、保存先のファイルは移動しません。続行しますか？",

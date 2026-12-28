@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import sys
 import time
 from collections.abc import Sequence
@@ -38,6 +39,7 @@ from .metadata import (
 from .mixed import MixedCollectionService
 from .moving import MoveService
 from .online_cache import OnlineSearchCache
+from .operation_journal import OperationJournal, OperationJournalError
 from .paths import AppPaths
 from .playback.completion import PlaybackCompletion
 from .playback.history import PlaybackHistory
@@ -132,6 +134,17 @@ def bootstrap(
     if pre_migration_backup is not None:
         logger.info("Pre-migration backup ready: %s", pre_migration_backup)
     schema_version = database.initialize()
+    try:
+        journal_report = OperationJournal(database).reconcile()
+        if journal_report.changed:
+            logger.warning(
+                "Operation journal reconciled: %d finalized, %d failed, %d need attention",
+                len(journal_report.finalized),
+                len(journal_report.failed),
+                len(journal_report.attention),
+            )
+    except OperationJournalError, sqlite3.Error:
+        logger.exception("Could not reconcile unfinished operations during startup")
     settings_store = SettingsStore(paths.settings_path)
     settings = settings_store.load()
     translator = Translator(settings.language)

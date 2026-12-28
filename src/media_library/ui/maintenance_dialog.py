@@ -24,6 +24,7 @@ from ..maintenance import (
     RelocationCandidate,
     RootHealth,
 )
+from ..operation_journal import OperationJournal
 from ..tasks import FingerprintWorker
 from .dialog_base import ToolDialog
 from .endfield_polish import polish_endfield
@@ -59,6 +60,7 @@ class MaintenanceDialog(
             library=context.library,
         )
         self._fingerprints = context.fingerprints
+        self._journal = OperationJournal(context.database)
         self._health: list[RootHealth] = []
         self._missing_items: list[LibraryItem] = []
         self._all_items: dict[int, LibraryItem] = {}
