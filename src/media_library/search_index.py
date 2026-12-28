@@ -20,6 +20,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass
 
+from .cache_contract import METADATA_SEARCH_CACHE_VERSION, METADATA_SEARCH_SHORT_CACHE_VERSION
 from .database import Database
 
 logger = logging.getLogger(__name__)
@@ -134,9 +135,9 @@ _INSERT_SAVED_FILTER = (
 )
 ENTITY_TYPES = frozenset({"item", "bookmark", "collection", "saved_filter"})
 
-INDEX_VERSION = "3"
+INDEX_VERSION = METADATA_SEARCH_CACHE_VERSION
 INDEX_VERSION_KEY = "library_search_index_version"
-TEXT_SHORT_VERSION = "1"
+TEXT_SHORT_VERSION = METADATA_SEARCH_SHORT_CACHE_VERSION
 TEXT_SHORT_VERSION_KEY = "library_text_search_short_version"
 SHORT_TABLE = "library_search_short"
 TEXT_SHORT_TABLE = "library_text_search_short"

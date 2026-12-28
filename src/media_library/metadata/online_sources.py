@@ -24,6 +24,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import getproxies
 
 from .. import __version__
+from ..cache_contract import ONLINE_SESSION_CACHE_VERSION
 from ..settings import PROXY_MODES, normalize_proxy_url
 from .covers import MAX_COVER_BYTES, cover_filename, save_cover_jpeg
 from .models import METADATA_FIELD_MAX_LENGTHS, MetadataCandidate, MetadataQuery
@@ -293,13 +294,19 @@ class OnlineMetadataProvider:
 
     # ------------------------------------------------------------------ cache + candidates
     def _cached_search(self, term: str, query: MetadataQuery) -> list[MetadataCandidate]:
-        key = f"{_normalize(term)}|{query.category}|{query.language}"
+        key = f"{ONLINE_SESSION_CACHE_VERSION}|{_normalize(term)}|{query.category}|{query.language}"
         now = self._clock()
         with self._lock:
             cached = self._cache.get(key)
             if cached is not None and cached[0] > now:
                 return list(cached[1])
-        persistent_key = f"{self.provider_id}|{_normalize(term)}|{query.category}|{query.language}"
+        make_key = getattr(self._cache_store, "make_key", None)
+        persistent_key = (
+            str(make_key(self.provider_id, term, query.category, query.language))
+            if callable(make_key)
+            else f"{ONLINE_SESSION_CACHE_VERSION}|{self.provider_id}|{_normalize(term)}|"
+            f"{query.category}|{query.language}"
+        )
         if self._cache_store is not None:
             try:
                 stored = self._cache_store.get(persistent_key)

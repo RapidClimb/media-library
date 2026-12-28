@@ -10,13 +10,14 @@ from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .cache_contract import THUMBNAIL_CACHE_VERSION
 from .image_plugins import register_image_plugins
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_THUMBNAIL_WIDTH = 480
 DEFAULT_THUMBNAIL_HEIGHT = 270
-_THUMBNAIL_VERSION = 1
+_THUMBNAIL_VERSION = THUMBNAIL_CACHE_VERSION
 
 
 class ThumbnailCache:
@@ -49,7 +50,13 @@ class ThumbnailCache:
         name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".jpg"
         target = self.directory / name
         if target.is_file():
-            return target
+            if self._is_valid_thumbnail(target):
+                return target
+            logger.warning("Discarding corrupt thumbnail cache entry %s", target)
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove corrupt thumbnail %s", target)
         target_key = str(target)
         with self._inflight_lock:
             inflight = self._inflight.get(target_key)
@@ -88,6 +95,15 @@ class ThumbnailCache:
                 self._inflight.pop(target_key, None)
             inflight.set()
         return target
+
+    @staticmethod
+    def _is_valid_thumbnail(path: Path) -> bool:
+        try:
+            with Image.open(path) as cached:
+                cached.load()
+                return cached.format == "JPEG"
+        except Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError:
+            return False
 
     def clear(self) -> int:
         """Delete generated thumbnails only; source covers remain untouched."""

@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .cache_contract import FULLTEXT_INDEX_CACHE_VERSION
 from .database import Database, escape_like
 from .filesystem import directory_stat, regular_file_stat, walk_without_links
 from .library.models import IGNORED_NAMES, item_is_missing
@@ -47,6 +48,8 @@ ProgressCallback = Callable[[int, int, str], None]
 CancelCallback = Callable[[], bool]
 
 _TERMINAL_STATUSES = frozenset({"indexed", "empty", "too_large", "unsupported", "error"})
+INDEX_CACHE_VERSION = FULLTEXT_INDEX_CACHE_VERSION
+INDEX_CACHE_VERSION_KEY = "library_text_index_version"
 
 
 @dataclass(frozen=True, slots=True)
@@ -707,6 +710,7 @@ class FullTextIndex:
         connection = self.database.connect()
         try:
             ensure_text_short_index(connection)
+            self._ensure_cache_version(connection)
             self._delete_orphan_chunks(connection)
             next_chunk_rowid = (
                 int(
@@ -744,6 +748,27 @@ class FullTextIndex:
             )
         finally:
             connection.close()
+
+    def _ensure_cache_version(self, connection: sqlite3.Connection) -> bool:
+        """Clear old rows when the declared full-text cache version changed."""
+        row = connection.execute(
+            "SELECT value FROM app_meta WHERE key = ?", (INDEX_CACHE_VERSION_KEY,)
+        ).fetchone()
+        if row is not None and str(row["value"]) == INDEX_CACHE_VERSION:
+            return False
+        connection.execute("DELETE FROM library_text_search")
+        try:
+            connection.execute(f"DELETE FROM {TEXT_SHORT_TABLE}")
+        except sqlite3.Error:
+            logger.warning("Could not clear the short full-text index during version reset")
+        connection.execute("DELETE FROM text_sources")
+        connection.execute(
+            "INSERT INTO app_meta(key, value) VALUES(?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (INDEX_CACHE_VERSION_KEY, INDEX_CACHE_VERSION),
+        )
+        connection.commit()
+        return True
 
     def clear(self) -> int:
         """Delete every cached source row and chunk; return removed source count."""

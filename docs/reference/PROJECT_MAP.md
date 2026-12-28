@@ -34,6 +34,7 @@
 - `fingerprint_index.py` / `maintenance.py` — 指纹索引与体检、根重定位、归位 / 撤销（N-19 拆出 `maintenance_common.py` / `maintenance_relocate.py` / `maintenance_undo.py`，公开类与异常仍从 `maintenance.py` 导出）。
 - `import_preview.py`（N-19 拆出 `import_models.py` / `import_discovery.py` / `import_commit.py`，`import_preview.py` 保留 111 行门面）/ `scan_rules.py` — 导入预览与按根扫描忽略规则。
 - `collections.py` / `inbox.py` / `moving.py` / `tagging.py` / `media_files.py` / `metadata_health.py` / `thumbnails.py` / `online_cache.py` — 虚拟合集（N-14 起 `get_collection_stats(collection_id, *, offline_root_ids=())` 排除缺失与离线根成员并给出 `unavailable_count`）、未分类、整理移动与撤销（N-14 起进程内在途 move / undo 注册表 `active_moves()` 供暂不可用视图列出「移动中」）、标签（N-08 起合并标签时在同一事务内改写 `saved_filters` / 智能合集的 `tags` 与 `excluded_tags` 引用并去重；N-19 拆出 `tag_models.py` / `tag_base.py` / `tag_catalog.py` / `tag_links.py`，`tagging.py` 保留 34 行门面再导出旧公开名）、媒体文件发现、体检、缩略图、持久候选缓存。
+- `cache_contract.py` — B6 缓存显式合同：`CacheSpec` / `CACHE_SPECS` 登记主要缓存的命名空间、版本、键输入、失效事件、容量、持久化位置、清理归属与并发 / 失败语义，`cache_key()` 生成 `namespace|v<version>|parts` 键；人类可读清单与清理入口速查见 [CACHING.md](../architecture/CACHING.md)，测试 `tests/test_cache_contract.py` 校验契约、版本、损坏回退、容量淘汰与清理。派生元数据规则、reader profile 与手动封面为用户持久状态而非缓存。
 - 只读领域：`mixed/`（混合合集；N-19 拆出 `service_common.py` / `service_scan.py` / `service_read.py` / `service_write.py`，`mixed/service.py` 为 49 行门面）、`images/`（图片与相册）、`storage/`（`inventory.py`、`disk_usage.py`、`duplicates.py`、`similar_images.py`、`decisions.py` — N-13 会话内内存决策 `DecisionSession`：主项 / 标记 / 撤销 / 未处理过滤 / 只读清理清单与 JSON 导出结构，不落库、不写删源文件）。
 - `tasks/` — `center.py`（统一后台任务）、`jobs.py`（单飞 / 并发 / 进度 / 取消）、`pending.py`、`watcher.py`（目录监视）。
 - `ui/main_window_session.py` — 窗口与各分类视图布局加载 / 应用 / 防抖保存 / 详情栏开合与开关关闭清理；`ui/main_window_drop.py` — 文件夹拖放校验与覆盖提示；`ui/main_window_activity.py` — 活动入口、取消 / 重试路由与完成闪烁；`ui/activity_panel.py` — 活动行耗时 / 摘要 / 脱敏原因、最近记录与日志对话框；`ui/filter_chips.py` / `ui/selection_bar.py` / `ui/receipt_bar.py` — 筛选 chips、选中态操作条（默认宽单行 + 溢出菜单）与批量操作回执条。
@@ -82,7 +83,7 @@
 - 文档索引：
   - 快速状态入口：[STATUS.md](../STATUS.md)（当前发布、基线、未发布维护改动与仍需关注事项）
   - 文档总索引与维护约定：[README.md](../README.md)（分层、权威顺序、单一事实来源与更新触发条件）
-  - 项目思路：[ARCHITECTURE.md](../architecture/ARCHITECTURE.md)；决策：[DECISIONS.md](../architecture/DECISIONS.md)；路线：[ROADMAP.md](../ROADMAP.md)；已交付历史：[ROADMAP_HISTORY.md](../history/ROADMAP_HISTORY.md)
+  - 项目思路：[ARCHITECTURE.md](../architecture/ARCHITECTURE.md)；缓存合同与清理清单：[CACHING.md](../architecture/CACHING.md)；决策：[DECISIONS.md](../architecture/DECISIONS.md)；路线：[ROADMAP.md](../ROADMAP.md)；已交付历史：[ROADMAP_HISTORY.md](../history/ROADMAP_HISTORY.md)
   - 设计：[DESIGN_SYSTEM.md](../architecture/DESIGN_SYSTEM.md)；日语术语：[JAPANESE_UI_TERMINOLOGY.md](../architecture/JAPANESE_UI_TERMINOLOGY.md)；开发流程：[../CONTRIBUTING.md](../../CONTRIBUTING.md)
   - 覆盖率基线：[coverage_baseline.json](../coverage_baseline.json)（CI `scripts/coverage_trend.py` 对照）
   - 元数据：[METADATA.md](../guides/METADATA.md)；打包：[PACKAGING.md](../guides/PACKAGING.md)；基准：[BENCHMARK.md](BENCHMARK.md)

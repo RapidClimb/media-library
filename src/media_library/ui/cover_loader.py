@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 
+from ..cache_contract import COVER_ART_MEMORY_CACHE_VERSION
 from ..tasks.jobs import JobContext, JobEvent, JobManager, JobSpec
 
 if TYPE_CHECKING:
@@ -43,6 +44,7 @@ class _CoverKey:
     fit: str
     use_thumbnail: bool
     device_pixel_ratio: float = 1.0
+    cache_version: str = ""
 
 
 @dataclass(slots=True)
@@ -192,6 +194,7 @@ class CoverArtLoader(QObject):
             fit=fit,
             use_thumbnail=bool(use_thumbnail),
             device_pixel_ratio=round(dpr, 4),
+            cache_version=COVER_ART_MEMORY_CACHE_VERSION,
         )
         now = time.monotonic()
         entry = self._cache.get(key)
@@ -254,7 +257,7 @@ class CoverArtLoader(QObject):
     def _schedule(self, key: _CoverKey, *, known_signature: tuple[int, int] | None) -> None:
         encoded = (
             f"{key.source}|{key.width}|{key.height}|{key.fit}|{key.use_thumbnail}"
-            f"|{key.device_pixel_ratio}"
+            f"|{key.device_pixel_ratio}|v{key.cache_version}"
         ).encode()
         digest = hashlib.blake2s(encoded, digest_size=12).hexdigest()
         self._job_seq += 1

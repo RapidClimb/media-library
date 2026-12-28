@@ -258,6 +258,25 @@ class CoverService:
         logger.info("Manual cover cleared for item %s", item_id)
         return True
 
+    def clear_provider_covers(self) -> int:
+        """Delete generated provider cover files, preserving manual covers and other files."""
+        covers_dir = self.paths.covers_dir
+        if not covers_dir.is_dir():
+            return 0
+        removed = 0
+        for child in covers_dir.iterdir():
+            if (
+                child.is_file()
+                and child.suffix.lower() == ".jpg"
+                and not child.name.startswith("manual_")
+            ):
+                try:
+                    child.unlink()
+                    removed += 1
+                except OSError:
+                    logger.warning("Could not remove provider cover %s", child)
+        return removed
+
     def describe(self, item) -> CoverState:  # LibraryItem-like object
         """Describe the active cover for ``item`` without modifying anything."""
         manual = self.manual_cover_record(int(item.id))
