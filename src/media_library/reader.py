@@ -28,9 +28,11 @@ from __future__ import annotations
 import heapq
 import os
 import posixpath
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+from .filesystem import directory_stat, entry_stat, regular_file_stat
 from .library import LibraryItem
 from .media_files import natural_sort_key
 from .reader_comic import _COMIC_HEADER_PROBE_BYTES as _COMIC_HEADER_PROBE_BYTES
@@ -161,7 +163,7 @@ def discover_readable_files(item: LibraryItem, *, limit: int | None = None) -> l
         return []
     root = Path(item.full_path)
     if item.kind == "folder":
-        if item.category == "games":
+        if item.category == "games" or directory_stat(root) is None:
             return []
         cap = None if limit is None else max(1, int(limit))
         found: list[ReadableFile] = []
@@ -180,9 +182,11 @@ def discover_readable_files(item: LibraryItem, *, limit: int | None = None) -> l
                 if name.startswith(".") or name == "__MACOSX":
                     continue
                 relative = f"{prefix}/{name}" if prefix else name
-                try:
-                    is_dir = entry.is_dir(follow_symlinks=False)
-                except OSError:
+                info = entry_stat(entry)
+                if info is None:
+                    continue
+                is_dir = stat.S_ISDIR(info.st_mode)
+                if not is_dir and not stat.S_ISREG(info.st_mode):
                     continue
                 extension = posixpath.splitext(name)[1].lower().lstrip(".")
                 if not is_dir and extension not in READER_EXTENSIONS:
@@ -210,7 +214,7 @@ def discover_readable_files(item: LibraryItem, *, limit: int | None = None) -> l
             else:
                 found.append(ReadableFile(path=path, relative_path=relative))
         return found
-    if item.kind in READER_EXTENSIONS and root.is_file():
+    if item.kind in READER_EXTENSIONS and regular_file_stat(root) is not None:
         return [ReadableFile(path=root, relative_path=item.name)]
     return []
 

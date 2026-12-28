@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 _REPARSE_POINT_ATTRIBUTE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 _IO_REPARSE_TAG_SYMLINK = getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C)
 _IO_REPARSE_TAG_MOUNT_POINT = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+_IO_REPARSE_TAG_CLOUD = getattr(stat, "IO_REPARSE_TAG_CLOUD", 0x9000001A)
+_IO_REPARSE_TAG_CLOUD_F = getattr(stat, "IO_REPARSE_TAG_CLOUD_F", 0x9000001F)
+_IO_REPARSE_TAG_WOF = getattr(stat, "IO_REPARSE_TAG_WOF", 0x80000017)
+_IO_REPARSE_TAG_DEDUP = getattr(stat, "IO_REPARSE_TAG_DEDUP", 0x80000013)
 _NAME_SURROGATE_TAGS = frozenset({_IO_REPARSE_TAG_SYMLINK, _IO_REPARSE_TAG_MOUNT_POINT})
+# Cloud placeholders (OneDrive et al.) use IO_REPARSE_TAG_CLOUD..CLOUD_F; WOF
+# backs compacted files and DEDUP backs deduplicated files. These tags are
+# transparent to path resolution and do not redirect to another location.
+_TRANSPARENT_REPARSE_TAGS = frozenset({_IO_REPARSE_TAG_WOF, _IO_REPARSE_TAG_DEDUP}) | frozenset(
+    range(_IO_REPARSE_TAG_CLOUD, _IO_REPARSE_TAG_CLOUD_F + 1)
+)
 
 
 def reparse_tag(info: os.stat_result) -> int:
@@ -18,30 +31,48 @@ def reparse_tag(info: os.stat_result) -> int:
     return int(getattr(info, "st_reparse_tag", 0) or 0)
 
 
-def is_name_surrogate_link(info: os.stat_result) -> bool:
-    """Return whether a reparse point is a symlink or junction (mount point).
+def is_reparse_point(info: os.stat_result) -> bool:
+    """Return whether an lstat result carries the reparse-point attribute."""
+    return bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT_ATTRIBUTE)
 
-    Tag-aware seam for F-15: transparent storage reparse points (cloud
-    placeholders, WOF, dedup) are not name-surrogate links. Callers that must
-    stay conservative still use :func:`is_link_or_reparse`.
-    """
+
+def is_name_surrogate_link(info: os.stat_result) -> bool:
+    """Return whether a reparse point is a symlink or junction (mount point)."""
     if stat.S_ISLNK(info.st_mode):
         return True
-    if not (getattr(info, "st_file_attributes", 0) & _REPARSE_POINT_ATTRIBUTE):
+    if not is_reparse_point(info):
         return False
     return reparse_tag(info) in _NAME_SURROGATE_TAGS
+
+
+def is_transparent_reparse(info: os.stat_result) -> bool:
+    """Return whether a reparse point is transparent storage (Cloud/WOF/DEDUP).
+
+    These points stay at the same path and may be followed like regular files
+    or directories. Unknown reparse tags are deliberately not transparent.
+    """
+    if stat.S_ISLNK(info.st_mode) or not is_reparse_point(info):
+        return False
+    return reparse_tag(info) in _TRANSPARENT_REPARSE_TAGS
 
 
 def is_link_or_reparse(info: os.stat_result) -> bool:
     """Return whether an lstat result must not be followed.
 
-    Keeps the conservative pre-F-15 policy: a symlink, junction, or any other
-    reparse point is rejected until transparent storage tags are validated in
-    the reader-link-reparse task.
+    Symlinks, junctions (mount points) and unknown reparse tags are rejected.
+    Transparent storage reparse tags (Cloud placeholders, WOF, DEDUP) are
+    allowed because they do not redirect path resolution.
     """
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & _REPARSE_POINT_ATTRIBUTE
-    )
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    if not is_reparse_point(info):
+        return False
+    tag = reparse_tag(info)
+    if tag in _TRANSPARENT_REPARSE_TAGS:
+        return False
+    if tag not in _NAME_SURROGATE_TAGS:
+        logger.warning("Refusing reparse point with unknown tag 0x%08X", tag)
+    return True
 
 
 def entry_lstat(entry: os.DirEntry[str]) -> os.stat_result | None:
@@ -140,6 +171,8 @@ __all__ = [
     "entry_stat",
     "is_link_or_reparse",
     "is_name_surrogate_link",
+    "is_reparse_point",
+    "is_transparent_reparse",
     "lstat_path",
     "regular_file_stat",
     "reparse_tag",
