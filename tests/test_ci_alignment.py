@@ -44,7 +44,7 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     assert "- name: Repository hygiene" in workflow
     assert "scripts/repo_metrics.py --check" in workflow
     assert "- name: Repository metrics" in workflow
-    assert "coverage run --branch" in workflow
+    assert "scripts/run_test_shards.py" in workflow
     assert "scripts/coverage_trend.py coverage.json" in workflow
     assert "package-windows" in workflow
     assert "scripts/fetch_ci_libmpv.py" in workflow
@@ -54,7 +54,10 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     coverage_start = workflow.index("- name: Run tests with coverage")
     coverage_end = workflow.index("- name: Upload coverage data", coverage_start)
     coverage_block = workflow[coverage_start:coverage_end]
-    assert "python -m coverage run --branch" in coverage_block
+    assert (
+        "python scripts/run_test_shards.py --workers 4 --coverage-json coverage.json"
+        in coverage_block
+    )
     assert "- name: Export coverage and check trend" in coverage_block
     # pytest is now its own step, so its non-zero exit cannot be overwritten by a
     # successful coverage export. The remaining pwsh step still checks both commands.

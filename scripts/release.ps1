@@ -125,8 +125,8 @@ if (-not $SkipTests) {
     Write-Host '== Ruff format check =='
     & $python -m ruff format --check .
     if ($LASTEXITCODE -ne 0) { throw 'Ruff format check failed.' }
-    Write-Host '== Pytest (warnings are errors) =='
-    & $python -m pytest -q -W error -p no:cacheprovider
+    Write-Host '== Pytest (warnings are errors, sharded) =='
+    & $python scripts\run_test_shards.py --workers 4 --output-dir .local\test-shards --coverage-json coverage.json
     if ($LASTEXITCODE -ne 0) { throw 'Pytest failed.' }
 } else {
     Write-Warning 'Skipping Ruff and pytest (-SkipTests); artifacts are for local verification only.'

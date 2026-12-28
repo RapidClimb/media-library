@@ -67,6 +67,7 @@ def test_release_script_defaults_to_local_build_and_requires_publish_flag() -> N
     assert "SHA256SUMS.txt" in script
     assert "publish_frozen_release.ps1" in script
     assert "contain pinned artifact hashes" in script
+    assert "run_test_shards.py --workers 4" in script
     # Keep the script runnable with the stock Windows PowerShell 5.1.
     assert "-SkipHttpErrorCheck" not in script
     frozen = (PROJECT_ROOT / "scripts" / "publish_frozen_release.ps1").read_text(encoding="utf-8")

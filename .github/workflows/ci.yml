@@ -58,7 +58,7 @@ jobs:
         run: python scripts/check_release.py
       - name: Run tests with coverage
         run: |
-          python -m coverage run --branch --source=src/media_library -m pytest -q -W error
+          python scripts/run_test_shards.py --workers 4 --coverage-json coverage.json
       - name: Export coverage and check trend
         shell: pwsh
         run: |
