@@ -272,6 +272,37 @@ def test_no_proxy_and_custom_without_credentials_are_unchanged(tmp_path: Path) -
     assert store.load().runtime_proxy_url() == ""
 
 
+def test_full_backup_strips_legacy_inline_proxy_credentials_from_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    memory = MemoryCredentialStore()
+    monkeypatch.setattr(credentials, "default_credential_store", lambda: memory)
+    home = tmp_path / "home"
+    paths = AppPaths.for_home(home)
+    paths.data_dir.mkdir(parents=True, exist_ok=True)
+    legacy = {
+        "language": "en",
+        "proxy_mode": "custom",
+        "proxy_url": f"http://{USERNAME}:{PASSWORD}@proxy.local:8080",
+    }
+    paths.settings_path.write_text(json.dumps(legacy), encoding="utf-8")
+    from media_library.app import bootstrap
+
+    context = bootstrap(home, console_log=False)
+    # Simulate a failed migration / manually restored legacy file before backup.
+    paths.settings_path.write_text(json.dumps(legacy), encoding="utf-8")
+
+    package = context.backup_service.backup_full()
+    with zipfile.ZipFile(package) as archive:
+        config_name = next(name for name in archive.namelist() if name.endswith("config.json"))
+        raw = archive.read(config_name)
+        assert PASSWORD.encode() not in raw
+        assert USERNAME.encode() not in raw
+        config = json.loads(raw.decode("utf-8"))
+        assert config["proxy_url"] == "http://proxy.local:8080"
+        assert config["proxy_mode"] == "custom"
+
+
 def test_normalize_proxy_url_accepts_legacy_userinfo_input() -> None:
     assert (
         normalize_proxy_url(f"http://{USERNAME}:{PASSWORD}@proxy.local:8080")

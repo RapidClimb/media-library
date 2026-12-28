@@ -27,6 +27,7 @@ from .operation_journal import OperationJournal
 from .paths import AppPaths
 from .portable_metadata import PortableExportResult, write_portable_package
 from .search_index import sync_items
+from .settings import split_proxy_url_credentials
 from .user_data import (
     BackupInclusion,
     RestorePolicy,
@@ -206,6 +207,28 @@ class _RestoreRollbackState:
 def _copy_snapshot_file(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
+
+
+def _copy_settings_snapshot_file(source: Path, destination: Path) -> None:
+    """Copy settings for backup with any legacy inline proxy userinfo stripped."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        raw = json.loads(source.read_text(encoding="utf-8"))
+    except OSError, UnicodeDecodeError, ValueError:
+        _copy_snapshot_file(source, destination)
+        return
+    if isinstance(raw, dict) and isinstance(raw.get("proxy_url"), str):
+        proxy_url = raw["proxy_url"]
+        try:
+            sanitized, username, password = split_proxy_url_credentials(proxy_url)
+        except ValueError:
+            sanitized, username, password = proxy_url, "", ""
+        if username or password:
+            raw = dict(raw)
+            raw["proxy_url"] = sanitized
+            write_json_atomic(destination, raw)
+            return
+    _copy_snapshot_file(source, destination)
 
 
 def _verify_written_package(path: Path, manifest_bytes: bytes, manifest: dict[str, Any]) -> None:
@@ -741,7 +764,10 @@ class BackupService:
                         if not source.is_file():
                             continue
                         staged = snapshot_root / spec.relative_path
-                        _copy_snapshot_file(source, staged)
+                        if spec.id == "settings":
+                            _copy_settings_snapshot_file(source, staged)
+                        else:
+                            _copy_snapshot_file(source, staged)
                         self._validate_staged_optional_file(spec, staged)
                         entries[spec.relative_path] = staged
                     elif spec.backup_inclusion is BackupInclusion.DIRECTORY:
