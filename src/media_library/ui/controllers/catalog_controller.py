@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ...categories import FOLDER_CATEGORIES
 from ...game_progress import GAME_PROGRESS_STATUSES
+
+if TYPE_CHECKING:
+    from ..service_contracts import CatalogReadContext
 
 logger = logging.getLogger(__name__)
 _GAME_STATUSES = frozenset(GAME_PROGRESS_STATUSES)
@@ -49,7 +52,7 @@ class CatalogPageQuery:
 
 
 class CatalogController:
-    def __init__(self, context: Any) -> None:
+    def __init__(self, context: CatalogReadContext) -> None:
         self._context = context
         self._badge_cache_key: tuple[int | None, int | None] | None = None
         self._badge_cache_value: tuple[set[int], dict[int, int]] | None = None

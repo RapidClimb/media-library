@@ -112,18 +112,74 @@ class AppContext:
     startup_timing: dict[str, float] = field(default_factory=dict)
 
 
-def bootstrap(
-    home: Path | str | None = None,
+@dataclass(frozen=True, slots=True)
+class _CoreWiring:
+    paths: AppPaths
+    database: Database
+    backup_service: BackupService
+    pre_migration_backup: Path | None
+    schema_version: int
+    settings_store: SettingsStore
+    settings: AppSettings
+    translator: Translator
+
+
+@dataclass(frozen=True, slots=True)
+class _LibraryWiring:
+    library: LibraryService
+    mixed: MixedCollectionService
+    fingerprints: FingerprintIndex
+    thumbnails: ThumbnailCache
+    games: GameService
+    game_progress: GameProgressService
+
+
+@dataclass(frozen=True, slots=True)
+class _PlaybackReadingWiring:
+    history: PlaybackHistory
+    playback_positions: PlaybackPositions
+    playback_completion: PlaybackCompletion
+    playback_volumes: PlaybackVolumeStore
+
+
+@dataclass(frozen=True, slots=True)
+class _MetadataWiring:
+    metadata: MetadataService
+    metadata_covers: CoverService
+    derivation_rules: MetadataRuleService
+    local_metadata: LocalMetadataService
+    online_cache: OnlineSearchCache
+    metadata_matcher: MetadataMatcher
+
+
+@dataclass(frozen=True, slots=True)
+class _MaintenanceWiring:
+    inbox: InboxService
+    mover: MoveService
+    tags: TagService
+    bookmarks: BookmarkService
+    collections: CollectionService
+    reading_lists: ReadingListsService
+    text_index: FullTextIndex
+    images: ImageCatalogService
+    storage_inventory: StorageInventory
+    disk_usage: DiskUsageService
+    duplicates: DuplicateFinder
+    similar_images: SimilarImageFinder
+    dlsite_sync: DlsiteMetadataSync | None
+    update_checker: UpdateChecker
+
+
+def _wire_core(
+    home: Path | str | None,
     *,
-    console_log: bool = True,
-    volume_resolver: VolumeResolver | None = None,
-    online_metadata: bool | None = None,
-) -> AppContext:
-    """Prepare runtime folders, logging, database, settings, and translations."""
+    console_log: bool,
+) -> _CoreWiring:
+    """Prepare folders, logging, database migration, settings, and translations."""
     paths = AppPaths.for_home(home) if home is not None else AppPaths.discover()
     paths.ensure_writable()
     configure_logging(paths.logs_dir, console=console_log)
-    logger = logging.getLogger(LOGGER_NAME)
+    log = logging.getLogger(LOGGER_NAME)
     register_image_plugins()
     database = Database(paths.database_path)
     backup_service = BackupService(database, paths)
@@ -132,60 +188,119 @@ def bootstrap(
     # the database is left at its previous schema.
     pre_migration_backup = backup_service.backup_before_migration()
     if pre_migration_backup is not None:
-        logger.info("Pre-migration backup ready: %s", pre_migration_backup)
+        log.info("Pre-migration backup ready: %s", pre_migration_backup)
     schema_version = database.initialize()
     try:
         journal_report = OperationJournal(database).reconcile()
         if journal_report.changed:
-            logger.warning(
+            log.warning(
                 "Operation journal reconciled: %d finalized, %d failed, %d need attention",
                 len(journal_report.finalized),
                 len(journal_report.failed),
                 len(journal_report.attention),
             )
     except OperationJournalError, sqlite3.Error:
-        logger.exception("Could not reconcile unfinished operations during startup")
+        log.exception("Could not reconcile unfinished operations during startup")
     settings_store = SettingsStore(paths.settings_path)
     settings = settings_store.load()
     translator = Translator(settings.language)
-    library = LibraryService(database, paths, resolver=volume_resolver)
+    return _CoreWiring(
+        paths=paths,
+        database=database,
+        backup_service=backup_service,
+        pre_migration_backup=pre_migration_backup,
+        schema_version=schema_version,
+        settings_store=settings_store,
+        settings=settings,
+        translator=translator,
+    )
+
+
+def _wire_library(
+    core: _CoreWiring,
+    *,
+    volume_resolver: VolumeResolver | None,
+) -> _LibraryWiring:
+    """Build catalog roots, mixed roots, fingerprints, thumbnails, and game services."""
+    library = LibraryService(core.database, core.paths, resolver=volume_resolver)
     library.ensure_default_library()
-    mixed = MixedCollectionService(database, paths, library)
+    mixed = MixedCollectionService(core.database, core.paths, library)
     mixed.ensure_root()
-    fingerprints = FingerprintIndex(database, library=library, resolver=library.resolver)
-    history = PlaybackHistory(database)
-    playback_positions = PlaybackPositions(database)
-    playback_completion = PlaybackCompletion(database)
-    playback_volumes = PlaybackVolumeStore(paths.playback_volumes_path)
-    thumbnails = ThumbnailCache(paths.thumbs_dir)
-    games = GameService(database)
-    game_progress = GameProgressService(database)
-    metadata = MetadataService(database)
-    metadata_covers = CoverService(database, paths)
-    derivation_rules = MetadataRuleService(database)
-    derivation_rules.ensure_seeded(settings.language)
+    fingerprints = FingerprintIndex(core.database, library=library, resolver=library.resolver)
+    thumbnails = ThumbnailCache(core.paths.thumbs_dir)
+    games = GameService(core.database)
+    game_progress = GameProgressService(core.database)
+    return _LibraryWiring(
+        library=library,
+        mixed=mixed,
+        fingerprints=fingerprints,
+        thumbnails=thumbnails,
+        games=games,
+        game_progress=game_progress,
+    )
+
+
+def _wire_playback_reading(core: _CoreWiring) -> _PlaybackReadingWiring:
+    """Build playback history/positions/completion and per-file volume memory."""
+    return _PlaybackReadingWiring(
+        history=PlaybackHistory(core.database),
+        playback_positions=PlaybackPositions(core.database),
+        playback_completion=PlaybackCompletion(core.database),
+        playback_volumes=PlaybackVolumeStore(core.paths.playback_volumes_path),
+    )
+
+
+def _wire_metadata(core: _CoreWiring) -> _MetadataWiring:
+    """Build metadata, covers, derivation rules, local probes, and online matching."""
+    metadata = MetadataService(core.database)
+    metadata_covers = CoverService(core.database, core.paths)
+    derivation_rules = MetadataRuleService(core.database)
+    derivation_rules.ensure_seeded(core.settings.language)
     local_metadata = LocalMetadataService(
-        database,
-        paths,
+        core.database,
+        core.paths,
         derivation_rules,
         metadata,
-        settings_supplier=settings_store.load,
+        settings_supplier=core.settings_store.load,
     )
-    online_cache = OnlineSearchCache(database)
+    online_cache = OnlineSearchCache(core.database)
     metadata_matcher = MetadataMatcher(
-        online_registry(settings_supplier=settings_store.load, cache_store=online_cache)
+        online_registry(settings_supplier=core.settings_store.load, cache_store=online_cache)
     )
-    inbox = InboxService(paths)
+    return _MetadataWiring(
+        metadata=metadata,
+        metadata_covers=metadata_covers,
+        derivation_rules=derivation_rules,
+        local_metadata=local_metadata,
+        online_cache=online_cache,
+        metadata_matcher=metadata_matcher,
+    )
+
+
+def _wire_maintenance(
+    core: _CoreWiring,
+    library: _LibraryWiring,
+    metadata: _MetadataWiring,
+    *,
+    online_metadata: bool | None,
+) -> _MaintenanceWiring:
+    """Build inbox, moves, tags, collections, text index, storage, and update services."""
+    inbox = InboxService(core.paths)
     inbox.ensure_inbox()
-    mover = MoveService(database, paths.inbox_dir)
-    tags = TagService(database)
-    bookmarks = BookmarkService(database, paths, tags)
-    collections = CollectionService(database)
-    reading_lists = ReadingListsService(database)
-    text_index = FullTextIndex(database, library)
-    images = ImageCatalogService(library, collections)
-    storage_inventory = StorageInventory(library, paths)
-    disk_usage = DiskUsageService(database, paths, library, inventory=storage_inventory)
+    mover = MoveService(core.database, core.paths.inbox_dir)
+    tags = TagService(core.database)
+    bookmarks = BookmarkService(core.database, core.paths, tags)
+    collections = CollectionService(core.database)
+    reading_lists = ReadingListsService(core.database)
+    text_index = FullTextIndex(core.database, library.library)
+    images = ImageCatalogService(library.library, collections)
+    storage_inventory = StorageInventory(library.library, core.paths)
+    disk_usage = DiskUsageService(
+        core.database,
+        core.paths,
+        library.library,
+        inventory=storage_inventory,
+    )
     duplicates = DuplicateFinder(storage_inventory)
     similar_images = SimilarImageFinder(storage_inventory)
     if online_metadata is None:
@@ -196,63 +311,99 @@ def bootstrap(
         }
     dlsite_sync = (
         DlsiteMetadataSync(
-            database,
-            metadata,
+            core.database,
+            metadata.metadata,
             tags,
-            paths,
-            proxy_mode=settings.proxy_mode,
-            proxy_url=settings.runtime_proxy_url(),
-            cache_ttl_days=settings.metadata_cache_ttl_days,
+            core.paths,
+            proxy_mode=core.settings.proxy_mode,
+            proxy_url=core.settings.runtime_proxy_url(),
+            cache_ttl_days=core.settings.metadata_cache_ttl_days,
         )
         if online_metadata
         else None
     )
-    logger.info(
-        "Media Library %s initialized | home=%s | schema=v%s | language=%s",
-        __version__,
-        paths.home,
-        schema_version,
-        translator.language,
-    )
-    return AppContext(
-        paths=paths,
-        settings_store=settings_store,
-        settings=settings,
-        translator=translator,
-        database=database,
-        library=library,
-        history=history,
-        playback_positions=playback_positions,
-        playback_completion=playback_completion,
-        backup_service=backup_service,
-        thumbnails=thumbnails,
-        games=games,
-        game_progress=game_progress,
-        metadata=metadata,
-        metadata_covers=metadata_covers,
-        derivation_rules=derivation_rules,
-        local_metadata=local_metadata,
-        metadata_matcher=metadata_matcher,
+    return _MaintenanceWiring(
         inbox=inbox,
         mover=mover,
         tags=tags,
         bookmarks=bookmarks,
         collections=collections,
         reading_lists=reading_lists,
+        text_index=text_index,
         images=images,
         storage_inventory=storage_inventory,
         disk_usage=disk_usage,
         duplicates=duplicates,
         similar_images=similar_images,
-        schema_version=schema_version,
-        fingerprints=fingerprints,
-        mixed=mixed,
-        text_index=text_index,
         dlsite_sync=dlsite_sync,
-        online_cache=online_cache,
-        pre_migration_backup=pre_migration_backup,
-        playback_volumes=playback_volumes,
-        update_checker=UpdateChecker(settings_supplier=settings_store.load),
+        update_checker=UpdateChecker(settings_supplier=core.settings_store.load),
+    )
+
+
+def bootstrap(
+    home: Path | str | None = None,
+    *,
+    console_log: bool = True,
+    volume_resolver: VolumeResolver | None = None,
+    online_metadata: bool | None = None,
+) -> AppContext:
+    """Prepare runtime folders, logging, database, settings, and translations."""
+    core = _wire_core(home, console_log=console_log)
+    library = _wire_library(core, volume_resolver=volume_resolver)
+    playback_reading = _wire_playback_reading(core)
+    metadata = _wire_metadata(core)
+    maintenance = _wire_maintenance(
+        core,
+        library,
+        metadata,
+        online_metadata=online_metadata,
+    )
+    logging.getLogger(LOGGER_NAME).info(
+        "Media Library %s initialized | home=%s | schema=v%s | language=%s",
+        __version__,
+        core.paths.home,
+        core.schema_version,
+        core.translator.language,
+    )
+    return AppContext(
+        paths=core.paths,
+        settings_store=core.settings_store,
+        settings=core.settings,
+        translator=core.translator,
+        database=core.database,
+        library=library.library,
+        history=playback_reading.history,
+        playback_positions=playback_reading.playback_positions,
+        playback_completion=playback_reading.playback_completion,
+        backup_service=core.backup_service,
+        thumbnails=library.thumbnails,
+        games=library.games,
+        game_progress=library.game_progress,
+        metadata=metadata.metadata,
+        metadata_covers=metadata.metadata_covers,
+        derivation_rules=metadata.derivation_rules,
+        local_metadata=metadata.local_metadata,
+        metadata_matcher=metadata.metadata_matcher,
+        inbox=maintenance.inbox,
+        mover=maintenance.mover,
+        tags=maintenance.tags,
+        bookmarks=maintenance.bookmarks,
+        collections=maintenance.collections,
+        reading_lists=maintenance.reading_lists,
+        images=maintenance.images,
+        storage_inventory=maintenance.storage_inventory,
+        disk_usage=maintenance.disk_usage,
+        duplicates=maintenance.duplicates,
+        similar_images=maintenance.similar_images,
+        schema_version=core.schema_version,
+        fingerprints=library.fingerprints,
+        mixed=library.mixed,
+        text_index=maintenance.text_index,
+        dlsite_sync=maintenance.dlsite_sync,
+        online_cache=metadata.online_cache,
+        pre_migration_backup=core.pre_migration_backup,
+        playback_volumes=playback_reading.playback_volumes,
+        update_checker=maintenance.update_checker,
         startup_timing={
             "process_started": PROCESS_STARTED_AT,
             "bootstrap_finished": time.perf_counter(),

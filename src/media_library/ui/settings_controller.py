@@ -21,7 +21,7 @@ from ..settings import (
 )
 
 if TYPE_CHECKING:
-    from ..app import AppContext
+    from .service_contracts import SettingsContext
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ class SettingsController(QObject):
 
     theme_changed = Signal(str)
 
-    def __init__(self, context: AppContext, parent: QObject | None = None) -> None:
+    def __init__(self, context: SettingsContext, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._context = context
         self.store = context.settings_store

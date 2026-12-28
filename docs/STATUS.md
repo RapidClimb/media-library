@@ -28,8 +28,8 @@
 - 数据库 schema **v26**；设置 schema **v13**；界面状态 schema **v2**；三语 locale 各 **2,379 keys**。
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
-- 源码 Python 文件：**276**（其中 `ui/`：**152**）
-- `tests/test_*.py` 测试文件：**180**
+- 源码 Python 文件：**277**（其中 `ui/`：**153**）
+- `tests/test_*.py` 测试文件：**181**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-27）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -61,6 +61,7 @@
 - 支持范围（2026-12-27）：仅保留 Python 3.14；CI 单版本 test job，必需检查收敛为 3.14 测试与 `package-windows` 两项。
 - 安全文档与回归集（2026-12-28）：新增 [architecture/SECURITY_MODEL.md](architecture/SECURITY_MODEL.md) 记录信任边界、威胁矩阵、备份范围与已接受残余风险；`SECURITY.md` 补齐支持版本、报告流程、凭据、供应链、备份范围、已知限制与可重复安全回归命令；`tests/test_security_regression.py` / `test_network_policy.py` / `test_supply_chain.py` 加入跨模块守卫，完整备份 manifest 拒绝 Windows 保留设备名 / 尾点空格并跳过链接式封面条目。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 3 架构（2026-12-28）：新增 `categories.py` 不可变分类能力单一注册表，五个文件夹分类的顺序、默认文件夹名、标签 / 封面键、扩展名、动作、导航分组与根目录 / 移动能力从一处派生；`all` / `bookmarks` / `mixed` / `inbox` 保持导航表面，旧常量 / 导入路径兼容，数据库 schema 仍为 v26；新增 `tests/test_category_registry.py` 9 项契约守卫，并补齐维护对话框 `maintenanceAttentionSummary` 的既有排版角色缺口以恢复基线 typography 守卫。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
+- 阶段 3 服务契约（2026-12-28，E3）：`app.py::bootstrap()` 拆为 `_wire_core` / `_wire_library` / `_wire_playback_reading` / `_wire_metadata` / `_wire_maintenance` 五段有序 wiring，`AppContext` 40 个字段、默认值、启动计时 key 与初始化失败日志行为保持不变；新增 `ui/service_contracts.py` 仅类型窄 `Protocol`，`CatalogController` / `SettingsController` 改用组合上下文协议，`SimpleNamespace` 测试替身无需继承；新增 `tests/test_service_contracts.py` 6 项契约守卫（含 mypy 生产服务一致性探针），数据库 schema 仍为 v26。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 
