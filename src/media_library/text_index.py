@@ -167,15 +167,15 @@ class FullTextIndex:
     def __init__(self, database: Database, library: LibraryService) -> None:
         self.database = database
         self.library = library
-        # Folder item path -> (directory mtime_ns, sorted (relative, kind)).
-        # Unchanged folders reuse this listing across refreshes and still stat
-        # every known file, so modified TXT/SRT content is detected without
-        # walking the directory tree again.
-        self._folder_listing_cache: dict[Path, tuple[int, list[tuple[str, str]]]] = {}
+        # Folder sources are re-listed on every refresh: directory mtime is
+        # not recursive, so a cached root listing misses nested additions,
+        # deletions and renames. Unchanged sources are still skipped by
+        # _is_unchanged using size, mtime and terminal status, so re-walking
+        # never re-extracts unchanged file contents.
 
     # ------------------------------------------------------------------ discovery
     def _discover_item(self, item: _RefreshItem) -> list[_Candidate] | None:
-        """Return candidates for one available item, or ``None`` to preserve cache."""
+        """Return candidates for one available item, or ``None`` to keep its rows."""
         if item.availability != "available":
             return None
         base = Path(item.full_path)
@@ -196,36 +196,28 @@ class FullTextIndex:
                     modified_ns=int(info.st_mtime_ns),
                 )
             ]
-        folder_info = directory_stat(base)
-        if folder_info is None:
-            self._folder_listing_cache.pop(base, None)
+        if directory_stat(base) is None:
             return None
-        folder_mtime_ns = int(folder_info.st_mtime_ns)
-        cached = self._folder_listing_cache.get(base)
-        if cached is not None and cached[0] == folder_mtime_ns:
-            found = cached[1]
-        else:
-            found = []
-            for directory, _dirnames, filenames in walk_without_links(
-                base, prune_dirs=_is_ignored_entry
-            ):
-                directory_path = Path(directory)
-                for filename in sorted(filenames):
-                    if _is_ignored_entry(filename):
-                        continue
-                    full = directory_path / filename
-                    try:
-                        relative = full.relative_to(base).as_posix()
-                    except ValueError:
-                        continue
-                    kind = source_kind_for(relative)
-                    if kind is None:
-                        continue
-                    if item.category == "games" and is_book_source(relative):
-                        continue
-                    found.append((relative, kind))
-            found.sort(key=lambda entry: entry[0].casefold())
-            self._folder_listing_cache[base] = (folder_mtime_ns, found)
+        found: list[tuple[str, str]] = []
+        for directory, _dirnames, filenames in walk_without_links(
+            base, prune_dirs=_is_ignored_entry
+        ):
+            directory_path = Path(directory)
+            for filename in sorted(filenames):
+                if _is_ignored_entry(filename):
+                    continue
+                full = directory_path / filename
+                try:
+                    relative = full.relative_to(base).as_posix()
+                except ValueError:
+                    continue
+                kind = source_kind_for(relative)
+                if kind is None:
+                    continue
+                if item.category == "games" and is_book_source(relative):
+                    continue
+                found.append((relative, kind))
+        found.sort(key=lambda entry: entry[0].casefold())
         candidates: list[_Candidate] = []
         for relative, kind in found[:MAX_SOURCES_PER_ITEM]:
             full = base / relative

@@ -50,7 +50,7 @@
 
 - `playback/engine.py` / `runtime.py` — libmpv 集成、字幕 / 章节 / ReplayGain / 截图 / 音量；`positions.py`、`history.py`、`completion.py`、`volumes.py`、`lrc.py`、`lab.py`、`sample_media.py`。
 - `reader.py`（N-19 拆出 `reader_models.py` / `reader_epub.py` / `reader_docx.py` / `reader_comic.py` / `reader_positions.py`，`reader.py` 保留 218 行门面）— TXT / EPUB / DOCX / PDF（仅 locator 与扩展名，不解析 PDF）/ CBZ / ZIP 解析与阅读进度，含 N-02 的 `probe_comic_page_sizes`（轻量探测页面尺寸）与仅 Webtoon 追加 `scroll_ratio` 的 `comic_locator`；DOCX 使用标准库 ZIP + XML 解析并限制归档大小 / 条目 / 文本总长；PDF 由 `ui/pdf_reader_view.py` 的 QtPdf 只读视图渲染；`comic_layout.py` — 漫画方向 / 布局 / 适应归一化、宽图判定、单页 / 双页 / 漫画双页配对、RTL 视觉页序与适配尺寸纯逻辑；`reader_profiles.py` — N-03 阅读配置服务：标题推导系列键、条目 / 系列稀疏覆盖读写与合并、清除与损坏 JSON 回落；`reading_lists.py` — N-04 阅读 / 观看队列服务：队列 CRUD、成员增删 / 精确排序快照、进度与下一项关联查询（只读进度表）、缺失占位、会话撤销恢复与冲突校验；`search_index.py` — FTS5 实体搜索（trigram + 2 字 CJK 二元组短词表 `library_search_short`，索引版本写入 `app_meta`，失效回退 `LIKE`）。
-- `text_sources.py` / `text_index.py` — 文本解析归一、分片、增量全文索引、绝对偏移与命中；同步维护 `library_text_search_short` 二元组短词表与稳定 chunk rowid。
+- `text_sources.py` / `text_index.py` — 文本解析归一、分片、增量全文索引（每次刷新安全重遍历目录、未变源不重复提取）、绝对偏移与命中；同步维护 `library_text_search_short` 二元组短词表与稳定 chunk rowid。
 
 **界面 `ui/`**
 
