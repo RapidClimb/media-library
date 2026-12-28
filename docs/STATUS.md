@@ -28,8 +28,8 @@
 - 数据库 schema **v25**；设置 schema **v13**；界面状态 schema **v2**；三语 locale 各 **2,371 keys**。
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
-- 源码 Python 文件：**268**（其中 `ui/`：**152**）
-- `tests/test_*.py` 测试文件：**156**
+- 源码 Python 文件：**269**（其中 `ui/`：**152**）
+- `tests/test_*.py` 测试文件：**157**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-27）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。

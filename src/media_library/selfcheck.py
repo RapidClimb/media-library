@@ -54,6 +54,7 @@ def run_self_check() -> int:
         from .playback import runtime
         from .settings import SETTINGS_SCHEMA_VERSION
         from .tasks import PendingTaskStore
+        from .user_data import USER_DATA_SPECS, user_data_spec, validate_user_data_specs
 
         paths = AppPaths.discover()
         paths.ensure_writable()
@@ -81,7 +82,12 @@ def run_self_check() -> int:
         checks["watch_folders"] = settings.watch_folders
         checks["auto_build_fingerprints"] = settings.auto_build_fingerprints
         checks["data_writable"] = True
-        checks["thumbs_dir_ready"] = paths.thumbs_dir.is_dir()
+        checks["thumbs_dir_ready"] = user_data_spec("thumbs").path_for(paths).is_dir()
+        try:
+            validate_user_data_specs(USER_DATA_SPECS)
+            checks["user_data_manifest_valid"] = True
+        except ValueError:
+            checks["user_data_manifest_valid"] = False
         catalogs = load_catalogs()
         key_sets = [set(catalog) for catalog in catalogs.values()]
         checks["translations_complete"] = (
@@ -151,6 +157,7 @@ def run_self_check() -> int:
             "pdf_available",
             "data_writable",
             "thumbs_dir_ready",
+            "user_data_manifest_valid",
             "pending_tasks_readable",
         )
         report["ok"] = all(checks.get(key) is True for key in required) and all(

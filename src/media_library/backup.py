@@ -12,6 +12,7 @@ import tempfile
 import threading
 import zipfile
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,13 +24,25 @@ from .json_store import write_json_atomic
 from .paths import AppPaths
 from .portable_metadata import PortableExportResult, write_portable_package
 from .search_index import sync_items
+from .user_data import (
+    BackupInclusion,
+    RestorePolicy,
+    UserDataSpec,
+    full_backup_specs,
+    resolve_user_data_specs,
+    user_data_spec,
+)
 
 logger = logging.getLogger(__name__)
 
 FULL_BACKUP_FORMAT = "media-library-full-backup"
 FULL_BACKUP_VERSION = 1
 FULL_BACKUP_SUFFIX = ".mlfull.zip"
-ALLOWED_FULL_BACKUP_ENTRIES = frozenset({"library.db", "config.json", "playback_volumes.json"})
+ALLOWED_FULL_BACKUP_ENTRIES = frozenset(
+    spec.relative_path
+    for spec in full_backup_specs(FULL_BACKUP_VERSION)
+    if spec.backup_inclusion is BackupInclusion.FILE
+)
 METADATA_EXPORT_FORMAT = "media-library-metadata"
 METADATA_IMPORT_ORIGINS = frozenset({"manual", "local", "provider"})
 MAX_FULL_BACKUP_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -37,13 +50,6 @@ MAX_FULL_BACKUP_ENTRIES = 50_000
 MAX_FULL_BACKUP_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
 _ZIP_COPY_CHUNK_BYTES = 1024 * 1024
 
-_REQUIRED_TABLES = {
-    "schema_migrations",
-    "library_roots",
-    "library_items",
-    "tags",
-    "bookmarks",
-}
 # User-facing state only: rebuildable caches (metadata/search caches, disk
 # snapshots, app flags) stay out of the readable export.  Order follows the
 # dependency direction of the tables (parents before children).
@@ -381,8 +387,15 @@ class BackupService:
         )
         return result
 
-    def backup_full(self, destination: Path | None = None) -> Path:
-        """Write a portable zip package with database, settings, covers and volumes."""
+    def backup_full(
+        self,
+        destination: Path | None = None,
+        *,
+        specs: Sequence[UserDataSpec] | None = None,
+    ) -> Path:
+        """Write a portable zip package with the manifest's user assets."""
+        resolved = resolve_user_data_specs(specs)
+        library = user_data_spec("library", resolved)
         directory = self.backups_dir if destination is None else Path(destination).parent
         directory.mkdir(parents=True, exist_ok=True)
         if destination is None:
@@ -396,22 +409,28 @@ class BackupService:
             destination.parent.mkdir(parents=True, exist_ok=True)
         try:
             with tempfile.TemporaryDirectory(prefix="ml-full-backup-") as tmp:
-                snapshot = Path(tmp) / "library.db"
+                snapshot = Path(tmp) / library.relative_path
                 connection = self.database.connect()
                 try:
                     self._write_verified_snapshot(connection, snapshot)
                 finally:
                     connection.close()
-                entries: dict[str, Path] = {"library.db": snapshot}
-                if self.paths.settings_path.is_file():
-                    entries["config.json"] = self.paths.settings_path
-                if self.paths.playback_volumes_path.is_file():
-                    entries["playback_volumes.json"] = self.paths.playback_volumes_path
-                covers_dir = self.paths.covers_dir
-                if covers_dir.is_dir():
-                    for cover in sorted(covers_dir.iterdir()):
-                        if cover.is_file() and not cover.name.startswith("."):
-                            entries[f"covers/{cover.name}"] = cover
+                entries: dict[str, Path] = {}
+                for spec in full_backup_specs(FULL_BACKUP_VERSION, resolved):
+                    if spec.backup_inclusion is BackupInclusion.FILE:
+                        if spec.id == library.id:
+                            entries[spec.relative_path] = snapshot
+                            continue
+                        source = spec.path_for(self.paths)
+                        if source.is_file():
+                            entries[spec.relative_path] = source
+                    elif spec.backup_inclusion is BackupInclusion.DIRECTORY:
+                        asset_dir = spec.path_for(self.paths)
+                        if not asset_dir.is_dir():
+                            continue
+                        for asset in sorted(asset_dir.iterdir()):
+                            if asset.is_file() and not asset.name.startswith("."):
+                                entries[f"{spec.relative_path}/{asset.name}"] = asset
                 manifest = {
                     "format": FULL_BACKUP_FORMAT,
                     "version": FULL_BACKUP_VERSION,
@@ -425,7 +444,7 @@ class BackupService:
                 }
                 # Refuse to create a package that restore_full_backup() would
                 # reject. manifest.json itself also counts toward the zip limit.
-                self._validate_full_manifest(manifest)
+                self._validate_full_manifest(manifest, specs=resolved)
                 temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
                 try:
                     with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -446,7 +465,10 @@ class BackupService:
         return destination
 
     @staticmethod
-    def _validate_full_manifest(manifest: Any) -> dict[str, Any]:
+    def _validate_full_manifest(
+        manifest: Any, *, specs: Sequence[UserDataSpec] | None = None
+    ) -> dict[str, Any]:
+        resolved = resolve_user_data_specs(specs)
         if not isinstance(manifest, dict):
             raise BackupError("Full backup manifest is not a JSON object")
         if manifest.get("format") != FULL_BACKUP_FORMAT:
@@ -460,10 +482,20 @@ class BackupService:
                 f"(supported v{FULL_BACKUP_VERSION})"
             )
         files = manifest.get("files")
-        if not isinstance(files, dict) or "library.db" not in files:
-            raise BackupError("Full backup manifest is missing library.db")
+        library_name = user_data_spec("library", resolved).relative_path
+        if not isinstance(files, dict) or library_name not in files:
+            raise BackupError(f"Full backup manifest is missing {library_name}")
         if len(files) + 1 > MAX_FULL_BACKUP_ENTRIES:
             raise BackupError("Full backup package has too many entries")
+        included = full_backup_specs(version, resolved)
+        file_entries = {
+            spec.relative_path for spec in included if spec.backup_inclusion is BackupInclusion.FILE
+        }
+        directory_entries = {
+            spec.relative_path
+            for spec in included
+            if spec.backup_inclusion is BackupInclusion.DIRECTORY
+        }
         total_size = 0
         for name, info in files.items():
             if not isinstance(name, str) or not name:
@@ -472,9 +504,7 @@ class BackupService:
             parts = normalized.split("/")
             if "\\" in name or ":" in name or any(part in ("", ".", "..") for part in parts):
                 raise BackupError(f"Full backup manifest has an unsafe path: {name}")
-            if name not in ALLOWED_FULL_BACKUP_ENTRIES and not (
-                len(parts) == 2 and parts[0] == "covers"
-            ):
+            if name not in file_entries and not (len(parts) == 2 and parts[0] in directory_entries):
                 raise BackupError(f"Full backup manifest has an unexpected path: {name}")
             if not isinstance(info, dict):
                 raise BackupError(f"Full backup manifest entry is invalid: {name}")
@@ -494,7 +524,11 @@ class BackupService:
                 raise BackupError("Full backup package is too large to restore")
         return manifest
 
-    def _extract_full_package(self, source: Path, staging: Path) -> dict[str, Any]:
+    def _extract_full_package(
+        self, source: Path, staging: Path, *, specs: Sequence[UserDataSpec] | None = None
+    ) -> dict[str, Any]:
+        resolved = resolve_user_data_specs(specs)
+        library = user_data_spec("library", resolved)
         try:
             with zipfile.ZipFile(source) as archive:
                 infos = archive.infolist()
@@ -521,7 +555,7 @@ class BackupService:
                     manifest = json.loads(manifest_bytes.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                     raise BackupError(f"Full backup manifest is not valid JSON: {exc}") from exc
-                manifest = self._validate_full_manifest(manifest)
+                manifest = self._validate_full_manifest(manifest, specs=resolved)
                 files: dict[str, Any] = manifest["files"]
                 for name, info in files.items():
                     if name not in names:
@@ -558,24 +592,23 @@ class BackupService:
                         raise BackupError(f"Full backup file size mismatch: {name}")
                     if digest.hexdigest() != str(info["sha256"]).lower():
                         raise BackupError(f"Full backup file checksum mismatch: {name}")
-            self._validate_database(staging / "library.db")
-            if (staging / "config.json").is_file():
+            self._validate_database(staging / library.relative_path)
+            for spec in full_backup_specs(int(manifest["version"]), resolved):
+                if spec.id == library.id or spec.validator is None:
+                    continue
+                if spec.backup_inclusion is not BackupInclusion.FILE:
+                    continue
+                if spec.relative_path not in files:
+                    continue
+                staged = staging / spec.relative_path
+                if not staged.is_file():
+                    continue
                 try:
-                    config = json.loads((staging / "config.json").read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    raise BackupError(f"Full backup config.json is invalid: {exc}") from exc
-                if not isinstance(config, dict):
-                    raise BackupError("Full backup config.json must contain a JSON object")
-            volumes_path = staging / "playback_volumes.json"
-            if volumes_path.is_file():
-                try:
-                    volumes = json.loads(volumes_path.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    spec.validator(staged)
+                except ValueError as exc:
                     raise BackupError(
-                        f"Full backup playback_volumes.json is invalid: {exc}"
+                        f"Full backup {spec.relative_path} is invalid: {exc}"
                     ) from exc
-                if not isinstance(volumes, dict) or not isinstance(volumes.get("volumes"), dict):
-                    raise BackupError("Full backup playback_volumes.json has an unexpected layout")
             return manifest
         except BackupError:
             raise
@@ -594,8 +627,16 @@ class BackupService:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def _apply_full_restore(self, staging: Path, manifest: dict[str, Any]) -> None:
-        source_db = sqlite3.connect(str(staging / "library.db"))
+    def _apply_full_restore(
+        self,
+        staging: Path,
+        manifest: dict[str, Any],
+        *,
+        specs: Sequence[UserDataSpec] | None = None,
+    ) -> None:
+        resolved = resolve_user_data_specs(specs)
+        library = user_data_spec("library", resolved)
+        source_db = sqlite3.connect(str(staging / library.relative_path))
         try:
             destination = self.database.connect()
             try:
@@ -606,44 +647,55 @@ class BackupService:
         finally:
             source_db.close()
         files = manifest["files"]
-        if "config.json" in files:
-            self._copy_atomic(staging / "config.json", self.paths.settings_path)
-        if "playback_volumes.json" in files:
-            self._copy_atomic(staging / "playback_volumes.json", self.paths.playback_volumes_path)
-        covers_dir = self.paths.covers_dir
-        covers_dir.mkdir(parents=True, exist_ok=True)
-        for existing in sorted(covers_dir.iterdir()):
-            if existing.is_file() and not existing.name.startswith("."):
-                existing.unlink()
-        for name in sorted(files):
-            if not name.startswith("covers/"):
+        for spec in full_backup_specs(int(manifest["version"]), resolved):
+            if spec.id == library.id:
                 continue
-            relative = name[len("covers/") :]
-            target = covers_dir / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            self._copy_atomic(staging / name, target)
+            if (
+                spec.backup_inclusion is BackupInclusion.FILE
+                and spec.restore_policy is RestorePolicy.REPLACE_FILE
+                and spec.relative_path in files
+            ):
+                self._copy_atomic(staging / spec.relative_path, spec.path_for(self.paths))
+            elif (
+                spec.backup_inclusion is BackupInclusion.DIRECTORY
+                and spec.restore_policy is RestorePolicy.REPLACE_DIRECTORY
+            ):
+                asset_dir = spec.path_for(self.paths)
+                asset_dir.mkdir(parents=True, exist_ok=True)
+                for existing in sorted(asset_dir.iterdir()):
+                    if existing.is_file() and not existing.name.startswith("."):
+                        existing.unlink()
+                prefix = f"{spec.relative_path}/"
+                for name in sorted(files):
+                    if not name.startswith(prefix):
+                        continue
+                    self._copy_atomic(staging / name, asset_dir / name[len(prefix) :])
 
-    def restore_full_backup(self, source: Path) -> FullRestoreResult:
+    def restore_full_backup(
+        self, source: Path, *, specs: Sequence[UserDataSpec] | None = None
+    ) -> FullRestoreResult:
         """Validate a full package completely, snapshot current data, then restore."""
+        resolved = resolve_user_data_specs(specs)
         source_path = Path(source).expanduser().resolve()
         if not source_path.is_file():
             raise BackupError(f"Backup file does not exist: {source_path}")
         with tempfile.TemporaryDirectory(prefix="ml-full-restore-") as tmp:
             staging = Path(tmp) / "package"
-            manifest = self._extract_full_package(source_path, staging)
+            manifest = self._extract_full_package(source_path, staging, specs=resolved)
             self.backups_dir.mkdir(parents=True, exist_ok=True)
             try:
                 safety = self.backup_full(
                     _unique_path(
                         self.backups_dir, f"full-pre-restore-{_timestamp()}", FULL_BACKUP_SUFFIX
-                    )
+                    ),
+                    specs=resolved,
                 )
             except BackupError as exc:
                 raise BackupError(
                     f"Could not create a safety backup; nothing was restored. {exc}"
                 ) from exc
             try:
-                self._apply_full_restore(staging, manifest)
+                self._apply_full_restore(staging, manifest, specs=resolved)
             except Exception as exc:
                 logger.exception("Full backup restore failed; safety backup: %s", safety)
                 raise BackupError(
@@ -964,28 +1016,10 @@ class BackupService:
 
     @staticmethod
     def _validate_database(path: Path) -> None:
+        validator = user_data_spec("library").validator
+        if validator is None:  # pragma: no cover - manifest contract
+            raise BackupError("SQLite integrity check failed")
         try:
-            connection = sqlite3.connect(str(path))
-            try:
-                check = connection.execute("PRAGMA integrity_check").fetchone()
-                if check is None or check[0] != "ok":
-                    raise BackupError("SQLite integrity check failed")
-                tables = {
-                    str(row[0])
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    ).fetchall()
-                }
-                if not _REQUIRED_TABLES <= tables:
-                    raise BackupError("This file is not a Media Library database")
-                row = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
-                version = int(row[0]) if row and row[0] is not None else 0
-                latest = max(migration.version for migration in MIGRATIONS)
-                if version > latest:
-                    raise BackupError(f"Backup schema v{version} is newer than supported v{latest}")
-            finally:
-                connection.close()
-        except BackupError:
-            raise
-        except sqlite3.Error as exc:
-            raise BackupError(f"Not a readable SQLite database: {exc}") from exc
+            validator(path)
+        except ValueError as exc:
+            raise BackupError(str(exc)) from exc

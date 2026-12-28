@@ -20,6 +20,7 @@ from .image_plugins import register_image_plugins
 from .paths import AppPaths
 from .search_index import remove_entity, search_entity_ids, sync_bookmark
 from .tagging import ItemTag, TagError, TagService, descendant_tag_sets
+from .user_data import user_data_spec
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +157,7 @@ class BookmarkService:
 
     # ------------------------------------------------------------------ icons
     def _icon_directory(self) -> Path:
-        directory = self.paths.data_dir / "bookmark_icons"
+        directory = user_data_spec("bookmark-icons").path_for(self.paths)
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
