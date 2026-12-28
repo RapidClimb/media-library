@@ -5,11 +5,15 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .library import (
     LibraryError,
     RootScanResult,
 )
+
+if TYPE_CHECKING:
+    from .errors import AppError
 
 
 def _path_key(path: Path | str) -> str:
@@ -109,6 +113,12 @@ _RUNTIME_HOST_EXES = frozenset({"nw.exe", "electron.exe"})
 
 class ImportPreviewError(LibraryError):
     """Invalid import-preview input (bad source folder, category or selection)."""
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        from .errors import to_app_error
+
+        return to_app_error(self)
 
 
 class ImportPreviewCancelled(ImportPreviewError):

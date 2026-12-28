@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from ..diagnostics import build_diagnostic_bundle, write_diagnostic_bundle
+from ..errors import ErrorInfo, format_error_for_user, sanitize_error_detail
 from ..tasks.boundary import TaskScope, require_background_thread
 from ..tasks.jobs import JobManager, JobSpec
 from .dialog_utils import exec_and_release
@@ -38,7 +39,7 @@ class SettingsStorageMixin(QDialog):
             manager = JobManager(self)
             scope = TaskScope(manager, self)
             scope.succeeded.connect(self._on_storage_task_succeeded)
-            scope.failed.connect(self._on_storage_task_failed)
+            scope.failed_info.connect(self._on_storage_task_failed_info)
             scope.cancelled.connect(self._on_storage_task_cancelled)
             self._storage_scope = scope
             self._storage_pending = {}
@@ -97,13 +98,32 @@ class SettingsStorageMixin(QDialog):
         handler(result)
 
     def _on_storage_task_failed(self, key: str, error: str) -> None:
+        info = ErrorInfo(
+            code="unexpected",
+            message_key="error.app.unexpected",
+            detail=sanitize_error_detail(error),
+        )
+        self._on_storage_task_failed_info(key, info)
+
+    def _on_storage_task_failed_info(self, key: str, info: object) -> None:
         pending = getattr(self, "_storage_pending", {}).pop(key, None)
         self._set_storage_busy(False)
         if pending is None:
             return
         _handler, error_key, operation = pending
-        logger.error("Settings storage task %s failed: %s", operation, error)
-        self._set_storage_status(self._t(error_key, detail=error))
+        if not isinstance(info, ErrorInfo):
+            info = ErrorInfo(
+                code="unexpected",
+                message_key="error.app.unexpected",
+                detail=sanitize_error_detail(info),
+            )
+        logger.error(
+            "Settings storage task %s failed (%s): %s",
+            operation,
+            info.code,
+            info.detail or "?",
+        )
+        self._set_storage_status(format_error_for_user(info, self._t, message_key=error_key))
 
     def _on_storage_task_cancelled(self, key: str, _reason: str) -> None:
         getattr(self, "_storage_pending", {}).pop(key, None)

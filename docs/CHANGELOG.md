@@ -26,6 +26,7 @@
 - GitHub 页面与文档结构（2026-12-27）：README 中 / 英文增加 Python 3.14+ 徽章、分类文档入口与「参与与反馈」；`docs/` 重组为 `architecture/`、`guides/`、`reference/`、`history/`（根目录只留 README / STATUS / ROADMAP / CHANGELOG），全仓链接、当前事实锚点与测试路径同步；新增 PR 模板；GitHub About 简介更新为三语并补齐 topics（不启用 GitHub Pages）。
 - 公开文档脱敏（2026-12-27）：清理历史文档与设计记录中针对维护者的逐轮对话原话、指令过程、外部设计参考名称与“借某软件布局”的表述；统一改为项目范围、设计规范与验证结果记录。`docs/` 当前文档、历史归档、`README` / `README.en` 与 `docs/releases/` 同步；代码模块 / 类的既有 `endfield_*` / `Endfield*` API 名称不改。
 - 安全状态（2026-12-28，1.17.3 开发线，**尚未发布**）：当前正式发布仍为 v1.17.2，本段描述的是未发布开发分支的候选加固，不改变 v1.17.2 的 tag、Release、资产或历史发布说明。开发分支推进了输入 / 归档 / 字幕 / XML / 导入预算，代理凭据迁移与备份 / 诊断脱敏，统一 HTTPS 出站主机白名单与更新检查逐跳校验，构建链哈希与 libmpv 下载校验，以及安全模型文档与回归守卫；已知依赖告警 Pillow 13.0.0 `CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9` 仍无上游修复版，应用不调用 `ImageMath`，审计流程保留带复查日期的单一忽略。完整安全边界、已知限制与发布前门禁见 [../SECURITY.md](../SECURITY.md) 与 [architecture/SECURITY_MODEL.md](architecture/SECURITY_MODEL.md)；发布前仍需全量测试与原生冒烟，不对安全性作绝对承诺。
+- 错误合同与边界 DTO（2026-12-28，1.17.3 开发线，**尚未发布**）：新增 `errors.py`（`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` / `sanitize_error_detail`）与 `boundary_contracts.py` 冻结 DTO；备份恢复、移动 / 撤销、导入预览、读取器与更新检查旧异常保持兼容并提供统一字段与 `retryable`；任务失败事件携带 `error_info`，关键 UI 失败路径改用本地化包装与脱敏 detail（不直接展示原始 `str(exc)`）；三语新增 18 个 `error.app.*` key 至 2,397，数据库 / 设置 schema 不变。
 
 ## v1.17.2（2026-12-26，已发布，未签名）
 

@@ -785,7 +785,8 @@ def test_analyze_error_is_shown_in_the_status_label_and_the_dialog_can_retry(
     status = dialog._status_label.text()
     assert status.startswith("分析预览失败：")
     assert "does not exist" in status
-    assert str(missing) in status
+    assert "<path>" in status
+    assert str(missing) not in status
     assert dialog.preview is None
     assert dialog._roots_list.count() == 0
     assert dialog._summary_label.text() == "尚未分析。选择来源文件夹与分类后点击「分析预览」。"

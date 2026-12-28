@@ -18,7 +18,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .errors import AppError
 
 from . import __version__
 from .database import MIGRATIONS, Database, apply_migrations
@@ -129,6 +132,12 @@ class BackupError(RuntimeError):
     def __init__(self, message: str = "", *, code: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        from .errors import to_app_error
+
+        return to_app_error(self)
 
 
 @dataclass(frozen=True, slots=True)

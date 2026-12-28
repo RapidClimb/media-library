@@ -16,7 +16,10 @@ import socket
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .errors import AppError
 from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import getproxies
@@ -62,6 +65,12 @@ class UpdateCheckError(RuntimeError):
         self.detail = detail
         message = f"{code}: {detail}" if detail else code
         super().__init__(message)
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        from .errors import to_app_error
+
+        return to_app_error(self)
 
 
 @dataclass(frozen=True, slots=True)

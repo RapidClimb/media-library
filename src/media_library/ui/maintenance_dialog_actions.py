@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, QThreadPool, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QFileDialog, QListWidgetItem
 
+from ..errors import format_error_for_user, to_app_error
 from ..fingerprint_index import FingerprintRefreshReport
 from ..library import LibraryError
 from ..maintenance import (
@@ -232,8 +233,15 @@ class MaintenanceDialogActionsMixin(ToolDialog):
         try:
             self._maintenance.relink_item(item.id, candidate.item_id)
         except MaintenanceError as exc:
-            logger.warning("Could not relink item %s: %s", item.id, exc)
-            self._show_status(t("maintenance.relink.failed", detail=str(exc)), error=True)
+            logger.warning(
+                "Could not relink item %s: %s",
+                item.id,
+                to_app_error(exc).detail,
+            )
+            self._show_status(
+                format_error_for_user(exc, self._t, message_key="maintenance.relink.failed"),
+                error=True,
+            )
             self._refresh_all()
             return
         self._clear_candidates()
@@ -271,14 +279,27 @@ class MaintenanceDialogActionsMixin(ToolDialog):
         try:
             self._maintenance.relocate_root(root.root_id, folder)
         except MaintenanceError as exc:
-            logger.warning("Could not relocate root %s: %s", root.root_id, exc)
-            self._show_status(t("maintenance.roots.relocate_failed", detail=str(exc)), error=True)
+            logger.warning(
+                "Could not relocate root %s: %s",
+                root.root_id,
+                to_app_error(exc).detail,
+            )
+            self._show_status(
+                format_error_for_user(
+                    exc, self._t, message_key="maintenance.roots.relocate_failed"
+                ),
+                error=True,
+            )
             return
         try:
             report = self._library.scan(root_ids=[root.root_id])
         except (LibraryError, MaintenanceError, OSError, sqlite3.Error) as exc:
             self._show_status(
-                t("maintenance.roots.relocate_scan_failed", path=folder, detail=str(exc)),
+                t(
+                    "maintenance.roots.relocate_scan_failed",
+                    path=folder,
+                    detail=to_app_error(exc).detail,
+                ),
                 error=True,
             )
             self._refresh_all()
@@ -331,8 +352,15 @@ class MaintenanceDialogActionsMixin(ToolDialog):
         try:
             self._maintenance.undo(record.id)
         except MaintenanceError as exc:
-            logger.warning("Could not undo maintenance history %s: %s", record.id, exc)
-            self._show_status(t("maintenance.history.undo_failed", detail=str(exc)), error=True)
+            logger.warning(
+                "Could not undo maintenance history %s: %s",
+                record.id,
+                to_app_error(exc).detail,
+            )
+            self._show_status(
+                format_error_for_user(exc, self._t, message_key="maintenance.history.undo_failed"),
+                error=True,
+            )
             self._refresh_all()
             return
         if not self._refresh_all():

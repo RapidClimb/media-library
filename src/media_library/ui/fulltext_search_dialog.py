@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..errors import sanitize_error_detail, to_app_error
 from ..filters import SavedFilter, SavedFilterService
 from ..search_index import query_is_indexed, search_entity_ids_for_database
 from ..text_index import TextHit, TextSearchCancelled
@@ -75,7 +76,11 @@ class _BodySearchThread(QThread):
             self.cancelled.emit(self._token)
             return
         except Exception as exc:  # a failed search must never crash the dialog
-            self.failed.emit(self._token, self._query, str(exc))
+            self.failed.emit(
+                self._token,
+                self._query,
+                to_app_error(exc).detail or type(exc).__name__,
+            )
             return
         if self._cancel_requested:
             self.cancelled.emit(self._token)
@@ -486,7 +491,7 @@ class FullTextSearchDialog(CenteredDialog):
     def _on_search_failed(self, token: int, query: str, detail: str) -> None:
         if self._closing or token != self._search_token:
             return
-        logger.warning("Full-text body search failed: %s", detail)
+        logger.warning("Full-text body search failed: %s", sanitize_error_detail(detail))
         self._search_thread = None
         self._cancel_button.hide()
         self._finish_results(query, [])

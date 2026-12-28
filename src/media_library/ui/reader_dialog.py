@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..errors import ErrorInfo, sanitize_error_detail, to_app_error
 from ..reader import (
     BookContent,
     ReaderError,
@@ -130,6 +131,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         )
         self._content: BookContent | None = None
         self._error: str | None = None
+        self._error_info: ErrorInfo | None = None
         self._message_kind: str | None = None
         self._chapter_index = 0
         self._page_index = 0
@@ -508,11 +510,15 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
                 self._setup_text(saved)
         except ReaderError as exc:
             self._content = None
-            self._show_error(str(exc))
+            self._show_error(exc)
         except Exception as exc:  # a broken file must never crash the dialog
             self._content = None
-            logger.exception("Unexpected failure while opening %s", self._path)
-            self._show_error(str(exc))
+            logger.error(
+                "Unexpected failure while opening %s: %s",
+                self._path,
+                to_app_error(exc).detail or type(exc).__name__,
+            )
+            self._show_error(exc)
 
     def _read_position(self) -> ReadingPosition | None:
         if self._item_id is not None and self._relative_path:
@@ -549,11 +555,22 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._toc_panel.hide()
         self._enable_comic_shortcuts(False)
 
-    def _show_error(self, detail: str) -> None:
-        self._error = detail
+    def _show_error(self, detail: str | BaseException | ErrorInfo) -> None:
+        if isinstance(detail, ErrorInfo):
+            info = detail
+        elif isinstance(detail, BaseException):
+            info = to_app_error(detail).info
+        else:
+            info = ErrorInfo(
+                code="reader_failed",
+                message_key="error.app.reader",
+                detail=sanitize_error_detail(detail),
+            )
+        self._error_info = info
+        self._error = info.detail
         text = (
-            self._t("reader.error_message", detail=detail)
-            if detail.strip()
+            self._t("reader.error_message", detail=info.detail)
+            if info.detail.strip()
             else self._t("reader.error_title")
         )
         self._show_message(text, kind="error")

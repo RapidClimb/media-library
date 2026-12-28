@@ -11,8 +11,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
+
+if TYPE_CHECKING:
+    from .errors import AppError
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +85,12 @@ _MAX_COMIC_PAGE_BYTES = 64 * 1024 * 1024
 
 class ReaderError(Exception):
     """Raised when a book or comic archive cannot be opened or parsed."""
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        from .errors import to_app_error
+
+        return to_app_error(self)
 
 
 @dataclass(frozen=True, slots=True)

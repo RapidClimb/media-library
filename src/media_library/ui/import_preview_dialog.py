@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..errors import sanitize_error_detail, to_app_error
 from ..import_preview import (
     ImportCandidate,
     ImportCommitResult,
@@ -100,11 +101,21 @@ class ImportPreviewWorker(QRunnable):
             logger.info("Import preview analysis cancelled")
             self.signals.cancelled.emit()
         except ImportPreviewError as exc:
-            logger.info("Import preview rejected its input: %s", exc)
-            self.signals.failed.emit(str(exc) or type(exc).__name__)
+            app_error = to_app_error(exc)
+            logger.warning(
+                "Import preview rejected its input (%s): %s",
+                app_error.code,
+                app_error.detail or type(exc).__name__,
+            )
+            self.signals.failed.emit(app_error.detail or type(exc).__name__)
         except Exception as exc:  # never let a worker exception escape the pool
-            logger.exception("Import preview worker failed")
-            self.signals.failed.emit(str(exc) or type(exc).__name__)
+            app_error = to_app_error(exc)
+            logger.warning(
+                "Import preview worker failed (%s): %s",
+                app_error.code,
+                app_error.detail or type(exc).__name__,
+            )
+            self.signals.failed.emit(app_error.detail or type(exc).__name__)
         else:
             self.signals.finished.emit(preview)
 
@@ -161,8 +172,10 @@ class ImportCommitWorker(QRunnable):
                 exe_choices=self._exe_choices or None,
             )
         except Exception as exc:  # never let a worker exception escape the pool
-            logger.warning("Could not apply the import preview: %s", exc)
-            self.signals.failed.emit(str(exc) or type(exc).__name__)
+            app_error = to_app_error(exc)
+            detail = app_error.detail or type(exc).__name__
+            logger.warning("Could not apply the import preview (%s): %s", app_error.code, detail)
+            self.signals.failed.emit(detail)
             return
         self.signals.applied.emit(result)
         refreshed: ImportPreview | None = None
@@ -178,8 +191,14 @@ class ImportCommitWorker(QRunnable):
         except ImportPreviewCancelled:
             logger.info("Import preview refresh cancelled after importing")
         except Exception as exc:
-            logger.warning("Could not refresh the import preview after importing: %s", exc)
-            refresh_error = str(exc) or type(exc).__name__
+            app_error = to_app_error(exc)
+            detail = app_error.detail or type(exc).__name__
+            logger.warning(
+                "Could not refresh the import preview after importing (%s): %s",
+                app_error.code,
+                detail,
+            )
+            refresh_error = detail
         self.signals.finished.emit(result, refreshed, refresh_error)
 
 
@@ -317,7 +336,13 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         if self._closing or not self._alive():
             return
         self._summary_label.setText(self._t("import_preview.summary.none"))
-        self._show_status(self._t("import_preview.analyze_failed", detail=message), error=True)
+        self._show_status(
+            self._t(
+                "import_preview.analyze_failed",
+                detail=sanitize_error_detail(message),
+            ),
+            error=True,
+        )
         self._update_action_buttons()
 
     @Slot()
@@ -718,7 +743,10 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
             return
         self._last_result = None
         self._update_action_buttons()
-        self._show_status(self._t("import_preview.import_failed", detail=message), error=True)
+        self._show_status(
+            self._t("import_preview.import_failed", detail=sanitize_error_detail(message)),
+            error=True,
+        )
 
     def _show_result(self, result: ImportCommitResult) -> None:
         t = self._t

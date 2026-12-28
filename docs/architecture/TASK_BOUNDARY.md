@@ -6,7 +6,7 @@
 
 - `tasks/jobs.py`：`JobManager` / `JobSpec` / `JobContext` / `JobEvent` 是底层调度器（单飞 key、分组并发上限、取消、进度、128 条 pending 上限）。
 - `tasks/boundary.py` 提供 UI 侧轻量契约：
-  - `TaskScope(manager, parent)`：绑定一个 `JobManager`，维护本控件提交且尚未结束的 key 集合；把 `finished/failed/cancelled/progress` 转成 Qt 信号 `succeeded(key, result)` / `failed(key, error)` / `cancelled(key, reason)` / `progress(key, done, total, message)`（在主线程投递）。
+  - `TaskScope(manager, parent)`：绑定一个 `JobManager`，维护本控件提交且尚未结束的 key 集合；把 `finished/failed/cancelled/progress` 转成 Qt 信号 `succeeded(key, result)` / `failed(key, error)` / `failed_info(key, ErrorInfo)` / `cancelled(key, reason)` / `progress(key, done, total, message)`（在主线程投递）。B5 起 `JobEvent` 同时携带 `error_info`（`ErrorInfo`）与兼容的脱敏 `error` 字符串；`failed_info` 与旧 `failed` 同时发射，旧监听方无需修改。
   - `submit(JobSpec)`：同一 key 单飞；scope 已关闭或重复提交返回 `False`。
   - `cancel(key=None)`：取消单个或全部已跟踪任务。
   - `close(cancel=True)`：默认取消已跟踪任务、断开 `manager.event` 连接并清空 key；关闭后迟到的工作线程事件不会再回调已关闭控件。`release()` 等同于 `close(cancel=False)`，把长生命周期任务留在共享 `JobManager` 中继续执行。
@@ -69,9 +69,10 @@ scope.submit(JobSpec("my.feature.backup", "feature", runner))
 scope.close(cancel=True)
 ```
 
-异常由 `JobManager` 捕获为 `failed(key, error)` 事件，UI 应翻译为已有错误文案（不要把原始路径或凭据直接展示给用户）。新增长耗时 UI 操作时必须先登记到 `LONG_OPERATIONS` 并使用本契约，禁止在按钮槽同步执行或新建裸线程。
+异常由 `JobManager` 捕获为 `failed(key, error)` 事件（B5 起同时带 `error_info` 与脱敏 detail，`RuntimeError("disk full")` 等既有字符串保持兼容），UI 应翻译为已有错误文案并通过 `format_error_for_user` / `ErrorInfo` 只注入脱敏 detail（不要把原始路径或凭据直接展示给用户）。新增长耗时 UI 操作时必须先登记到 `LONG_OPERATIONS` 并使用本契约，禁止在按钮槽同步执行或新建裸线程。
 
 ## 5. 验证
 
 - `tests/test_task_boundary.py`：UI 线程守卫、清单、单飞/进度/成功/失败/取消、关闭断开回调、释放移交、设置存储按钮后台化结果/错误、关闭取消不更新关闭对话框/本地 probe 后台化与加载态。
-- 功能矩阵：`#4 元数据`、`#12 数据与设置`、`#13 全局交互`（i18n 键集合与布局受影响项）。
+- `tests/test_error_contract.py`（B5）：`AppError` / `ErrorInfo` / 脱敏与旧异常适配、`TaskScope.failed_info` 与旧 `failed` 双发、导入预览 / 设置存储失败路径脱敏与三语 `error.app.*` key。
+- 功能矩阵：`#4 元数据`、`#6 导入与元数据`、`#12 数据与设置`、`#13 全局交互`（i18n 键集合与布局受影响项）。

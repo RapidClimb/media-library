@@ -14,7 +14,10 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from .errors import AppError
 
 from .database import Database
 from .filesystem import is_link_or_reparse
@@ -26,6 +29,12 @@ logger = logging.getLogger(__name__)
 
 class MoveError(RuntimeError):
     """A safe-move precondition or filesystem operation failed."""
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        from .errors import to_app_error
+
+        return to_app_error(self)
 
 
 @dataclass(frozen=True, slots=True)

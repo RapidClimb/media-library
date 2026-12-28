@@ -18,6 +18,7 @@ from shiboken6 import isValid
 
 from ..bookmarks import Bookmark
 from ..categories import category_cover_key
+from ..errors import format_error_for_user, to_app_error
 from ..games import (
     is_game_launch_candidate,
 )
@@ -721,11 +722,15 @@ class DetailMixin(MainWindowMixinBase):
         try:
             dialog = MoveDialog(self._context, Path(item.full_path), self)
         except Exception as exc:
-            logger.exception("Could not open move dialog for %s", item.full_path)
+            logger.warning(
+                "Could not open move dialog for %s: %s",
+                item.full_path,
+                to_app_error(exc).detail,
+            )
             QMessageBox.warning(
                 self,
                 self._t("inbox.move.badge"),
-                self._t("inbox.move.plan_failed", detail=str(exc)),
+                format_error_for_user(exc, self._t, message_key="inbox.move.plan_failed"),
             )
             return
         exec_and_release(dialog)

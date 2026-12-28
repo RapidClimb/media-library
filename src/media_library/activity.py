@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -19,6 +18,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
+from .errors import sanitize_error_detail
 from .json_store import write_json_atomic
 from .tasks.jobs import JobEvent
 
@@ -50,32 +50,6 @@ KIND_TITLE_KEYS: dict[str, str] = {
 }
 DEFAULT_TITLE_KEY = "activity.task.generic"
 RETRYABLE_KINDS = frozenset({"scan", "mixed_scan", "text_index", "fingerprints"})
-
-_MAX_ERROR_DETAIL = 160
-_URL_USERINFO_RE = re.compile(r"://[^/\s@]+@")
-_WINDOWS_PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\r\n\"'<>|]+")
-_UNC_PATH_RE = re.compile(r"\\\\[^\s\"'<>|]+")
-_POSIX_PATH_RE = re.compile(r"(?<![\w:])/(?:[^\s/\"'<>]+/)*[^\s/\"'<>]*")
-_CREDENTIAL_RE = re.compile(
-    r"(?i)(token|password|passwd|secret|api[_-]?key|authorization|cookie|session)"
-    r"\s*[=:]\s*[^\s,;]+"
-)
-
-
-def sanitize_error_detail(error: object | None) -> str:
-    """Strip paths and credential-looking values from a log/diagnostic excerpt."""
-    text = str(error or "").strip()
-    if not text:
-        return ""
-    text = _CREDENTIAL_RE.sub(r"\1=<redacted>", text)
-    text = _URL_USERINFO_RE.sub("://<redacted>@", text)
-    text = _WINDOWS_PATH_RE.sub("<path>", text)
-    text = _UNC_PATH_RE.sub("<path>", text)
-    text = _POSIX_PATH_RE.sub("<path>", text)
-    text = " ".join(text.split())
-    if len(text) > _MAX_ERROR_DETAIL:
-        text = text[: _MAX_ERROR_DETAIL - 1].rstrip() + "…"
-    return text
 
 
 def classify_activity_error(error: object | None) -> str:

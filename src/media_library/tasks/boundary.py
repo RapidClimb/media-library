@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QCoreApplication, QObject, QThread, Signal
 
+from ..errors import ErrorInfo, sanitize_error_detail
 from .jobs import JobEvent, JobManager, JobSpec
 
 
@@ -217,6 +218,7 @@ class TaskScope(QObject):
 
     succeeded = Signal(str, object)
     failed = Signal(str, str)
+    failed_info = Signal(str, object)
     cancelled = Signal(str, str)
     progress = Signal(str, int, int, str)
 
@@ -303,7 +305,16 @@ class TaskScope(QObject):
             return
         if event.event == "failed":
             self._keys.discard(event.key)
-            self.failed.emit(event.key, event.error or "")
+            error_text = event.error or ""
+            self.failed.emit(event.key, error_text)
+            info = event.error_info
+            if info is None:
+                info = ErrorInfo(
+                    code="unexpected",
+                    message_key="error.app.unexpected",
+                    detail=sanitize_error_detail(error_text),
+                )
+            self.failed_info.emit(event.key, info)
             return
         if event.event == "cancelled":
             self._keys.discard(event.key)

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..errors import sanitize_error_detail, to_app_error
 from ..update_check import ReleaseAsset, ReleaseInfo, UpdateCheckError
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .dialog_scaffold import DialogHeader
@@ -266,10 +267,16 @@ class UpdateCheckDialog(CenteredDialog):
             try:
                 release = checker.check()
             except UpdateCheckError as exc:
-                emit_failed(exc.code, exc.detail)
+                info = to_app_error(exc).info
+                emit_failed(info.code, info.detail)
             except Exception as exc:  # keep worker failures localizable
-                logger.exception("Unexpected update check failure")
-                emit_failed("unexpected", type(exc).__name__)
+                info = to_app_error(exc).info
+                logger.warning(
+                    "Update check worker failed (%s): %s",
+                    info.code,
+                    info.detail or type(exc).__name__,
+                )
+                emit_failed("unexpected", info.detail or type(exc).__name__)
             else:
                 emit_succeeded(release)
 
@@ -291,7 +298,7 @@ class UpdateCheckDialog(CenteredDialog):
             return
         self._release = None
         self._error_code = code or "unexpected"
-        self._error_detail = detail
+        self._error_detail = sanitize_error_detail(detail)
         self._last_copied = ""
         self._render_state()
 

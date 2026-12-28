@@ -142,3 +142,9 @@
 - 本次压缩历史文档。`docs/CHANGELOG.md` 只保留未发布维护、当前发布版本与最近两个历史版本的摘要；`docs/ROADMAP.md` 只保留当前状态、版本里程碑、长期护栏与不做项。
 - 压缩前的技术记录保存在 `docs/history/CHANGELOG_ARCHIVE.md` 与 `docs/history/ROADMAP_ARCHIVE.md` 并已完成脱敏（移除与用户 / 助手的逐轮对话原话、指令过程与外部设计参考名称）；归档内相对链接已按新位置改写，`docs/releases/vX.Y.Z.md` 原文与 `ROADMAP_HISTORY.md` 保留。当前文档与归档不再包含这些对话内容；更早的 Git 提交与已发布 tag 属于历史记录，未做不可逆的历史重写。
 - `check_release.py` 使用的 ROADMAP 当前事实锚点保留；新增 / 维护测试断言归档存在且当前 CHANGELOG / ROADMAP 保持精简，防止历史日志重新堆回主文档。
+
+## 15. 统一错误合同与边界 DTO（2026-12-28，B5）
+
+- **`AppError` 继承 `Exception`**：字段 `code` / `message_key` / `message_params`（`details` 别名）/ 脱敏 `detail` / `retryable` / `cause`；`ErrorInfo` 是可冻结、可 JSON 序列化的载荷（`to_dict` / `from_dict`），在构造与反序列化时统一脱敏路径、URL userinfo 与凭据参数。旧领域异常（`BackupError`、`MoveError`、`MaintenanceError`、`ReaderError`、`ImportPreviewError`、`UpdateCheckError` 等）保持原类型与字符串，通过 `to_app_error()` / `to_app_error` 适配并保留 `retryable` 语义（网络 / 超时 / HTTP 429 / 5xx 可重试，其余保守不可重试）。
+- **边界 DTO**：`JobEvent` 增加可选 `error_info` 并保留 `error` 字符串；`TaskScope` 新增 `failed_info = Signal(str, object)`，同时继续发出旧 `failed`，旧监听方不受影响。`boundary_contracts.py` 提供冻结 `OpenRequest` / `SelectionRequest` / `ScanOutcome` / `IndexOutcome` / `WorkerResult` 与递归脱敏序列化；暂不强改既有 `Signal(object)` 连接。
+- **三语与 UI 脱敏**：新增 18 个 `error.app.*` key（zh_CN / en / ja，各至 2,397 keys）；`format_error_for_user` 支持操作专用包装 key（保留既有 `settings.storage.*` / `reader.error_message` / `import_preview.*` / `inbox.*` 文案兼容）并只注入脱敏 detail。设置存储、读取器、导入预览、更新检查、移动 / 撤销与全文搜索失败路径改为使用适配后的安全信息；U7 ErrorPresenter 将统一更多旧 UI 调用点。数据库 schema、设置 schema 与发布版本均不变。
