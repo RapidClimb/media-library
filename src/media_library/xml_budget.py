@@ -27,6 +27,7 @@ class XmlTextNode:
     text: str
     depth: int
     children: tuple[tuple[str, str], ...] = ()
+    flow_text: str = ""
 
 
 @dataclass(slots=True)
@@ -34,6 +35,7 @@ class _Frame:
     element: ET.Element
     parts: list[str] = field(default_factory=list)
     children: list[tuple[str, str]] = field(default_factory=list)
+    flow: list[str] = field(default_factory=list)
 
 
 def local_name(tag: object) -> str:
@@ -73,17 +75,27 @@ def iter_xml_text_nodes(
             combined = combined[:max_text_chars]
         tag = local_name(frame.element.tag)
         tail = frame.element.tail or ""
+        depth = len(stack)
+        flow_parts: list[str] = []
+        if frame.element.text:
+            flow_parts.append(frame.element.text)
+        flow_parts.extend(frame.flow)
+        flow_text = " ".join(flow_parts)[:max_text_chars]
         node = XmlTextNode(
             tag=tag,
             text=combined,
-            depth=len(stack),
+            depth=depth,
             children=tuple(frame.children),
+            flow_text=flow_text,
         )
         if stack:
             stack[-1].parts.append(combined)
             if tail:
                 stack[-1].parts.append(tail)
             stack[-1].children.append((tag, combined))
+            stack[-1].flow.append(flow_text)
+            if tail:
+                stack[-1].flow.append(tail)
         frame.element.clear()
         yield node
 

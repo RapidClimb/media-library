@@ -81,3 +81,7 @@ def test_fulltext_nfo_parser_is_bounded_on_deep_and_malformed_input(tmp_path) ->
     extracted = extract_source(malformed, "nfo")
     assert time.perf_counter() - started < 0.25
     assert len(extracted) <= 60_000
+
+    spaced = tmp_path / "spaced.nfo"
+    spaced.write_text("<movie><title>Alpha</title><plot>Beta &amp; Gamma</plot></movie>")
+    assert extract_source(spaced, "nfo") == "Alpha Beta & Gamma"
