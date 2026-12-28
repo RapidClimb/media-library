@@ -494,25 +494,25 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
             return
         try:
             content = load_book(self._path)
+            self._content = content
+            title = content.title or self._path.stem
+            self.setWindowTitle(self._t("reader.window_title", title=title))
+            self._title_label.setText(title)
+            if content.is_empty:
+                self._show_message(self._t("reader.empty"), kind="empty")
+                return
+            saved = self._parse_saved_position()
+            if content.is_comic:
+                self._setup_comic(saved)
+            else:
+                self._setup_text(saved)
         except ReaderError as exc:
+            self._content = None
             self._show_error(str(exc))
-            return
         except Exception as exc:  # a broken file must never crash the dialog
+            self._content = None
             logger.exception("Unexpected failure while opening %s", self._path)
             self._show_error(str(exc))
-            return
-        self._content = content
-        title = content.title or self._path.stem
-        self.setWindowTitle(self._t("reader.window_title", title=title))
-        self._title_label.setText(title)
-        if content.is_empty:
-            self._show_message(self._t("reader.empty"), kind="empty")
-            return
-        saved = self._parse_saved_position()
-        if content.is_comic:
-            self._setup_comic(saved)
-        else:
-            self._setup_text(saved)
 
     def _read_position(self) -> ReadingPosition | None:
         if self._item_id is not None and self._relative_path:
