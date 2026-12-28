@@ -7,6 +7,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -32,7 +33,10 @@ from ..metadata import (
     MetadataQuery,
     MetadataValidationError,
 )
+from ..metadata.local_service import LocalProbeResult
 from ..metadata.providers import provider_available
+from ..tasks.boundary import TaskScope, require_background_thread
+from ..tasks.jobs import JobManager, JobSpec
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, WrappedLabel
 from .dialog_utils import exec_and_release
@@ -78,7 +82,12 @@ class MetadataDialog(CenteredDialog):
         self._t = context.translator.tr
         self._manual = self._metadata.manual_fields(item.id)
         self._effective = self._metadata.effective(item.id)
-        self._local_probe = context.local_metadata.probe(item)
+        self._local_probe: LocalProbeResult | None = None
+        self._probe_ready = False
+        self._probe_key = f"metadata.local_probe:{item.id}"
+        self._probe_scope = TaskScope(JobManager(self), self)
+        self._probe_scope.succeeded.connect(self._on_probe_succeeded)
+        self._probe_scope.failed.connect(self._on_probe_failed)
         self._cover_state = context.metadata_covers.describe(item)
         self._candidates: list[MetadataCandidate] = []
         self._search_generation = 0
@@ -97,6 +106,8 @@ class MetadataDialog(CenteredDialog):
         self._load_manual_inputs()
         self._refresh_data_labels()
         self._search_candidates("")
+        self._schedule_local_probe()
+        self.finished.connect(self._shutdown_probe)
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
@@ -397,8 +408,9 @@ class MetadataDialog(CenteredDialog):
         self._refresh_cover_button()
 
     def _refresh_local_button(self) -> None:
-        count = len(self._local_probe.candidates)
-        if not self._local_probe.enabled:
+        probe = self._local_probe
+        count = len(probe.candidates) if probe is not None else 0
+        if probe is not None and not probe.enabled:
             text = self._t("metadata.local.button")
         elif count:
             text = self._t("metadata.local.button_count", count=count)
@@ -418,12 +430,48 @@ class MetadataDialog(CenteredDialog):
         announce_status(self._status_label, text, transient=transient)
 
     # ------------------------------------------------------------------ local sources and cover
+    def _schedule_local_probe(self) -> bool:
+        scope = self._probe_scope
+        if scope.closed:
+            return False
+        self._probe_ready = False
+        self._local_probe = None
+        self._refresh_local_button()
+        service = self._context.local_metadata
+        item = self._item
+
+        def runner(_context) -> LocalProbeResult:
+            require_background_thread("local_metadata_probe")
+            return service.probe(item)
+
+        return scope.submit(JobSpec(self._probe_key, "local_metadata_probe", runner))
+
+    def _on_probe_succeeded(self, _key: str, result: object) -> None:
+        if not isinstance(result, LocalProbeResult):
+            return
+        self._local_probe = result
+        self._probe_ready = True
+        self._refresh_local_button()
+
+    def _on_probe_failed(self, _key: str, error: str) -> None:
+        logger.error("Could not probe local metadata for item %s: %s", self._item.id, error)
+        self._local_probe = None
+        self._probe_ready = True
+        self._refresh_local_button()
+
+    def _shutdown_probe(self, _result: int = 0) -> None:
+        self._probe_scope.close(cancel=True)
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
+        self._shutdown_probe()
+        super().closeEvent(event)
+
     def _open_local_metadata(self) -> None:
         dialog = LocalMetadataDialog(self._context, self._item, self)
         exec_and_release(dialog)
-        self._local_probe = self._context.local_metadata.probe(self._item)
         self._effective = self._metadata.effective(self._item.id)
         self._cover_state = self._context.metadata_covers.describe(self._item)
+        self._schedule_local_probe()
         self._refresh_data_labels()
 
     def _show_cover_menu(self) -> None:

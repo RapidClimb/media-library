@@ -77,23 +77,31 @@ class SettingsBuildMixin(QDialog):
         _new_section_group: Any
         _on_auto_fingerprints_toggled: Any
         _on_backup_clicked: Any
+        _on_backup_clicked_async: Any
         _on_clear_cache_clicked: Any
         _on_clear_online_cache_clicked: Any
         _on_export_clicked: Any
+        _on_export_clicked_async: Any
         _on_export_diagnostics_clicked: Any
+        _on_export_diagnostics_clicked_async: Any
         _on_export_portable_clicked: Any
+        _on_export_portable_clicked_async: Any
         _on_full_backup_clicked: Any
+        _on_full_backup_clicked_async: Any
         _on_full_restore_clicked: Any
+        _on_full_restore_clicked_async: Any
         _on_fulltext_cancel_clicked: Any
         _on_fulltext_clear_clicked: Any
         _on_fulltext_rebuild_clicked: Any
         _on_fulltext_start_clicked: Any
         _on_fulltext_toggled: Any
         _on_import_metadata_clicked: Any
+        _on_import_metadata_clicked_async: Any
         _on_language_combo_changed: Any
         _on_local_metadata_toggled: Any
         _on_proxy_mode_changed: Any
         _on_restore_clicked: Any
+        _on_restore_clicked_async: Any
         _on_save_network_clicked: Any
         _on_save_sources_clicked: Any
         _on_show_api_key_toggled: Any
@@ -489,23 +497,29 @@ class SettingsBuildMixin(QDialog):
         actions = QGridLayout()
         actions.setHorizontalSpacing(12)
         actions.setVerticalSpacing(8)
-        self._backup_button = self._new_button(card, "secondaryButton", self._on_backup_clicked)
+        self._backup_button = self._new_button(
+            card, "secondaryButton", self._on_backup_clicked_async
+        )
         self._full_backup_button = self._new_button(
-            card, "secondaryButton", self._on_full_backup_clicked
+            card, "secondaryButton", self._on_full_backup_clicked_async
         )
-        self._restore_button = self._new_button(card, "secondaryButton", self._on_restore_clicked)
+        self._restore_button = self._new_button(
+            card, "secondaryButton", self._on_restore_clicked_async
+        )
         self._full_restore_button = self._new_button(
-            card, "secondaryButton", self._on_full_restore_clicked
+            card, "secondaryButton", self._on_full_restore_clicked_async
         )
-        self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
+        self._export_button = self._new_button(
+            card, "secondaryButton", self._on_export_clicked_async
+        )
         self._export_portable_button = self._new_button(
-            card, "secondaryButton", self._on_export_portable_clicked
+            card, "secondaryButton", self._on_export_portable_clicked_async
         )
         self._import_metadata_button = self._new_button(
-            card, "secondaryButton", self._on_import_metadata_clicked
+            card, "secondaryButton", self._on_import_metadata_clicked_async
         )
         self._diagnostics_button = self._new_button(
-            card, "secondaryButton", self._on_export_diagnostics_clicked
+            card, "secondaryButton", self._on_export_diagnostics_clicked_async
         )
         actions.addWidget(self._backup_button, 0, 0)
         actions.addWidget(self._full_backup_button, 0, 1)

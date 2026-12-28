@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from ..diagnostics import build_diagnostic_bundle, write_diagnostic_bundle
+from ..tasks.boundary import TaskScope, require_background_thread
+from ..tasks.jobs import JobManager, JobSpec
 from .dialog_utils import exec_and_release
 from .guide_dialog import GuideDialog
 from .update_check_dialog import UpdateCheckDialog
@@ -22,9 +24,348 @@ class SettingsStorageMixin(QDialog):
         _context: Any
         _refresh_cache_label: Any
         _retranslate: Any
+        _storage_scope: Any
+        _storage_pending: Any
+        _storage_busy: Any
         _storage_status_label: Any
         _sync_controls: Any
         _t: Any
+
+    # ------------------------------------------------------------------ task boundary
+    def _ensure_storage_scope(self) -> TaskScope:
+        scope = getattr(self, "_storage_scope", None)
+        if scope is None or scope.closed:
+            manager = JobManager(self)
+            scope = TaskScope(manager, self)
+            scope.succeeded.connect(self._on_storage_task_succeeded)
+            scope.failed.connect(self._on_storage_task_failed)
+            scope.cancelled.connect(self._on_storage_task_cancelled)
+            self._storage_scope = scope
+            self._storage_pending = {}
+            self._storage_busy = False
+        return scope
+
+    def _storage_action_buttons(self) -> tuple[Any, ...]:
+        names = (
+            "_backup_button",
+            "_full_backup_button",
+            "_restore_button",
+            "_full_restore_button",
+            "_export_button",
+            "_export_portable_button",
+            "_import_metadata_button",
+            "_diagnostics_button",
+        )
+        return tuple(button for name in names if (button := getattr(self, name, None)) is not None)
+
+    def _set_storage_busy(self, busy: bool) -> None:
+        self._storage_busy = busy
+        for button in self._storage_action_buttons():
+            button.setEnabled(not busy)
+
+    def _submit_storage_task(
+        self,
+        *,
+        key: str,
+        operation: str,
+        worker: Any,
+        on_success: Any,
+        error_key: str,
+    ) -> bool:
+        scope = self._ensure_storage_scope()
+        if self._storage_busy or scope.active_keys():
+            return False
+
+        def runner(_context: Any) -> Any:
+            require_background_thread(operation)
+            return worker()
+
+        self._storage_pending[key] = (on_success, error_key, operation)
+        self._set_storage_busy(True)
+        if not scope.submit(JobSpec(key, "settings_storage", runner)):
+            self._storage_pending.pop(key, None)
+            self._set_storage_busy(False)
+            return False
+        return True
+
+    def _on_storage_task_succeeded(self, key: str, result: Any) -> None:
+        pending = getattr(self, "_storage_pending", {}).pop(key, None)
+        self._set_storage_busy(False)
+        if pending is None:
+            return
+        handler, _error_key, _operation = pending
+        handler(result)
+
+    def _on_storage_task_failed(self, key: str, error: str) -> None:
+        pending = getattr(self, "_storage_pending", {}).pop(key, None)
+        self._set_storage_busy(False)
+        if pending is None:
+            return
+        _handler, error_key, operation = pending
+        logger.error("Settings storage task %s failed: %s", operation, error)
+        self._set_storage_status(self._t(error_key, detail=error))
+
+    def _on_storage_task_cancelled(self, key: str, _reason: str) -> None:
+        getattr(self, "_storage_pending", {}).pop(key, None)
+        self._set_storage_busy(False)
+
+    def _shutdown_storage_tasks(self, _result: int = 0) -> None:
+        scope = getattr(self, "_storage_scope", None)
+        if scope is not None and not scope.closed:
+            scope.close(cancel=True)
+        if hasattr(self, "_storage_pending"):
+            self._storage_pending.clear()
+
+    # ------------------------------------------------------------------ async button slots
+    def _on_backup_clicked_async(self) -> None:
+        service = self._context.backup_service
+        self._submit_storage_task(
+            key="settings.storage.backup",
+            operation="backup_database",
+            worker=service.backup_database,
+            on_success=lambda path: self._set_storage_status(
+                self._t("settings.storage.backup_done", path=str(path))
+            ),
+            error_key="settings.storage.backup_failed",
+        )
+
+    def _on_full_backup_clicked_async(self) -> None:
+        service = self._context.backup_service
+        self._submit_storage_task(
+            key="settings.storage.full_backup",
+            operation="backup_full",
+            worker=service.backup_full,
+            on_success=lambda path: self._set_storage_status(
+                self._t("settings.storage.full_backup_done", path=str(path))
+            ),
+            error_key="settings.storage.full_backup_failed",
+        )
+
+    def _on_restore_clicked_async(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.restore_dialog_title"),
+            str(self._context.backup_service.backups_dir),
+            self._t("settings.storage.db_filter"),
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.restore_confirm_title"),
+            self._t("settings.storage.restore_confirm", name=path.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        service = self._context.backup_service
+
+        def done(result: Any) -> None:
+            self._set_storage_status(
+                self._t("settings.storage.restore_done", path=str(result.restored_from))
+            )
+            self._refresh_cache_label()
+            QMessageBox.information(
+                self,
+                self._t("settings.storage.restore_title"),
+                self._t("settings.storage.restore_restart", safety=str(result.safety_backup)),
+            )
+
+        self._submit_storage_task(
+            key="settings.storage.restore",
+            operation="restore_database",
+            worker=lambda: service.restore_database(path),
+            on_success=done,
+            error_key="settings.storage.restore_failed",
+        )
+
+    def _on_full_restore_clicked_async(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.full_restore_dialog_title"),
+            str(self._context.backup_service.backups_dir),
+            self._t("settings.storage.full_backup_filter"),
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        answer = QMessageBox.question(
+            self,
+            self._t("settings.storage.full_restore_confirm_title"),
+            self._t("settings.storage.full_restore_confirm", name=path.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        service = self._context.backup_service
+
+        def done(result: Any) -> None:
+            volumes = getattr(self._context, "playback_volumes", None)
+            if volumes is not None and hasattr(volumes, "reload"):
+                volumes.reload()
+            self._set_storage_status(
+                self._t("settings.storage.full_restore_done", path=str(result.restored_from))
+            )
+            self._refresh_cache_label()
+            QMessageBox.information(
+                self,
+                self._t("settings.storage.full_restore_confirm_title"),
+                self._t("settings.storage.full_restore_restart", safety=str(result.safety_backup)),
+            )
+
+        self._submit_storage_task(
+            key="settings.storage.full_restore",
+            operation="restore_full_backup",
+            worker=lambda: service.restore_full_backup(path),
+            on_success=done,
+            error_key="settings.storage.full_restore_failed",
+        )
+
+    def _on_export_clicked_async(self) -> None:
+        service = self._context.backup_service
+        self._submit_storage_task(
+            key="settings.storage.export",
+            operation="export_metadata",
+            worker=service.export_metadata,
+            on_success=lambda path: self._set_storage_status(
+                self._t("settings.storage.export_done", path=str(path))
+            ),
+            error_key="settings.storage.export_failed",
+        )
+
+    def _on_export_portable_clicked_async(self) -> None:
+        service = self._context.backup_service
+        self._submit_storage_task(
+            key="settings.storage.export_portable",
+            operation="export_portable_metadata",
+            worker=lambda: service.export_portable_metadata(archive=True),
+            on_success=lambda result: self._set_storage_status(
+                self._t(
+                    "settings.storage.export_portable_done",
+                    path=str(result.package),
+                    items=result.sidecars,
+                    skipped=result.skipped,
+                )
+            ),
+            error_key="settings.storage.export_portable_failed",
+        )
+
+    def _on_import_metadata_clicked_async(self) -> None:
+        selected, _filter = QFileDialog.getOpenFileName(
+            self,
+            self._t("settings.storage.import_metadata_dialog_title"),
+            str(self._context.backup_service.exports_dir),
+            self._t("settings.storage.import_metadata_filter"),
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        service = self._context.backup_service
+
+        def preview_done(preview: Any) -> None:
+            if preview.conflicts:
+                lines = [
+                    self._t(
+                        "settings.storage.import_metadata_conflict_line",
+                        name=conflict.item_name,
+                        field=conflict.field,
+                        current=conflict.current_value,
+                        incoming=conflict.incoming_value,
+                    )
+                    for conflict in preview.conflicts[:8]
+                ]
+                if len(preview.conflicts) > 8:
+                    lines.append("…")
+                conflicts_text = "\n".join(lines)
+            else:
+                conflicts_text = self._t("settings.storage.import_metadata_no_conflicts")
+            answer = QMessageBox.question(
+                self,
+                self._t("settings.storage.import_metadata_preview_title"),
+                self._t(
+                    "settings.storage.import_metadata_preview",
+                    matched=preview.matched_items,
+                    unmatched=preview.unmatched_items,
+                    new=preview.new_fields,
+                    updated=preview.updated_fields,
+                    unchanged=preview.unchanged_fields,
+                    conflicts=len(preview.conflicts),
+                    conflicts_text=conflicts_text,
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+            def import_done(result: Any) -> None:
+                self._set_storage_status(
+                    self._t(
+                        "settings.storage.import_metadata_done",
+                        applied=result.applied_fields,
+                        conflicts=result.skipped_conflicts,
+                    )
+                )
+
+            self._submit_storage_task(
+                key="settings.storage.import_metadata.apply",
+                operation="import_metadata",
+                worker=lambda: service.import_metadata(path),
+                on_success=import_done,
+                error_key="settings.storage.import_metadata_failed",
+            )
+
+        self._submit_storage_task(
+            key="settings.storage.import_metadata.preview",
+            operation="import_metadata_preview",
+            worker=lambda: service.preview_metadata_import(path),
+            on_success=preview_done,
+            error_key="settings.storage.import_metadata_failed",
+        )
+
+    def _on_export_diagnostics_clicked_async(self) -> None:
+        context = self._context
+
+        def write_done(path: Any) -> None:
+            self._set_storage_status(self._t("settings.storage.diagnostics_done", path=str(path)))
+
+        def bundle_done(bundle: Any) -> None:
+            entries = "\n".join(
+                f"• {entry.name} ({len(entry.data)} B) — {self._t(entry.description_key)}"
+                for entry in bundle.files
+            )
+            answer = QMessageBox.question(
+                self,
+                self._t("settings.storage.diagnostics_preview_title"),
+                self._t(
+                    "settings.storage.diagnostics_preview",
+                    version=bundle.version,
+                    files=entries,
+                    size=bundle.total_bytes,
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self._submit_storage_task(
+                key="settings.storage.diagnostics.write",
+                operation="export_diagnostics",
+                worker=lambda: write_diagnostic_bundle(bundle, context.backup_service.exports_dir),
+                on_success=write_done,
+                error_key="settings.storage.diagnostics_failed",
+            )
+
+        self._submit_storage_task(
+            key="settings.storage.diagnostics.build",
+            operation="export_diagnostics",
+            worker=lambda: build_diagnostic_bundle(context),
+            on_success=bundle_done,
+            error_key="settings.storage.diagnostics_failed",
+        )
 
     def _set_storage_status(self, text: str) -> None:
         self._storage_status_label.setText(text)

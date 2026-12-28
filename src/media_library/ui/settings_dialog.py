@@ -91,6 +91,7 @@ class SettingsDialog(
         if signal is not None:
             signal.connect(self._on_text_index_changed)
         self.finished.connect(self._detach_translator)
+        self.finished.connect(self._shutdown_storage_tasks)
 
     def _retranslate(self) -> None:
         t = self._t
@@ -212,6 +213,7 @@ class SettingsDialog(
 
     def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         self._detach_translator()
+        self._shutdown_storage_tasks()
         self._disk_usage_panel.shutdown()
         super().closeEvent(event)
 
