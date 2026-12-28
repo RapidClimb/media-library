@@ -423,6 +423,9 @@ class BackupService:
                         for name, path in entries.items()
                     },
                 }
+                # Refuse to create a package that restore_full_backup() would
+                # reject. manifest.json itself also counts toward the zip limit.
+                self._validate_full_manifest(manifest)
                 temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
                 try:
                     with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -459,7 +462,7 @@ class BackupService:
         files = manifest.get("files")
         if not isinstance(files, dict) or "library.db" not in files:
             raise BackupError("Full backup manifest is missing library.db")
-        if len(files) >= MAX_FULL_BACKUP_ENTRIES:
+        if len(files) + 1 > MAX_FULL_BACKUP_ENTRIES:
             raise BackupError("Full backup package has too many entries")
         total_size = 0
         for name, info in files.items():

@@ -106,6 +106,28 @@ def test_full_backup_restores_database_settings_covers_and_volumes_in_isolation(
         assert "covers/old.png" in safety.namelist()
 
 
+def test_full_backup_creation_enforces_the_restore_entry_limit(tmp_path: Path, monkeypatch) -> None:
+    source, _source_home, _source_media = _world(tmp_path, "source")
+    _write(source.paths.covers_dir / "a.jpg", b"a")
+    _write(source.paths.covers_dir / "b.jpg", b"b")
+    monkeypatch.setattr(backup_module, "MAX_FULL_BACKUP_ENTRIES", 3)
+
+    with pytest.raises(BackupError, match="too many entries"):
+        source.backup_service.backup_full()
+
+    assert list(source.backup_service.backups_dir.glob("*.mlfull.zip")) == []
+
+
+def test_full_backup_creation_enforces_the_restore_size_limit(tmp_path: Path, monkeypatch) -> None:
+    source, _source_home, _source_media = _world(tmp_path, "source")
+    monkeypatch.setattr(backup_module, "MAX_FULL_BACKUP_UNCOMPRESSED_BYTES", 1)
+
+    with pytest.raises(BackupError, match="too large to restore"):
+        source.backup_service.backup_full()
+
+    assert list(source.backup_service.backups_dir.glob("*.mlfull.zip")) == []
+
+
 def test_full_restore_rejects_wrong_version_missing_or_corrupt_files_without_touching_data(
     tmp_path: Path,
 ) -> None:
