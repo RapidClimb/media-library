@@ -148,3 +148,9 @@
 - **`AppError` 继承 `Exception`**：字段 `code` / `message_key` / `message_params`（`details` 别名）/ 脱敏 `detail` / `retryable` / `cause`；`ErrorInfo` 是可冻结、可 JSON 序列化的载荷（`to_dict` / `from_dict`），在构造与反序列化时统一脱敏路径、URL userinfo 与凭据参数。旧领域异常（`BackupError`、`MoveError`、`MaintenanceError`、`ReaderError`、`ImportPreviewError`、`UpdateCheckError` 等）保持原类型与字符串，通过 `to_app_error()` / `to_app_error` 适配并保留 `retryable` 语义（网络 / 超时 / HTTP 429 / 5xx 可重试，其余保守不可重试）。
 - **边界 DTO**：`JobEvent` 增加可选 `error_info` 并保留 `error` 字符串；`TaskScope` 新增 `failed_info = Signal(str, object)`，同时继续发出旧 `failed`，旧监听方不受影响。`boundary_contracts.py` 提供冻结 `OpenRequest` / `SelectionRequest` / `ScanOutcome` / `IndexOutcome` / `WorkerResult` 与递归脱敏序列化；暂不强改既有 `Signal(object)` 连接。
 - **三语与 UI 脱敏**：新增 18 个 `error.app.*` key（zh_CN / en / ja，各至 2,397 keys）；`format_error_for_user` 支持操作专用包装 key（保留既有 `settings.storage.*` / `reader.error_message` / `import_preview.*` / `inbox.*` 文案兼容）并只注入脱敏 detail。设置存储、读取器、导入预览、更新检查、移动 / 撤销与全文搜索失败路径改为使用适配后的安全信息；U7 ErrorPresenter 将统一更多旧 UI 调用点。数据库 schema、设置 schema 与发布版本均不变。
+
+## 16. 源码级扩展指南与文档守卫（2026-12-28，E4）
+
+- `docs/architecture/EXTENDING.md` 是新增分类 / 扩展名 / 动作、页面 / Surface、命令 / 菜单、主题 token / `ThemeSpec`、设置字段 / 数据库迁移 / 完整备份字段与测试 / 三语 / 无障碍的唯一操作指南，逐场景列出必改文件、可改文件、禁止项、最小步骤、完成命令与反例；索引同步到根双语 README、`docs/README.md`、`PROJECT_MAP.md`、`CONTRIBUTING.md`。
+- 项目不提供插件系统；指南只写当前真实接口。E2（`SurfaceSpec` 与页面工厂）、U1（`ChromeModel`）、U3 / U10 / U12（`ThemeSpec`）、U7（`ErrorPresenter`）与 B7（`TestWorld`）未实现前，文档明确标注“尚未实现”，禁止假造契约或声称完成；E2 完成后再补 Surface key 唯一与工厂可解析守卫。
+- 新增 `tests/test_extension_guide.py` 守卫：指南存在且索引可达、相对链接可解析、当前数据库 / 设置 / 界面状态 schema 与 locale key 数量、完整备份版本与 v1 兼容声明、注册分类动作 / 导航 / 三语 label 与封面 key、测试专用假分类不污染生产注册表。文档 / schema / locale / 备份事实漂移时测试直接失败，要求同步后重新过门禁。

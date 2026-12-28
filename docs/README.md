@@ -7,7 +7,7 @@
 | 位置 | 内容 |
 |---|---|
 | 根目录（[README.md](README.md)、[STATUS.md](STATUS.md)、[ROADMAP.md](ROADMAP.md)、[CHANGELOG.md](CHANGELOG.md)） | 文档入口、当前状态、路线图、当前更新日志 |
-| [architecture/](architecture/) | 架构、产品决策、设计系统、日语 UI 术语、安全模型与信任边界、schema v25 设计 |
+| [architecture/](architecture/) | 架构、产品决策、设计系统、源码级扩展指南、日语 UI 术语、安全模型与信任边界、schema v25 / v26 设计 |
 | [guides/](guides/) | 打包与发布、元数据、代码签名评估 |
 | [reference/](reference/) | 项目文件地图、性能基准、第三方组件与许可 |
 | [history/](history/) | 阶段历史、压缩前的 CHANGELOG / ROADMAP 完整归档 |
@@ -20,6 +20,7 @@
 |---|---|
 | 第一次了解产品 | [../README.md](../README.md) → [STATUS.md](STATUS.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DECISIONS.md](architecture/DECISIONS.md) → [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) |
 | 接手开发 / 改代码 | [../CONTRIBUTING.md](../CONTRIBUTING.md) → [PROJECT_MAP.md](reference/PROJECT_MAP.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [ROADMAP.md](ROADMAP.md) 的「当前状态」与里程碑 |
+| 新增分类 / 扩展名 / 页面 / 命令 / 主题 / 设置 / 迁移 / 备份字段 | [EXTENDING.md](architecture/EXTENDING.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 改 UI / 文案 | [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) → [JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 接元数据 / 在线来源 | [METADATA.md](guides/METADATA.md) → [DECISIONS.md](architecture/DECISIONS.md) §4 |
 | 安全 / 威胁边界 | [../SECURITY.md](../SECURITY.md) → [SECURITY_MODEL.md](architecture/SECURITY_MODEL.md) → [PROJECT_MAP.md](reference/PROJECT_MAP.md) |
@@ -34,7 +35,7 @@
 | 入口 | [../README.md](../README.md)、[../README.en.md](../README.en.md) | 面向用户的已发布版本功能、下载与限制说明 | 以已发布版本为准；新功能验收后才更新 |
 | 规则 | [DECISIONS.md](architecture/DECISIONS.md)、[DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) | 已确认的产品 / 技术边界与界面约定 | 先改约定文档，再改代码 |
 | 现状 | [STATUS.md](STATUS.md)（快速入口）、[ARCHITECTURE.md](architecture/ARCHITECTURE.md) §7、[PROJECT_MAP.md](reference/PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步；STATUS 是精简入口，详细出处仍按本表 |
-| 专题指南 | [PACKAGING.md](guides/PACKAGING.md)、[METADATA.md](guides/METADATA.md)、[JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](guides/CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](reference/THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
+| 专题指南 | [PACKAGING.md](guides/PACKAGING.md)、[METADATA.md](guides/METADATA.md)、[EXTENDING.md](architecture/EXTENDING.md)、[JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](guides/CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](reference/THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
 | 历史归档 | [BENCHMARK.md](reference/BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、[ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md)（阶段 0–7 已交付明细）、[history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)（2026-12-27 压缩前快照，已脱敏） | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
 | 内部交接 | `docs/HANDOFF.md`（`.git/info/exclude` 忽略） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
 

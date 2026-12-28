@@ -29,7 +29,7 @@
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**279**（其中 `ui/`：**153**）
-- `tests/test_*.py` 测试文件：**182**
+- `tests/test_*.py` 测试文件：**183**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-27）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -63,6 +63,7 @@
 - 阶段 3 架构（2026-12-28）：新增 `categories.py` 不可变分类能力单一注册表，五个文件夹分类的顺序、默认文件夹名、标签 / 封面键、扩展名、动作、导航分组与根目录 / 移动能力从一处派生；`all` / `bookmarks` / `mixed` / `inbox` 保持导航表面，旧常量 / 导入路径兼容，数据库 schema 仍为 v26；新增 `tests/test_category_registry.py` 9 项契约守卫，并补齐维护对话框 `maintenanceAttentionSummary` 的既有排版角色缺口以恢复基线 typography 守卫。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 3 服务契约（2026-12-28，E3）：`app.py::bootstrap()` 拆为 `_wire_core` / `_wire_library` / `_wire_playback_reading` / `_wire_metadata` / `_wire_maintenance` 五段有序 wiring，`AppContext` 40 个字段、默认值、启动计时 key 与初始化失败日志行为保持不变；新增 `ui/service_contracts.py` 仅类型窄 `Protocol`，`CatalogController` / `SettingsController` 改用组合上下文协议，`SimpleNamespace` 测试替身无需继承；新增 `tests/test_service_contracts.py` 6 项契约守卫（含 mypy 生产服务一致性探针），数据库 schema 仍为 v26。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 3 错误合同（2026-12-28，B5）：新增 `errors.py`（`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` / `sanitize_error_detail`）与 `boundary_contracts.py`（冻结 `OpenRequest` / `SelectionRequest` / `ScanOutcome` / `IndexOutcome` / `WorkerResult`）；`BackupError`、`MoveError`、`MaintenanceError`、`ReaderError`、`ImportPreviewError`、`UpdateCheckError` 与常见 `OSError` 统一适配，旧异常类型与字符串保持兼容；`JobEvent.error_info` + `TaskScope.failed_info` 传递脱敏结构化错误并保留旧 `failed` 信号；设置存储、读取器、导入预览、更新检查、移动 / 撤销与全文搜索失败路径不再直接展示原始 `str(exc)`；三语新增 18 个 `error.app.*` key 至 2,397，数据库 schema 仍为 v26。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
+- 阶段 3 扩展指南（2026-12-28，E4）：新增 `docs/architecture/EXTENDING.md` 源码级扩展指南，覆盖新增文件夹分类 / 扩展名 / 动作、页面 / Surface（明确 E2 尚未实现）、命令 / 菜单项、主题 token / ThemeSpec（明确 U3 等尚未实现）、设置字段 / 数据库迁移 / 完整备份字段、测试 / 契约守卫 / 三语 / 无障碍，以及必改 / 可改 / 禁止文件、完成命令与反例；索引同步到根双语 README、`docs/README.md`、`PROJECT_MAP.md` 与 `CONTRIBUTING.md`；新增 `tests/test_extension_guide.py` 4 项守卫文档链接、当前 schema / locale / 备份事实与注册分类能力（E1 分类隔离假扩展不污染生产）；无运行时变化，数据库 schema 仍为 v26。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 

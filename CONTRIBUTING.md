@@ -24,6 +24,7 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 .\.local\release-env\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
 .\.local\release-env\Scripts\python.exe scripts\repo_metrics.py --check
 .\.local\release-env\Scripts\python.exe scripts\check_release.py
+.\.local\release-env\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider tests\test_extension_guide.py
 ```
 
 **并行测试（T1）**：`scripts\run_test_shards.py` 按测试文件把全量套件拆成 N 个独立 pytest 子进程（每个分片独立 `TEMP`/`TMP`、`MEDIA_LIBRARY_HOME` 与覆盖率数据文件，`coverage run --parallel-mode`，最后 `coverage combine` + `coverage.json`），不减少测试、不放宽 `-W error`。本机用法：`python scripts\run_test_shards.py --workers 4 --coverage-json coverage.json`（分片日志、`manifest.json`、`run-summary.json` 默认写入 `.local/test-shards/`；`--print-plan` 只看分配；`--weights scripts/test_shard_weights.json` 按历史文件耗时/文件数做负载均衡）；CI 的 `Test (Windows, Python 3.14)` job 同样执行 `python scripts/run_test_shards.py --workers 4 --coverage-json coverage.json`，随后由 `Export coverage and check trend` 步骤调用 `scripts/coverage_trend.py coverage.json`。定位问题或对照基线时用串行回退：`python scripts\run_test_shards.py --workers 1`（等价原 `coverage run --branch` 单进程命令）或原来的 `pytest -q -W error -p no:cacheprovider`。`--help` 列出全部参数。
@@ -39,7 +40,7 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
 - **三语同步**：`src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符必须完全一致（当前各 **2,397 keys**，含 B5 新增的 18 个 `error.app.*` 公共错误 key）；界面文案禁止中间点 `·`；徽标保持 `// UPPERCASE` 同值。日语 UI 用字以 [docs/architecture/JAPANESE_UI_TERMINOLOGY.md](docs/architecture/JAPANESE_UI_TERMINOLOGY.md) 为准（废弃写法 0 命中、片假名字符占比 ≤20%，`tests/test_i18n.py` 守卫）。
 - **元数据边界**：provider 只返回候选，不自动绑定、不自动联网、不覆盖手动字段；在线来源遵循 [METADATA.md](docs/guides/METADATA.md) 的限速、代理、缓存与凭据规则。
 - **安全文件操作**：移动 / 删除 / 批量写入先在合成数据上测试；不触碰真实媒体与真实安装目录；不提交 `docs/HANDOFF*.md` 等内部交接文档。
-- **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”；修改数据库迁移、设置 schema 或 locale 键集合的提交必须通过 `python scripts/check_release.py` 当前事实门禁（锚点清单见 [docs/README.md](docs/README.md) §4）。源码 / UI / 测试文件计数不要手改：运行 `scripts/repo_metrics.py --write` 更新 `STATUS.md` 的生成块，其他文档引用该指标。
+- **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”；新增分类 / 扩展名 / 页面 / 命令 / 主题 / 设置 / 迁移 / 备份字段前先读 [docs/architecture/EXTENDING.md](docs/architecture/EXTENDING.md) 的必改 / 可改 / 禁止清单并运行 `tests\test_extension_guide.py`；修改数据库迁移、设置 schema 或 locale 键集合的提交必须通过 `python scripts/check_release.py` 当前事实门禁（锚点清单见 [docs/README.md](docs/README.md) §4）。源码 / UI / 测试文件计数不要手改：运行 `scripts/repo_metrics.py --write` 更新 `STATUS.md` 的生成块，其他文档引用该指标。
 - **仓库卫生**：提交前运行 `python scripts/check_repo_hygiene.py`（CI 同样执行）。它会拒绝跟踪缓存、构建产物、日志、临时文件、空文件、重复大小写路径、CR / CRLF 换行、缺失末尾换行、非法 UTF-8 与无 BOM 的非 ASCII Windows 脚本；`.gitattributes` 全局使用 LF，带非 ASCII 的 PowerShell 5.1 / Inno 文件保留 UTF-8 BOM。`.local/`、`.venv/`、`dist/` 与历史证据不入库；历史文件是否删除由维护者决定，不能顺手清理。
 
 ## 版本与发布
@@ -63,5 +64,5 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
 
 ## 提交与安全
 
-- 较大架构改动先读 [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) 与 [DECISIONS.md](docs/architecture/DECISIONS.md)；提交说明写清改了什么、为什么、如何验证，UI 改动附截图。
+- 较大架构改动先读 [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)、[DECISIONS.md](docs/architecture/DECISIONS.md) 与 [EXTENDING.md](docs/architecture/EXTENDING.md)；提交说明写清改了什么、为什么、如何验证，UI 改动附截图。
 - 安全漏洞与凭据不要发到公开 Issue；先读 [SECURITY.md](SECURITY.md)。

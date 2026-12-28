@@ -1,0 +1,247 @@
+# 源码级扩展指南（EXTENDING）
+
+本文说明在本项目源码中增加分类、媒体类型、页面、命令、主题 token、设置字段、数据库迁移与完整备份字段时的唯一入口、必改 / 可改 / 禁止改文件、最小步骤与验证命令。本文覆盖当前 `1.17.3` 开发线上的真实接口；当前正式发布仍为 v1.17.2。
+
+> **不提供插件系统。** 本项目不加载第三方插件包，也没有公开的插件入口点。所有扩展都通过修改仓库源码、测试与三语文案完成，并服从现有质量门禁。
+
+先读：[ARCHITECTURE.md](ARCHITECTURE.md)、[DECISIONS.md](DECISIONS.md)、[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)、[TASK_BOUNDARY.md](TASK_BOUNDARY.md)、[SECURITY_MODEL.md](SECURITY_MODEL.md)、[SCHEMA_V26.md](SCHEMA_V26.md) 与 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+
+## 0. 当前基线
+
+- 数据库 schema **v26**、设置 schema **v13**、界面状态 schema **v2**、三语 locale 各 **2,397 keys**、完整备份格式 **v2**（兼容读取 v1）。
+- 数据库 v26 由阶段 1 的 D1 一次性建立；后续新增结构必须使用新的递增迁移，禁止再次发出 v26 迁移。
+- 三语文件：`src/media_library/locales/zh_CN.json`、`en.json`、`ja.json`；键集合与占位符必须完全一致。
+- 当前可用的源码级契约：
+  - `categories.py`：`CategorySpec` / `CategoryRegistry` / `DEFAULT_CATEGORY_REGISTRY` / `PRODUCTION_CATEGORY_SPECS`（E1）。
+  - `ui/command_registry.py` 与 `ui/main_window_commands.py`：`CommandSpec` / `CommandRegistry` / `ToolCommandMeta` / `TOOL_COMMANDS`。
+  - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
+  - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
+  - `ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py`：当前自绘主题 token 与字体 / 间距实现。
+- **尚未实现、不要在文档或代码中假设可用的契约**：
+  - `SurfaceSpec`、Surface key 注册表与页面工厂（E2，尚未实现）。
+  - `ChromeModel` 菜单 / 工具栏模型（U1，尚未实现）。
+  - `ThemeSpec` 主题描述与注册表（U3 / U10 / U12，尚未实现）。
+  - `ErrorPresenter` 统一错误展示层（U7，尚未实现）。
+  - `TestWorld` / `AppContextBuilder` 测试世界（B7，尚未实现）。
+  - 这些能力落地前，不要新增半成品注册表或假 `SurfaceSpec`；相关文档与守卫在对应任务完成时同步更新。
+
+## 通用验证环境（PowerShell）
+
+```powershell
+Set-Location 'D:\Projects\media-library'
+$py = '.\.local\v1.17.2\release-env\Scripts\python.exe'
+$env:PYTHONUTF8 = '1'
+$env:PYTHONPATH = 'src;tests'
+$env:QT_QPA_PLATFORM = 'offscreen'
+$fonts = '.local\v1.17.2\ci-fonts'
+if (Test-Path -LiteralPath $fonts) { $env:QT_QPA_FONTDIR = (Resolve-Path -LiteralPath $fonts).Path }
+else { $env:QT_QPA_FONTDIR = 'C:\Windows\Fonts' }
+$env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
+```
+
+所有 pytest 命令必须保留 `-q -W error -p no:cacheprovider` 并使用离屏模式；测试只用临时目录、合成样本和 fake，不读取或改写真实媒体库、真实安装目录、真实凭据或真实在线服务。
+
+## 1. 新增文件夹分类、媒体扩展名与动作
+
+**唯一来源**：`src/media_library/categories.py` 的 `PRODUCTION_CATEGORY_SPECS` 与 `DEFAULT_CATEGORY_REGISTRY`。`CategorySpec` 为不可变冻结声明，包含 `id`、`order`、`folder_name`、`extensions`、`action`、`label_key`、`cover_key`、`nav_group`、`supports_roots`、`movable`、`classifies_extension` 等字段。`all`、`bookmarks`、`mixed`、`inbox` 是导航 / 表面，不是文件夹分类，禁止混入分类 spec。
+
+**必改文件**
+
+- `src/media_library/categories.py`：在 `PRODUCTION_CATEGORY_SPECS` 增加或调整唯一的 `CategorySpec`；扩展名集合、动作（`ACTION_PLAY` / `ACTION_VIEW` / `ACTION_LAUNCH_GAME`）、排序、文件夹名与 `nav_group` 都从这里派生，不要在其他模块维护第二份。
+- `src/media_library/locales/zh_CN.json`、`en.json`、`ja.json`：为分类补齐 `nav.<id>` 与 `library.cover.<id>`（若采用自定义 key，必须同步更新 `CategorySpec.label_key` / `cover_key` 及三语文件）；日语用字遵循 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)。
+- `tests/test_category_registry.py`：现有测试会自动读取注册表；按新能力补充断言（扩展名识别、动作、排序、旧常量兼容、导航分组、locale key）。
+- `tests/test_extension_guide.py`：自动校验每个生产分类的必要能力、三语 label / cover key、导航唯一出现，并校验本文存在与索引入口。
+
+**可改文件**
+
+- `src/media_library/ui/main_window_chrome.py`：仅在需要改变导航分组策略时改动 `build_nav_groups()` / `build_cover_keys()` 的派生逻辑；默认由注册表自动生成 `NAV_GROUPS` 与 `COVER_KEYS`。
+- `src/media_library/ui/main_window.py` / `ui/catalog_controller.py`：仅当新分类需要特殊页面行为、筛选或动作时改动；通用文件夹分类由现有馆藏视图驱动。
+- `src/media_library/media_files.py`、`library/`：只做注册表派生或兼容导出，禁止在这里成为新的硬编码来源。
+- `docs/architecture/ARCHITECTURE.md`、`docs/architecture/DECISIONS.md`、`docs/reference/PROJECT_MAP.md`、`docs/CHANGELOG.md`、`docs/ROADMAP.md`：同步当前事实与决策记录；计数指标交给 `scripts/repo_metrics.py --write`。
+
+**禁止**
+
+- 禁止把 `all` / `bookmarks` / `mixed` / `inbox` 当作文件夹分类加入 `FOLDER_CATEGORIES` 或 `CategorySpec`。
+- 禁止在 UI、扫描器或测试中另建一份硬编码扩展名 / 文件夹名 / 排序表。
+- 禁止测试中的假分类写入 `DEFAULT_CATEGORY_REGISTRY` 或生产常量；假分类只能通过 `CategoryRegistry.with_spec(fake)` 创建隔离注册表，测试结束不得污染生产。
+- 禁止为已有分类偷偷改变旧常量的含义或破坏 `CategorySpec` 不可变约束。
+
+**最小步骤**
+
+1. 在 `categories.py` 写一条新 `CategorySpec`，确认 `id`、`order`、`folder_name`、`extensions`、`action` 唯一且合法。
+2. 三个 locale 文件补齐 `label_key` 与 `cover_key` 文案。
+3. 如新增动作或扩展名归类，补充 `tests/test_category_registry.py` 与相关媒体扫描测试。
+4. 运行 `tests/test_category_registry.py`、`tests/test_extension_guide.py` 与馆长扫描相关定向测试。
+5. 若改动了用户可见行为，同步 `ARCHITECTURE.md` / `DECISIONS.md` / `CHANGELOG.md` 并按需运行 `repo_metrics.py --write`。
+
+**反例**
+
+- 只在 `media_files.py` 的 `VIDEO_EXTENSIONS` 里加扩展名，却没有在 `categories.py` 登记对应能力与三语 key。
+- 把 `mixed` 加进 `FOLDER_CATEGORIES`，导致文件夹扫描 / 布局 / 数据库分类语义全部错位。
+- 在测试中直接 `DEFAULT_CATEGORY_REGISTRY.register(...)` 修改全局表，导致后续测试被污染。
+
+## 2. 新增页面 / Surface
+
+**当前真实状态**：E2（`SurfaceSpec`、Surface key 注册表、页面工厂）尚未实现；目前不存在可注册的 `SurfaceSpec`，也不要在文档或代码中假造。现有页面由 `MainWindow` 的 mixin 组合（`ui/main_window.py`、`main_window_*.py`）与 `ui/main_window_base.py` 的仅类型共享面装配；通用馆藏页由 `ui/catalog_controller.py` 驱动。命令里的 `SURFACE_*` 常量（`nav` / `tools` / `filters` / `card` / `detail` / `palette` / `help`）表示命令出现表面，不是页面注册表。
+
+**当前阶段新增页面（E2 落地前）**
+
+- **必改文件**：具体 `ui/main_window_*.py` mixin 或新独立页面模块；若 mixin 之间新增跨调用，须在 `ui/main_window_base.py` 的仅类型共享面补声明；对应测试文件（布局、导航、三语、双主题）。
+- **可改文件**：`app.py`（仅在需要新增服务装配时，保持 `_wire_*` 有序 wiring 与 `AppContext` 兼容）、`ui/catalog_controller.py`（页面复用馆藏行为时）、`docs/architecture/ARCHITECTURE.md` / `PROJECT_MAP.md` / `CHANGELOG.md`。
+- **禁止**：禁止声称 E2 已交付或新增未接入的假 `SurfaceSpec`；禁止绕过 `MainWindow` 生命周期自行创建裸线程或直接构造服务；禁止新增 QSS、抢焦点或阻塞 UI 线程；禁止在页面加载时触碰真实媒体库。
+- **最小步骤**：先在现有 mixin / 对话框中实现明确职责，补充三语 × 双主题布局审计测试与命令接线测试；E2 完成后才改为通过 Surface key 与工厂解析，并在测试中守卫 Surface key 唯一且工厂可解析。
+- **反例**：为了“看起来可扩展”先写一个没有消费者和测试的 `SurfaceSpec` 注册表；在页面构造函数里直接 `QThread` 执行 I/O；用硬编码中文标题代替 locale key。
+
+**E2 完成后的追加要求**：将页面登记到生产 Surface 注册表并提供可解析工厂；确保 Surface key 唯一、工厂可解析、三语 label 存在，并把测试守卫加入 `tests/test_extension_guide.py` 或专用契约测试。当前不要提前实现或跳过该守卫。
+
+## 3. 新增命令 / 菜单项
+
+**唯一来源**：`src/media_library/ui/command_registry.py` 的 `CommandSpec` / `CommandContext` / `CommandRegistry`，以及 `src/media_library/ui/main_window_commands.py` 的集中注册。`CommandSpec` 字段包括 `id`、`title_key`、`group`、`action`、`shortcut`、`keyword_keys`、`surfaces`、`destructive`、`enabled`、`disabled_reason_key`、`checked`、`title`；`CommandRegistry.register()` 对重复 `id` 抛 `ValueError`。
+
+**必改文件**
+
+- `src/media_library/ui/main_window_commands.py`：在 `_install_commands()` 中注册唯一的 `CommandSpec`，或为工具菜单添加 `ToolCommandMeta` 到 `TOOL_COMMANDS` 并提供对应 handler 方法。菜单、右键菜单、命令面板与快捷键帮助都从同一注册表解析，禁止各自维护文案。
+- `src/media_library/locales/zh_CN.json`、`en.json`、`ja.json`：补齐标题、提示、禁用原因（如适用）与关键词 key；占位符保持一致。
+- `tests/test_ui_stage6_commands.py`：覆盖命令可解析、分组排序、表面过滤、启用 / 禁用原因、快捷键与 destructive 过滤；新增工具时补菜单 / 命令面板入口测试。
+
+**可改文件**
+
+- `src/media_library/ui/command_registry.py`：只在确实需要新字段或新表面常量时修改，并同步 `GROUP_ORDER` / `DEFAULT_GROUP_KEYS` 与测试。
+- `src/media_library/ui/main_window_chrome.py`：工具菜单展示分组（`TOOLS_GROUPS`）或导航派生。
+- 相关对话框 / 服务与 `docs/architecture/ARCHITECTURE.md`、`PROJECT_MAP.md`、`CHANGELOG.md`。
+
+**禁止**
+
+- 禁止绕过 `CommandRegistry` 直接创建仅菜单可见的 `QAction` 文案，或重复注册同一 `id`。
+- 禁止破坏性命令省略 `destructive=True`，或把异步工作放进同步槽。
+- 禁止硬编码用户可见文案、使用 `·` 中间点或引入 QSS。
+
+**最小步骤**
+
+1. 在 `main_window_commands.py` 添加 `CommandSpec`（工具类加入 `ToolCommandMeta` 与 handler）。
+2. 三语补齐 key，确认占位符一致。
+3. 补充命令与菜单 / 命令面板测试。
+4. 运行 `tests/test_ui_stage6_commands.py`、相关 UI 测试与 `tests/test_extension_guide.py`。
+
+**反例**：同一个“打开重复页检测”动作在菜单写一份中文、在命令面板另写一份英文且没有注册表条目；新增工具菜单项时硬编码 title 而不是 `title_key`。
+
+## 4. 新增主题 token / ThemeSpec
+
+**当前真实状态**：主题 token 在 `src/media_library/ui/endfield.py` 的 `END_LIGHT` / `END_DARK` 两张完整表中；读取用 `endfield_tokens(theme)`、`token_color(key, theme)`、`widget_token(widget, key)`、`endfield_card_palette(theme)`。主题切换走 `ui/theme.py` 的 `THEMES`（`("default", "dark")`）、`set_active_theme` / `active_theme`、`apply_app_style` / `apply_app_language`，主窗口 `MainWindow._apply_theme` 刷新调色板与 polish。字体、文本测量与切角几何在 `ui/paint_kit.py`（`SPACE_SCALE`、`ui_font`、`button_font`、`text_width`、`cut_path`）；`ui/endfield_polish.py` 的 `_LABEL_FONTS` / `_MUTED` 登记动态 `objectName` 标签角色。`ThemeSpec` 描述与注册（U3 / U10 / U12）**尚未实现**；不要新增未交付的 `ThemeSpec` API，也不要声称已有插件主题机制。
+
+**必改文件**
+
+- `src/media_library/ui/endfield.py`：颜色 token 必须同时加入 `END_LIGHT` 与 `END_DARK`，保持两张表键集合一致，并在绘制处用 `token_color` / `widget_token` 读取，不复制十六进制色值。
+- `src/media_library/ui/paint_kit.py` / `endfield_polish.py`：仅当新增间距 / 字体角色时加入 `SPACE_SCALE` 或 `_LABEL_FONTS` / `_MUTED`；中文宽度使用 `text_width` / `elide` / `elide_middle`，不用 `QFontMetrics` 估算。
+- `tests/test_endfield_theme.py`（及 `test_style_focus.py` / `test_tone_semantics.py` / `test_ui_typography.py` 中相关项）：覆盖亮 / 暗 token 完整性、对比度 / 焦点 / 状态语义与三语 × 双主题布局。
+- `docs/architecture/DESIGN_SYSTEM.md`：同步 token 或字体规则。
+
+**可改文件**
+
+- `src/media_library/ui/theme.py`：仅在 `THEMES` 或公共切换 API 确实变化时修改；默认主题仍为 `default`。
+- `src/media_library/ui/endfield_style.py`、`endfield_widgets.py`：自绘控件按新 token 绘制时同步。
+- 使用该 token 的页面 / 对话框及其布局测试。
+
+**禁止**
+
+- 禁止只改亮色不改暗色、禁止在绘制处硬编码颜色 / 字体 / 间距。
+- 禁止引入 QSS（`setStyleSheet(`、`style_for(`、`QStyleSheetStyle`）、圆角、阴影；保留切角、纯色、无圆角与无阴影规则。
+- 禁止在 U3 / U10 / U12 未落地前假造 `ThemeSpec` 或插件主题目录；禁止空白硬编码字体绕过 `paint_kit`。
+
+**最小步骤**
+
+1. 在 `END_LIGHT` 与 `END_DARK` 同时添加 token 并命名一致。
+2. 在绘制处通过 `widget_token` / `token_color` 读取，必要时登记 `_LABEL_FONTS` / `_MUTED`。
+3. 补充亮 / 暗主题与三语布局测试。
+4. 运行主题、焦点、排版与布局相关定向测试，并按需更新 `DESIGN_SYSTEM.md`。
+
+**反例**：给新按钮在 `paintEvent` 里写死 `#FFFA00`，导致深色主题仍用亮色文字；新增动态 objectName 标签不登记 `_LABEL_FONTS` 导致字体角色不一致。
+
+## 5. 新增设置字段、数据库迁移与完整备份字段
+
+### 5.1 设置字段（schema v13）
+
+- **必改文件**：`src/media_library/settings.py`（`AppSettings` 字段、默认值、`SettingsStore.load` 的保守解析 / 损坏回退、`SettingsStore.save` 的校验与 `write_json_atomic` 持久化）；`src/media_library/ui/settings_controller.py`（经 `SettingsContext` 校验并保存，不让 UI 直接写文件）；`ui/settings_dialog_*.py` 的控件与 `MainWindow` 应用新设置的入口（如需要热应用）；三语 locale 的标签 / 提示 / 成功失败 key；`tests/test_settings.py` / `tests/test_settings_v13.py` 与相关 UI 测试。
+- **凭据规则**：`config.json` 不保存凭据；TMDB / 代理密码等通过 `credentials.py` 存入 Windows 凭据管理器。新增敏感配置必须沿用此路径，不得写入设置 JSON 或日志。
+- **schema 升级**：若确需升版，必须修改 `SETTINGS_SCHEMA_VERSION`、在 `SettingsStore.load()` 保留旧版本兼容迁移，并同步所有当前事实锚点（`CONTRIBUTING.md`、`docs/architecture/ARCHITECTURE.md`、`docs/STATUS.md`、`docs/reference/PROJECT_MAP.md`、`docs/ROADMAP.md`、`docs/architecture/DESIGN_SYSTEM.md` 等）后通过 `scripts/check_release.py`；不要只改常量而不处理旧配置。
+- **禁止**：在 UI 层直接 `json.dump` 配置文件；把凭据写入 `config.json`；读取损坏设置时删除文件或丢失已存凭据；未经兼容读取就提升 schema。
+
+### 5.2 数据库迁移（当前 schema v26）
+
+- **唯一入口**：`src/media_library/schema_migrations.py` 的 `MIGRATIONS`（只追加 `Migration(version, name, sql)`，版本严格递增）与 `src/media_library/database.py::apply_migrations()`（每个迁移单事务执行）。已发布迁移永不改写；v26 已由 D1 一次性建立，禁止重复发 v26。
+- **迁移前快照**：启动流程在 `Database.connect()` / `Database.initialize()` 应用迁移前调用 `BackupService.backup_before_migration()`；该方法以只读原始连接 `VACUUM INTO` 生成并校验 `<backups>/library-pre-migration-vX-to-vY-*.db`，失败时阻止迁移。新增迁移不得绕过此流程或提前调用 `Database.connect(force_migrate=True)` 破坏旧 schema。
+- **必改文件**：`schema_migrations.py` 新迁移；对应表访问代码 / 查询；`tests/test_database.py`（升级、旧库兼容、幂等）与 `tests/test_pre_migration_backup.py`（备份生成 / 失败阻断）；`tests/test_selfcheck.py` 或自检最低 schema 断言（如涉及）；`docs/architecture/SCHEMA_V*.md` 当前 schema 说明、`ARCHITECTURE.md`、`DECISIONS.md`、`CHANGELOG.md` 与所有 schema 事实锚点（`check_release.py` 必须通过）。
+- **禁止**：改写已发布迁移；同一版本重复注册；在迁移中读写真实用户媒体文件；绕过迁移前备份；把 schema 版本号提前写成未发布事实。
+
+### 5.3 完整备份字段（格式 v2，兼容 v1）
+
+- **唯一清单**：`src/media_library/user_data.py` 的 `USER_DATA_SPECS`（`UserDataSpec`：`id`、`relative_path`、`kind`、`is_user_asset`、`backup_inclusion`、`min_backup_version`、`restore_policy`、`optional`、`validator`、`sensitivity`、`cleanup_owner`）。`backup.py::BackupService.backup_full()`、`restore_full_backup()`、`diagnostics.py`、`selfcheck.py` 与图标目录均从该清单派生；未登记资产会被 `tests/test_user_data.py` 发现。
+- **备份格式**：当前完整备份为 `.mlfull.zip`，`manifest.json` 字段 `format`、`version`、`app_version`、`created_at`、`schema_version`、`files`（每个成员 `size` / `sha256`）；`FULL_BACKUP_VERSION` 当前为 2，必须继续兼容读取 v1（`SUPPORTED_FULL_BACKUP_VERSIONS` / `full_backup_specs(version)`）。新字段 / 新资产先新增 `UserDataSpec`，必要时递增 `FULL_BACKUP_VERSION` 并补 `min_backup_version`，旧包读取路径不得退化。
+- **必改文件**：`user_data.py`（新 spec / 验证器 / 归属）；`backup.py`（若新格式或恢复策略需要）；`ui/settings_dialog_storage.py`（若新增用户入口）；三语 locale；`tests/test_user_data.py`、`tests/test_backup.py`、`tests/test_full_backup_v2.py`、`tests/test_full_backup_and_metadata_import.py`、`tests/test_restore_atomicity.py`、`tests/test_metadata_import_bounds.py`。
+- **安全约束**：完整备份只打包清单中 `backup_inclusion` 允许的资产；凭据、日志（`logs`）、备份目录本身不进包；恢复必须先验证 manifest / 哈希 / 路径边界并在临时目录暂存后再替换目标，失败不得触碰清单外文件；元数据导入保持有界读取与校验。
+- **禁止**：绕过 `USER_DATA_SPECS` 直接把新文件加入 zip；把敏感凭据、真实媒体目录或未声明路径写入备份；破坏 v1 读取；恢复失败后留下半替换数据；新增无校验器的用户资产。
+
+**完成命令**
+
+```powershell
+& $py -m pytest -q -W error -p no:cacheprovider tests\test_settings.py tests\test_settings_v13.py tests\test_database.py tests\test_pre_migration_backup.py tests\test_user_data.py tests\test_full_backup_v2.py tests\test_full_backup_and_metadata_import.py tests\test_restore_atomicity.py tests\test_metadata_import_bounds.py tests\test_selfcheck.py
+& $py scripts\check_release.py
+& $py scripts\repo_metrics.py --write
+& $py scripts\repo_metrics.py --check
+```
+
+**反例**：新增 `data/foo.json` 却未登记 `USER_DATA_SPECS`；在 `SettingsStore.load` 里 `raw.get("new_field", True)` 不做类型校验；写一个 v26 重复迁移导致旧库升级失败；恢复备份时直接解压覆盖目标目录。
+
+## 6. 新增测试、契约守卫、三语文案与无障碍
+
+**必改文件**
+
+- 新增 / 修改 `tests/` 中对应功能测试；回归修复必须先写失败测试并确认在当前代码上为红，再实现转绿。
+- 涉及分类、命令、主题、设置、数据库、备份或文档索引时同步契约守卫：`tests/test_category_registry.py`、`tests/test_extension_guide.py`、`tests/test_ui_stage6_commands.py`、`tests/test_service_contracts.py`、`tests/test_error_contract.py`、`tests/test_ci_alignment.py`、`tests/test_version.py`（按需）。
+- 三语文件 `src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符一致；禁止 `·`（U+00B7）中间点（日文允许 `・`）；日语废弃写法 0 命中且片假名字符占比 ≤20%，遵循 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)。
+- 无障碍：新交互控件设置可翻译的 `accessibleName` / `toolTip`，键盘可聚焦可达，快捷键与说明从命令注册表 / locale 派生；新增界面需覆盖三语 × 双主题及最小 / 常规尺寸布局审计。
+- 假扩展只存在于 `tests/`：假分类只通过 `CategoryRegistry.with_spec` 建隔离注册表；假命令只在测试自建 `CommandRegistry` 注册；测试 fake 不进入生产常量、不写真实配置 / 凭据 / 媒体目录。
+
+**禁止**
+
+- 禁止减少测试、跳过或 xfail 现有测试、放宽断言或门禁；禁止引入 xdist 或其他新运行时 / 测试依赖。
+- 禁止修改两个必需 CI job 名称：`Test (Windows, Python 3.14)` 与 `Package and frozen self-check (Windows, Python 3.14)`。
+- 禁止在测试中联网、读取真实媒体 / 安装目录 / 凭据，或写死机器路径。
+- 禁止新增功能但不登记三语 key、无障碍名称与布局守卫。
+
+**完成命令**
+
+```powershell
+& $py -m pytest -q -W error -p no:cacheprovider tests\test_category_registry.py tests\test_extension_guide.py tests\test_ui_stage6_commands.py tests\test_error_contract.py tests\test_service_contracts.py
+& $py -m pytest -q -W error -p no:cacheprovider tests\test_i18n.py tests\test_version.py
+& $py -m ruff check .
+& $py -m ruff format --check .
+& $py -m mypy --ignore-missing-imports src
+& $py scripts\repo_metrics.py --write
+& $py scripts\repo_metrics.py --check
+& $py scripts\check_release.py
+```
+
+**反例**：用 `pytest.skip` 绕过新分类的三语缺失；在测试里直接写 `DEFAULT_CATEGORY_REGISTRY._specs.append(...)`；在 UI 控件上省略 `accessibleName`；仅改 `zh_CN.json` 后直接提交。
+
+## 7. 完成命令与提交门禁
+
+完成任一源码扩展后至少执行：
+
+```powershell
+& $py -m pytest -q -W error -p no:cacheprovider <相关定向测试文件>
+& $py -m ruff check .
+& $py -m ruff format --check .
+& $py -m mypy --ignore-missing-imports src
+& $py scripts\repo_metrics.py --write
+& $py scripts\repo_metrics.py --check
+& $py scripts\check_release.py
+& $py -m pytest -q -W error -p no:cacheprovider tests\test_version.py
+git add <变更文件>
+& $py scripts\check_repo_hygiene.py
+```
+
+- 小模块 / 单一工作项收口默认使用定向测试与快速门禁；阶段 / 批次总收口、发布前或大范围重构才重跑全量 pytest、quick UI 与原生三档冒烟（记录在 `docs/STATUS.md` 与风险登记册）。
+- `scripts\repo_metrics.py --write` 自动更新 `docs/STATUS.md` 的计数块；不要手改文件计数。
+- 任何门禁失败、已确认功能异常、未解决高风险或规格冲突都必须停下报告，不绕过门禁或降级方案。
+- 本指南本身由 `tests/test_extension_guide.py` 守卫：文档索引与相对链接、当前数据库 / 设置 / 界面状态 schema、locale key 数量、完整备份版本、分类能力与三语 key 都必须保持同步。
