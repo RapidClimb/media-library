@@ -1967,7 +1967,7 @@
   "settings.roots.title": "ライブラリフォルダーを管理",
   "settings.scan_rules.add": "追加",
   "settings.scan_rules.close": "閉じる",
-  "settings.scan_rules.description": "このルートの最上位項目をスキャン時に無視します。規則はこのルートの最上位にのみ適用されます。",
+  "settings.scan_rules.description": "このルートの最上位項目をスキャン時に無視します。規則はこのルートの最上位にのみ適用されます。無視された項目は非表示になるだけで関連データは保持され、規則を解除して再スキャンすると復元されます。",
   "settings.scan_rules.duplicate": "その項目はすでに一覧にあります。",
   "settings.scan_rules.error_extension": "拡張子が無効です：斜線を含まず、32 文字以内にしてください。",
   "settings.scan_rules.error_name": "名前が無効です：斜線を含まず、. や .. ではなく、120 文字以内にしてください。",

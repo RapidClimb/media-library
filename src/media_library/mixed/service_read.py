@@ -43,8 +43,11 @@ class MixedReadMixin:
         collection_id = int(row["id"])
         if nodes is None:
             all_nodes: Sequence[sqlite3.Row] = connection.execute(
-                "SELECT id, parent_id, source_kind, category, kind, name, sort_order "
-                "FROM mixed_nodes WHERE collection_id = ?",
+                "SELECT mn.id, mn.parent_id, mn.source_kind, mn.category, mn.kind, "
+                "mn.name, mn.sort_order "
+                "FROM mixed_nodes AS mn "
+                "LEFT JOIN library_items AS li ON li.id = mn.library_item_id "
+                "WHERE mn.collection_id = ? AND COALESCE(li.is_ignored, 0) = 0",
                 (collection_id,),
             ).fetchall()
         else:
@@ -96,8 +99,10 @@ class MixedReadMixin:
         with self.database.connection() as connection:
             rows = connection.execute("SELECT * FROM mixed_collections").fetchall()
             node_rows = connection.execute(
-                "SELECT collection_id, id, parent_id, source_kind, category, kind, name, "
-                "sort_order FROM mixed_nodes ORDER BY collection_id"
+                "SELECT mn.collection_id, mn.id, mn.parent_id, mn.source_kind, mn.category, "
+                "mn.kind, mn.name, mn.sort_order FROM mixed_nodes AS mn "
+                "LEFT JOIN library_items AS li ON li.id = mn.library_item_id "
+                "WHERE COALESCE(li.is_ignored, 0) = 0 ORDER BY mn.collection_id"
             ).fetchall()
             nodes_by_collection: dict[int, list[sqlite3.Row]] = {}
             for node in node_rows:
@@ -187,9 +192,11 @@ class MixedReadMixin:
                 raise MixedCollectionNotFound(f"Mixed collection {collection_id} does not exist.")
             rows = connection.execute(
                 """
-                SELECT * FROM mixed_nodes
-                WHERE collection_id = ? AND parent_id IS NULL
-                ORDER BY sort_order, id
+                SELECT mn.* FROM mixed_nodes AS mn
+                LEFT JOIN library_items AS li ON li.id = mn.library_item_id
+                WHERE mn.collection_id = ? AND mn.parent_id IS NULL
+                  AND COALESCE(li.is_ignored, 0) = 0
+                ORDER BY mn.sort_order, mn.id
                 """,
                 (collection_id,),
             ).fetchall()
@@ -219,7 +226,10 @@ class MixedReadMixin:
                     f"Mixed collection {int(parent['collection_id'])} does not exist."
                 )
             rows = connection.execute(
-                "SELECT * FROM mixed_nodes WHERE parent_id = ? ORDER BY sort_order, id",
+                "SELECT mn.* FROM mixed_nodes AS mn "
+                "LEFT JOIN library_items AS li ON li.id = mn.library_item_id "
+                "WHERE mn.parent_id = ? AND COALESCE(li.is_ignored, 0) = 0 "
+                "ORDER BY mn.sort_order, mn.id",
                 (parent_id,),
             ).fetchall()
         library_items = self._library_items_by_ids(
@@ -296,8 +306,9 @@ class MixedReadMixin:
         """Return a mapping of library item id -> mixed collection id."""
         with self.database.connection() as connection:
             rows = connection.execute(
-                "SELECT library_item_id, collection_id FROM mixed_nodes "
-                "WHERE library_item_id IS NOT NULL"
+                "SELECT mn.library_item_id, mn.collection_id FROM mixed_nodes AS mn "
+                "JOIN library_items AS li ON li.id = mn.library_item_id "
+                "WHERE mn.library_item_id IS NOT NULL AND li.is_ignored = 0"
             ).fetchall()
         return {int(row["library_item_id"]): int(row["collection_id"]) for row in rows}
 

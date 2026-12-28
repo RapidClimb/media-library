@@ -162,6 +162,8 @@ class MaintenanceRelocateMixin:
             ).fetchone()
             if source is None:
                 raise MaintenanceError("The library item does not exist.")
+            if bool(source["is_ignored"]):
+                return []
             if not item_is_missing(source["is_missing"], source["missing_at"]):
                 return []
             fingerprint = connection.execute(
@@ -179,6 +181,7 @@ class MaintenanceRelocateMixin:
                     ON active_root.id = li.root_id AND active_root.removed_at IS NULL
                 JOIN library_item_fingerprints AS f ON f.item_id = li.id
                 WHERE li.category = ?
+                  AND li.is_ignored = 0
                   AND NOT {missing_item_predicate("li")}
                   AND li.id <> ?
                   AND f.algo = ?

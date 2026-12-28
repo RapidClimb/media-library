@@ -633,7 +633,7 @@ def test_synthetic_comic_fixture_pages_preserve_size_and_corruption(tmp_path: Pa
 
 def _database(tmp_path: Path) -> Database:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 25
+    assert database.initialize() == 26
     return database
 
 
@@ -682,7 +682,7 @@ def test_reading_positions_survive_a_new_database_instance(tmp_path: Path) -> No
     ReadingPositions(database).save(book, text_locator(0, 123), 50.0)
 
     reopened = Database(tmp_path / "library.db")
-    assert reopened.initialize() == 25
+    assert reopened.initialize() == 26
     found = ReadingPositions(reopened).get(book)
     assert found is not None
     assert found.locator == text_locator(0, 123)

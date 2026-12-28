@@ -144,7 +144,7 @@ _STATUS_ROWS_SQL = """
            li.modified_ns AS item_modified_ns
     FROM library_items AS li
     JOIN library_roots AS lr
-        ON lr.id = li.root_id AND lr.removed_at IS NULL
+        ON lr.id = li.root_id AND lr.removed_at IS NULL AND li.is_ignored = 0
     LEFT JOIN library_item_fingerprints AS f ON f.item_id = li.id
 """
 
@@ -233,7 +233,7 @@ class FingerprintIndex:
                    lr.last_known_path AS root_last_known_path
             FROM library_items AS li
             JOIN library_roots AS lr ON lr.id = li.root_id
-            WHERE li.id = ?
+            WHERE li.id = ? AND li.is_ignored = 0
             """,
             (item_id,),
         ).fetchone()

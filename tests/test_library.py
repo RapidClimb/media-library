@@ -34,7 +34,7 @@ def _make_service(tmp_path: Path, resolver_class):
     paths = AppPaths.for_home(home)
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 25
+    assert database.initialize() == 26
     resolver = resolver_class({"VOL1": volume, "LOCAL1": tmp_path})
     return LibraryService(database, paths, resolver), resolver, volume, paths, database
 
@@ -139,7 +139,9 @@ def test_top_level_scan_and_search(tmp_path: Path, resolver_class) -> None:
         service.list_items("mystery")
 
 
-def test_scan_prunes_legacy_ignored_sidecar_items(tmp_path: Path, resolver_class) -> None:
+def test_scan_hides_legacy_ignored_sidecar_items_without_deleting(
+    tmp_path: Path, resolver_class
+) -> None:
     service, _resolver, _volume, paths, database = _make_service(tmp_path, resolver_class)
     service.ensure_default_library()
     _write(paths.home / "视频" / "Clip.mp4", 8)
@@ -172,10 +174,11 @@ def test_scan_prunes_legacy_ignored_sidecar_items(tmp_path: Path, resolver_class
     assert service.counts_by_category()["videos"] == 1
     assert report.roots[0].missing == 0
     with closing(database.connect()) as connection:
-        remaining = connection.execute(
-            "SELECT COUNT(*) AS count FROM library_items WHERE id = ?", (legacy_id,)
-        ).fetchone()["count"]
-    assert remaining == 0
+        hidden = connection.execute(
+            "SELECT is_ignored, is_missing FROM library_items WHERE id = ?", (legacy_id,)
+        ).fetchone()
+    assert hidden is not None
+    assert (int(hidden["is_ignored"]), int(hidden["is_missing"])) == (1, 0)
 
 
 def test_offline_volume_retains_history_and_follows_new_mount(

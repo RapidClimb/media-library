@@ -1967,7 +1967,7 @@
   "settings.roots.title": "管理媒体库目录",
   "settings.scan_rules.add": "添加",
   "settings.scan_rules.close": "关闭",
-  "settings.scan_rules.description": "按根目录忽略不需要入库的顶层条目。规则只作用于这个根目录的顶层。",
+  "settings.scan_rules.description": "按根目录忽略不需要入库的顶层条目。规则只作用于这个根目录的顶层。被忽略的条目只会隐藏并保留关联数据；取消规则并重新扫描后恢复。",
   "settings.scan_rules.duplicate": "该条目已在列表中。",
   "settings.scan_rules.error_extension": "扩展名无效：不能包含斜杠，且不超过 32 个字符。",
   "settings.scan_rules.error_name": "名称无效：不能包含斜杠、不能是 . 或 ..，且不超过 120 个字符。",

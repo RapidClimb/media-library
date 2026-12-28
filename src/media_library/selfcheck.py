@@ -74,6 +74,7 @@ def run_self_check() -> int:
         checks["schema_at_least_17"] = context.schema_version >= 17
         checks["schema_at_least_18"] = context.schema_version >= 18
         checks["schema_at_least_19"] = context.schema_version >= 19
+        checks["schema_at_least_26"] = context.schema_version >= 26
         checks["settings_schema"] = SETTINGS_SCHEMA_VERSION
         checks["settings_schema_at_least_13"] = SETTINGS_SCHEMA_VERSION >= 13
         settings = context.settings
@@ -111,6 +112,7 @@ def run_self_check() -> int:
                     JOIN library_roots AS active_root
                         ON active_root.id = library_items.root_id
                         AND active_root.removed_at IS NULL
+                        AND library_items.is_ignored = 0
                     """
                 ).fetchone()[0]
             )
@@ -147,6 +149,7 @@ def run_self_check() -> int:
         report["home"] = str(paths.home)
         required = (
             "schema_at_least_18",
+            "schema_at_least_26",
             "settings_schema_at_least_13",
             "database_integrity_ok",
             "translations_complete",

@@ -230,7 +230,8 @@ def _read_tables(
         items = connection.execute(
             """
             SELECT id, root_id, relative_path, name, title, category, kind, rating, is_missing
-            FROM library_items ORDER BY root_id, relative_path, id
+            FROM library_items WHERE is_ignored = 0
+            ORDER BY root_id, relative_path, id
             """
         ).fetchall()
         field_rows = connection.execute(

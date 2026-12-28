@@ -408,7 +408,7 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             old_rows = connection.execute(
                 """
                 SELECT li.id, li.relative_path, li.name, li.title, li.kind, li.category,
-                       li.size_bytes, li.modified_ns, li.is_missing,
+                       li.size_bytes, li.modified_ns, li.is_missing, li.is_ignored,
                        lc.relative_path AS local_cover_relative
                 FROM library_items AS li
                 LEFT JOIN item_local_covers AS lc ON lc.item_id = li.id
@@ -427,12 +427,24 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                     existing[relative.casefold()] = old_row
             new_item_ids: list[int] = []
             changed_search_ids: list[int] = []
-            removed_ids: list[int] = []
+            # Search rows are removed when an item becomes ignored and
+            # reinserted when it becomes visible again.  Catalog rows and all
+            # related data are kept: ignoring only changes visibility.
+            removed_search_ids: list[int] = []
             for old_row in old_rows:
-                if ignored(str(old_row["relative_path"])):
-                    old_id = int(old_row["id"])
-                    removed_ids.append(old_id)
-                    connection.execute("DELETE FROM library_items WHERE id = ?", (old_id,))
+                old_id = int(old_row["id"])
+                relative = str(old_row["relative_path"])
+                if ignored(relative):
+                    if not bool(old_row["is_ignored"]):
+                        connection.execute(
+                            "UPDATE library_items SET is_ignored = 1 WHERE id = ?", (old_id,)
+                        )
+                        removed_search_ids.append(old_id)
+                elif bool(old_row["is_ignored"]):
+                    connection.execute(
+                        "UPDATE library_items SET is_ignored = 0 WHERE id = ?", (old_id,)
+                    )
+                    changed_search_ids.append(old_id)
             indexed = 0
             added = 0
             updated = 0
@@ -465,8 +477,10 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                     item_id = int(match["id"])
                     seen_item_ids.add(item_id)
                     was_missing = bool(match["is_missing"])
+                    was_ignored = bool(match["is_ignored"])
                     search_changed = (
-                        str(match["relative_path"]) != name
+                        was_ignored
+                        or str(match["relative_path"]) != name
                         or str(match["name"]) != name
                         or str(match["title"]) != title
                         or str(match["kind"]) != kind
@@ -485,7 +499,7 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                             UPDATE library_items SET
                                 relative_path = ?, name = ?, title = ?, category = ?, kind = ?,
                                 size_bytes = ?, modified_ns = ?, is_missing = 0,
-                                missing_at = NULL, indexed_at = ?
+                                missing_at = NULL, is_ignored = 0, indexed_at = ?
                             WHERE id = ?
                             """,
                             (
@@ -510,6 +524,7 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                     folder_unchanged = (
                         is_directory
                         and not was_missing
+                        and not was_ignored
                         and int(match["modified_ns"] or 0) == modified_ns
                     )
                     if not folder_unchanged:
@@ -560,8 +575,8 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             # Search metadata rows are synchronised in batches: deleted rows
             # are dropped once, changed titles refreshed together and brand-new
             # items inserted in bulk (no per-row FTS scan on large imports).
-            if removed_ids:
-                remove_items(connection, removed_ids)
+            if removed_search_ids:
+                remove_items(connection, removed_search_ids)
             if changed_search_ids:
                 sync_items(connection, changed_search_ids)
             if new_item_ids:
@@ -584,14 +599,13 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             # A routine scan refreshes indexed_at for every present item in one
             # statement instead of rewriting all columns row by row.
             connection.execute(
-                "UPDATE library_items SET indexed_at = ? WHERE root_id = ? AND "
-                + "NOT "
-                + missing_item_predicate("library_items"),
+                "UPDATE library_items SET indexed_at = ? WHERE root_id = ? "
+                "AND is_ignored = 0 AND " + "NOT " + missing_item_predicate("library_items"),
                 (now, root_id),
             )
             missing_row = connection.execute(
-                "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND "
-                + missing_item_predicate(),
+                "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? "
+                "AND is_ignored = 0 AND " + missing_item_predicate(),
                 (root_id,),
             ).fetchone()
             missing_count = int(missing_row["count"]) if missing_row else 0

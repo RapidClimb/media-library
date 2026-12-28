@@ -132,6 +132,7 @@ class DlsiteMetadataSync:
                         LEFT JOIN item_metadata_links
                             ON item_metadata_links.item_id = library_items.id
                         WHERE library_items.id IN ({placeholders})
+                          AND library_items.is_ignored = 0
                         """,
                         chunk,
                     ).fetchall()
@@ -162,7 +163,8 @@ class DlsiteMetadataSync:
         connection = self.database.connect()
         try:
             row = connection.execute(
-                "SELECT id, category, name, title FROM library_items WHERE id = ?",
+                "SELECT id, category, name, title FROM library_items "
+                "WHERE id = ? AND is_ignored = 0",
                 (int(item_id),),
             ).fetchone()
         finally:
@@ -193,6 +195,7 @@ class DlsiteMetadataSync:
                 LEFT JOIN item_metadata_links
                     ON item_metadata_links.item_id = library_items.id
                 WHERE library_items.category IN ({placeholders})
+                  AND library_items.is_ignored = 0
                 ORDER BY library_items.id
                 """,
                 categories,
@@ -231,7 +234,7 @@ class DlsiteMetadataSync:
                 FROM library_items
                 LEFT JOIN item_metadata_links
                     ON item_metadata_links.item_id = library_items.id
-                WHERE library_items.id = ?
+                WHERE library_items.id = ? AND library_items.is_ignored = 0
                 """,
                 (int(item_id),),
             ).fetchone()

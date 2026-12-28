@@ -20,6 +20,7 @@ _ITEM_FROM = """
     JOIN library_roots AS active_root
         ON active_root.id = library_items.root_id
         AND active_root.removed_at IS NULL
+        AND library_items.is_ignored = 0
     LEFT JOIN item_metadata_fields AS manual_title
         ON manual_title.item_id = library_items.id
         AND manual_title.field = 'title' AND manual_title.origin = 'manual'
@@ -44,6 +45,7 @@ _COUNT_FROM = """
     JOIN library_roots AS active_root
         ON active_root.id = library_items.root_id
         AND active_root.removed_at IS NULL
+        AND library_items.is_ignored = 0
 """
 
 _ITEM_SELECT = (

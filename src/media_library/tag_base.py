@@ -67,7 +67,9 @@ class TagServiceBase:
         item_ids = [
             int(row[0])
             for row in connection.execute(
-                f"SELECT DISTINCT item_id FROM item_tags WHERE tag_id IN ({placeholders})",
+                f"SELECT DISTINCT it.item_id FROM item_tags AS it "
+                f"JOIN library_items AS li ON li.id = it.item_id AND li.is_ignored = 0 "
+                f"WHERE it.tag_id IN ({placeholders})",
                 ids,
             ).fetchall()
         ]
@@ -118,11 +120,17 @@ class TagServiceBase:
         SELECT tags.id, tags.name, tags.kind, tags.color, tags.parent_id,
                tags.created_at, tags.updated_at,
                (SELECT COUNT(DISTINCT item_id) FROM item_tags
-                  WHERE tag_id = tags.id AND origin = 'manual') AS manual_count,
+                  WHERE tag_id = tags.id AND origin = 'manual'
+                    AND item_id IN (SELECT id FROM library_items WHERE is_ignored = 0)
+               ) AS manual_count,
                (SELECT COUNT(DISTINCT item_id) FROM item_tags
-                  WHERE tag_id = tags.id AND origin = 'metadata') AS metadata_count,
+                  WHERE tag_id = tags.id AND origin = 'metadata'
+                    AND item_id IN (SELECT id FROM library_items WHERE is_ignored = 0)
+               ) AS metadata_count,
                (SELECT COUNT(DISTINCT item_id) FROM item_tags
-                  WHERE tag_id = tags.id) AS total_count
+                  WHERE tag_id = tags.id
+                    AND item_id IN (SELECT id FROM library_items WHERE is_ignored = 0)
+               ) AS total_count
                , (SELECT COUNT(*) FROM bookmark_tags
                   WHERE tag_id = tags.id) AS bookmark_count
                , COALESCE((SELECT group_concat(alias, char(31)) FROM tag_aliases

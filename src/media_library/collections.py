@@ -178,7 +178,8 @@ _COLLECTION_SELECT = """
            (SELECT COUNT(*) FROM collection_items AS counted
             JOIN library_items AS counted_item ON counted_item.id = counted.item_id
             JOIN library_roots AS counted_root ON counted_root.id = counted_item.root_id
-            WHERE counted.collection_id = c.id AND counted_root.removed_at IS NULL) AS item_count
+            WHERE counted.collection_id = c.id AND counted_root.removed_at IS NULL
+              AND counted_item.is_ignored = 0) AS item_count
     FROM collections AS c
 """
 
@@ -195,7 +196,7 @@ _MEMBER_SELECT = """
                   AND provider.origin = 'provider')
            ) AS display_title
     FROM collection_items AS ci
-    JOIN library_items AS li ON li.id = ci.item_id
+    JOIN library_items AS li ON li.id = ci.item_id AND li.is_ignored = 0
     JOIN library_roots AS active_root
         ON active_root.id = li.root_id AND active_root.removed_at IS NULL
     WHERE ci.collection_id = ?
@@ -223,7 +224,7 @@ def _collection_stats_select(offline_root_count: int) -> str:
                    ELSE 1
                END AS available
         FROM collection_items AS ci
-        JOIN library_items AS li ON li.id = ci.item_id
+        JOIN library_items AS li ON li.id = ci.item_id AND li.is_ignored = 0
         JOIN library_roots AS active_root
             ON active_root.id = li.root_id AND active_root.removed_at IS NULL
         WHERE ci.collection_id = ?
@@ -383,7 +384,7 @@ class CollectionService:
                 JOIN library_items AS item ON item.id = membership.item_id
                 JOIN library_roots AS active_root
                     ON active_root.id = item.root_id AND active_root.removed_at IS NULL
-                WHERE item.category = 'images'
+                WHERE item.category = 'images' AND item.is_ignored = 0
                 """
             ).fetchall()
         return {int(row["item_id"]) for row in rows}

@@ -941,4 +941,48 @@ MIGRATIONS: tuple[Migration, ...] = (
             "ALTER TABLE saved_filters ADD COLUMN icon TEXT NOT NULL DEFAULT ''",
         ),
     ),
+    Migration(
+        version=26,
+        name="item_ignore_state_operation_journal",
+        statements=(
+            # D1: ignored scan-rule matches hide an item and keep its row and
+            # every related tag / metadata / history / membership intact.
+            "ALTER TABLE library_items ADD COLUMN is_ignored INTEGER NOT NULL DEFAULT 0 "
+            "CHECK(is_ignored IN (0, 1))",
+            "CREATE INDEX idx_library_items_ignored ON library_items(is_ignored, root_id)",
+            # B1: durable operation journal shared by filesystem + DB actions
+            # (moves, metadata import, full restore).  Rows are created before
+            # side effects and finalized after verification.
+            """
+            CREATE TABLE operations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL CHECK(length(trim(kind)) > 0),
+                idempotency_key TEXT NOT NULL UNIQUE
+                    CHECK(length(trim(idempotency_key)) > 0),
+                state TEXT NOT NULL CHECK(state IN (
+                    'intent', 'prepared', 'applied', 'done', 'failed', 'needs_attention'
+                )),
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                last_error TEXT NOT NULL DEFAULT '',
+                retryable INTEGER NOT NULL DEFAULT 0 CHECK(retryable IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_operations_state ON operations(state, updated_at)",
+            "CREATE INDEX idx_operations_kind ON operations(kind, id)",
+            """
+            CREATE TABLE operation_resources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                operation_id INTEGER NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+                resource TEXT NOT NULL CHECK(length(trim(resource)) > 0),
+                detail TEXT NOT NULL DEFAULT '',
+                recorded_at TEXT NOT NULL,
+                UNIQUE(operation_id, resource)
+            )
+            """,
+            "CREATE INDEX idx_operation_resources_operation "
+            "ON operation_resources(operation_id, id)",
+        ),
+    ),
 )

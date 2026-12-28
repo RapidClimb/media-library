@@ -22,7 +22,10 @@ class TagLinksMixin(TagServiceBase):
     def item_ids_with_any_tag(self) -> set[int]:
         """Return ids of items that currently have at least one tag link."""
         with self.database.connection() as connection:
-            rows = connection.execute("SELECT DISTINCT item_id FROM item_tags").fetchall()
+            rows = connection.execute(
+                "SELECT DISTINCT it.item_id FROM item_tags AS it "
+                "JOIN library_items AS li ON li.id = it.item_id AND li.is_ignored = 0"
+            ).fetchall()
         return {int(row["item_id"]) for row in rows}
 
     def tags_for_item(self, item_id: int) -> list[ItemTag]:

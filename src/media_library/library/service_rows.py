@@ -169,7 +169,8 @@ class LibraryRowsMixin:
                 JOIN library_roots AS active_root
                     ON active_root.id = library_items.root_id
                     AND active_root.removed_at IS NULL
-                WHERE NOT EXISTS (
+                WHERE library_items.is_ignored = 0
+                  AND NOT EXISTS (
                     SELECT 1 FROM mixed_nodes AS mixed_hidden
                     WHERE mixed_hidden.library_item_id = library_items.id
                 )
@@ -182,6 +183,7 @@ class LibraryRowsMixin:
                 JOIN library_roots AS active_root
                     ON active_root.id = library_items.root_id
                     AND active_root.removed_at IS NULL
+                WHERE library_items.is_ignored = 0
                 """
             ).fetchone()
         for row in rows:
@@ -202,6 +204,7 @@ class LibraryRowsMixin:
                 JOIN library_roots AS active_root
                     ON active_root.id = li.root_id
                     AND active_root.removed_at IS NULL
+                WHERE li.is_ignored = 0
                 GROUP BY li.category
                 """
             ).fetchall()
@@ -211,7 +214,11 @@ class LibraryRowsMixin:
         """Return catalog item ids hidden from original categories by mixed membership."""
         with self.database.connection() as connection:
             rows = connection.execute(
-                "SELECT library_item_id FROM mixed_nodes WHERE library_item_id IS NOT NULL"
+                """
+                SELECT mn.library_item_id FROM mixed_nodes AS mn
+                JOIN library_items AS li ON li.id = mn.library_item_id
+                WHERE mn.library_item_id IS NOT NULL AND li.is_ignored = 0
+                """
             ).fetchall()
         return {int(row["library_item_id"]) for row in rows}
 
@@ -231,6 +238,7 @@ class LibraryRowsMixin:
                            AS effective_missing,
                        COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS size
                 FROM library_items
+                WHERE is_ignored = 0
                 GROUP BY root_id, effective_missing, favorite
                 """
             ).fetchall()

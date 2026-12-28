@@ -438,6 +438,7 @@ class FullTextIndex:
                 LEFT JOIN item_metadata_fields AS provider
                     ON provider.item_id = li.id AND provider.field = 'title'
                     AND provider.origin = 'provider'
+                WHERE li.is_ignored = 0
                 ORDER BY li.id
                 """
             ).fetchall()
@@ -846,6 +847,8 @@ class FullTextIndex:
                                    chunk.chunk_index, chunk.text, source.chunk_offsets_json
                             FROM library_text_search AS chunk
                             JOIN text_sources AS source ON source.id = chunk.source_id
+                            JOIN library_items AS li
+                              ON li.id = CAST(chunk.item_id AS INTEGER) AND li.is_ignored = 0
                             WHERE chunk.rowid IN (
                                 SELECT rowid FROM library_text_search
                                 WHERE library_text_search MATCH ?
@@ -875,6 +878,8 @@ class FullTextIndex:
                               )
                             JOIN text_sources AS source
                               ON source.id = library_text_search_short.source_id
+                            JOIN library_items AS li
+                              ON li.id = CAST(chunk.item_id AS INTEGER) AND li.is_ignored = 0
                             WHERE library_text_search_short MATCH ?
                               AND source.status = 'indexed'
                             ORDER BY bm25(library_text_search_short),
@@ -893,6 +898,9 @@ class FullTextIndex:
                             FROM library_text_search
                             JOIN text_sources AS source
                               ON source.id = library_text_search.source_id
+                            JOIN library_items AS li
+                              ON li.id = CAST(library_text_search.item_id AS INTEGER)
+                              AND li.is_ignored = 0
                             WHERE library_text_search MATCH ? AND source.status = 'indexed'
                             ORDER BY bm25(library_text_search), library_text_search.item_id,
                                      library_text_search.chunk_index
@@ -914,6 +922,8 @@ class FullTextIndex:
                            chunk.chunk_index, chunk.text, source.chunk_offsets_json
                     FROM library_text_search AS chunk
                     JOIN text_sources AS source ON source.id = chunk.source_id
+                    JOIN library_items AS li
+                      ON li.id = CAST(chunk.item_id AS INTEGER) AND li.is_ignored = 0
                     WHERE source.status = 'indexed' AND chunk.text LIKE ? ESCAPE '\\'
                     ORDER BY chunk.item_id, chunk.chunk_index
                     LIMIT ?

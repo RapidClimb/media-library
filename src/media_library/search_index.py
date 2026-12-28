@@ -108,7 +108,9 @@ _SAVED_FILTER_TEXT = """
 
 _INSERT_ITEM = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
-    "SELECT 'item', CAST(li.id AS TEXT), " + _ITEM_TEXT + " FROM library_items li"
+    "SELECT 'item', CAST(li.id AS TEXT), "
+    + _ITEM_TEXT
+    + " FROM library_items li WHERE li.is_ignored = 0"
 )
 # Freshly scanned rows have no metadata fields, tags or aliases yet, so the
 # bulk import path only needs the library title and name.
@@ -116,7 +118,7 @@ _INSERT_NEW_ITEM = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
     "SELECT 'item', CAST(li.id AS TEXT), "
     "COALESCE(li.title, '') || ' ' || COALESCE(li.name, '') "
-    "FROM library_items li"
+    "FROM library_items li WHERE li.is_ignored = 0"
 )
 _INSERT_BOOKMARK = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
@@ -219,7 +221,7 @@ def _expected_entity_count(connection: sqlite3.Connection) -> int:
     return int(
         connection.execute(
             """
-            SELECT (SELECT COUNT(*) FROM library_items)
+            SELECT (SELECT COUNT(*) FROM library_items WHERE is_ignored = 0)
                  + (SELECT COUNT(*) FROM bookmarks)
                  + (SELECT COUNT(*) FROM collections)
                  + (SELECT COUNT(*) FROM saved_filters)
@@ -261,7 +263,7 @@ def _insert_items_with(connection: sqlite3.Connection, ids: list[int], statement
     for chunk in _id_chunks(ids):
         placeholders = ", ".join("?" for _ in chunk)
         connection.execute(
-            statement + f" WHERE li.id IN ({placeholders})",
+            statement + f" AND li.id IN ({placeholders})",
             chunk,
         )
 
@@ -534,6 +536,9 @@ def _query_trigram_ids(
                 SELECT DISTINCT CAST(library_text_search.item_id AS INTEGER) AS item_id
                 FROM library_text_search
                 JOIN text_sources AS source ON source.id = library_text_search.source_id
+                JOIN library_items AS li
+                  ON li.id = CAST(library_text_search.item_id AS INTEGER)
+                  AND li.is_ignored = 0
                 WHERE library_text_search MATCH ? AND source.status = 'indexed'
                 """,
                 (match,),
@@ -564,6 +569,9 @@ def _query_short_ids(
                 SELECT DISTINCT CAST({TEXT_SHORT_TABLE}.item_id AS INTEGER) AS item_id
                 FROM {TEXT_SHORT_TABLE}
                 JOIN text_sources AS source ON source.id = {TEXT_SHORT_TABLE}.source_id
+                JOIN library_items AS li
+                  ON li.id = CAST({TEXT_SHORT_TABLE}.item_id AS INTEGER)
+                  AND li.is_ignored = 0
                 WHERE {TEXT_SHORT_TABLE} MATCH ? AND source.status = 'indexed'
                 """,
                 (expression,),

@@ -297,4 +297,4 @@ def test_game_progress_is_exported_in_portable_metadata(tmp_path: Path) -> None:
     assert rows[0]["updated_at"]
     with closing(context.database.connect()) as connection:
         version = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
-    assert version == 25
+    assert version == 26

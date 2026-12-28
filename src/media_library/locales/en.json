@@ -1967,7 +1967,7 @@
   "settings.roots.title": "Manage library folders",
   "settings.scan_rules.add": "Add",
   "settings.scan_rules.close": "Close",
-  "settings.scan_rules.description": "Ignore top-level entries in this root when scanning. Rules apply only to the top level of this root.",
+  "settings.scan_rules.description": "Ignore top-level entries in this root when scanning. Rules apply only to the top level of this root. Ignored entries are only hidden and their related data is kept; remove the rule and rescan to restore them.",
   "settings.scan_rules.duplicate": "That entry is already in the list.",
   "settings.scan_rules.error_extension": "Invalid extension: no slashes and at most 32 characters.",
   "settings.scan_rules.error_name": "Invalid name: no slashes, not . or .., and at most 120 characters.",
