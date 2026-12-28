@@ -164,6 +164,30 @@ class _MetadataImportPlan:
     changed_item_ids: tuple[int, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _RollbackFile:
+    relative_path: str
+    destination: Path
+    snapshot: Path | None
+    existed: bool
+    sha256: str | None
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class _RollbackDirectory:
+    relative_path: str
+    destination: Path
+    existed: bool
+    files: dict[str, tuple[Path, str, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class _RestoreRollbackState:
+    database_snapshot: Path
+    resources: dict[str, _RollbackFile | _RollbackDirectory]
+
+
 def _copy_snapshot_file(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
@@ -750,6 +774,275 @@ class BackupService:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def _capture_restore_rollback(
+        self,
+        manifest: dict[str, Any],
+        resolved: Sequence[UserDataSpec],
+        rollback_root: Path,
+    ) -> _RestoreRollbackState:
+        rollback_root.mkdir(parents=True, exist_ok=False)
+        database_snapshot = rollback_root / "library.db"
+        connection = self.database.connect()
+        try:
+            self._write_verified_snapshot(connection, database_snapshot)
+        finally:
+            connection.close()
+        self._schema_version(database_snapshot)
+        resources: dict[str, _RollbackFile | _RollbackDirectory] = {}
+        library = user_data_spec("library", resolved)
+        files = manifest["files"]
+        for spec in full_backup_specs(int(manifest["version"]), resolved):
+            if spec.id == library.id:
+                continue
+            if (
+                spec.backup_inclusion is BackupInclusion.FILE
+                and spec.restore_policy is RestorePolicy.REPLACE_FILE
+                and spec.relative_path in files
+            ):
+                destination = spec.path_for(self.paths)
+                if destination.is_file():
+                    snapshot = rollback_root / spec.relative_path
+                    _copy_snapshot_file(destination, snapshot)
+                    resources[spec.id] = _RollbackFile(
+                        relative_path=spec.relative_path,
+                        destination=destination,
+                        snapshot=snapshot,
+                        existed=True,
+                        sha256=_sha256_file(snapshot),
+                        size=snapshot.stat().st_size,
+                    )
+                else:
+                    resources[spec.id] = _RollbackFile(
+                        relative_path=spec.relative_path,
+                        destination=destination,
+                        snapshot=None,
+                        existed=False,
+                        sha256=None,
+                        size=0,
+                    )
+            elif (
+                spec.backup_inclusion is BackupInclusion.DIRECTORY
+                and spec.restore_policy is RestorePolicy.REPLACE_DIRECTORY
+            ):
+                destination = spec.path_for(self.paths)
+                existed = destination.is_dir()
+                captured: dict[str, tuple[Path, str, int]] = {}
+                if existed:
+                    for asset in sorted(destination.iterdir()):
+                        if not asset.is_file() or asset.name.startswith("."):
+                            continue
+                        snapshot = rollback_root / spec.relative_path / asset.name
+                        _copy_snapshot_file(asset, snapshot)
+                        captured[asset.name] = (
+                            snapshot,
+                            _sha256_file(snapshot),
+                            snapshot.stat().st_size,
+                        )
+                resources[spec.id] = _RollbackDirectory(
+                    relative_path=spec.relative_path,
+                    destination=destination,
+                    existed=existed,
+                    files=captured,
+                )
+        return _RestoreRollbackState(
+            database_snapshot=database_snapshot,
+            resources=resources,
+        )
+
+    @staticmethod
+    def _rollback_copy_file(source: Path, destination: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(
+            f".{destination.name}.{os.getpid()}.{threading.get_ident()}.rollback.tmp"
+        )
+        try:
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _restore_file_old(self, entry: _RollbackFile) -> None:
+        destination = entry.destination
+        if entry.existed:
+            if entry.snapshot is None:
+                raise BackupError(f"Missing rollback snapshot for {entry.relative_path}")
+            self._rollback_copy_file(entry.snapshot, destination)
+            return
+        if destination.is_symlink() or destination.is_file():
+            destination.unlink()
+        elif destination.exists():
+            raise BackupError(f"Rollback target is not a regular file: {entry.relative_path}")
+
+    def _restore_directory_old(self, entry: _RollbackDirectory) -> None:
+        destination = entry.destination
+        if destination.is_dir():
+            for existing in sorted(destination.iterdir()):
+                if existing.is_file() and not existing.name.startswith("."):
+                    existing.unlink()
+        elif destination.exists():
+            raise BackupError(f"Rollback target is not a directory: {entry.relative_path}")
+        if not entry.existed:
+            if destination.is_dir():
+                try:
+                    if not any(destination.iterdir()):
+                        destination.rmdir()
+                except OSError:
+                    pass
+            return
+        destination.mkdir(parents=True, exist_ok=True)
+        for name in sorted(entry.files):
+            snapshot, _digest, _size = entry.files[name]
+            self._rollback_copy_file(snapshot, destination / name)
+
+    def _restore_database_old(self, snapshot: Path) -> None:
+        self._validate_database(snapshot)
+        source_connection = sqlite3.connect(str(snapshot))
+        try:
+            destination = self.database.connect()
+            try:
+                source_connection.backup(destination)
+                apply_migrations(destination, MIGRATIONS)
+            finally:
+                destination.close()
+        finally:
+            source_connection.close()
+
+    @staticmethod
+    def _verify_file_old(entry: _RollbackFile) -> bool:
+        destination = entry.destination
+        if not entry.existed:
+            return not destination.exists() and not destination.is_symlink()
+        try:
+            if not destination.is_file() or entry.sha256 is None:
+                return False
+            return (
+                destination.stat().st_size == entry.size
+                and _sha256_file(destination) == entry.sha256
+            )
+        except OSError:
+            return False
+
+    @staticmethod
+    def _verify_directory_old(entry: _RollbackDirectory) -> bool:
+        destination = entry.destination
+        if not entry.existed and (destination.exists() or destination.is_symlink()):
+            return False
+        if entry.existed and not destination.is_dir():
+            return False
+        current: dict[str, tuple[int, str]] = {}
+        try:
+            if destination.is_dir():
+                for asset in sorted(destination.iterdir()):
+                    if asset.is_file() and not asset.name.startswith("."):
+                        current[asset.name] = (asset.stat().st_size, _sha256_file(asset))
+            elif destination.exists():
+                return False
+        except OSError:
+            return False
+        expected = {name: (size, digest) for name, (_snapshot, digest, size) in entry.files.items()}
+        return current == expected
+
+    def _verify_database_old(self, snapshot: Path) -> bool:
+        try:
+            live = Path(self.database.path)
+            self._validate_database(live)
+            return self._schema_version(live) == self._schema_version(snapshot)
+        except Exception:
+            return False
+
+    def _rollback_full_restore(
+        self,
+        state: _RestoreRollbackState,
+        touched: Sequence[str],
+        *,
+        journal: OperationJournal,
+        operation_key: str,
+        operation_payload: dict[str, Any] | None,
+        safety: Path,
+        failure_message: str,
+    ) -> tuple[bool, str]:
+        ordered: list[str] = []
+        for resource in touched:
+            if resource not in ordered:
+                ordered.append(resource)
+        issues: list[str] = []
+        for resource in reversed(ordered):
+            if resource == "database":
+                continue
+            entry = state.resources.get(resource)
+            if entry is None:
+                issues.append(f"{resource}: no pre-restore snapshot")
+                continue
+            try:
+                if isinstance(entry, _RollbackFile):
+                    self._restore_file_old(entry)
+                else:
+                    self._restore_directory_old(entry)
+            except Exception as exc:
+                logger.exception("Could not roll back restored resource %s", resource)
+                issues.append(f"{resource}: {type(exc).__name__}: {str(exc)[:200]}")
+        if "database" in ordered:
+            try:
+                self._restore_database_old(state.database_snapshot)
+            except Exception as exc:
+                logger.exception("Could not roll back database after failed full restore")
+                issues.append(f"database: {type(exc).__name__}: {str(exc)[:200]}")
+        for resource in ordered:
+            if resource == "database":
+                try:
+                    verified = self._verify_database_old(state.database_snapshot)
+                except Exception:
+                    verified = False
+                if not verified:
+                    issues.append("database: integrity/schema verification failed after rollback")
+                continue
+            entry = state.resources.get(resource)
+            if entry is None:
+                continue
+            try:
+                verified = (
+                    self._verify_file_old(entry)
+                    if isinstance(entry, _RollbackFile)
+                    else self._verify_directory_old(entry)
+                )
+            except Exception:
+                verified = False
+            if not verified:
+                issues.append(f"{resource}: live state does not match pre-restore snapshot")
+        ok = not issues
+        if ok:
+            message = (
+                "Could not restore full backup; it was rolled back to the pre-restore state. "
+                f"Safety backup: {safety}. Error: {failure_message}"
+            )
+        else:
+            detail = "; ".join(issues)
+            message = (
+                "Could not restore full backup and rollback failed; manual recovery is required "
+                f"from the safety backup: {safety}. Rollback issues: {detail}. "
+                f"Error: {failure_message}"
+            )
+        try:
+            current = journal.get_by_key(operation_key)
+            op_id = (
+                current.id
+                if current is not None
+                else journal.begin("full-restore", operation_key, operation_payload or {})
+            )
+            if ok:
+                for resource in ordered:
+                    try:
+                        journal.mark_applied(op_id, resource, detail="rolled back")
+                    except Exception:
+                        logger.exception("Could not record rolled back resource %s", resource)
+                journal.mark_applied(op_id, "rollback", detail="pre-restore state verified")
+                journal.mark_failed(op_id, message, retryable=True)
+            else:
+                journal.mark_needs_attention(op_id, message)
+        except Exception:
+            logger.exception("Could not record full restore rollback outcome in operation journal")
+        return ok, message
+
     def _apply_full_restore(
         self,
         staging: Path,
@@ -759,10 +1052,13 @@ class BackupService:
         journal: OperationJournal | None = None,
         operation_key: str | None = None,
         operation_payload: dict[str, Any] | None = None,
+        progress: list[str] | None = None,
     ) -> None:
         resolved = resolve_user_data_specs(specs)
         library = user_data_spec("library", resolved)
         restored_op_id: int | None = None
+        if progress is not None:
+            progress.append("database")
         source_db = sqlite3.connect(str(staging / library.relative_path))
         try:
             destination = self.database.connect()
@@ -797,6 +1093,8 @@ class BackupService:
                 and spec.restore_policy is RestorePolicy.REPLACE_FILE
                 and spec.relative_path in files
             ):
+                if progress is not None:
+                    progress.append(spec.id)
                 self._copy_atomic(staging / spec.relative_path, spec.path_for(self.paths))
                 if journal is not None and restored_op_id is not None:
                     journal.mark_applied(restored_op_id, spec.id, detail=spec.relative_path)
@@ -804,6 +1102,8 @@ class BackupService:
                 spec.backup_inclusion is BackupInclusion.DIRECTORY
                 and spec.restore_policy is RestorePolicy.REPLACE_DIRECTORY
             ):
+                if progress is not None:
+                    progress.append(spec.id)
                 asset_dir = spec.path_for(self.paths)
                 asset_dir.mkdir(parents=True, exist_ok=True)
                 for existing in sorted(asset_dir.iterdir()):
@@ -861,6 +1161,24 @@ class BackupService:
                     f"Could not record the restore operation; nothing was restored. {exc}"
                 ) from exc
             try:
+                rollback_state = self._capture_restore_rollback(
+                    manifest, resolved, Path(tmp) / "rollback"
+                )
+            except Exception as exc:
+                logger.exception(
+                    "Could not capture pre-restore rollback state; nothing was restored"
+                )
+                message = (
+                    "Could not prepare restore rollback state; nothing was restored. "
+                    f"Safety backup: {safety}. Error: {type(exc).__name__}: {exc}"
+                )
+                try:
+                    self.journal.mark_failed(op_id, message, retryable=True)
+                except Exception:
+                    logger.exception("Could not record restore rollback preparation failure")
+                raise BackupError(message) from exc
+            touched: list[str] = []
+            try:
                 self._apply_full_restore(
                     staging,
                     manifest,
@@ -868,21 +1186,35 @@ class BackupService:
                     journal=self.journal,
                     operation_key=op_key,
                     operation_payload=op_payload,
+                    progress=touched,
                 )
             except Exception as exc:
-                logger.exception("Full backup restore failed; safety backup: %s", safety)
-                try:
-                    current = self.journal.get_by_key(op_key)
-                    if current is not None and current.state != "done":
-                        self.journal.mark_needs_attention(
-                            current.id,
-                            f"Full restore failed: {type(exc).__name__}: {exc}"[:600],
-                        )
-                except Exception:
-                    logger.exception("Could not record failed full restore operation")
-                raise BackupError(
-                    f"Could not restore full backup. Safety backup: {safety}. Error: {exc}"
-                ) from exc
+                failure_message = f"{type(exc).__name__}: {exc}"
+                logger.exception(
+                    "Full backup restore failed; attempting rollback (safety backup: %s)",
+                    safety,
+                )
+                rolled_back, outcome_message = self._rollback_full_restore(
+                    rollback_state,
+                    touched,
+                    journal=self.journal,
+                    operation_key=op_key,
+                    operation_payload=op_payload,
+                    safety=safety,
+                    failure_message=failure_message,
+                )
+                if rolled_back:
+                    logger.warning(
+                        "Full backup restore rolled back to the pre-restore state: %s",
+                        failure_message,
+                    )
+                else:
+                    logger.error(
+                        "Full backup restore rollback failed; manual recovery from safety "
+                        "backup %s is required",
+                        safety,
+                    )
+                raise BackupError(outcome_message) from exc
             try:
                 current = self.journal.get_by_key(op_key)
                 if current is not None and current.state != "done":

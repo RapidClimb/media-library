@@ -1,0 +1,297 @@
+"""F-01: failed full restores roll back every touched resource atomically."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import zipfile
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from media_library.app import bootstrap
+from media_library.backup import BackupError, BackupService
+from media_library.user_data import user_data_spec
+
+
+def _write(path: Path, data: bytes | str = b"x") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+
+
+def _dir_bytes(directory: Path) -> dict[str, bytes]:
+    if not directory.is_dir():
+        return {}
+    return {
+        entry.name: entry.read_bytes()
+        for entry in sorted(directory.iterdir())
+        if entry.is_file() and not entry.name.startswith(".")
+    }
+
+
+def _world(
+    tmp_path: Path,
+    name: str,
+    *,
+    folder: str,
+    language: str,
+    theme: str,
+    volume: int,
+    cover_name: str,
+    cover_bytes: bytes,
+    icon_name: str,
+    icon_bytes: bytes,
+) -> Any:
+    home = tmp_path / name
+    media = home / "游戏" / folder / "Game.exe"
+    _write(media, b"game")
+    context = bootstrap(home, console_log=False)
+    context.library.scan()
+    context.settings_store.save(
+        dataclasses.replace(context.settings_store.load(), language=language, theme=theme)
+    )
+    context.playback_volumes.set(media, volume)
+    _write(context.paths.covers_dir / cover_name, cover_bytes)
+    icons_dir = user_data_spec("bookmark-icons").path_for(context.paths)
+    if icon_name:
+        _write(icons_dir / icon_name, icon_bytes)
+        context.bookmarks.create_bookmark(
+            f"https://example.com/{icon_name}", f"site-{icon_name}", icon_filename=icon_name
+        )
+    return context
+
+
+def _snapshot(context: Any) -> dict[str, Any]:
+    with closing(context.database.connect()) as connection:
+        items = [
+            tuple(row)
+            for row in connection.execute(
+                "SELECT id, name, category, relative_path FROM library_items ORDER BY id"
+            )
+        ]
+        roots = [
+            tuple(row)
+            for row in connection.execute(
+                "SELECT id, category, relative_path FROM library_roots ORDER BY id"
+            )
+        ]
+    volumes_path = context.paths.playback_volumes_path
+    return {
+        "items": items,
+        "roots": roots,
+        "settings": dataclasses.asdict(context.settings_store.load()),
+        "config": context.paths.settings_path.read_bytes(),
+        "volumes": volumes_path.read_bytes() if volumes_path.is_file() else None,
+        "covers": _dir_bytes(context.paths.covers_dir),
+        "icons": _dir_bytes(user_data_spec("bookmark-icons").path_for(context.paths)),
+    }
+
+
+def _package_from_source(tmp_path: Path) -> tuple[Any, Path]:
+    source = _world(
+        tmp_path,
+        "restore-source",
+        folder="新作品",
+        language="en",
+        theme="dark",
+        volume=55,
+        cover_name="new-cover.png",
+        cover_bytes=b"new-cover",
+        icon_name="new-icon.png",
+        icon_bytes=b"new-icon",
+    )
+    return source, source.backup_service.backup_full()
+
+
+def _fault_target(tmp_path: Path, name: str = "restore-target") -> tuple[Any, Path]:
+    _source, package = _package_from_source(tmp_path)
+    target = _world(
+        tmp_path,
+        name,
+        folder="旧作品",
+        language="zh_CN",
+        theme="default",
+        volume=12,
+        cover_name="old-cover.png",
+        cover_bytes=b"old-cover",
+        icon_name="old-icon.png",
+        icon_bytes=b"old-icon",
+    )
+    return target, package
+
+
+def _fail_copy_for(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    error: Exception | None = None,
+) -> None:
+    real_copy = BackupService._copy_atomic
+
+    def fail_copy(self: Any, source_file: Path, destination_file: Path) -> None:
+        if Path(destination_file).name == name:
+            raise error if error is not None else OSError(f"simulated write failure for {name}")
+        return real_copy(source_file, destination_file)
+
+    monkeypatch.setattr(BackupService, "_copy_atomic", fail_copy)
+
+
+def _assert_rolled_back(target: Any, before: dict[str, Any], error: Exception) -> Path:
+    assert _snapshot(target) == before
+    backups = sorted(target.backup_service.backups_dir.glob("full-pre-restore-*.mlfull.zip"))
+    assert len(backups) == 1
+    safety = backups[0]
+    assert safety.is_file()
+    message = str(error)
+    assert str(safety) in message
+    assert "rolled back" in message.lower()
+    operations = target.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "failed" and operations[0].retryable is True
+    resources = [
+        item.resource for item in target.backup_service.journal.resources(operations[0].id)
+    ]
+    assert "database" in resources
+    assert "rollback" in resources
+    manifest = target.backup_service._extract_full_package(
+        safety, target.paths.home / "safety-verify"
+    )
+    assert manifest["version"] == 2
+    with zipfile.ZipFile(safety) as archive:
+        stored = json.loads(archive.read("manifest.json"))
+    assert stored["format"] == "media-library-full-backup"
+    return safety
+
+
+def test_full_restore_rolls_back_when_config_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path)
+    before = _snapshot(target)
+    _fail_copy_for(monkeypatch, "config.json")
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    _assert_rolled_back(target, before, excinfo.value)
+
+
+def test_full_restore_rolls_back_when_playback_volumes_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path, "volumes-target")
+    before = _snapshot(target)
+    _fail_copy_for(monkeypatch, "playback_volumes.json")
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    _assert_rolled_back(target, before, excinfo.value)
+
+
+def test_full_restore_rolls_back_after_old_covers_and_icons_were_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path, "icons-target")
+    before = _snapshot(target)
+    _fail_copy_for(monkeypatch, "new-icon.png")
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    _assert_rolled_back(target, before, excinfo.value)
+    assert (target.paths.covers_dir / "old-cover.png").read_bytes() == b"old-cover"
+    assert "new-cover.png" not in _dir_bytes(target.paths.covers_dir)
+    icons = _dir_bytes(user_data_spec("bookmark-icons").path_for(target.paths))
+    assert icons == {"old-icon.png": b"old-icon"}
+
+
+def test_full_restore_rolls_back_when_cover_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path, "covers-target")
+    before = _snapshot(target)
+    _fail_copy_for(monkeypatch, "new-cover.png")
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    _assert_rolled_back(target, before, excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionError("simulated read-only target"),
+        OSError("simulated disk full"),
+    ],
+)
+def test_full_restore_rolls_back_on_permission_and_disk_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    target, package = _fault_target(tmp_path, f"error-{type(error).__name__}")
+    before = _snapshot(target)
+    _fail_copy_for(monkeypatch, "config.json", error)
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    _assert_rolled_back(target, before, excinfo.value)
+
+
+def test_full_restore_rollback_database_failure_sets_needs_attention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path, "rollback-db-target")
+    before = _snapshot(target)
+    _fail_copy_for(monkeypatch, "config.json")
+
+    def fail_rollback_db(self: Any, snapshot: Path) -> None:
+        raise OSError("simulated rollback database failure")
+
+    monkeypatch.setattr(BackupService, "_restore_database_old", fail_rollback_db)
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    message = str(excinfo.value)
+    backups = sorted(target.backup_service.backups_dir.glob("full-pre-restore-*.mlfull.zip"))
+    assert len(backups) == 1
+    safety = backups[0]
+    assert safety.is_file()
+    assert str(safety) in message
+    assert "manual recovery" in message.lower()
+    operations = target.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "needs_attention"
+    assert operations[0].retryable is False
+    assert (
+        str(safety.name) in (operations[0].last_error or "")
+        or "manual recovery" in (operations[0].last_error or "").lower()
+    )
+    # The failed rollback must not be reported as restored; current DB is the
+    # partially applied restore and requires the safety backup to recover.
+    assert _snapshot(target)["items"] != before["items"]
+    manifest = target.backup_service._extract_full_package(
+        safety, target.paths.home / "safety-verify-failed"
+    )
+    assert manifest["version"] == 2
+
+
+def test_full_restore_rollback_verification_failure_sets_needs_attention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path, "rollback-verify-target")
+    _fail_copy_for(monkeypatch, "config.json")
+    real_rollback_copy = BackupService._rollback_copy_file
+
+    def corrupt_rollback(self: Any, source_file: Path, destination_file: Path) -> None:
+        destination = Path(destination_file)
+        if destination.name == "config.json":
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(b'{"corrupted": true}')
+            return
+        return real_rollback_copy(source_file, destination_file)
+
+    monkeypatch.setattr(BackupService, "_rollback_copy_file", corrupt_rollback)
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    message = str(excinfo.value)
+    backups = sorted(target.backup_service.backups_dir.glob("full-pre-restore-*.mlfull.zip"))
+    assert len(backups) == 1
+    safety = backups[0]
+    assert str(safety) in message
+    assert "manual recovery" in message.lower()
+    operations = target.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "needs_attention"
+    assert target.paths.settings_path.read_bytes() == b'{"corrupted": true}'
