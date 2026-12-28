@@ -12,7 +12,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QMainWindow
+    from PySide6.QtWidgets import QMainWindow, QWidget
+
+    from .features.shell.surfaces import SurfaceRegistry, SurfaceSpec
 
     class _MixinBase(QMainWindow):
         """Static base so mixin ``self`` is a QMainWindow for type checkers."""
@@ -197,6 +199,8 @@ class MainWindowMixinBase(_MixinBase):
     _smart_counts: Any
     _smart_warnings: Any
     _smart_nav_buttons: Any
+    _surface_pages: dict[str, QWidget]
+    _surfaces: SurfaceRegistry
     _smart_nav_layout: Any
     _active_smart_collection_id: Any
     _scan_button: Any
@@ -392,7 +396,18 @@ class MainWindowMixinBase(_MixinBase):
     def _retry_activity_record(self, *args: Any, **kwargs: Any) -> Any: ...
     def _on_background_job_event(self, *args: Any, **kwargs: Any) -> Any: ...
     def _on_catalog_query_event(self, *args: Any, **kwargs: Any) -> Any: ...
+    def activate_surface(self, surface_key: str) -> bool:
+        raise NotImplementedError("Implemented by MainWindowSelectionMixin.")
+
+    def _activate_surface(self, surface_key: str, *, allow_non_nav: bool = False) -> bool:
+        raise NotImplementedError("Implemented by MainWindowSelectionMixin.")
+
     def _on_category_clicked(self, *args: Any, **kwargs: Any) -> Any: ...
+    def _clear_nav_selection(self) -> None: ...
+    def _ensure_surface_page(self, surface: SurfaceSpec) -> QWidget | None: ...
+    def _call_surface_hook(
+        self, surface_key: str, page: object, hook: str, *args: object
+    ) -> object: ...
     def _on_current_changed(self, *args: Any, **kwargs: Any) -> Any: ...
     def _on_favorites_only_toggled(self, *args: Any, **kwargs: Any) -> Any: ...
     def _on_fingerprints_failed(self, *args: Any, **kwargs: Any) -> Any: ...

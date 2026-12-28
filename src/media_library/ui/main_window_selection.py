@@ -19,7 +19,7 @@ from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .collection_picker_dialog import AddToCollectionDialog
 from .dialog_utils import exec_and_release
 from .main_window_base import MainWindowMixinBase
-from .main_window_chrome import ALL_VIEW, BOOKMARKS, MIXED_VIEW, NAV_ENTRIES, UNAVAILABLE_VIEW
+from .main_window_chrome import BOOKMARKS
 from .tag_picker_dialog import TagAssignmentDialog
 
 
@@ -70,19 +70,43 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
             self._record_tag_mutation(dialog)
             self._after_tag_change()
 
-    def _on_category_clicked(self, category: str) -> None:
-        if category not in NAV_ENTRIES:
-            return
+    def activate_surface(self, surface_key: str) -> bool:
+        """Public activation entry for registered surfaces (commands and tests)."""
+        surface = self._surfaces.get(surface_key)
+        if surface is None:
+            return False
+        if surface.group is None and surface_key == self._current_category:
+            self._reload_items(preserve_selection=True)
+            return True
+        return self._activate_surface(surface_key, allow_non_nav=True)
+
+    def _activate_surface(self, surface_key: str, *, allow_non_nav: bool = False) -> bool:
+        surface = self._surfaces.get(surface_key)
+        if surface is None:
+            return False
+        if surface.group is None and not allow_non_nav:
+            return False
         self._active_smart_collection_id = None
-        if category != self._current_category:
+        if surface_key != self._current_category:
             self._capture_current_layout()
-            self._current_category = category
-            self._apply_category_layout(category)
-        self._nav_buttons[category].setChecked(True)
-        if category == MIXED_VIEW:
-            self._start_mixed_scan()
+            self._current_category = surface_key
+            self._apply_category_layout(surface_key)
+        if surface.group is not None:
+            button = self._nav_buttons.get(surface_key)
+            if button is not None:
+                button.setChecked(True)
+        else:
+            self._clear_nav_selection()
+        if surface.on_activate:
+            handler = getattr(self, surface.on_activate, None)
+            if callable(handler):
+                handler()
         self._retranslate_ui()
         self._persist_view_state()
+        return True
+
+    def _on_category_clicked(self, category: str) -> None:
+        self._activate_surface(category, allow_non_nav=False)
 
     def _on_search_changed(self, text: str) -> None:
         del text
@@ -104,10 +128,12 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
         self._reload_items(preserve_selection=False)
 
     def _is_library_view(self) -> bool:
-        return self._current_category in (ALL_VIEW, *FOLDER_CATEGORIES)
+        surface = self._surfaces.get(self._current_category)
+        return bool(surface.library_view) if surface is not None else False
 
     def _is_filter_view(self) -> bool:
-        return self._current_category not in (INBOX_CATEGORY, MIXED_VIEW, UNAVAILABLE_VIEW)
+        surface = self._surfaces.get(self._current_category)
+        return surface.filter_view if surface is not None else True
 
     def _selected_items(self) -> list[LibraryItem]:
         if not hasattr(self, "_list_view"):

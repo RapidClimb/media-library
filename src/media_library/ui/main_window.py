@@ -6,7 +6,7 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -37,7 +37,7 @@ from ..tasks import LibraryWatcher, PendingTaskStore, TaskCenter
 from ..undo import OperationReceipt
 from .branding import make_app_icon
 from .collections_workspace import CollectionsWorkspacePage
-from .command_registry import SURFACE_NAV, CommandContext
+from .command_registry import SURFACE_NAV, CommandContext, CommandRegistry
 from .controllers import CatalogController
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
@@ -45,6 +45,13 @@ from .endfield_style import endfield_palette
 from .endfield_widgets import ChamferButton
 from .features.images import ImageBrowserWidget
 from .features.mixed import MixedCollectionsPage
+from .features.shell.surfaces import (
+    DEFAULT_SURFACE_REGISTRY,
+    IMAGES_VIEW,
+    UNAVAILABLE_VIEW,
+    SurfaceRegistry,
+    SurfaceSpec,
+)
 from .formatting import format_local_time, format_size
 from .library_view import TABLE_COLUMNS, LibraryCardDelegate, LibraryListModel
 from .main_window_actions import ActionsMixin
@@ -79,6 +86,7 @@ from .theme import set_active_theme
 
 if TYPE_CHECKING:
     from ..app import AppContext
+    from .unavailable_page import UnavailablePage
 
 logger = logging.getLogger(__name__)
 
@@ -117,9 +125,17 @@ class MainWindow(
 
     text_index_changed = Signal()
 
-    def __init__(self, context: AppContext) -> None:
+    def __init__(
+        self,
+        context: AppContext,
+        *,
+        surface_registry: SurfaceRegistry | None = None,
+    ) -> None:
         super().__init__()
         self._context = context
+        self._surfaces = DEFAULT_SURFACE_REGISTRY if surface_registry is None else surface_registry
+        self._surface_pages: dict[str, QWidget] = {}
+        self._surfaces_disposed = False
         self._paths = context.paths
         self._library = context.library
         self._translator = context.translator
@@ -244,6 +260,7 @@ class MainWindow(
         self._game_timer.setInterval(500)
         self._game_timer.timeout.connect(self._poll_games)
         self._translator.language_changed.connect(self._retranslate_ui)
+        self._preload_eager_surfaces()
         self._retranslate_ui()
         self._install_shortcuts()
         self._sync_library_watcher(force=True)
@@ -258,40 +275,129 @@ class MainWindow(
         return self._current_category
 
     @property
+    def surface_registry(self) -> SurfaceRegistry:
+        return self._surfaces
+
+    @property
+    def commands(self) -> CommandRegistry:
+        return self._commands
+
+    def navigation_button(self, surface_key: str) -> ChamferButton | None:
+        return self._nav_buttons.get(surface_key)
+
+    def surface_page(self, surface_key: str) -> QWidget | None:
+        return self._surface_pages.get(surface_key)
+
+    @property
     def _image_page(self) -> ImageBrowserWidget:
         """Build the image workspace only when it is first opened or restored."""
-        page = self._image_page_instance
-        if page is None:
-            page = ImageBrowserWidget(self._context, self, defer_load=True)
-            page.changed.connect(self._refresh_catalog_stats)
-            page.detailItemChanged.connect(self._on_image_detail_item)
-            self._stack.addWidget(page)
-            polish_endfield(page)
-            self._image_page_instance = page
+        page = self._ensure_surface_page(self._surfaces.require(IMAGES_VIEW))
+        if page is None or not isinstance(page, ImageBrowserWidget):
+            raise RuntimeError("The images surface did not produce an image workspace.")
         return page
 
     @property
     def _collections_workspace(self) -> CollectionsWorkspacePage:
         """Build the unified collections workspace only when first opened."""
-        page = self._collections_workspace_instance
-        if page is None:
-            page = CollectionsWorkspacePage(self._context, self)
-            page.openLibraryItem.connect(self._open_item_action)
-            page.launchGameRequested.connect(self._launch_game_item)
-            page.scanRequested.connect(self._start_mixed_scan)
-            page.receiptRecorded.connect(self._show_receipt)
-            page.contentChanged.connect(self._update_workspace_chrome)
-            page.tabChanged.connect(lambda _tab: self._update_workspace_chrome())
-            self._mixed_page_instance = page.mixed_page
-            self._stack.addWidget(page)
-            polish_endfield(page)
-            self._collections_workspace_instance = page
+        page = self._ensure_surface_page(self._surfaces.require(MIXED_VIEW))
+        if page is None or not isinstance(page, CollectionsWorkspacePage):
+            raise RuntimeError("The mixed surface did not produce a collections workspace.")
         return page
 
     @property
     def _mixed_page(self) -> MixedCollectionsPage:
         """The mixed-collections tab inside the unified collections workspace."""
         return self._collections_workspace.mixed_page
+
+    def _ensure_surface_page(self, surface: SurfaceSpec) -> QWidget | None:
+        """Create one page surface lazily through its registry factory."""
+        cached = self._surface_pages.get(surface.key)
+        if cached is not None:
+            return cached
+        if surface.factory is None or not hasattr(self, "_stack"):
+            return None
+        try:
+            page = surface.factory(self._context, self)
+        except Exception:
+            logger.exception("Could not create surface page %r", surface.key)
+            return None
+        if not isinstance(page, QWidget):
+            logger.error(
+                "Surface %r factory returned %s (expected QWidget)",
+                surface.key,
+                type(page).__name__,
+            )
+            return None
+        self._surface_pages[surface.key] = page
+        self._stack.addWidget(page)
+        self._wire_surface_signals(surface, page)
+        polish_endfield(page)
+        self._sync_surface_compat_attrs(surface.key, page)
+        return page
+
+    def _wire_surface_signals(self, surface: SurfaceSpec, page: QWidget) -> None:
+        for signal_name, handler_name in surface.signals:
+            signal = getattr(page, signal_name, None)
+            handler = getattr(self, handler_name, None)
+            connect = getattr(signal, "connect", None)
+            if not callable(connect) or not callable(handler):
+                logger.warning(
+                    "Surface %r signal wiring skipped: %s -> %s",
+                    surface.key,
+                    signal_name,
+                    handler_name,
+                )
+                continue
+            try:
+                connect(handler)
+            except Exception:
+                logger.exception(
+                    "Could not wire surface %r signal %s to %s",
+                    surface.key,
+                    signal_name,
+                    handler_name,
+                )
+
+    def _sync_surface_compat_attrs(self, surface_key: str, page: QWidget) -> None:
+        """Keep the legacy page instance attributes for existing callers."""
+        if surface_key == IMAGES_VIEW:
+            self._image_page_instance = cast(ImageBrowserWidget, page)
+        elif surface_key == MIXED_VIEW:
+            self._collections_workspace_instance = cast(CollectionsWorkspacePage, page)
+            mixed_page = getattr(page, "mixed_page", None)
+            if isinstance(mixed_page, MixedCollectionsPage):
+                self._mixed_page_instance = mixed_page
+        elif surface_key == UNAVAILABLE_VIEW:
+            self._unavailable_page_instance = cast("UnavailablePage", page)
+
+    def _call_surface_hook(
+        self,
+        surface_key: str,
+        page: object,
+        hook: str,
+        *args: object,
+    ) -> object:
+        """Invoke one optional page hook; page errors are logged, never fatal."""
+        method = getattr(page, hook, None)
+        if not callable(method):
+            return None
+        try:
+            return method(*args)
+        except Exception:
+            logger.exception("Surface %r hook %s failed", surface_key, hook)
+            return None
+
+    def _preload_eager_surfaces(self) -> None:
+        for surface in self._surfaces.all():
+            if surface.factory is not None and not surface.lazy:
+                self._ensure_surface_page(surface)
+
+    def _dispose_surface_pages(self) -> None:
+        if self._surfaces_disposed:
+            return
+        self._surfaces_disposed = True
+        for surface_key, page in list(self._surface_pages.items()):
+            self._call_surface_hook(surface_key, page, "dispose")
 
     @property
     def _settings(self):
@@ -411,6 +517,8 @@ class MainWindow(
         if isinstance(app, QApplication):
             app.setPalette(endfield_palette(theme))
         polish_endfield(self)
+        for surface_key, page in list(self._surface_pages.items()):
+            self._call_surface_hook(surface_key, page, "apply_theme")
         self._fit_sidebar_brand()
         # Painted chrome resolves its tokens at paint time; repaint everything.
         for widget in self.findChildren(QWidget):
@@ -504,16 +612,20 @@ class MainWindow(
         self._brand_tagline.setText(t("app.tagline"))
         self._section_label.setText(t("nav.browse"))
         self._sidebar_group_labels["organize"].setText(t("nav.organize"))
-        for index, category in enumerate(NAV_ENTRIES, start=1):
-            label_key = nav_label_key(category)
-            label = t(label_key)
-            button = self._nav_buttons[category]
+        for index, surface in enumerate(self._surfaces.nav_surfaces(), start=1):
+            label = t(surface.title_key)
+            button = self._nav_buttons[surface.key]
             visible_label = label.replace("&", "&&")
             button.setText(f"{index:02d}     {visible_label}")
             button.setAccessibleName(label)
-            tooltip = t("nav.shortcut_tooltip", label=label, shortcut=index)
-            if category == MIXED_VIEW:
-                tooltip = f"{tooltip}\n{t('nav.collections_tooltip')}"
+            command = self._commands.require(f"nav.{surface.key}")
+            shortcut_text = command.shortcut.removeprefix("Ctrl+")
+            if shortcut_text:
+                tooltip = t("nav.shortcut_tooltip", label=label, shortcut=shortcut_text)
+            else:
+                tooltip = label
+            if surface.tooltip_key:
+                tooltip = f"{tooltip}\n{t(surface.tooltip_key)}"
             button.setToolTip(tooltip)
         self._note_title.setText(t("sidebar.note.title"))
         self._note_body.setText(t("sidebar.note.body"))
@@ -523,7 +635,13 @@ class MainWindow(
         if active_smart is not None:
             self._page_title.setText(active_smart.name)
         else:
-            self._page_title.setText(t(nav_label_key(self._current_category)))
+            current_surface = self._surfaces.get(self._current_category)
+            title_key = (
+                current_surface.title_key
+                if current_surface is not None
+                else nav_label_key(self._current_category)
+            )
+            self._page_title.setText(t(title_key))
         self._settings_button.setText(t("settings.open_button"))
         self._settings_button.setAccessibleName(t("settings.open_button"))
         self._settings_button.setToolTip(t("settings.open_tooltip"))
@@ -644,10 +762,10 @@ class MainWindow(
         if self._last_receipt is not None and hasattr(self, "_receipt_bar"):
             self._receipt_bar.set_receipt(self._last_receipt, t)
             self._position_receipt_bar()
-        if self._collections_workspace_instance is not None:
-            self._collections_workspace_instance.retranslate()
-        if self._unavailable_page_instance is not None:
-            self._unavailable_page_instance.retranslate()
+        for surface in self._surfaces.command_surfaces():
+            page = self._surface_pages.get(surface.key)
+            if page is not None:
+                self._call_surface_hook(surface.key, page, "retranslate")
         if font_changed:
             from .endfield_polish import polish_endfield
 
@@ -725,4 +843,5 @@ class MainWindow(
         self._unavailable_timer.stop()
         self._task_center.shutdown()
         self._watcher.stop()
+        self._dispose_surface_pages()
         super().closeEvent(event)

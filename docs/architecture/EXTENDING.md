@@ -14,12 +14,12 @@
 - 当前可用的源码级契约：
   - `categories.py`：`CategorySpec` / `CategoryRegistry` / `DEFAULT_CATEGORY_REGISTRY` / `PRODUCTION_CATEGORY_SPECS`（E1）。
   - `ui/command_registry.py` 与 `ui/main_window_commands.py`：`CommandSpec` / `CommandRegistry` / `ToolCommandMeta` / `TOOL_COMMANDS`。
+  - `ui/features/shell/surfaces.py`：`SurfaceSpec` / `SurfaceRegistry` / `SurfacePageContract` / `build_surface_registry()` / `DEFAULT_SURFACE_REGISTRY`（E2）。
   - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
   - `ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py`：当前自绘主题 token 与字体 / 间距实现。
   - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。
 - **尚未实现、不要在文档或代码中假设可用的契约**：
-  - `SurfaceSpec`、Surface key 注册表与页面工厂（E2，尚未实现）。
   - `ChromeModel` 菜单 / 工具栏模型（U1，尚未实现）。
   - `ThemeSpec` 主题描述与注册表（U3 / U10 / U12，尚未实现）。
   - `ErrorPresenter` 统一错误展示层（U7，尚未实现）。
@@ -82,17 +82,37 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 
 ## 2. 新增页面 / Surface
 
-**当前真实状态**：E2（`SurfaceSpec`、Surface key 注册表、页面工厂）尚未实现；目前不存在可注册的 `SurfaceSpec`，也不要在文档或代码中假造。现有页面由 `MainWindow` 的 mixin 组合（`ui/main_window.py`、`main_window_*.py`）与 `ui/main_window_base.py` 的仅类型共享面装配；通用馆藏页由 `ui/catalog_controller.py` 驱动。命令里的 `SURFACE_*` 常量（`nav` / `tools` / `filters` / `card` / `detail` / `palette` / `help`）表示命令出现表面，不是页面注册表。
+**当前真实状态**：E2 已实现于 `src/media_library/ui/features/shell/surfaces.py`。`SurfaceSpec` 是单个表面的不可变声明（`key`、`title_key`、`group`、`order`、可选 `factory(context, parent)`、`shortcut`、`lazy`、`command_surfaces`、`tooltip_key`、`signals`、`results_text`，以及 `library_view` / `filter_view` / `compact_view` / `full_width` / `search_enabled` / `transient` / `bookmark_view` / `catalog_source` 等标志）；`SurfaceRegistry` 保持 key 唯一且不可变，提供 `nav_groups()` / `nav_entries()` / `command_surfaces()`，并以 `with_surface()` / `with_specs()` 返回隔离扩展；`SurfacePageContract` 是可选协议（`refresh(query)` / `retranslate()` / `apply_theme()` / `view_snapshot()` / `dispose()`），页面只需实现自己关心的钩子。生产注册表 `DEFAULT_SURFACE_REGISTRY` 由 `build_surface_registry(category_registry)` 从分类注册表派生：browse 为 `all` → 上级分类（`games` / `anime` / `videos` / `images` / `voice`）→ `bookmarks`，organize 为 `mixed` → `inbox` → 其余分类，`unavailable` 隐藏导航、仅命令面板入口。`images` / `mixed` / `unavailable` 通过惰性工厂创建页面，其余 catalog surface 走共享馆藏栈（`factory=None`）。`MainWindow` 据此生成导航按钮、`nav.<key>` 命令 / 快捷键、页面创建与刷新 / 重译 / 主题 / 关闭清理；旧常量与 `_image_page` 等兼容层保留；`CommandRegistry` 仍是命令元数据（标题、快捷键、可用表面与启用条件）的唯一来源，`nav.*` 命令从 SurfaceSpec 生成，不另写第二份。
 
-**当前阶段新增页面（E2 落地前）**
+**必改文件**
 
-- **必改文件**：具体 `ui/main_window_*.py` mixin 或新独立页面模块；若 mixin 之间新增跨调用，须在 `ui/main_window_base.py` 的仅类型共享面补声明；对应测试文件（布局、导航、三语、双主题）。
-- **可改文件**：`app.py`（仅在需要新增服务装配时，保持 `_wire_*` 有序 wiring 与 `AppContext` 兼容）、`ui/catalog_controller.py`（页面复用馆藏行为时）、`docs/architecture/ARCHITECTURE.md` / `PROJECT_MAP.md` / `CHANGELOG.md`。
-- **禁止**：禁止声称 E2 已交付或新增未接入的假 `SurfaceSpec`；禁止绕过 `MainWindow` 生命周期自行创建裸线程或直接构造服务；禁止新增 QSS、抢焦点或阻塞 UI 线程；禁止在页面加载时触碰真实媒体库。
-- **最小步骤**：先在现有 mixin / 对话框中实现明确职责，补充三语 × 双主题布局审计测试与命令接线测试；E2 完成后才改为通过 Surface key 与工厂解析，并在测试中守卫 Surface key 唯一且工厂可解析。
-- **反例**：为了“看起来可扩展”先写一个没有消费者和测试的 `SurfaceSpec` 注册表；在页面构造函数里直接 `QThread` 执行 I/O；用硬编码中文标题代替 locale key。
+- `src/media_library/ui/features/shell/surfaces.py`：在 `build_surface_registry()` 注册新的 `SurfaceSpec`（key 唯一、`title_key` / `tooltip_key` 三语齐全、`group` / `order`、`shortcut`、`command_surfaces`、必要时 `factory` / `signals` / `results_text`）；新页面模块放入 `ui/features/<slice>/` 并包含 `__init__.py`（禁止新增平铺 UI 模块）。
+- `src/media_library/locales/zh_CN.json`、`en.json`、`ja.json`：补齐 `title_key` 与 `tooltip_key`（日语用字遵循 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)）。
+- `tests/test_surface_contract.py`（或同等专用契约测试）：覆盖 key 唯一 / spec 不可变 / 三语 label、工厂可解析、导航与命令一致、惰性创建、刷新 / 重译 / 主题 / 关闭清理与异常可观测日志。
+- 若改动分类导航，同步 `src/media_library/categories.py` 与 `tests/test_category_registry.py`。
 
-**E2 完成后的追加要求**：将页面登记到生产 Surface 注册表并提供可解析工厂；确保 Surface key 唯一、工厂可解析、三语 label 存在，并把测试守卫加入 `tests/test_extension_guide.py` 或专用契约测试。当前不要提前实现或跳过该守卫。
+**可改文件**
+
+- `src/media_library/ui/main_window_chrome.py` / `ui/main_window_commands.py` / `ui/main_window.py`：只保留 registry 派生与兼容层，不为单个新页面增加硬编码分支或特判；跨 mixin 的新调用在 `ui/main_window_base.py` 的仅类型共享面声明。
+- 新页面模块自身（构造参数 `context, parent`，实现可选的 `SurfacePageContract` 钩子）、对应三语 × 双主题布局审计测试。
+- `app.py`（仅在需要新增服务装配时，保持 `_wire_*` 有序 wiring 与 `AppContext` 兼容）、`ui/catalog_controller.py`（复用馆藏行为时）、`docs/architecture/ARCHITECTURE.md` / `PROJECT_MAP.md` / `CHANGELOG.md`。
+
+**禁止**
+
+- 禁止另建第二份 Surface 列表、硬编码页面 key 分支或在 `main_window_catalog.py` 为单个页面加特判。
+- 禁止绕过 `CommandRegistry` 重复维护命令标题 / 快捷键 / 表面；禁止把测试用假 Surface 写入 `DEFAULT_SURFACE_REGISTRY` 污染生产注册表。
+- 禁止绕过 `MainWindow` 生命周期自行创建裸线程或直接构造服务；禁止新增 QSS、抢焦点或在页面加载时阻塞 UI 线程；禁止在页面加载时触碰真实媒体库。
+- 禁止在工厂 / 生命周期钩子失败时吞掉异常或让主窗口崩溃；失败必须记录可观测日志并保持窗口可用。
+
+**最小步骤**
+
+1. 在 `surfaces.py` 的 `build_surface_registry()` 登记 `SurfaceSpec` 与可选惰性工厂；如为导航表面提供快捷键，可用 `shortcut` 覆盖默认值（默认按可见导航顺序分配 `Ctrl+1..9`，序号仍按导航顺序递增）。
+2. 三个 locale 文件补齐标题与工具提示 key。
+3. 页面实现需要的 `SurfacePageContract` 钩子（无需全部实现），通过 `signals` / `results_text` 声明页面联动。
+4. 在 `tests/test_surface_contract.py` 或专用测试中用假 Surface 验证导航入口、命令、惰性创建、刷新、翻译、主题更新与关闭清理，不访问 `MainWindow` 私有字段。
+5. 运行 `tests/test_surface_contract.py`、`tests/test_window.py`、`tests/test_window_chrome.py`、`tests/test_ui_stage6_commands.py`、`tests/test_ui_shortcuts.py`、`tests/test_extension_guide.py`、`scripts/check_architecture.py --check` 与 `scripts/repo_metrics.py --check`。
+
+**反例**：在 `_reload_items` 为 `unavailable` / 新页面追加 key 特判而不注册 `SurfaceSpec`；在 `SurfaceSpec` 和 `CommandSpec` 各写一份标题 / 快捷键导致漂移；在页面构造函数里同步执行 I/O 或直接启动 `QThread`；用硬编码中文标题代替 `title_key`。
 
 ## 3. 新增命令 / 菜单项
 

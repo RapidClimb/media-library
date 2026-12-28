@@ -8,21 +8,15 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QTimer
 
-from ..inbox import INBOX_CATEGORY
 from ..tasks.jobs import JobEvent, JobManager, JobSpec
 from .controllers.catalog_controller import CatalogPageQuery
 from .main_window_base import MainWindowMixinBase
 from .main_window_catalog_empty import MainWindowCatalogEmptyMixin
 from .main_window_catalog_view import MainWindowCatalogViewMixin
-from .main_window_chrome import (
-    ALL_VIEW,
-    BOOKMARKS,
-    MIXED_VIEW,
-    UNAVAILABLE_VIEW,
-)
+from .main_window_chrome import ALL_VIEW
 
 if TYPE_CHECKING:
-    pass
+    from .features.shell.surfaces import SurfaceSpec
 
 logger = logging.getLogger(__name__)
 
@@ -43,73 +37,31 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
         self._ensure_catalog_query_state()
         self._refresh_smart_collection_counts()
-        t = self._t
         selected_id = self._current_item.id if preserve_selection and self._current_item else None
         filter_view = self._is_filter_view()
         tag_ids = self._selected_tag_ids if filter_view else []
         excluded_tag_ids = self._excluded_tag_ids if filter_view else []
         query_text = self._search_input.text()
-        self._move_history_button.setVisible(self._current_category == INBOX_CATEGORY)
-        if self._current_category in (
-            "images",
-            MIXED_VIEW,
-            INBOX_CATEGORY,
-            BOOKMARKS,
-            UNAVAILABLE_VIEW,
+        surface = self._surfaces.get(self._current_category)
+        self._move_history_button.setVisible(
+            surface is not None and surface.catalog_source == "inbox"
+        )
+        if surface is not None and (
+            surface.factory is not None or surface.catalog_source != "library"
         ):
             self._cancel_catalog_query()
-        if self._current_category == UNAVAILABLE_VIEW:
-            self._current_item = None
-            self._model.set_items([])
-            self._bookmark_map = {}
-            page = self._unavailable_page
-            snapshot = page.refresh()
-            self._stack.setCurrentWidget(page)
-            self._apply_catalog_stats()
-            self._results_label.setText(t("unavailable.results", count=len(snapshot.entries)))
-            self._hidden_mixed_button.hide()
-            self._search_input.setEnabled(False)
-            self._show_no_detail()
-            self._update_primary_chrome_visibility()
-            return
-        if self._current_category == "images":
-            selected_key = self._image_page.current_card_key() if preserve_selection else None
-            self._current_item = None
-            self._model.set_items([])
-            self._bookmark_map = {}
-            self._image_page.refresh(query_text)
-            self._stack.setCurrentWidget(self._image_page)
-            self._apply_catalog_stats()
-            self._results_label.setText(
-                t("library.results.total", count=self._image_page.card_count)
+        if surface is not None and surface.factory is not None:
+            self._reload_surface_page(
+                surface,
+                preserve_selection=preserve_selection,
+                query_text=query_text,
             )
-            self._hidden_mixed_button.hide()
-            self._search_input.setEnabled(True)
-            # The image page owns its grid; keep the same card selected (and
-            # its dossier open) across a selection-preserving rebuild instead
-            # of always dropping back to the empty detail page.
-            if selected_key is None or not self._image_page.select_card(selected_key):
-                self._show_no_detail()
-            self._update_primary_chrome_visibility()
             return
-        if self._current_category == MIXED_VIEW:
-            self._current_item = None
-            self._model.set_items([])
-            self._bookmark_map = {}
-            workspace = self._collections_workspace
-            workspace.refresh(query_text)
-            self._stack.setCurrentWidget(workspace)
-            self._apply_catalog_stats()
-            self._update_workspace_chrome()
-            self._hidden_mixed_button.hide()
-            self._search_input.setEnabled(True)
-            self._show_no_detail()
-            self._update_primary_chrome_visibility()
-            return
-        if self._current_category == INBOX_CATEGORY:
+        catalog_source = surface.catalog_source if surface is not None else "library"
+        if catalog_source == "inbox":
             items = self._inbox.library_items(query_text)
             self._bookmark_map = {}
-        elif self._current_category == BOOKMARKS:
+        elif catalog_source == "bookmarks":
             bookmarks = self._bookmarks.list_bookmarks(
                 query_text,
                 tag_ids=tag_ids,
@@ -162,6 +114,61 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
             selected_id=selected_id,
             scroll_value=None,
         )
+
+    def _reload_surface_page(
+        self,
+        surface: SurfaceSpec,
+        *,
+        preserve_selection: bool,
+        query_text: str,
+    ) -> None:
+        """Reload any page surface through its factory and optional page hooks."""
+        page = self._ensure_surface_page(surface)
+        self._current_item = None
+        self._model.set_items([])
+        self._bookmark_map = {}
+        self._hidden_mixed_button.hide()
+        self._search_input.setEnabled(surface.search_enabled)
+        if page is None:
+            self._results_label.setText("")
+            self._show_no_detail()
+            self._update_primary_chrome_visibility()
+            return
+        selected_key: object = None
+        if preserve_selection and callable(getattr(page, "current_card_key", None)):
+            selected_key = self._call_surface_hook(surface.key, page, "current_card_key")
+        refresh_result = self._call_surface_hook(surface.key, page, "refresh", query_text)
+        self._stack.setCurrentWidget(page)
+        self._apply_catalog_stats()
+        self._results_label.setText(self._surface_results_text(surface, page, refresh_result))
+        select_card = getattr(page, "select_card", None)
+        if (
+            selected_key is None
+            or not callable(select_card)
+            or not self._call_surface_hook(surface.key, page, "select_card", selected_key)
+        ):
+            self._show_no_detail()
+        self._update_primary_chrome_visibility()
+
+    def _surface_results_text(
+        self,
+        surface: SurfaceSpec,
+        page: object,
+        refresh_result: object,
+    ) -> str:
+        if surface.results_text is not None:
+            try:
+                return surface.results_text(self._t, page)
+            except Exception:
+                logger.exception("Surface %r results provider failed", surface.key)
+        count: object = getattr(page, "result_count", None)
+        if callable(count):
+            count = self._call_surface_hook(surface.key, page, "result_count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            count = refresh_result
+        if isinstance(count, bool) or not isinstance(count, int):
+            count = 0
+        return self._t("library.results.total", count=count)
 
     def _finish_catalog_reload(
         self,

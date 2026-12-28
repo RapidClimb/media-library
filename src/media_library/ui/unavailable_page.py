@@ -147,8 +147,9 @@ class UnavailablePage(QWidget):
     def group_count(self) -> int:
         return self._group_rows
 
-    def refresh(self) -> UnavailableSnapshot:
+    def refresh(self, query: str = "") -> UnavailableSnapshot:
         """Re-read the read-only snapshot and rebuild the list."""
+        del query
         try:
             self._snapshot = self._service.snapshot()
         except Exception:

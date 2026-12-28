@@ -14,7 +14,7 @@ from .command_registry import SURFACE_FILTERS, CommandContext
 from .endfield_menu import EndfieldMenu
 from .endfield_widgets import ChamferButton
 from .main_window_base import MainWindowMixinBase
-from .main_window_chrome import ALL_VIEW, NAV_ENTRIES, UNAVAILABLE_VIEW
+from .main_window_chrome import ALL_VIEW
 
 
 class MainWindowFilterStateMixin(MainWindowMixinBase):
@@ -65,7 +65,7 @@ class MainWindowFilterStateMixin(MainWindowMixinBase):
 
     def _restore_view_state(self) -> None:
         state = self._settings.view_state
-        if state.category in NAV_ENTRIES:
+        if state.category in self._surfaces.nav_entries():
             self._current_category = state.category
         self._selected_tag_ids = list(state.tags)
         self._excluded_tag_ids = list(state.excluded_tags)
@@ -112,12 +112,13 @@ class MainWindowFilterStateMixin(MainWindowMixinBase):
         )
 
     def _current_filter_state(self) -> LibraryFilterState:
+        current_surface = self._surfaces.get(self._current_category)
         return LibraryFilterState(
             # The unavailable buffer is transient state, not a restorable view:
             # persist it as the whole-library view so a restart never reopens
             # a page that only exists while something needs attention.
             category=ALL_VIEW
-            if self._current_category == UNAVAILABLE_VIEW
+            if current_surface is not None and current_surface.transient
             else self._current_category,
             tags=tuple(self._selected_tag_ids),
             excluded_tags=tuple(self._excluded_tag_ids),
@@ -141,7 +142,7 @@ class MainWindowFilterStateMixin(MainWindowMixinBase):
 
     def _apply_filter_state(self, state: LibraryFilterState) -> None:
         state = LibraryFilterState.from_dict(state.to_dict())
-        if state.category in NAV_ENTRIES:
+        if state.category in self._surfaces.nav_entries():
             if state.category != self._current_category:
                 self._capture_current_layout()
                 self._current_category = state.category

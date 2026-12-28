@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-from .main_window_chrome import ALL_VIEW, BOOKMARKS
+from .features.shell.surfaces import DEFAULT_SURFACE_REGISTRY
 
-COMPACT_VIEW_CATEGORIES: tuple[str, ...] = (
-    ALL_VIEW,
-    "games",
-    "anime",
-    "videos",
-    "voice",
-    BOOKMARKS,
+COMPACT_VIEW_CATEGORIES: tuple[str, ...] = tuple(
+    surface.key for surface in DEFAULT_SURFACE_REGISTRY.all() if surface.compact_view
 )

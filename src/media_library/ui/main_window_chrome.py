@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
 )
 
 from ..categories import DEFAULT_CATEGORY_REGISTRY, CategoryRegistry, category_label_key
-from ..inbox import INBOX_CATEGORY
 from .branding import BRAND_MARK_SIZE, BrandMark
 from .detail_panel import build_detail_panel
 from .dialog_scaffold import WrappedLabel
@@ -47,6 +46,19 @@ from .endfield_widgets import (
     ToneFrame,
     elide_middle,
 )
+from .features.shell.surfaces import (
+    ALL_VIEW,
+    BOOKMARKS,
+    DEFAULT_SURFACE_REGISTRY,
+    MIXED_VIEW,
+    # N-14 unavailable buffer view: not a sidebar rail entry (keeps NAV_ENTRIES
+    # and its Ctrl+1..9 shortcuts untouched); reached from the info-row entry,
+    # the command palette and automatic recovery.
+    UNAVAILABLE_VIEW,
+    build_surface_registry,
+)
+
+__all__ = ["ALL_VIEW", "BOOKMARKS", "MIXED_VIEW", "UNAVAILABLE_VIEW"]
 from .filter_chips import FilterChipsBar
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView, LibraryTableView
 from .main_window_base import MainWindowMixinBase
@@ -63,22 +75,20 @@ if TYPE_CHECKING:
 
     from .library_view import LibraryCardDelegate, LibraryListModel
 
-ALL_VIEW = "all"
-BOOKMARKS = "bookmarks"
-MIXED_VIEW = "mixed"
-#: N-14 unavailable buffer view: not a sidebar rail entry (keeps NAV_ENTRIES
-#: and its Ctrl+1..9 shortcuts untouched); reached from the info-row entry,
-#: the command palette and automatic recovery.
-UNAVAILABLE_VIEW = "unavailable"
-
 
 def build_nav_groups(
     registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY,
 ) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    """Build sidebar groups from folder capabilities without registering surfaces."""
-    browse = (ALL_VIEW, *registry.nav_categories("browse"), BOOKMARKS)
-    organize = (MIXED_VIEW, INBOX_CATEGORY, *registry.nav_categories("organize"))
-    return (("browse", browse), ("organize", organize))
+    """Build sidebar groups from the surface registry (kept for compatibility)."""
+    surface_registry = (
+        DEFAULT_SURFACE_REGISTRY
+        if registry is DEFAULT_CATEGORY_REGISTRY
+        else build_surface_registry(registry)
+    )
+    return tuple(
+        (group, tuple(surface.key for surface in surfaces))
+        for group, surfaces in surface_registry.nav_groups()
+    )
 
 
 def build_cover_keys(registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY) -> dict[str, str]:
@@ -88,6 +98,10 @@ def build_cover_keys(registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY) -> 
 
 def nav_label_key(category: str, registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY) -> str:
     """Return a navigation label key, including surface-only overrides."""
+    if registry is DEFAULT_CATEGORY_REGISTRY:
+        surface = DEFAULT_SURFACE_REGISTRY.get(category)
+        if surface is not None:
+            return surface.title_key
     return NAV_LABEL_KEYS.get(category, category_label_key(category, registry=registry))
 
 
@@ -98,8 +112,7 @@ NAV_ENTRIES: tuple[str, ...] = NAV_BROWSE + NAV_ORGANIZE
 # Collections now own a workspace with virtual / mixed tabs; its label stays
 # in the navigation registry while legacy category keys remain unchanged.
 NAV_LABEL_KEYS: dict[str, str] = {
-    MIXED_VIEW: "nav.collections",
-    UNAVAILABLE_VIEW: "nav.unavailable",
+    key: DEFAULT_SURFACE_REGISTRY.require(key).title_key for key in (MIXED_VIEW, UNAVAILABLE_VIEW)
 }
 TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ingest", ("manage", "import_preview")),
@@ -363,7 +376,7 @@ class MainWindowChromeMixin(MainWindowMixinBase):
 
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
-        for group_key, entries in NAV_GROUPS:
+        for group_key, surfaces in self._surfaces.nav_groups():
             if group_key != "browse":
                 layout.addSpacing(S["sm"])
                 organize_label = QLabel(sidebar)
@@ -371,7 +384,8 @@ class MainWindowChromeMixin(MainWindowMixinBase):
                 self._sidebar_group_labels[group_key] = organize_label
                 layout.addWidget(organize_label)
                 layout.addSpacing(S["xs"])
-            for category in entries:
+            for surface in surfaces:
+                category = surface.key
                 button = ChamferButton(sidebar)
                 button.setObjectName("navButton")
                 button.setCheckable(True)

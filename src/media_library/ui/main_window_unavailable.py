@@ -11,7 +11,7 @@ starts a job on the shared JobManager; the result is applied on the UI thread.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QTimer
 
@@ -51,20 +51,10 @@ class UnavailableMixin(MainWindowMixinBase):
     @property
     def _unavailable_page(self) -> UnavailablePage:
         """Build the unavailable view lazily when first opened or refreshed."""
-        page = self._unavailable_page_instance
+        page = self._ensure_surface_page(self._surfaces.require(UNAVAILABLE_VIEW))
         if page is None:
-            from .unavailable_page import UnavailablePage as _UnavailablePage
-
-            page = _UnavailablePage(self._context, self)
-            page.relocateRequested.connect(self._on_unavailable_relocate_requested)
-            page.rootsRequested.connect(self._open_roots_dialog)
-            page.activityRequested.connect(self._open_activity_panel)
-            self._stack.addWidget(page)
-            from .endfield_polish import polish_endfield
-
-            polish_endfield(page)
-            self._unavailable_page_instance = page
-        return page
+            raise RuntimeError("The unavailable surface did not produce a page.")
+        return cast("UnavailablePage", page)
 
     # ------------------------------------------------------------------ entry / badges
     def _update_unavailable_entry(self) -> None:
@@ -81,17 +71,7 @@ class UnavailableMixin(MainWindowMixinBase):
 
     def _open_unavailable_view(self) -> None:
         """Switch to the unavailable buffer view (or refresh it when active)."""
-        if self._current_category == UNAVAILABLE_VIEW:
-            self._reload_items(preserve_selection=True)
-            return
-        self._active_smart_collection_id = None
-        if self._current_category != UNAVAILABLE_VIEW:
-            self._capture_current_layout()
-        self._current_category = UNAVAILABLE_VIEW
-        self._apply_category_layout(UNAVAILABLE_VIEW)
-        self._clear_nav_selection()
-        self._retranslate_ui()
-        self._persist_view_state()
+        self.activate_surface(UNAVAILABLE_VIEW)
 
     def _clear_nav_selection(self) -> None:
         group = getattr(self, "_button_group", None)
