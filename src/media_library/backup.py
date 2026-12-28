@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import sqlite3
@@ -51,6 +52,16 @@ METADATA_IMPORT_ORIGINS = frozenset({"manual", "local", "provider"})
 MAX_FULL_BACKUP_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_FULL_BACKUP_ENTRIES = 50_000
 MAX_FULL_BACKUP_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+MAX_METADATA_IMPORT_FILE_BYTES = 32 * 1024 * 1024
+MAX_METADATA_IMPORT_TABLES = 64
+MAX_METADATA_IMPORT_ROWS_PER_TABLE = 100_000
+MAX_METADATA_IMPORT_TOTAL_ROWS = 500_000
+MAX_METADATA_IMPORT_FIELDS_PER_ROW = 128
+MAX_METADATA_IMPORT_DEPTH = 8
+MAX_METADATA_IMPORT_TABLE_CHARS = 128
+MAX_METADATA_IMPORT_KEY_CHARS = 128
+MAX_METADATA_IMPORT_FIELD_CHARS = 128
+MAX_METADATA_IMPORT_VALUE_CHARS = 65_536
 _ZIP_COPY_CHUNK_BYTES = 1024 * 1024
 
 # User-facing state only: rebuildable caches (metadata/search caches, disk
@@ -95,6 +106,10 @@ _EXPORT_TABLES = (
 
 class BackupError(RuntimeError):
     """A backup / restore / export operation could not be completed safely."""
+
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +277,182 @@ def _unique_path(directory: Path, stem: str, suffix: str) -> Path:
         candidate = directory / f"{stem}-{counter}{suffix}"
         counter += 1
     return candidate
+
+
+def _validate_metadata_extra_tree(value: Any, *, depth: int) -> None:
+    if depth > MAX_METADATA_IMPORT_DEPTH:
+        raise BackupError(
+            f"Metadata export is nested too deeply (limit: {MAX_METADATA_IMPORT_DEPTH})",
+            code="metadata_import_invalid_structure",
+        )
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str) or len(key) > MAX_METADATA_IMPORT_KEY_CHARS:
+                raise BackupError(
+                    "Metadata export has an invalid field name "
+                    f"(limit: {MAX_METADATA_IMPORT_KEY_CHARS} characters)",
+                    code="metadata_import_value_too_long",
+                )
+            _validate_metadata_extra_tree(item, depth=depth + 1)
+        return
+    if isinstance(value, list):
+        if len(value) > MAX_METADATA_IMPORT_TOTAL_ROWS:
+            raise BackupError(
+                f"Metadata export has too many rows (limit: {MAX_METADATA_IMPORT_TOTAL_ROWS})",
+                code="metadata_import_too_many_rows",
+            )
+        for item in value:
+            _validate_metadata_extra_tree(item, depth=depth + 1)
+        return
+    if isinstance(value, str):
+        if len(value) > MAX_METADATA_IMPORT_VALUE_CHARS:
+            raise BackupError(
+                "Metadata export contains a string value that is too long "
+                f"(limit: {MAX_METADATA_IMPORT_VALUE_CHARS} characters)",
+                code="metadata_import_value_too_long",
+            )
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise BackupError(
+                "Metadata export contains a non-finite number",
+                code="metadata_import_invalid_structure",
+            )
+        return
+    if value is None or isinstance(value, (bool, int)):
+        return
+    raise BackupError(
+        "Metadata export contains an unsupported value type",
+        code="metadata_import_invalid_structure",
+    )
+
+
+def _validate_metadata_import_payload(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict) or payload.get("format") != METADATA_EXPORT_FORMAT:
+        raise BackupError(
+            "This file is not a Media Library metadata export",
+            code="metadata_import_invalid_structure",
+        )
+    version = payload.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):
+        raise BackupError(
+            f"Unsupported metadata export version: {version!r}",
+            code="metadata_import_invalid_structure",
+        )
+    tables = payload.get("tables")
+    if not isinstance(tables, dict):
+        raise BackupError(
+            "Metadata export has no tables mapping",
+            code="metadata_import_invalid_structure",
+        )
+    if len(tables) > MAX_METADATA_IMPORT_TABLES:
+        raise BackupError(
+            f"Metadata export has too many tables (limit: {MAX_METADATA_IMPORT_TABLES})",
+            code="metadata_import_invalid_structure",
+        )
+    if not isinstance(tables.get("library_items"), list):
+        raise BackupError(
+            "Metadata export has no library_items table",
+            code="metadata_import_invalid_structure",
+        )
+    for optional in ("item_metadata_fields", "library_roots"):
+        if optional in tables and not isinstance(tables[optional], list):
+            raise BackupError(
+                f"Metadata export has an invalid {optional} table",
+                code="metadata_import_invalid_structure",
+            )
+
+    total_rows = 0
+    for table_name, rows in tables.items():
+        if (
+            not isinstance(table_name, str)
+            or not table_name
+            or len(table_name) > MAX_METADATA_IMPORT_TABLE_CHARS
+        ):
+            raise BackupError(
+                "Metadata export has an invalid table name",
+                code="metadata_import_invalid_structure",
+            )
+        if not isinstance(rows, list):
+            raise BackupError(
+                f"Metadata export table {table_name} is not a list",
+                code="metadata_import_invalid_structure",
+            )
+        if len(rows) > MAX_METADATA_IMPORT_ROWS_PER_TABLE:
+            raise BackupError(
+                f"Metadata export table {table_name} has too many rows "
+                f"(limit: {MAX_METADATA_IMPORT_ROWS_PER_TABLE})",
+                code="metadata_import_too_many_rows",
+            )
+        total_rows += len(rows)
+        if total_rows > MAX_METADATA_IMPORT_TOTAL_ROWS:
+            raise BackupError(
+                f"Metadata export has too many rows (limit: {MAX_METADATA_IMPORT_TOTAL_ROWS})",
+                code="metadata_import_too_many_rows",
+            )
+        for row in rows:
+            if not isinstance(row, dict):
+                raise BackupError(
+                    f"Metadata export table {table_name} contains a non-object row",
+                    code="metadata_import_invalid_structure",
+                )
+            if len(row) > MAX_METADATA_IMPORT_FIELDS_PER_ROW:
+                raise BackupError(
+                    f"Metadata export row in {table_name} has too many fields "
+                    f"(limit: {MAX_METADATA_IMPORT_FIELDS_PER_ROW})",
+                    code="metadata_import_invalid_structure",
+                )
+            for key, value in row.items():
+                if not isinstance(key, str) or len(key) > MAX_METADATA_IMPORT_KEY_CHARS:
+                    raise BackupError(
+                        "Metadata export has an invalid field name "
+                        f"(limit: {MAX_METADATA_IMPORT_KEY_CHARS} characters)",
+                        code="metadata_import_value_too_long",
+                    )
+                if not (
+                    value is None
+                    or isinstance(value, (str, int, bool))
+                    or (isinstance(value, float) and math.isfinite(value))
+                ):
+                    raise BackupError(
+                        f"Metadata export row in {table_name} has an invalid value type",
+                        code="metadata_import_invalid_structure",
+                    )
+                if isinstance(value, str) and len(value) > MAX_METADATA_IMPORT_VALUE_CHARS:
+                    raise BackupError(
+                        "Metadata export contains a string value that is too long "
+                        f"(limit: {MAX_METADATA_IMPORT_VALUE_CHARS} characters)",
+                        code="metadata_import_value_too_long",
+                    )
+                if (
+                    table_name == "item_metadata_fields"
+                    and key == "field"
+                    and isinstance(value, str)
+                    and len(value) > MAX_METADATA_IMPORT_FIELD_CHARS
+                ):
+                    raise BackupError(
+                        "Metadata export contains a metadata field name that is too long "
+                        f"(limit: {MAX_METADATA_IMPORT_FIELD_CHARS} characters)",
+                        code="metadata_import_value_too_long",
+                    )
+
+    for key, value in payload.items():
+        if key == "tables":
+            continue
+        if not isinstance(key, str) or len(key) > MAX_METADATA_IMPORT_KEY_CHARS:
+            raise BackupError(
+                "Metadata export has an invalid top-level field name",
+                code="metadata_import_value_too_long",
+            )
+        if isinstance(value, str) and len(value) > MAX_METADATA_IMPORT_VALUE_CHARS:
+            raise BackupError(
+                "Metadata export contains a string value that is too long "
+                f"(limit: {MAX_METADATA_IMPORT_VALUE_CHARS} characters)",
+                code="metadata_import_value_too_long",
+            )
+        if isinstance(value, (dict, list)):
+            _validate_metadata_extra_tree(value, depth=1)
+    return payload
 
 
 class BackupService:
@@ -1232,24 +1423,27 @@ class BackupService:
     def _read_metadata_export(self, source: Path) -> dict[str, Any]:
         source_path = Path(source).expanduser()
         try:
-            payload = json.loads(source_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise BackupError(f"Could not read metadata JSON: {exc}") from exc
-        if not isinstance(payload, dict) or payload.get("format") != METADATA_EXPORT_FORMAT:
-            raise BackupError("This file is not a Media Library metadata export")
-        version = payload.get("version")
-        if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):
-            raise BackupError(f"Unsupported metadata export version: {version!r}")
-        tables = payload.get("tables")
-        if not isinstance(tables, dict):
-            raise BackupError("Metadata export has no tables mapping")
-        if not isinstance(tables.get("library_items"), list):
-            raise BackupError("Metadata export has no library_items table")
-        if not isinstance(tables.get("item_metadata_fields", []), list):
-            raise BackupError("Metadata export has an invalid item_metadata_fields table")
-        if not isinstance(tables.get("library_roots", []), list):
-            raise BackupError("Metadata export has an invalid library_roots table")
-        return payload
+            with source_path.open("rb") as handle:
+                raw = handle.read(MAX_METADATA_IMPORT_FILE_BYTES + 1)
+        except OSError as exc:
+            raise BackupError(
+                f"Could not read metadata JSON: {exc}",
+                code="metadata_import_read_failed",
+            ) from exc
+        if len(raw) > MAX_METADATA_IMPORT_FILE_BYTES:
+            raise BackupError(
+                "Metadata import file is too large "
+                f"(limit: {MAX_METADATA_IMPORT_FILE_BYTES} bytes)",
+                code="metadata_import_too_large",
+            )
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError) as exc:
+            raise BackupError(
+                f"Could not read metadata JSON: {exc}",
+                code="metadata_import_invalid_structure",
+            ) from exc
+        return _validate_metadata_import_payload(payload)
 
     @staticmethod
     def _norm_relative(value: Any) -> str:
