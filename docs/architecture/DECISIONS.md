@@ -119,6 +119,7 @@
 - **Qt 生命周期**：窗口关闭 / 删除后，延迟选择同步必须为空操作，不得访问已销毁的 `LibraryGridView`；用对象有效性与回归测试保护。
 - **构建复现**：发布构建使用脚本引导的官方 Python 3.14.11 干净环境（`.local\release-env` 或 `.local\tooling\python-3.14.11`），不复用 Anaconda `.venv` 作为最终验证环境；CI 覆盖率步骤拆分，测试失败不得被后续趋势命令覆盖。
 - **依赖审计**：新增 Dependabot 与每周 `pip-audit` 工作流；当前 Pillow 13.0.0 无修复版，显式忽略 `GHSA-rr9w-vmjp-9cg9`（代码未使用 `ImageMath`），上游修复后升级并移除忽略。
+- **2026-12-28 N3 供应链审计与 CI libmpv 加固（实现记录）**：独立 Python 3.14.11 环境复跑 `pip-audit 2.10.1`，唯一命中 Pillow `CVE-2026-137940`（别名 `GHSA-rr9w-vmjp-9cg9`），无修复版且应用不引用 `ImageMath`；保留唯一 ignore 并补复查日期与移除条件，新增 `tests/test_supply_chain.py` 守卫。`scripts/fetch_ci_libmpv.py` 改用 `url_safety.open_public_https_url` 的 GitHub API / 资产 / CDN 显式白名单、有界读取、归档/成员/条目上限、资产 `digest` 或 `--sha256` 强制 SHA-256 校验，失败不落盘；`bootstrap_release_env.ps1` 固定 Python 3.14.11 安装包哈希。记录 PyPI / python.org 来源与哈希证据于 `.local/v1.17.3/evidence/supply-chain/`；Actions 维持 major tag + Dependabot 周检策略并登记 R-16；不改运行时依赖、schema 或三语 keys。
 - **状态文档**：新增 [STATUS.md](../STATUS.md) 作为精简当前状态入口；版本发布、重要维护或安全状态变化时更新，详细历史仍保留在 CHANGELOG、ROADMAP 与发布说明中，不改写已发布版本的结论。
 
 ## 12. 仓库文件卫生与换行门禁（2026-12-27）

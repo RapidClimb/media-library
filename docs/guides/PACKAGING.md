@@ -47,7 +47,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
 
 `build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。`build.ps1` 不包含代码签名逻辑（v1.17.1 决定不签名）。
 
-参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用 `.venv\Scripts\python.exe`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`），以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
+参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用 `.venv\Scripts\python.exe`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`）；该脚本经统一 URL 策略限制 GitHub API / 资产 / 重定向 CDN 主机，要求资产 digest 或 `--sha256` 并通过 SHA-256 校验，限制归档 / 成员 / 条目大小，失败即退出。CI 仍以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
 
 产物：
 

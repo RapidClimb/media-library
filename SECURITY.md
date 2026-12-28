@@ -21,6 +21,11 @@
 - 应用不会读取或保存 DLsite 账号 Cookie，也不会登录在线来源。
 - 「导出脱敏诊断包」只收集白名单字段（版本、schema、计数、脱敏设置摘要）并对日志末尾做路径 / 凭据脱敏，不包含数据库、媒体文件、标题、文件名或绝对路径；导出前会显示文件清单。仍建议在分享前自行检查内容。
 
+## 依赖与供应链
+
+- 依赖审计（2026-12-28，独立 Python 3.14.11 `release-env`，`pip-audit 2.10.1`）：除下述 Pillow 项外无已知漏洞。**Pillow 13.0.0** 命中 `CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9`（`ImageMath` 整数除 / 模的 `INT32_MIN / -1` 崩溃）；PyPI 当前无修复版，应用源码不使用 `ImageMath`，因此安全审计 workflow 仅保留这一条带复查日期与移除条件的显式忽略。上游发布修复版后必须升级 Pillow 并移除忽略。
+- 发布构建输入：官方 Python 3.14.11 安装包按固定 SHA-256 校验后才安装（`scripts/bootstrap_release_env.ps1`）；正式发布 libmpv 使用本地已审核固定 DLL SHA-256，由 `packaging/build.ps1` 默认强制校验；CI 冒烟辅助脚本 `scripts/fetch_ci_libmpv.py` 经统一 URL 策略限制 GitHub API / 资产 / CDN 主机，校验资产 digest 或显式 `--sha256`，并限制归档与解压成员大小。运行时与构建依赖均精确固定版本；CI 工作流权限保持 `contents: read`，Dependabot 每周检查 pip 与 GitHub Actions。GitHub Actions 当前按 major tag 引用并依赖 Dependabot 跟踪，未固定 commit SHA（残余风险登记于本地 `RISKS_FUTURE.md` R-16）。
+
 ## 不在范围内
 
 - 依赖项本身（PySide6、Python、Pillow、libmpv 等）的漏洞请同时反馈给对应上游；本项目会在可复现的范围内更新依赖与说明。
