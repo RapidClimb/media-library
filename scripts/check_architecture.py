@@ -1,0 +1,546 @@
+"""B7 architecture guard: UI boundaries, mixins, private refs, contracts, categories.
+
+Run with ``--check`` in CI and locally.  ``--write-baseline`` serializes the
+current readable baseline to ``scripts/architecture_baseline.json``; the
+baseline may only shrink over time.  Private test references are stored in this
+single baseline file so U11 can reuse the same source of truth.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import json
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+BASELINE_SCHEMA = 1
+
+_FORBIDDEN_UI_ATTR_CALLS = {
+    "execute": "SQL execute",
+    "executemany": "SQL executemany",
+    "read_text": "direct file read",
+    "read_bytes": "direct file read",
+    "write_text": "direct file write",
+    "write_bytes": "direct file write",
+    "sleep": "blocking sleep",
+    "urlopen": "direct network",
+}
+_FORBIDDEN_SHUTIL_CALLS = {"copy", "copy2", "copyfile", "copytree", "move", "rmtree"}
+_QT_MODULE_PREFIXES = ("PySide6", "PyQt5", "PyQt6", "shiboken6")
+_BASELINE_KEYS = {
+    "schema",
+    "ui_flat_modules",
+    "ui_mixins",
+    "main_window_bases",
+    "main_window_base_any_annotations",
+    "private_test_references",
+    "private_reference_total",
+}
+
+
+def _parse_tree(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def _ui_python_files(ui_dir: Path) -> list[Path]:
+    return sorted(
+        path for path in ui_dir.rglob("*.py") if "__pycache__" not in path.parts and path.is_file()
+    )
+
+
+def ui_call_violations(ui_dir: Path) -> list[str]:
+    """Flag direct SQL, blocking file/network I/O calls inside ``ui/``."""
+    violations: list[str] = []
+    if not ui_dir.is_dir():
+        return violations
+    for path in _ui_python_files(ui_dir):
+        relative = path.relative_to(ui_dir).as_posix()
+        try:
+            tree = _parse_tree(path)
+        except (OSError, SyntaxError) as exc:
+            violations.append(f"{relative}: could not parse: {exc}")
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            label: str | None = None
+            func = node.func
+            if isinstance(func, ast.Attribute):
+                attr = func.attr
+                if attr in _FORBIDDEN_UI_ATTR_CALLS:
+                    label = f"{attr} ({_FORBIDDEN_UI_ATTR_CALLS[attr]})"
+                elif (
+                    isinstance(func.value, ast.Name)
+                    and func.value.id == "shutil"
+                    and attr in _FORBIDDEN_SHUTIL_CALLS
+                ):
+                    label = f"shutil.{attr}"
+                elif (
+                    isinstance(func.value, ast.Name)
+                    and func.value.id == "sqlite3"
+                    and attr == "connect"
+                ):
+                    label = "sqlite3.connect"
+            elif isinstance(func, ast.Name) and func.id == "urlopen":
+                label = "urlopen (direct network)"
+            if label is not None:
+                violations.append(f"{relative}:{node.lineno}: forbidden UI call {label}")
+    return violations
+
+
+def ui_layout_violations(
+    ui_dir: Path,
+    *,
+    baseline_flat_modules: Iterable[str],
+) -> list[str]:
+    """Enforce feature-slice layout: no new flat ui modules, slices have __init__."""
+    violations: list[str] = []
+    if not ui_dir.is_dir():
+        return violations
+    baseline = set(baseline_flat_modules)
+    current_flat = {path.relative_to(ui_dir).as_posix() for path in ui_dir.glob("*.py")}
+    for module in sorted(current_flat - baseline):
+        violations.append(f"new flat UI module (move under ui/features/<feature>/): {module}")
+    features_dir = ui_dir / "features"
+    if features_dir.is_dir():
+        if not (features_dir / "__init__.py").is_file():
+            violations.append("feature package ui/features is missing __init__.py")
+        for child in sorted(features_dir.iterdir()):
+            if not child.is_dir() or child.name == "__pycache__" or child.name.startswith("."):
+                continue
+            relative = child.relative_to(ui_dir).as_posix()
+            if not (child / "__init__.py").is_file():
+                violations.append(f"feature slice {relative} is missing __init__.py")
+    return violations
+
+
+def _class_names(path: Path, *, mixin_only: bool) -> list[str]:
+    try:
+        tree = _parse_tree(path)
+    except OSError, SyntaxError:
+        return []
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            if not mixin_only or node.name.endswith("Mixin"):
+                names.append(node.name)
+    return names
+
+
+def _base_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+def main_window_bases(ui_dir: Path) -> list[str]:
+    main_window = ui_dir / "main_window.py"
+    if not main_window.is_file():
+        return []
+    try:
+        tree = _parse_tree(main_window)
+    except OSError, SyntaxError:
+        return []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "MainWindow":
+            return [name for base in node.bases if (name := _base_name(base)) is not None]
+    return []
+
+
+def mixin_violations(
+    ui_dir: Path,
+    baseline_mixins: Iterable[str],
+    baseline_main_window_bases: Iterable[str],
+) -> list[str]:
+    """Reject new ``*Mixin`` classes or new/extended MainWindow bases."""
+    violations: list[str] = []
+    if not ui_dir.is_dir():
+        return violations
+    baseline_mixin_set = set(baseline_mixins)
+    baseline_base_set = set(baseline_main_window_bases)
+    baseline_base_list = list(baseline_main_window_bases)
+    current_mixins: set[str] = set()
+    for path in _ui_python_files(ui_dir):
+        current_mixins.update(_class_names(path, mixin_only=True))
+    for name in sorted(current_mixins - baseline_mixin_set):
+        violations.append(f"new mixin class is not allowed: {name}")
+    current_bases = main_window_bases(ui_dir)
+    for name in sorted(set(current_bases) - baseline_base_set):
+        violations.append(f"MainWindow has a new base class: {name}")
+    if current_bases and len(current_bases) > len(baseline_base_list):
+        violations.append(
+            "MainWindow base/mixin count grew: "
+            f"{len(current_bases)} > baseline {len(baseline_base_list)}"
+        )
+    return violations
+
+
+def _count_any_in_annotation(annotation: ast.expr | None) -> int:
+    if annotation is None:
+        return 0
+    return sum(
+        1 for node in ast.walk(annotation) if isinstance(node, ast.Name) and node.id == "Any"
+    )
+
+
+def any_annotation_count(path: Path) -> int:
+    """Count ``Any`` occurrences in attribute declarations of a shared surface."""
+    if not path.is_file():
+        return 0
+    try:
+        tree = _parse_tree(path)
+    except OSError, SyntaxError:
+        return 0
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign):
+            count += _count_any_in_annotation(node.annotation)
+    return count
+
+
+def any_annotation_violations(path: Path, *, baseline: int) -> list[str]:
+    current = any_annotation_count(path)
+    if current > baseline:
+        return [
+            f"{path.name}: shared-surface Any annotations grew: {current} > baseline {baseline}"
+        ]
+    return []
+
+
+def _count_private_refs_tree(tree: ast.AST) -> int:
+    count = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        if not node.attr.startswith("_") or node.attr.startswith("__"):
+            continue
+        if isinstance(node.value, ast.Name) and node.value.id in {"self", "cls"}:
+            continue
+        count += 1
+    return count
+
+
+def private_reference_counts(tests_dir: Path) -> dict[str, int]:
+    """Count external ``._private`` attribute accesses in tests recursively."""
+    counts: dict[str, int] = {}
+    if not tests_dir.is_dir():
+        return counts
+    for path in sorted(tests_dir.rglob("*.py")):
+        if "__pycache__" in path.parts or not path.is_file():
+            continue
+        try:
+            tree = _parse_tree(path)
+        except OSError, SyntaxError:
+            continue
+        count = _count_private_refs_tree(tree)
+        if count:
+            counts[path.relative_to(tests_dir).as_posix()] = count
+    return counts
+
+
+def private_reference_violations(
+    tests_dir: Path,
+    baseline_counts: Mapping[str, int],
+    baseline_total: int = 0,
+) -> list[str]:
+    """Report any file whose private test references exceed its baseline."""
+    del baseline_total
+    current = private_reference_counts(tests_dir)
+    violations: list[str] = []
+    for relative, count in sorted(current.items()):
+        baseline = int(baseline_counts.get(relative, 0))
+        if count > baseline:
+            violations.append(f"{relative}: private references {count} > baseline {baseline}")
+    return violations
+
+
+def _decorator_flags(decorator: ast.expr) -> tuple[bool, bool, bool]:
+    if isinstance(decorator, ast.Name) and decorator.id == "dataclass":
+        return True, False, False
+    if (
+        isinstance(decorator, ast.Call)
+        and isinstance(decorator.func, ast.Name)
+        and decorator.func.id == "dataclass"
+    ):
+        frozen = False
+        slots = False
+        for keyword in decorator.keywords:
+            if keyword.arg == "frozen" and isinstance(keyword.value, ast.Constant):
+                frozen = keyword.value.value is True
+            elif keyword.arg == "slots" and isinstance(keyword.value, ast.Constant):
+                slots = keyword.value.value is True
+        return True, frozen, slots
+    return False, False, False
+
+
+def _module_imports_qt(tree: ast.Module) -> list[str]:
+    imports: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".", 1)[0] in _QT_MODULE_PREFIXES:
+                    imports.append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module.split(".", 1)[0] in _QT_MODULE_PREFIXES:
+                imports.append(module)
+    return imports
+
+
+def contract_violations(src_dir: Path) -> list[str]:
+    """Public error/DTO modules must stay Qt-free with frozen/slots dataclasses."""
+    violations: list[str] = []
+    for filename in ("errors.py", "boundary_contracts.py"):
+        path = src_dir / filename
+        if not path.is_file():
+            violations.append(f"missing public contract module: {filename}")
+            continue
+        try:
+            tree = _parse_tree(path)
+        except (OSError, SyntaxError) as exc:
+            violations.append(f"{filename}: could not parse: {exc}")
+            continue
+        qt_imports = _module_imports_qt(tree)
+        if qt_imports:
+            violations.append(
+                f"{filename} must not import Qt/PySide modules: {', '.join(qt_imports)}"
+            )
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            is_dataclass = False
+            frozen = False
+            slots = False
+            for decorator in node.decorator_list:
+                found, dec_frozen, dec_slots = _decorator_flags(decorator)
+                if found:
+                    is_dataclass = True
+                    frozen = frozen or dec_frozen
+                    slots = slots or dec_slots
+            if is_dataclass and (not frozen or not slots):
+                missing = []
+                if not frozen:
+                    missing.append("frozen")
+                if not slots:
+                    missing.append("slots")
+                violations.append(
+                    f"{filename}: DTO {node.name} must be "
+                    "@dataclass(frozen=True, slots=True) "
+                    f"(missing {'/'.join(missing)})"
+                )
+    return violations
+
+
+def _load_categories_module(path: Path) -> Any:
+    module_name = f"_media_library_arch_categories_{abs(hash(path.resolve()))}"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not load category registry: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(module_name, None)
+    return module
+
+
+def category_violations(root: Path) -> list[str]:
+    """Registered folder categories must be complete, unique, and localized."""
+    violations: list[str] = []
+    categories_path = root / "src" / "media_library" / "categories.py"
+    if not categories_path.is_file():
+        return [f"missing category registry: {categories_path}"]
+    try:
+        module = _load_categories_module(categories_path)
+        registry = module.DEFAULT_CATEGORY_REGISTRY
+        nav_groups = set(module.CATEGORY_NAV_GROUPS)
+        actions = set(module.CATEGORY_ACTIONS)
+    except Exception as exc:
+        return [f"could not load category registry: {exc}"]
+
+    locales: dict[str, set[str]] = {}
+    for locale in ("zh_CN", "en", "ja"):
+        locale_path = root / "src" / "media_library" / "locales" / f"{locale}.json"
+        if not locale_path.is_file():
+            violations.append(f"missing locale file: {locale}.json")
+            continue
+        try:
+            payload = json.loads(locale_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            violations.append(f"invalid locale file {locale}.json: {exc}")
+            continue
+        locales[locale] = set(payload) if isinstance(payload, dict) else set()
+
+    specs = registry.all()
+    if not specs:
+        violations.append("category registry is empty")
+    ids = [spec.id for spec in specs]
+    if len(ids) != len(set(ids)):
+        violations.append("category registry contains duplicate ids")
+    nav_only = {"all", "bookmarks", "mixed", "inbox"}
+    for name in sorted(nav_only.intersection(ids)):
+        violations.append(f"navigation-only surface must not be a folder category: {name}")
+    for field, values in (
+        ("folder_name", [spec.folder_name for spec in specs]),
+        ("order", [spec.order for spec in specs]),
+        ("label_key", [spec.label_key for spec in specs]),
+        ("cover_key", [spec.cover_key for spec in specs]),
+    ):
+        if len(values) != len(set(values)):
+            violations.append(f"category registry has duplicate {field} values")
+    for spec in specs:
+        if spec.nav_group not in nav_groups:
+            violations.append(f"category {spec.id} has unknown nav_group: {spec.nav_group}")
+        if spec.action not in actions:
+            violations.append(f"category {spec.id} has unknown action: {spec.action}")
+        if not spec.label_key or not spec.cover_key:
+            violations.append(f"category {spec.id} needs label_key and cover_key")
+            continue
+        for locale, keys in locales.items():
+            for key_name, key in (
+                ("label_key", spec.label_key),
+                ("cover_key", spec.cover_key),
+            ):
+                if key not in keys:
+                    violations.append(
+                        f"category {spec.id} {key_name} {key!r} missing from {locale}.json"
+                    )
+    return violations
+
+
+def build_baseline(root: Path) -> dict[str, object]:
+    ui_dir = root / "src" / "media_library" / "ui"
+    tests_dir = root / "tests"
+    flat_modules = sorted(path.relative_to(ui_dir).as_posix() for path in ui_dir.glob("*.py"))
+    mixins: set[str] = set()
+    for path in _ui_python_files(ui_dir):
+        mixins.update(_class_names(path, mixin_only=True))
+    private_counts = private_reference_counts(tests_dir)
+    return {
+        "schema": BASELINE_SCHEMA,
+        "ui_flat_modules": flat_modules,
+        "ui_mixins": sorted(mixins),
+        "main_window_bases": sorted(main_window_bases(ui_dir)),
+        "main_window_base_any_annotations": any_annotation_count(ui_dir / "main_window_base.py"),
+        "private_test_references": private_counts,
+        "private_reference_total": sum(private_counts.values()),
+    }
+
+
+def _load_baseline(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    if not path.is_file():
+        return None, [f"missing architecture baseline: {path}"]
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, [f"invalid architecture baseline: {exc}"]
+    if not isinstance(payload, dict):
+        return None, ["architecture baseline must be a JSON object"]
+    missing = sorted(_BASELINE_KEYS - set(payload))
+    if missing:
+        return None, [f"architecture baseline is missing keys: {', '.join(missing)}"]
+    if payload.get("schema") != BASELINE_SCHEMA:
+        return None, [f"unsupported architecture baseline schema: {payload.get('schema')!r}"]
+    return payload, []
+
+
+def check_architecture(
+    root: Path,
+    baseline_path: Path | None = None,
+) -> list[str]:
+    """Run all architecture guards against ``root`` and its baseline JSON."""
+    root = Path(root)
+    baseline_file = (
+        Path(baseline_path)
+        if baseline_path is not None
+        else root / "scripts" / "architecture_baseline.json"
+    )
+    baseline, violations = _load_baseline(baseline_file)
+    if baseline is None:
+        return violations
+    ui_dir = root / "src" / "media_library" / "ui"
+    src_dir = root / "src" / "media_library"
+    tests_dir = root / "tests"
+    if not ui_dir.is_dir():
+        return [f"missing UI directory: {ui_dir}"]
+    if not tests_dir.is_dir():
+        return [f"missing tests directory: {tests_dir}"]
+    if not src_dir.is_dir():
+        return [f"missing source directory: {src_dir}"]
+
+    violations.extend(ui_call_violations(ui_dir))
+    violations.extend(
+        ui_layout_violations(ui_dir, baseline_flat_modules=baseline["ui_flat_modules"])
+    )
+    violations.extend(
+        mixin_violations(
+            ui_dir,
+            baseline["ui_mixins"],
+            baseline["main_window_bases"],
+        )
+    )
+    violations.extend(
+        any_annotation_violations(
+            ui_dir / "main_window_base.py",
+            baseline=int(baseline["main_window_base_any_annotations"]),
+        )
+    )
+    violations.extend(
+        private_reference_violations(
+            tests_dir,
+            baseline["private_test_references"],
+            int(baseline["private_reference_total"]),
+        )
+    )
+    violations.extend(contract_violations(src_dir))
+    violations.extend(category_violations(root))
+    return violations
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=PROJECT_ROOT)
+    parser.add_argument("--baseline", type=Path, default=None)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="check against baseline")
+    action.add_argument(
+        "--write-baseline",
+        action="store_true",
+        help="write the current architecture baseline JSON",
+    )
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    baseline_path = (
+        args.baseline
+        if args.baseline is not None
+        else root / "scripts" / "architecture_baseline.json"
+    )
+    if args.write_baseline:
+        payload = build_baseline(root)
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        print(f"Wrote architecture baseline: {baseline_path}")
+        return 0
+    violations = check_architecture(root, baseline_path)
+    if violations:
+        for violation in violations:
+            print(f"ERROR: {violation}", file=sys.stderr)
+        return 1
+    print(f"Architecture guard passed ({baseline_path})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

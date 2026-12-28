@@ -23,6 +23,7 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 .\.local\release-env\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
 .\.local\release-env\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
 .\.local\release-env\Scripts\python.exe scripts\repo_metrics.py --check
+.\.local\release-env\Scripts\python.exe scripts\check_architecture.py --check
 .\.local\release-env\Scripts\python.exe scripts\check_release.py
 .\.local\release-env\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider tests\test_extension_guide.py
 ```
@@ -42,6 +43,7 @@ Windows 下 4 个 skipped 是预期的（3 个符号链接权限测试 + 1 个 P
 - **安全文件操作**：移动 / 删除 / 批量写入先在合成数据上测试；不触碰真实媒体与真实安装目录；不提交 `docs/HANDOFF*.md` 等内部交接文档。
 - **文档同步**：改动功能、限制、目录、打包产物或哈希后，全仓检索旧限制、旧路径与旧哈希，区分“当前事实”和“历史记录”；新增分类 / 扩展名 / 页面 / 命令 / 主题 / 设置 / 迁移 / 备份字段前先读 [docs/architecture/EXTENDING.md](docs/architecture/EXTENDING.md) 的必改 / 可改 / 禁止清单并运行 `tests\test_extension_guide.py`；修改数据库迁移、设置 schema 或 locale 键集合的提交必须通过 `python scripts/check_release.py` 当前事实门禁（锚点清单见 [docs/README.md](docs/README.md) §4）。源码 / UI / 测试文件计数不要手改：运行 `scripts/repo_metrics.py --write` 更新 `STATUS.md` 的生成块，其他文档引用该指标。
 - **仓库卫生**：提交前运行 `python scripts/check_repo_hygiene.py`（CI 同样执行）。它会拒绝跟踪缓存、构建产物、日志、临时文件、空文件、重复大小写路径、CR / CRLF 换行、缺失末尾换行、非法 UTF-8 与无 BOM 的非 ASCII Windows 脚本；`.gitattributes` 全局使用 LF，带非 ASCII 的 PowerShell 5.1 / Inno 文件保留 UTF-8 BOM。`.local/`、`.venv/`、`dist/` 与历史证据不入库；历史文件是否删除由维护者决定，不能顺手清理。
+- **架构守卫（B7）**：`scripts/check_architecture.py --check`（CI 与本地同样执行）校验 UI 不写 SQL / 不直接长 I/O、不新增平铺 UI 模块或 MainWindow mixin、私有控件测试引用基线不增、功能切片包结构、`MainWindowMixinBase` 的 `Any` 声明不增及公共异常 / DTO 约束。基线保存在 `scripts/architecture_baseline.json`，与 U11 私有引用守卫共用；只允许逐步下降，确需更新时运行 `--write-baseline` 并审查差异。测试支持 `tests/support/` 的 `TestWorld` / `AppContextBuilder` 与假扩展工厂只用于测试，不注册生产、不接触真实媒体 / 凭据 / 网络。
 
 ## 版本与发布
 

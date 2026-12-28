@@ -17,12 +17,12 @@
   - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
   - `ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py`：当前自绘主题 token 与字体 / 间距实现。
+  - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。
 - **尚未实现、不要在文档或代码中假设可用的契约**：
   - `SurfaceSpec`、Surface key 注册表与页面工厂（E2，尚未实现）。
   - `ChromeModel` 菜单 / 工具栏模型（U1，尚未实现）。
   - `ThemeSpec` 主题描述与注册表（U3 / U10 / U12，尚未实现）。
   - `ErrorPresenter` 统一错误展示层（U7，尚未实现）。
-  - `TestWorld` / `AppContextBuilder` 测试世界（B7，尚未实现）。
   - 这些能力落地前，不要新增半成品注册表或假 `SurfaceSpec`；相关文档与守卫在对应任务完成时同步更新。
 
 ## 通用验证环境（PowerShell）
@@ -197,7 +197,8 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 **必改文件**
 
 - 新增 / 修改 `tests/` 中对应功能测试；回归修复必须先写失败测试并确认在当前代码上为红，再实现转绿。
-- 涉及分类、命令、主题、设置、数据库、备份或文档索引时同步契约守卫：`tests/test_category_registry.py`、`tests/test_extension_guide.py`、`tests/test_ui_stage6_commands.py`、`tests/test_service_contracts.py`、`tests/test_error_contract.py`、`tests/test_ci_alignment.py`、`tests/test_version.py`（按需）。
+- 涉及分类、命令、主题、设置、数据库、备份或文档索引时同步契约守卫：`tests/test_category_registry.py`、`tests/test_extension_guide.py`、`tests/test_ui_stage6_commands.py`、`tests/test_service_contracts.py`、`tests/test_error_contract.py`、`tests/test_ci_alignment.py`、`tests/test_world_invariants.py`、`tests/test_architecture_guard.py`、`tests/test_version.py`（按需）。
+- `scripts/check_architecture.py --check` 守卫 UI 直接 SQL / 阻塞 I/O、平铺 UI 模块与功能切片、新增 mixin、私有控件测试引用基线、`MainWindowMixinBase` 的 `Any` 声明以及公共异常 / DTO 约束；基线 `scripts/architecture_baseline.json` 只能下降不能增加，私有引用基线与未来的 U11 共用同一份数据。确需调整基线时用 `--write-baseline` 并审查差异，不要手改 JSON 放宽限制。
 - 三语文件 `src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符一致；禁止 `·`（U+00B7）中间点（日文允许 `・`）；日语废弃写法 0 命中且片假名字符占比 ≤20%，遵循 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)。
 - 无障碍：新交互控件设置可翻译的 `accessibleName` / `toolTip`，键盘可聚焦可达，快捷键与说明从命令注册表 / locale 派生；新增界面需覆盖三语 × 双主题及最小 / 常规尺寸布局审计。
 - 假扩展只存在于 `tests/`：假分类只通过 `CategoryRegistry.with_spec` 建隔离注册表；假命令只在测试自建 `CommandRegistry` 注册；测试 fake 不进入生产常量、不写真实配置 / 凭据 / 媒体目录。
@@ -235,6 +236,7 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 & $py -m mypy --ignore-missing-imports src
 & $py scripts\repo_metrics.py --write
 & $py scripts\repo_metrics.py --check
+& $py scripts\check_architecture.py --check
 & $py scripts\check_release.py
 & $py -m pytest -q -W error -p no:cacheprovider tests\test_version.py
 git add <变更文件>
@@ -244,4 +246,4 @@ git add <变更文件>
 - 小模块 / 单一工作项收口默认使用定向测试与快速门禁；阶段 / 批次总收口、发布前或大范围重构才重跑全量 pytest、quick UI 与原生三档冒烟（记录在 `docs/STATUS.md` 与风险登记册）。
 - `scripts\repo_metrics.py --write` 自动更新 `docs/STATUS.md` 的计数块；不要手改文件计数。
 - 任何门禁失败、已确认功能异常、未解决高风险或规格冲突都必须停下报告，不绕过门禁或降级方案。
-- 本指南本身由 `tests/test_extension_guide.py` 守卫：文档索引与相对链接、当前数据库 / 设置 / 界面状态 schema、locale key 数量、完整备份版本、分类能力与三语 key 都必须保持同步。
+- 本指南本身由 `tests/test_extension_guide.py` 守卫：文档索引与相对链接、当前数据库 / 设置 / 界面状态 schema、locale key 数量、完整备份版本、分类能力与三语 key 都必须保持同步；`tests/test_architecture_guard.py` 与 `scripts/check_architecture.py --check` 守卫本指南所列的当前边界与基线只降不升。

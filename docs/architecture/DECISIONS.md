@@ -152,5 +152,12 @@
 ## 16. 源码级扩展指南与文档守卫（2026-12-28，E4）
 
 - `docs/architecture/EXTENDING.md` 是新增分类 / 扩展名 / 动作、页面 / Surface、命令 / 菜单、主题 token / `ThemeSpec`、设置字段 / 数据库迁移 / 完整备份字段与测试 / 三语 / 无障碍的唯一操作指南，逐场景列出必改文件、可改文件、禁止项、最小步骤、完成命令与反例；索引同步到根双语 README、`docs/README.md`、`PROJECT_MAP.md`、`CONTRIBUTING.md`。
-- 项目不提供插件系统；指南只写当前真实接口。E2（`SurfaceSpec` 与页面工厂）、U1（`ChromeModel`）、U3 / U10 / U12（`ThemeSpec`）、U7（`ErrorPresenter`）与 B7（`TestWorld`）未实现前，文档明确标注“尚未实现”，禁止假造契约或声称完成；E2 完成后再补 Surface key 唯一与工厂可解析守卫。
+- 项目不提供插件系统；指南只写当前真实接口。E2（`SurfaceSpec` 与页面工厂）、U1（`ChromeModel`）、U3 / U10 / U12（`ThemeSpec`）、U7（`ErrorPresenter`）未实现前，文档明确标注“尚未实现”，禁止假造契约或声称完成；B7 的 `TestWorld` / `AppContextBuilder` 已实现于 `tests/support/`，仅测试支持，不构成生产扩展契约；E2 完成后再补 Surface key 唯一与工厂可解析守卫。
 - 新增 `tests/test_extension_guide.py` 守卫：指南存在且索引可达、相对链接可解析、当前数据库 / 设置 / 界面状态 schema 与 locale key 数量、完整备份版本与 v1 兼容声明、注册分类动作 / 导航 / 三语 label 与封面 key、测试专用假分类不污染生产注册表。文档 / schema / locale / 备份事实漂移时测试直接失败，要求同步后重新过门禁。
+
+## 17. TestWorld、假扩展工厂与架构守卫（2026-12-28，B7）
+
+- **测试世界**：`tests/support/world.py` 提供 `TestWorld` / `AppContextBuilder`，在独立临时 `home` / 数据库 / 媒体目录内通过真实 `bootstrap(online_metadata=False)` 构造服务（在线元数据禁用、默认无真实凭据、不读取真实媒体库），支持合成文件、设置覆盖、按需覆盖上下文与显式 `cleanup()`；与 `qapp` 离屏 fixture 兼容，测试辅助无跨分片共享可变状态。
+- **假扩展 / 假服务工厂**：`tests/support/fakes.py` 的假分类、假 Surface/页面、假命令、假主题、假错误展示与假服务只存在测试支持代码，不注册生产注册表或全局 token；E2/U1/U3/U7 未实现前以测试本地占位对象表达，不伪装为生产契约。
+- **不变式测试**：`tests/test_world_invariants.py` 表驱动覆盖完整备份 v1/v2 生成—恢复—校验闭环、恢复失败回滚与清单外文件不动；路径包含、junction 逃逸与归档 manifest 越界 / 非预期成员拒绝；元数据导入边界与失败回滚 / 日志脱敏；搜索与全文短词索引刷新、改名、删除后无重复或陈旧引用。
+- **架构守卫**：`scripts/check_architecture.py --check` 接入 CI `Test (Windows, Python 3.14)`，基线为 `scripts/architecture_baseline.json`（当前 136 个平铺 UI 模块、41 个 `*Mixin` 类、17 个 MainWindow 基类、`MainWindowMixinBase` 259 个 `Any` 声明、112 个测试文件共 6,398 处私有引用）；检查只允许基线下降不允许增加，私有控件测试引用数据与 U11 共用，功能切片新增模块必须位于 `ui/features/<feature>/` 且含 `__init__.py`，公共异常 / DTO 模块禁止 Qt 导入且 dataclass 必须 `frozen=True, slots=True`。

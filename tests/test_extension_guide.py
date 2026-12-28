@@ -87,8 +87,10 @@ def test_extension_guide_covers_required_scenarios_and_honest_boundaries() -> No
         assert marker in text, f"EXTENDING.md must cover {marker!r}"
 
     assert "不提供插件系统" in text
-    for future_name in ("SurfaceSpec", "ChromeModel", "ThemeSpec", "ErrorPresenter", "TestWorld"):
+    for future_name in ("SurfaceSpec", "ChromeModel", "ThemeSpec", "ErrorPresenter"):
         assert future_name in text, f"EXTENDING.md must name {future_name}"
+    assert "TestWorld" in text and "tests/support/" in text
+    assert "FakeExtensionFactory" in text
     assert "尚未实现" in text
 
 

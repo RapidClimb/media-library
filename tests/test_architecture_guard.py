@@ -1,0 +1,233 @@
+"""B7: architecture guard script, baseline, and CI wiring."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_guard():
+    path = PROJECT_ROOT / "scripts" / "check_architecture.py"
+    assert path.is_file(), "scripts/check_architecture.py must exist"
+    spec = importlib.util.spec_from_file_location("check_architecture", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_architecture_guard_passes_current_repo_and_ci_runs_it() -> None:
+    guard = _load_guard()
+    baseline_path = PROJECT_ROOT / "scripts" / "architecture_baseline.json"
+    assert baseline_path.is_file()
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    assert baseline["schema"] == 1
+    assert baseline["ui_flat_modules"]
+    assert baseline["ui_mixins"]
+    assert baseline["main_window_bases"]
+    assert isinstance(baseline["main_window_base_any_annotations"], int)
+    assert baseline["main_window_base_any_annotations"] > 0
+    assert baseline["private_reference_total"] == sum(baseline["private_test_references"].values())
+    assert baseline["private_reference_total"] > 0
+    assert guard.check_architecture(PROJECT_ROOT, baseline_path) == []
+
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "name: Test (Windows, Python 3.14)" in workflow
+    assert "name: Package and frozen self-check (Windows, Python 3.14)" in workflow
+    assert "scripts/check_architecture.py --check" in workflow
+
+
+def test_architecture_guard_detects_ui_sql_io_and_layout_regressions(
+    tmp_path: Path,
+) -> None:
+    guard = _load_guard()
+    ui_dir = tmp_path / "ui"
+    ui_dir.mkdir()
+    bad = ui_dir / "bad_widget.py"
+    bad.write_text(
+        """
+from pathlib import Path
+import shutil
+import time
+from urllib.request import urlopen
+
+
+def bad(connection, path: Path) -> None:
+    # connection.execute("SELECT 1") in a comment is not a call
+    connection.execute("SELECT 1")
+    connection.executemany("SELECT 2", [])
+    path.read_text(encoding="utf-8")
+    path.write_bytes(b"x")
+    shutil.copy2(path, path)
+    time.sleep(1)
+    urlopen("https://example.com")
+
+
+def docstring_only() -> str:
+    return "connection.execute('SELECT 1'); path.read_text()"
+""",
+        encoding="utf-8",
+    )
+    violations = guard.ui_call_violations(ui_dir)
+    joined = "\n".join(violations)
+    for name in (
+        "execute",
+        "executemany",
+        "read_text",
+        "write_bytes",
+        "copy2",
+        "sleep",
+        "urlopen",
+    ):
+        assert name in joined
+    assert "bad_widget.py" in joined
+
+    clean = ui_dir / "good_widget.py"
+    clean.write_text(
+        """
+def good(path: str) -> str:
+    return path.strip()
+""",
+        encoding="utf-8",
+    )
+    bad.unlink()
+    assert guard.ui_call_violations(ui_dir) == []
+
+    features = ui_dir / "features"
+    (features / "demo").mkdir(parents=True)
+    (features / "demo" / "view.py").write_text("VALUE = 1\n", encoding="utf-8")
+    flat_violations = guard.ui_layout_violations(
+        ui_dir, baseline_flat_modules={"main_window.py", "good_widget.py"}
+    )
+    assert any("features/demo" in item and "__init__.py" in item for item in flat_violations)
+    (features / "demo" / "__init__.py").write_text("", encoding="utf-8")
+    (ui_dir / "new_page.py").write_text("VALUE = 2\n", encoding="utf-8")
+    flat_violations = guard.ui_layout_violations(
+        ui_dir, baseline_flat_modules={"main_window.py", "good_widget.py"}
+    )
+    assert any("new_page.py" in item for item in flat_violations)
+    assert not any("features/demo" in item for item in flat_violations)
+
+
+def test_architecture_guard_counts_private_refs_and_mixins_and_any(tmp_path: Path) -> None:
+    guard = _load_guard()
+    test_file = tmp_path / "test_sample.py"
+    test_file.write_text(
+        """
+def test_sample(window, dialog, self):
+    window._state = 1
+    assert dialog._label.text()
+    self._helper()
+    assert window.title() == "ok"
+""",
+        encoding="utf-8",
+    )
+    counts = guard.private_reference_counts(tmp_path)
+    assert counts == {"test_sample.py": 2}
+    assert guard.private_reference_violations(tmp_path, {"test_sample.py": 1}, 1) == [
+        "test_sample.py: private references 2 > baseline 1"
+    ]
+    assert guard.private_reference_violations(tmp_path, {"test_sample.py": 3}, 3) == []
+    (tmp_path / "test_new.py").write_text(
+        "def test_new(window):\n    assert window._new\n", encoding="utf-8"
+    )
+    assert any(
+        "test_new.py" in item
+        for item in guard.private_reference_violations(tmp_path, {"test_sample.py": 2}, 2)
+    )
+
+    ui_dir = tmp_path / "ui"
+    ui_dir.mkdir()
+    base = ui_dir / "main_window_base.py"
+    base.write_text(
+        """
+from typing import Any
+
+
+class MainWindowMixinBase:
+    first: Any
+    second: Any
+""",
+        encoding="utf-8",
+    )
+    main = ui_dir / "main_window.py"
+    main.write_text(
+        """
+class ExistingMixin:
+    pass
+
+
+class MainWindow(ExistingMixin):
+    pass
+""",
+        encoding="utf-8",
+    )
+    assert guard.mixin_violations(ui_dir, {"ExistingMixin"}, ["ExistingMixin"]) == []
+    (ui_dir / "new_mixin.py").write_text("class NewPageMixin:\n    pass\n", encoding="utf-8")
+    assert any(
+        "NewPageMixin" in item
+        for item in guard.mixin_violations(ui_dir, {"ExistingMixin"}, ["ExistingMixin"])
+    )
+    main.write_text(
+        """
+class ExistingMixin:
+    pass
+
+
+class NewPageMixin:
+    pass
+
+
+class MainWindow(ExistingMixin, NewPageMixin):
+    pass
+""",
+        encoding="utf-8",
+    )
+    assert any(
+        "MainWindow" in item
+        for item in guard.mixin_violations(ui_dir, {"ExistingMixin"}, ["ExistingMixin"])
+    )
+    assert guard.any_annotation_count(base) == 2
+    assert any("Any" in item for item in guard.any_annotation_violations(base, baseline=1))
+    assert guard.any_annotation_violations(base, baseline=2) == []
+
+
+def test_architecture_guard_rejects_contract_and_baseline_regressions(tmp_path: Path) -> None:
+    guard = _load_guard()
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "errors.py").write_text("from PySide6.QtCore import QObject\n", encoding="utf-8")
+    (src / "boundary_contracts.py").write_text(
+        """
+from dataclasses import dataclass
+
+
+@dataclass
+class MutableDto:
+    value: str = ""
+""",
+        encoding="utf-8",
+    )
+    violations = guard.contract_violations(src)
+    assert any("errors.py" in item for item in violations)
+    assert any("MutableDto" in item and "frozen" in item for item in violations)
+
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "ui_flat_modules": [],
+                "ui_mixins": [],
+                "main_window_bases": [],
+                "main_window_base_any_annotations": 0,
+                "private_test_references": {},
+                "private_reference_total": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert any("missing" in item for item in guard.check_architecture(tmp_path, baseline))

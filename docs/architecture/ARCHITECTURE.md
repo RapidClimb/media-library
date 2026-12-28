@@ -86,6 +86,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 - **事务与恢复**：跨表写入用事务；备份 / 恢复与 JSON 导出 / 导入独立于 UI；完整恢复先校验完整包再生成并验证安全备份与回滚快照，失败按相反顺序回滚已替换资源并校验；回滚本身失败时标记 `needs_attention`、保留安全备份并停止写入，不留下未提示的混合状态；迁移失败不继续启动。
 - **失败隔离**：单个在线 provider 或图片插件失败只记录日志和状态，不影响其他功能；所有外部文本按上限截断。
 - **测试分层**：服务层单元 / 迁移 / 集成测试 + 离屏 Qt 布局审计 + 真机多 DPI 冒烟 + 隔离安装 / 自检 / 升级 / 卸载验证；合成基准区分服务层 / SQLite 与离屏 Qt 交互测量（`scripts/benchmark_ui.py`），只衡量趋势。
+- **测试世界与架构守卫（B7）**：`tests/support/world.py` 的 `TestWorld` / `AppContextBuilder` 在独立临时目录内用真实服务（`bootstrap(online_metadata=False)`，默认禁用在线元数据与真实凭据，不触碰真实媒体库）构造测试世界，提供清理与按需覆盖；`tests/support/fakes.py` 的假分类 / 假 Surface / 假命令 / 假主题 / 假错误 / 假服务只存在测试支持代码，不注册生产。`tests/test_world_invariants.py` 以表驱动覆盖备份 v1/v2 生成—恢复—校验闭环、失败回滚与清单外文件不动、路径 / junction / 归档成员不越界、元数据导入边界与回滚、搜索索引无重复 / 陈旧引用。`scripts/check_architecture.py --check`（CI 同步执行）守卫 UI 直接 SQL / 阻塞 I/O、平铺 UI 模块与功能切片、新增 mixin、私有控件测试引用基线、`MainWindowMixinBase` 的 `Any` 声明与公共异常 / DTO 约束；基线 `scripts/architecture_baseline.json` 只降不升，私有引用数据与 U11 共用。
 - **发布纪律**：版本唯一来源为 `__version__`；`CHANGELOG.md`、`releases/vX.Y.Z.md`、清单哈希与文档一致；未获授权不改写 Git 历史、不发布。
 
 ## 6. 非目标与边界

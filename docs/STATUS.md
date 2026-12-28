@@ -29,7 +29,7 @@
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**279**（其中 `ui/`：**153**）
-- `tests/test_*.py` 测试文件：**183**
+- `tests/test_*.py` 测试文件：**185**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-27）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -64,6 +64,7 @@
 - 阶段 3 服务契约（2026-12-28，E3）：`app.py::bootstrap()` 拆为 `_wire_core` / `_wire_library` / `_wire_playback_reading` / `_wire_metadata` / `_wire_maintenance` 五段有序 wiring，`AppContext` 40 个字段、默认值、启动计时 key 与初始化失败日志行为保持不变；新增 `ui/service_contracts.py` 仅类型窄 `Protocol`，`CatalogController` / `SettingsController` 改用组合上下文协议，`SimpleNamespace` 测试替身无需继承；新增 `tests/test_service_contracts.py` 6 项契约守卫（含 mypy 生产服务一致性探针），数据库 schema 仍为 v26。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 3 错误合同（2026-12-28，B5）：新增 `errors.py`（`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` / `sanitize_error_detail`）与 `boundary_contracts.py`（冻结 `OpenRequest` / `SelectionRequest` / `ScanOutcome` / `IndexOutcome` / `WorkerResult`）；`BackupError`、`MoveError`、`MaintenanceError`、`ReaderError`、`ImportPreviewError`、`UpdateCheckError` 与常见 `OSError` 统一适配，旧异常类型与字符串保持兼容；`JobEvent.error_info` + `TaskScope.failed_info` 传递脱敏结构化错误并保留旧 `failed` 信号；设置存储、读取器、导入预览、更新检查、移动 / 撤销与全文搜索失败路径不再直接展示原始 `str(exc)`；三语新增 18 个 `error.app.*` key 至 2,397，数据库 schema 仍为 v26。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 3 扩展指南（2026-12-28，E4）：新增 `docs/architecture/EXTENDING.md` 源码级扩展指南，覆盖新增文件夹分类 / 扩展名 / 动作、页面 / Surface（明确 E2 尚未实现）、命令 / 菜单项、主题 token / ThemeSpec（明确 U3 等尚未实现）、设置字段 / 数据库迁移 / 完整备份字段、测试 / 契约守卫 / 三语 / 无障碍，以及必改 / 可改 / 禁止文件、完成命令与反例；索引同步到根双语 README、`docs/README.md`、`PROJECT_MAP.md` 与 `CONTRIBUTING.md`；新增 `tests/test_extension_guide.py` 4 项守卫文档链接、当前 schema / locale / 备份事实与注册分类能力（E1 分类隔离假扩展不污染生产）；无运行时变化，数据库 schema 仍为 v26。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
+- 阶段 3 测试世界与架构守卫（2026-12-28，B7）：新增 `tests/support/`（`TestWorld` / `AppContextBuilder` 真实服务临时世界、`FakeExtensionFactory` / 假 Surface / 假主题 / 假错误 / 假服务工厂，仅测试支持不注册生产）；新增 `tests/test_world_invariants.py` 覆盖备份 v1/v2 生成—恢复—校验闭环、失败回滚与清单外文件不动、路径 / junction / 归档成员不越界、元数据导入边界与回滚、搜索索引无重复 / 陈旧引用；新增 `scripts/check_architecture.py` + `scripts/architecture_baseline.json` 与 `tests/test_architecture_guard.py`，守卫 UI 直接 SQL / 阻塞 I/O、功能切片与平铺 UI 模块、新增 mixin、私有控件测试引用基线、`MainWindowMixinBase` 的 `Any` 声明基线及公共异常 / DTO 约束，CI 接入 `--check`；`EXTENDING.md` 同步 B7 已实现状态与守卫命令；不改数据库 schema（仍 v26）、设置 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 
