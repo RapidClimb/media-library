@@ -233,22 +233,20 @@ class UiStateStore:
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
-        except OSError, json.JSONDecodeError:
+        except OSError, UnicodeDecodeError, json.JSONDecodeError:
             self.last_error = "read"
-            logger.warning(
-                "Could not read UI state at %s; using defaults", self.path, exc_info=True
-            )
+            logger.warning("Could not read UI state; using defaults")
             return None
         if not isinstance(raw, dict):
             self.last_error = "invalid"
-            logger.warning("Ignoring UI state with unexpected root type: %s", self.path)
+            logger.warning("Ignoring UI state with unexpected root type")
             return None
         version = raw.get("schema_version")
         if version == UI_STATE_LEGACY_SCHEMA_VERSION:
             parsed = self._parse_window(raw)
             if parsed is None:
                 self.last_error = "invalid"
-                logger.warning("Ignoring malformed legacy UI state fields: %s", self.path)
+                logger.warning("Ignoring malformed legacy UI state fields")
                 return None
             window, collapsed = parsed
             # Schema 1 had one global detail flag; keep it as the fallback for
@@ -258,24 +256,22 @@ class UiStateStore:
                 write_json_atomic(self.path, migrated.to_dict())
             except OSError, ValueError:
                 # A read-only home still loads successfully; the next save retries.
-                logger.warning("Could not migrate legacy UI state at %s", self.path, exc_info=True)
+                logger.warning("Could not migrate legacy UI state")
             return migrated
         if version != UI_STATE_SCHEMA_VERSION:
             self.last_error = "version"
-            logger.warning(
-                "Ignoring UI state with unsupported schema version %r: %s", version, self.path
-            )
+            logger.warning("Ignoring UI state with unsupported schema version")
             return None
         parsed = self._parse_window(raw)
         if parsed is None:
             self.last_error = "invalid"
-            logger.warning("Ignoring malformed UI state fields: %s", self.path)
+            logger.warning("Ignoring malformed UI state fields")
             return None
         window, collapsed = parsed
         raw_categories = raw.get("categories", {})
         if not isinstance(raw_categories, dict):
             self.last_error = "invalid"
-            logger.warning("Ignoring UI state with malformed categories: %s", self.path)
+            logger.warning("Ignoring UI state with malformed categories")
             return None
         categories: dict[str, CategoryLayoutState] = {}
         for category, raw_layout in raw_categories.items():

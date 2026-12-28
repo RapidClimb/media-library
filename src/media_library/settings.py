@@ -331,11 +331,11 @@ class SettingsStore:
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
-        except OSError, json.JSONDecodeError:
-            logger.exception("Could not read settings at %s; using defaults", self.path)
+        except OSError, UnicodeDecodeError, json.JSONDecodeError:
+            logger.warning("Could not read settings; using defaults and keeping stored credentials")
             return self._fallback_settings()
         if not isinstance(raw, dict):
-            logger.warning("Ignoring settings file with unexpected root type: %s", self.path)
+            logger.warning("Ignoring settings file with unexpected root type")
             return self._fallback_settings()
         language = _read_choice(
             raw,

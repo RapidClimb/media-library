@@ -277,30 +277,26 @@ class ActivityStore:
             payload = json.loads(raw)
         except FileNotFoundError:
             return []
-        except (OSError, UnicodeDecodeError) as exc:
+        except OSError, UnicodeDecodeError:
             self.last_error = "read"
-            logger.warning("Could not read activity store %s: %s", self._path, exc)
+            logger.warning("Could not read activity store; starting with no activity history")
             return []
-        except json.JSONDecodeError as exc:
+        except json.JSONDecodeError:
             self.last_error = "invalid"
-            logger.warning("Ignoring corrupt activity store %s: %s", self._path, exc)
+            logger.warning("Ignoring corrupt activity store; starting with no activity history")
             return []
         if not isinstance(payload, Mapping):
             self.last_error = "invalid"
-            logger.warning("Ignoring invalid activity store root in %s", self._path)
+            logger.warning("Ignoring invalid activity store root")
             return []
         if payload.get("schema") != ACTIVITY_SCHEMA_VERSION:
             self.last_error = "version"
-            logger.warning(
-                "Ignoring activity store with unsupported schema %r in %s",
-                payload.get("schema"),
-                self._path,
-            )
+            logger.warning("Ignoring activity store with unsupported schema version")
             return []
         raw_records = payload.get("records")
         if not isinstance(raw_records, list):
             self.last_error = "invalid"
-            logger.warning("Ignoring activity store without a records list in %s", self._path)
+            logger.warning("Ignoring activity store without a records list")
             return []
         records: list[ActivityRecord] = []
         dropped = 0
@@ -312,7 +308,7 @@ class ActivityStore:
             records.append(record)
         if dropped:
             self.last_error = "invalid"
-            logger.warning("Dropped %d invalid activity record(s) from %s", dropped, self._path)
+            logger.warning("Dropped %d invalid activity record(s)", dropped)
         return records
 
     def save(self, records: Iterable[ActivityRecord]) -> bool:

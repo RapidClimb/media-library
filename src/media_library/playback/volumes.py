@@ -41,8 +41,9 @@ class PlaybackVolumeStore:
         if self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
-            except OSError, json.JSONDecodeError:
-                logger.warning("Could not read playback volume memory at %s", self.path)
+            except OSError, UnicodeDecodeError, json.JSONDecodeError:
+                self.last_error = "read"
+                logger.warning("Could not read playback volume memory; using defaults")
                 raw = None
             if isinstance(raw, Mapping):
                 entries = raw.get("volumes")
@@ -58,8 +59,10 @@ class PlaybackVolumeStore:
                             except OSError, ValueError:
                                 continue
                 elif raw:
+                    self.last_error = "invalid"
                     logger.warning("Ignoring playback volume memory with an unexpected layout")
             elif raw is not None:
+                self.last_error = "invalid"
                 logger.warning("Ignoring playback volume memory with an unexpected root type")
         self._volumes = volumes
         return volumes
