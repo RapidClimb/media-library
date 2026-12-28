@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import shutil
+import stat
 import threading
 import uuid
 from dataclasses import dataclass, replace
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import cast
 
 from .database import Database
+from .filesystem import is_link_or_reparse
 from .library import FOLDER_CATEGORIES
 
 logger = logging.getLogger(__name__)
@@ -129,18 +131,44 @@ def _unique_destination(destination_dir: Path, name: str, *, is_directory: bool)
 
 
 def _tree_stats(root: Path) -> tuple[int, int]:
-    if not root.is_dir():
-        return 1, int(root.stat().st_size)
+    try:
+        root_info = root.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise MoveError(f"Could not inspect source: {exc}") from exc
+    if is_link_or_reparse(root_info):
+        raise MoveError("The source contains an unsupported reparse point.")
+    if not stat.S_ISDIR(root_info.st_mode):
+        if not stat.S_ISREG(root_info.st_mode):
+            raise MoveError("Unsupported filesystem entry in source.")
+        return 1, int(root_info.st_size)
     file_count = 0
     total = 0
-    for directory, _subdirectories, filenames in os.walk(root, followlinks=False):
-        for filename in filenames:
-            path = Path(directory) / filename
-            file_count += 1
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as iterator:
+                children = list(iterator)
+        except OSError as exc:
+            raise MoveError(f"Could not inspect {directory}: {exc}") from exc
+        for child in children:
+            path = Path(child.path)
+            relative = path.relative_to(root).as_posix()
             try:
-                total += int(path.lstat().st_size)
-            except OSError:
-                logger.warning("Could not stat %s while counting a move", path, exc_info=True)
+                info = child.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise MoveError(f"Could not inspect {path}: {exc}") from exc
+            if is_link_or_reparse(info):
+                if stat.S_ISLNK(info.st_mode):
+                    continue
+                raise MoveError(f"Unsupported reparse point in source: {relative}")
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(path)
+            elif stat.S_ISREG(info.st_mode):
+                file_count += 1
+                total += int(info.st_size)
+            else:
+                raise MoveError(f"Unsupported filesystem entry in source: {relative}")
     return file_count, total
 
 
@@ -151,10 +179,16 @@ def _sha256_file(path: Path) -> str:
 
 def _manifest(root: Path) -> tuple[dict[str, tuple[str, int, str]], int, int]:
     """Describe a file or directory tree for byte-for-byte copy verification."""
-    if root.is_file():
-        size = int(root.stat().st_size)
+    try:
+        root_info = root.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise MoveError(f"Could not inspect {root}: {exc}") from exc
+    if is_link_or_reparse(root_info):
+        raise MoveError(f"Unsupported reparse point in source: {root}")
+    if stat.S_ISREG(root_info.st_mode):
+        size = int(root_info.st_size)
         return {"": ("file", size, _sha256_file(root))}, 1, size
-    if not root.is_dir():
+    if not stat.S_ISDIR(root_info.st_mode):
         raise MoveError(f"Cannot verify unsupported source type: {root}")
     entries: dict[str, tuple[str, int, str]] = {}
     file_count = 0
@@ -170,13 +204,19 @@ def _manifest(root: Path) -> tuple[dict[str, tuple[str, int, str]], int, int]:
         for child in children:
             relative = f"{prefix}/{child.name}" if prefix else child.name
             path = Path(child.path)
-            if child.is_symlink():
+            try:
+                info = child.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise MoveError(f"Could not inspect {path}: {exc}") from exc
+            if is_link_or_reparse(info):
+                if not stat.S_ISLNK(info.st_mode):
+                    raise MoveError(f"Unsupported reparse point in source: {relative}")
                 entries[relative] = ("symlink", 0, os.readlink(path))
-            elif child.is_dir(follow_symlinks=False):
+            elif stat.S_ISDIR(info.st_mode):
                 entries[relative] = ("dir", 0, "")
                 visit(path, relative)
-            elif child.is_file(follow_symlinks=False):
-                size = int(child.stat(follow_symlinks=False).st_size)
+            elif stat.S_ISREG(info.st_mode):
+                size = int(info.st_size)
                 entries[relative] = ("file", size, _sha256_file(path))
                 file_count += 1
                 total += size

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .database import Database, escape_like
+from .filesystem import walk_without_links
 from .library.models import IGNORED_NAMES, item_is_missing
 from .search_index import (
     TEXT_SHORT_TABLE,
@@ -212,8 +212,9 @@ class FullTextIndex:
             found = cached[1]
         else:
             found = []
-            for directory, dirnames, filenames in os.walk(base):
-                dirnames[:] = sorted(name for name in dirnames if not _is_ignored_entry(name))
+            for directory, _dirnames, filenames in walk_without_links(
+                base, prune_dirs=_is_ignored_entry
+            ):
                 directory_path = Path(directory)
                 for filename in sorted(filenames):
                     if _is_ignored_entry(filename):

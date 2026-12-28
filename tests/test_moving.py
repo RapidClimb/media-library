@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
+from junction_support import create_junction
 
 from media_library.app import bootstrap
 from media_library.moving import MoveError, MoveService
@@ -150,6 +151,48 @@ def test_simulated_cross_volume_copy_verifies_then_deletes_source(
     assert record.status == "completed"
     assert record.file_count == 2
     assert record.bytes_moved == 8
+
+
+def test_move_refuses_a_folder_that_contains_a_directory_junction(tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    outside = tmp_path / "outside"
+    _write(outside / "outside-secret.bin", b"outside-only")
+    source = context.paths.inbox_dir / "Linked Pack"
+    _write(source / "keep.bin", b"keep")
+    create_junction(outside, source / "linked")
+    destination_dir = context.paths.home / "视频"
+    plan = context.mover.plan_move(source, destination_dir, "videos")
+
+    with pytest.raises(MoveError, match="reparse"):
+        context.mover.execute_move(plan)
+
+    assert (source / "keep.bin").read_bytes() == b"keep"
+    assert (source / "linked").is_junction()
+    assert (outside / "outside-secret.bin").read_bytes() == b"outside-only"
+    assert not plan.destination.exists()
+    assert context.mover.recent_history() == []
+
+
+def test_undo_refuses_a_destination_that_now_contains_a_directory_junction(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    source = context.paths.inbox_dir / "Pack"
+    _write(source / "keep.bin", b"keep")
+    destination_dir = context.paths.home / "游戏"
+    moved = context.mover.execute_move(context.mover.plan_move(source, destination_dir, "games"))
+    assert moved.record_id is not None
+    outside = tmp_path / "outside"
+    _write(outside / "outside-secret.bin", b"outside-only")
+    create_junction(outside, destination_dir / "Pack" / "linked")
+
+    with pytest.raises(MoveError, match="reparse"):
+        context.mover.undo_move(moved.record_id)
+
+    assert not source.exists()
+    assert (destination_dir / "Pack" / "keep.bin").read_bytes() == b"keep"
+    assert (destination_dir / "Pack" / "linked").is_junction()
+    assert (outside / "outside-secret.bin").read_bytes() == b"outside-only"
 
 
 def test_verification_failure_keeps_source_and_records_failed(tmp_path: Path, monkeypatch) -> None:

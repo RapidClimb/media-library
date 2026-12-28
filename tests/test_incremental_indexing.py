@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from junction_support import create_junction
+
 from media_library import text_index as text_index_module
 from media_library.app import bootstrap
 from media_library.text_index import FullTextIndex
@@ -176,13 +178,13 @@ def test_fulltext_refresh_reuses_unchanged_folder_listing(tmp_path: Path, monkey
     assert index.refresh().indexed == 2
 
     walks: list[str] = []
-    original_walk = os.walk
+    original_walk = text_index_module.walk_without_links
 
-    def counting_walk(path, *args, **kwargs):
+    def counting_walk(path, **kwargs):
         walks.append(str(path))
-        return original_walk(path, *args, **kwargs)
+        return original_walk(path, **kwargs)
 
-    monkeypatch.setattr(os, "walk", counting_walk)
+    monkeypatch.setattr(text_index_module, "walk_without_links", counting_walk)
     unchanged = index.refresh()
     assert (unchanged.indexed, unchanged.unchanged) == (0, 2)
     assert walks == []
@@ -201,6 +203,27 @@ def test_fulltext_refresh_reuses_unchanged_folder_listing(tmp_path: Path, monkey
     assert (inserted.indexed, inserted.unchanged) == (1, 2)
     assert len(walks) == 1
     assert len(index.search_hits("comet")) == 1
+
+
+def test_fulltext_refresh_does_not_index_files_below_directory_junctions(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    folder = home / "视频" / "Show"
+    _write(folder / "own.txt", "local searchable lantern passage")
+    outside = tmp_path / "outside"
+    _write(outside / "secret.txt", "outside searchable glacier passage")
+    create_junction(outside, folder / "linked")
+    context = bootstrap(home, console_log=False)
+    assert context.library.scan().error_count == 0
+    index = context.text_index
+
+    report = index.refresh()
+
+    assert report.indexed == 1
+    assert index.stats().total == 1
+    assert index.search_hits("glacier") == []
+    assert [hit.relative_path for hit in index.search_hits("lantern")] == ["own.txt"]
 
 
 def test_batched_fulltext_refresh_cancels_between_batches_and_resumes(

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .filesystem import walk_without_links
 from .library import LibraryItem
 from .path_identity import natural_key
 
@@ -103,12 +103,10 @@ def discover_media_files(item: LibraryItem) -> list[MediaFile]:
     if not root.is_dir():
         return []
     found: list[MediaFile] = []
-    for directory, subdirectories, filenames in os.walk(root):
-        subdirectories[:] = [
-            name
-            for name in subdirectories
-            if not name.startswith(".") and name.casefold() not in _IGNORED_DIRECTORIES
-        ]
+    for directory, _subdirectories, filenames in walk_without_links(
+        root,
+        prune_dirs=lambda name: name.startswith(".") or name.casefold() in _IGNORED_DIRECTORIES,
+    ):
         current = Path(directory)
         for filename in filenames:
             if filename.startswith("."):

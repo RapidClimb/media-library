@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from junction_support import create_junction
+
 from media_library.app import bootstrap
 from media_library.inbox import suggest_categories
 
@@ -130,3 +132,17 @@ def test_suggestions_for_folders(tmp_path: Path) -> None:
     assert [item.category for item in suggest_categories(entries["Music Pack"])] == ["voice"]
     assert [item.category for item in suggest_categories(entries["Art Pack"])] == ["images"]
     assert suggest_categories(entries["Empty Folder"]) == []
+
+
+def test_folder_suggestions_do_not_follow_directory_junctions(tmp_path: Path) -> None:
+    context = bootstrap(tmp_path / "home", console_log=False)
+    inbox = context.inbox
+    outside = tmp_path / "outside"
+    _write(outside / "episode.mp4", b"video")
+    _write(outside / "screenshot.png", b"image")
+    folder = inbox.directory / "Looks Empty"
+    folder.mkdir(parents=True)
+    create_junction(outside, folder / "linked")
+    entry = {item.name: item for item in inbox.entries()}["Looks Empty"]
+
+    assert suggest_categories(entry) == []

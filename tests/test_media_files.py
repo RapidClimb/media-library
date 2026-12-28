@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from junction_support import create_junction
+
 from media_library.library import LibraryItem
 from media_library.media_files import (
     discover_media_files,
@@ -133,3 +135,15 @@ def test_image_formats_are_discovered_without_audio(tmp_path: Path) -> None:
     ]
     assert natural_sort_key("Episode 2") < natural_sort_key("Episode 10")
     assert natural_sort_key("episode 10") < natural_sort_key("episode 10 extra")
+
+
+def test_discover_media_files_does_not_follow_directory_junctions(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    _write(outside / "secret-video.mp4")
+    show = tmp_path / "Show"
+    _write(show / "Episode 1.mp4")
+    create_junction(outside, show / "linked")
+
+    files = discover_media_files(_item(show, "videos", is_directory=True))
+    assert [media.relative_path for media in files] == ["Episode 1.mp4"]
+    assert all("linked" not in media.path.parts for media in files)

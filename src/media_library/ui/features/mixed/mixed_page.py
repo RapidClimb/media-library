@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 
 from PySide6.QtCore import Signal
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ....filesystem import walk_without_links
 from ....games import GameLaunchError, launch_game_process
 from ....library import LibraryItem
 from ....media_files import IMAGE_EXTENSIONS
@@ -517,8 +517,9 @@ class MixedCollectionsPage(LibraryCardsPage):
                 return [MediaFile(path=root, relative_path=root.name)]
             return []
         found: list[MediaFile] = []
-        for directory, subdirs, filenames in os.walk(root):
-            subdirs[:] = [name for name in subdirs if not name.startswith(".")]
+        for directory, _subdirs, filenames in walk_without_links(
+            root, prune_dirs=lambda name: name.startswith(".")
+        ):
             for name in filenames:
                 if name.startswith(".") or Path(name).suffix.lower() not in extensions:
                     continue
@@ -564,8 +565,9 @@ class MixedCollectionsPage(LibraryCardsPage):
         if root.is_file() and root.suffix.casefold() == ".exe":
             executable = root
         elif root.is_dir():
-            for directory, subdirs, filenames in os.walk(root):
-                subdirs.sort()
+            for directory, _subdirs, filenames in walk_without_links(
+                root, prune_dirs=lambda name: name.startswith(".")
+            ):
                 for name in sorted(filenames, key=str.casefold):
                     if name.casefold().endswith(".exe"):
                         executable = Path(directory) / name
