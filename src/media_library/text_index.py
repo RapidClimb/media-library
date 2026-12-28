@@ -833,6 +833,8 @@ class FullTextIndex:
         text = query.strip()
         if not text:
             return []
+        if cancel is not None and cancel():
+            raise TextSearchCancelled()
         plan = query_plan(text)
         rows: list[sqlite3.Row] = []
         safe_limit = max(1, min(int(limit), 500))
@@ -842,7 +844,9 @@ class FullTextIndex:
         try:
             if plan is not None:
                 try:
-                    if plan.short_tokens and not ensure_text_short_index(connection):
+                    if plan.short_tokens and not ensure_text_short_index(connection, cancel):
+                        if cancel is not None and cancel():
+                            raise TextSearchCancelled()
                         plan = None
                     elif plan.trigram is not None and plan.short_tokens:
                         trigram_match = plan.trigram
@@ -946,7 +950,9 @@ class FullTextIndex:
             connection.close()
         needle = text.casefold()
         hits: list[TextHit] = []
-        for row in rows:
+        for index, row in enumerate(rows):
+            if cancel is not None and index % 8 == 0 and cancel():
+                raise TextSearchCancelled()
             chunk_text_value = str(row["text"])
             chunk_index = int(row["chunk_index"])
             chunk_offset = 0

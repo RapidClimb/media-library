@@ -16,7 +16,6 @@ from PySide6.QtCore import (
     QRectF,
     QRunnable,
     Qt,
-    QThreadPool,
     QTimer,
     Signal,
 )
@@ -42,6 +41,7 @@ from ..image_plugins import register_image_plugins
 from ..media_files import MediaFile
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .endfield_polish import polish_endfield, set_text_tone
+from .features.common.decode_runtime import decode_pool
 from .image_canvas import ImageViewCanvas
 from .paint_kit import cut_path, elide_middle, ui_font, widget_token
 from .viewer_icons import (
@@ -137,17 +137,20 @@ class _ImageDecodeTask(QRunnable):
         self._preview = preview
 
     def _emit(self, kind: str, image: QImage | None, error: str, final: bool) -> None:
-        self._bridge.finished.emit(
-            (
-                kind,
-                self._generation,
-                self._purpose,
-                self._path,
-                image,
-                error,
-                final,
+        try:
+            self._bridge.finished.emit(
+                (
+                    kind,
+                    self._generation,
+                    self._purpose,
+                    self._path,
+                    image,
+                    error,
+                    final,
+                )
             )
-        )
+        except RuntimeError:
+            pass
 
     def run(self) -> None:  # QRunnable override
         if self._token.cancelled:
@@ -245,8 +248,7 @@ class ImageViewerDialog(CenteredDialog):
         self._decode_generation = 0
         self._decode_token: _DecodeToken | None = None
         self._decode_inflight = 0
-        self._decode_pool = QThreadPool(self)
-        self._decode_pool.setMaxThreadCount(1)
+        self._decode_pool = decode_pool("image_view", max_threads=1)
         self._decode_bridge = _ImageDecodeBridge(self)
         self._decode_bridge.finished.connect(self._on_decode_finished)
         self._prefetch_scheduled_for: Path | None = None
@@ -554,7 +556,6 @@ class ImageViewerDialog(CenteredDialog):
         if self._decode_token is not None:
             self._decode_token.cancel()
             self._decode_token = None
-        self._decode_pool.clear()
         self._prefetch_scheduled_for = None
 
     def _start_decode(
@@ -807,8 +808,11 @@ class ImageViewerDialog(CenteredDialog):
         self._shut_down = True
         self._hide_timer.stop()
         self._cancel_decode()
-        self._decode_pool.waitForDone(50)
         self._decode_inflight = 0
+        try:
+            self._decode_bridge.finished.disconnect(self._on_decode_finished)
+        except RuntimeError, TypeError:
+            pass
         self._image_cache.clear()
         self._image_errors.clear()
         self._cache_bytes = 0

@@ -17,7 +17,7 @@
 
 - 对话框自持 `JobManager` + `TaskScope`（parent 为对话框），关闭/完成时 `scope.close(cancel=True)`：取消令牌、摘除事件订阅，不阻塞 UI 线程等待线程结束；不销毁运行中的 `QThread`。
 - 需要比打开者活得更久的任务调用 `scope.release()`，由长生命周期 manager 继续拥有并最终回收；调用方不再接收结果。
-- 关闭后已开始的短阻塞式服务调用（例如 SQLite 备份）无法合作取消时仍在全局线程池中运行到结束，但其信号已断开，不会触碰关闭的控件；后续 UI 生命周期清理项继续处理自带 `QThreadPool` / 子 `QThread` 的旧路径。
+- 关闭后已开始的短阻塞式服务调用（例如 SQLite 备份）无法合作取消时仍在全局线程池中运行到结束，但其信号已断开，不会触碰关闭的控件；F-02 全文搜索与 F-08 图片 / 对比 / 漫画解码已迁到应用级长生命周期池并支持取消丢弃（见 DECISIONS §21），其余自带 `QThread` / daemon 线程旧路径继续登记在下方清单。
 
 ## 3. 长 I/O 清单与迁移状态
 
@@ -44,12 +44,12 @@
 
 | key | 位置 | 后续归属 |
 |---|---|---|
-| `metadata_search_remote` | `ui/metadata_dialog.py` 在线候选 daemon 线程 | UI 生命周期批次（U4） |
-| `metadata_batch` | `ui/metadata_batch_dialog.py` daemon 线程 | U4 |
-| `update_check` | `ui/update_check_dialog.py` daemon 线程 | U4 |
-| `fulltext_body_search` | `ui/fulltext_search_dialog.py` `QThread` 子对象 | F-02 |
-| `image_viewer_decode` / `image_compare_decode` / `reader_comic_decode` | 自带 `QThreadPool(self)` + `waitForDone` | F-08 |
-| `import_preview_commit` | `ui/import_preview_dialog.py` 自建 QRunnable/池 | S4 / F-08 |
+| `metadata_search_remote` | `ui/metadata_dialog.py` 在线候选 daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期，线程本身仍为 daemon） |
+| `metadata_batch` | `ui/metadata_batch_dialog.py` daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期） |
+| `update_check` | `ui/update_check_dialog.py` daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期） |
+| `import_preview_commit` | `ui/import_preview_dialog.py` 自建 QRunnable/池 | S4 / 后续专项 |
+
+`fulltext_body_search`（F-02，应用级 `_BodySearchRuntime`）、`image_viewer_decode` / `image_compare_decode` / `reader_comic_decode`（F-08，应用级具名解码池）与设置磁盘扫描关闭清理（F-09，`DiskUsagePanel.shutdown`）已在 `ui-lifecycle-cleanup` 迁移并补充回归测试。
 
 ## 4. 接入示例
 

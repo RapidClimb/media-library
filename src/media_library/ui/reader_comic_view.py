@@ -266,7 +266,12 @@ class _ComicDecodeTask(QRunnable):
                 str(exc),
                 failed_name,
             )
-        self._bridge.finished.emit(payload)
+        if self._token.cancelled:
+            return
+        try:
+            self._bridge.finished.emit(payload)
+        except RuntimeError:
+            pass
 
 
 class _OverlayBar(QWidget):
@@ -702,9 +707,6 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
     def _cancel_comic_decode(self) -> None:
         self._cancel_comic_paged_decode()
         self._cancel_comic_webtoon_decode()
-        pool = getattr(self, "_comic_pool", None)
-        if pool is not None:
-            pool.clear()
 
     def _paged_viewport_size(self) -> QSize:
         scroll = getattr(self, "_comic_scroll", None)

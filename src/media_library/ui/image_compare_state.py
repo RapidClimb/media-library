@@ -59,17 +59,26 @@ class _DecodeTask(QRunnable):
 
     def run(self) -> None:
         if self._token.cancelled:
-            self._bridge.finished.emit(self._path, None, "cancelled")
             return
         try:
             image = load_qimage(self._path)
             if image is None or image.isNull():
                 raise ValueError("decoded image is empty")
         except Exception as exc:  # surface any decoder error in-cell
+            if self._token.cancelled:
+                return
             logger.debug("Compare decode failed for %s: %s", self._path, exc)
-            self._bridge.finished.emit(self._path, None, str(exc) or "decode failed")
+            try:
+                self._bridge.finished.emit(self._path, None, str(exc) or "decode failed")
+            except RuntimeError:
+                pass
             return
-        self._bridge.finished.emit(self._path, image, "")
+        if self._token.cancelled:
+            return
+        try:
+            self._bridge.finished.emit(self._path, image, "")
+        except RuntimeError:
+            pass
 
 
 class CompareImageStateMixin:
@@ -373,8 +382,10 @@ class CompareImageStateMixin:
             self._decode_token.cancel()
             self._decode_token = None
         self._decode_inflight = 0
-        self._decode_pool.clear()
-        self._decode_pool.waitForDone(50)
+        try:
+            self._decode_bridge.finished.disconnect(self._on_decode_finished)
+        except RuntimeError, TypeError:
+            pass
         self._images.clear()
         self._errors.clear()
         self._diff_cache.clear()

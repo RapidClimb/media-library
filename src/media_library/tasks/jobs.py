@@ -395,6 +395,8 @@ class JobManager(QObject):
         return dict(self._group_limits)
 
     def shutdown(self, timeout_ms: int = 1500) -> None:
+        if self._shutting_down:
+            return
         self._shutting_down = True
         for spec in self._pending:
             self.event.emit(

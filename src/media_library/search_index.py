@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .cache_contract import METADATA_SEARCH_CACHE_VERSION, METADATA_SEARCH_SHORT_CACHE_VERSION
@@ -445,8 +446,16 @@ def _table_queryable(connection: sqlite3.Connection, table: str) -> bool:
         return False
 
 
-def ensure_text_short_index(connection: sqlite3.Connection) -> bool:
-    """Create or refresh the optional body bigram table; False on SQLite errors."""
+def ensure_text_short_index(
+    connection: sqlite3.Connection,
+    cancel: Callable[[], bool] | None = None,
+) -> bool:
+    """Create or refresh the optional body bigram table; False on SQLite errors.
+
+    When ``cancel`` is supplied and becomes true during a rebuild, the
+    interruption is re-raised so a cancelled search can distinguish itself
+    from an unavailable index.
+    """
     try:
         if _index_version(connection, TEXT_SHORT_VERSION_KEY) == TEXT_SHORT_VERSION and (
             _table_queryable(connection, TEXT_SHORT_TABLE)
@@ -456,11 +465,13 @@ def ensure_text_short_index(connection: sqlite3.Connection) -> bool:
         connection.commit()
         return True
     except sqlite3.Error:
-        logger.exception("Could not prepare the short full-text index")
         try:
             connection.rollback()
         except sqlite3.Error:
             pass
+        if cancel is not None and cancel():
+            raise
+        logger.exception("Could not prepare the short full-text index")
         return False
 
 

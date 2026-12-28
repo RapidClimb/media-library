@@ -30,7 +30,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QSize, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -57,6 +57,7 @@ from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .endfield_widgets import ElidedLabel
+from .features.common.decode_runtime import decode_pool
 from .pdf_reader_view import PdfReaderView
 from .reader_comic_view import (
     ReaderComicViewMixin,
@@ -179,8 +180,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._comic_page_token: _DecodeToken | None = None
         self._comic_scale_token: _DecodeToken | None = None
         self._comic_scale_target: QSize | None = None
-        self._comic_pool = QThreadPool(self)
-        self._comic_pool.setMaxThreadCount(2)
+        self._comic_pool = decode_pool("comic", max_threads=2)
         self._comic_bridge = _ComicDecodeBridge(self)
         self._comic_bridge.finished.connect(self._on_comic_decode_finished)
         self._pending_text_char: int | None = None
@@ -769,9 +769,10 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         if webtoon_timer is not None:
             webtoon_timer.stop()
         self._cancel_comic_decode()
-        pool = getattr(self, "_comic_pool", None)
-        if pool is not None:
-            pool.waitForDone(50)
+        try:
+            self._comic_bridge.finished.disconnect(self._on_comic_decode_finished)
+        except RuntimeError, TypeError:
+            pass
 
     def _close_resources(self) -> None:
         self._save_position()

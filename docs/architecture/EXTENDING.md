@@ -17,6 +17,7 @@
   - `ui/features/shell/surfaces.py`：`SurfaceSpec` / `SurfaceRegistry` / `SurfacePageContract` / `build_surface_registry()` / `DEFAULT_SURFACE_REGISTRY`（E2）。
   - `ui/features/shell/chrome_model.py` 与 `app_shell.py`：不可变 `ChromeAction` / `ChromeModel` 与 `AppShell`（`render_model()`、动作 / 命令转发、重译与主题刷新；U1 试点页面 `UnavailablePage` / `ImageBrowserWidget` 可注入 `chrome_shell_factory`）。
   - `ui/dialog_base.py`：`CenteredDialog` 统一对话框生命周期（`register_cleanup` / `register_timer` / `register_task`，`accept` / `reject` / `done` / `closeEvent` / `finished` / `destroyed` 幂等 LIFO 清理，单个回调失败只记日志不阻断其余清理；U4）。
+- `ui/features/common/decode_runtime.py`：应用级具名解码 `QThreadPool`（`decode_pool("image_view" | "image_compare" | "comic")` / `active_decode_threads(...)`），对话框只持取消令牌与桥，不拥有运行中的池；`ui/fulltext_search_dialog.py` 的 `_BodySearchRuntime` 以应用级池运行可取消的全文搜索任务（F-02/F-08）。
   - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
   - `ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py`：当前自绘主题 token 与字体 / 间距实现。

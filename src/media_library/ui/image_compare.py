@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QGridLayout,
@@ -27,6 +27,7 @@ from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton, ElidedLabel
+from .features.common.decode_runtime import decode_pool
 from .image_canvas import ImageViewCanvas
 from .image_compare_parts import (
     COMPARE_MODES,
@@ -90,8 +91,7 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
         self._shut_down = False
         self._decode_token = None
         self._decode_inflight = 0
-        self._decode_pool = QThreadPool(self)
-        self._decode_pool.setMaxThreadCount(2)
+        self._decode_pool = decode_pool("image_compare", max_threads=2)
         self._decode_bridge = _DecodeBridge(self)
         self._decode_bridge.finished.connect(self._on_decode_finished)
         self._shortcuts: list[QShortcut] = []
