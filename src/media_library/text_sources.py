@@ -16,6 +16,8 @@ from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
+from .xml_budget import iter_xml_text_nodes, strip_angle_tags
+
 MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024
 MAX_EPUB_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_EPUB_XML_BYTES = 2 * 1024 * 1024
@@ -43,7 +45,6 @@ _ASS_OVERRIDE = re.compile(r"\{[^}]*\}")
 _MICRODVD_TAG = re.compile(r"\{[^}]*\}")
 _LRC_TIME = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 _LRC_HEADER = re.compile(r"^\[(ti|ar|al|by|offset|length|re|ve|au):(.*)\]$", re.IGNORECASE)
-_HTML_TAG = re.compile(r"<[^>]+>")
 
 
 class SourceTooLarge(Exception):
@@ -240,12 +241,15 @@ def _parse_lrc(text: str) -> str:
 
 
 def _parse_nfo(data: bytes, text: str) -> str:
+    root_text = ""
     try:
-        root = ET.fromstring(data)
+        for node in iter_xml_text_nodes(data):
+            if node.depth == 0:
+                root_text = node.text
+        return " ".join(root_text.split())
     except ET.ParseError, ValueError:
-        plain = _HTML_TAG.sub(" ", text)
+        plain = strip_angle_tags(text)
         return html.unescape(plain)
-    return " ".join(" ".join(root.itertext()).split())
 
 
 class _XhtmlTextExtractor(HTMLParser):

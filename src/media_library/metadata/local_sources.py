@@ -33,6 +33,12 @@ from xml.etree import ElementTree as ET
 
 from ..filesystem import directory_stat, entry_stat, regular_file_stat
 from ..path_identity import natural_key
+from ..xml_budget import (
+    XmlBudgetError,
+    iter_xml_text_nodes,
+    local_name,
+    strip_angle_tags,
+)
 from .models import METADATA_FIELD_MAX_LENGTHS, METADATA_FIELDS
 
 # Kept local to avoid importing ``media_files`` (which imports the library
@@ -64,6 +70,12 @@ MAX_LRC_BYTES = 65_536
 MAX_AUDIO_TAG_BYTES = 2_097_152
 MAX_ARCHIVE_MEMBER_BYTES = 2_097_152
 MAX_NFO_PLAIN_CHARS = 6000
+MAX_NFO_FALLBACK_TAGS = 4096
+_FALLBACK_TAG_NAME = re.compile(r"[A-Za-z_][\w:.-]*")
+
+
+def _local_name(tag: object) -> str:
+    return local_name(tag)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,13 +142,80 @@ def _decode_text(data: bytes, *, limit: int | None = None) -> str:
     return data.decode("utf-8", errors="ignore")
 
 
-def _local_name(tag: str) -> str:
-    return str(tag).rsplit("}", 1)[-1].rsplit(":", 1)[-1].casefold()
-
-
 def _strip_markup(text: str) -> str:
-    without_tags = re.sub(r"<[^>]+>", " ", text)
-    return html.unescape(without_tags).strip()
+    return html.unescape(strip_angle_tags(text)).strip()
+
+
+def _fallback_nfo_values(text: str) -> tuple[dict[str, list[str]], list[str]]:
+    """Scan malformed NFO markup once without backtracking regex pairs."""
+    tag_values: dict[str, list[str]] = {}
+    actor_names: list[str] = []
+    # Each frame holds (tag, raw text pieces, direct child values).
+    stack: list[tuple[str, list[str], dict[str, list[str]]]] = []
+    position = 0
+    length = len(text)
+    tag_count = 0
+    while position < length:
+        start = text.find("<", position)
+        if start < 0:
+            if stack:
+                stack[-1][1].append(text[position:])
+            break
+        if start > position and stack:
+            stack[-1][1].append(text[position:start])
+        end = text.find(">", start + 1)
+        if end < 0:
+            if stack:
+                stack[-1][1].append(text[start:])
+            break
+        token = text[start + 1 : end].strip()
+        position = end + 1
+        if not token or token.startswith(("!", "?")):
+            continue
+        tag_count += 1
+        if tag_count > MAX_NFO_FALLBACK_TAGS:
+            break
+        if token.startswith("/"):
+            name = token[1:].strip().split(None, 1)[0] if token[1:].strip() else ""
+            if not _FALLBACK_TAG_NAME.fullmatch(name):
+                continue
+            name = name.rsplit(":", 1)[-1].casefold()
+            match_index = next(
+                (index for index in range(len(stack) - 1, -1, -1) if stack[index][0] == name),
+                None,
+            )
+            if match_index is None:
+                continue
+            while len(stack) - 1 > match_index:
+                stack.pop()
+            tag, parts, child_values = stack.pop()
+            raw = "".join(parts)
+            cleaned = " ".join(_strip_markup(raw).split())
+            if cleaned:
+                tag_values.setdefault(tag, []).append(cleaned)
+            if tag == "actor":
+                names = child_values.get("name")
+                actor_name = names[0] if names else cleaned
+                if actor_name:
+                    actor_names.append(actor_name)
+            if stack:
+                stack[-1][1].append(raw)
+                if cleaned:
+                    stack[-1][2].setdefault(tag, []).append(cleaned)
+            continue
+        self_closing = token.endswith("/")
+        if self_closing:
+            token = token[:-1].rstrip()
+        name = token.split(None, 1)[0]
+        if not _FALLBACK_TAG_NAME.fullmatch(name):
+            if stack:
+                stack[-1][1].append(text[start : end + 1])
+            continue
+        if self_closing:
+            continue
+        local = name.rsplit(":", 1)[-1].casefold()
+        stack.append((local, [], {}))
+    return tag_values, actor_names
 
 
 def _join_unique(values: list[str], separator: str = " / ") -> str:
@@ -166,47 +245,33 @@ def parse_nfo(data: bytes, source_ref: str) -> LocalMetadataCandidate | None:
     actor_names: list[str] = []
     parsed_xml = False
     try:
-        root = ET.fromstring(data)
-    except ET.ParseError, ValueError:
-        root = None
-    if root is not None:
-        parsed_xml = True
-        for node in root.iter():
-            tag = _local_name(node.tag)
+        for node in iter_xml_text_nodes(data):
+            tag = node.tag
+            text = " ".join(node.text.split())
             if tag == "actor":
                 name_node = next(
-                    (child for child in list(node) if _local_name(child.tag) == "name"), None
+                    (child_text for child_tag, child_text in node.children if child_tag == "name"),
+                    None,
                 )
                 if name_node is not None:
-                    name_text = " ".join("".join(name_node.itertext()).split())
-                    if name_text:
-                        actor_names.append(name_text)
+                    actor_name = " ".join(name_node.split())
+                    if actor_name:
+                        actor_names.append(actor_name)
                     continue
-                actor_text = " ".join("".join(node.itertext()).split())
-                if actor_text:
-                    actor_names.append(actor_text)
+                if text:
+                    actor_names.append(text)
                 continue
-            text = " ".join("".join(node.itertext()).split())
             if text:
                 tag_values.setdefault(tag, []).append(text)
-    else:
+        parsed_xml = True
+    except XmlBudgetError:
+        return None
+    except ET.ParseError, ValueError:
+        parsed_xml = False
+    if not parsed_xml:
         text = _decode_text(data)
         text = re.sub(r"<\?xml[^>]*\?>", " ", text, flags=re.IGNORECASE)
-        for match in re.finditer(
-            r"<([A-Za-z_][\w:.-]*)\b[^>]*>(.*?)</\1\s*>", text, re.IGNORECASE | re.DOTALL
-        ):
-            tag = match.group(1).rsplit(":", 1)[-1].casefold()
-            value = " ".join(_strip_markup(match.group(2)).split())
-            if value:
-                tag_values.setdefault(tag, []).append(value)
-        for match in re.finditer(r"<actor\b[^>]*>(.*?)</actor>", text, re.IGNORECASE | re.DOTALL):
-            name_match = re.search(
-                r"<name\b[^>]*>(.*?)</name>", match.group(1), re.IGNORECASE | re.DOTALL
-            )
-            value = _strip_markup(name_match.group(1) if name_match else match.group(1))
-            value = " ".join(value.split())
-            if value:
-                actor_names.append(value)
+        tag_values, actor_names = _fallback_nfo_values(text)
 
     def first(*tags: str) -> str:
         for tag in tags:
@@ -262,17 +327,16 @@ def _comic_release_date(year: str, month: str, day: str) -> str:
 def parse_comic_info(data: bytes, source_ref: str) -> LocalMetadataCandidate | None:
     """Parse a ComicRack ``ComicInfo.xml`` document."""
     data = data[:MAX_XML_BYTES]
+    values: dict[str, str] = {}
     try:
-        root = ET.fromstring(data)
+        for node in iter_xml_text_nodes(data):
+            if node.children:
+                continue
+            text = " ".join(node.text.split())
+            if text:
+                values.setdefault(node.tag, text)
     except ET.ParseError, ValueError:
         return None
-    values: dict[str, str] = {}
-    for node in root.iter():
-        if len(list(node)):
-            continue
-        text = " ".join("".join(node.itertext()).split())
-        if text:
-            values.setdefault(_local_name(node.tag), text)
     title = values.get("title", "")
     series = values.get("series", "")
     original_title = series if title and series and series.casefold() != title.casefold() else ""
@@ -310,27 +374,26 @@ def parse_comic_info(data: bytes, source_ref: str) -> LocalMetadataCandidate | N
 def parse_epub_opf(data: bytes, source_ref: str) -> LocalMetadataCandidate | None:
     """Parse the Dublin Core metadata inside an EPUB content OPF."""
     data = data[:MAX_XML_BYTES]
-    try:
-        root = ET.fromstring(data)
-    except ET.ParseError, ValueError:
-        return None
     titles: list[str] = []
     creators: list[str] = []
     dates: list[str] = []
     descriptions: list[str] = []
-    for node in root.iter():
-        name = _local_name(node.tag)
-        text = " ".join("".join(node.itertext()).split())
-        if not text:
-            continue
-        if name == "title" and len(list(node)) == 0:
-            titles.append(text)
-        elif name == "creator":
-            creators.append(text)
-        elif name == "date" and len(list(node)) == 0:
-            dates.append(text)
-        elif name == "description" and len(list(node)) == 0:
-            descriptions.append(_strip_markup(text))
+    try:
+        for node in iter_xml_text_nodes(data):
+            name = node.tag
+            text = " ".join(node.text.split())
+            if not text:
+                continue
+            if name == "title" and not node.children:
+                titles.append(text)
+            elif name == "creator":
+                creators.append(text)
+            elif name == "date" and not node.children:
+                dates.append(text)
+            elif name == "description" and not node.children:
+                descriptions.append(_strip_markup(text))
+    except ET.ParseError, ValueError:
+        return None
     raw: dict[str, object] = {
         "title": titles[0] if titles else "",
         "creator": _join_unique(creators, ", "),
