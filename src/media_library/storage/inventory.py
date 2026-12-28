@@ -24,9 +24,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
+from ..categories import CATEGORY_MEDIA_EXTENSIONS, FOLDER_CATEGORIES, MEDIA_EXTENSION_CATEGORIES
 from ..filesystem import is_link_or_reparse
 from ..library import LibraryService, is_ignored_name
-from ..media_files import CATEGORY_MEDIA_EXTENSIONS, MEDIA_EXTENSION_CATEGORIES
 from ..path_identity import (
     canonical_key,
     display_path,
@@ -51,8 +51,10 @@ MIXED_CATEGORY = "mixed"
 # Mixed collections may contain any playable/viewable media, so every media
 # extension is accepted and the file's own extension decides its category.
 _ROOT_MEDIA_EXTENSIONS: dict[str, frozenset[str]] = {
-    **CATEGORY_MEDIA_EXTENSIONS,
-    "games": frozenset(),
+    **{
+        category: CATEGORY_MEDIA_EXTENSIONS.get(category, frozenset())
+        for category in FOLDER_CATEGORIES
+    },
     "mixed": frozenset(MEDIA_EXTENSION_CATEGORIES),
 }
 

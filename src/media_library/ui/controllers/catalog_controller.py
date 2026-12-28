@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Any
 
+from ...categories import FOLDER_CATEGORIES
 from ...game_progress import GAME_PROGRESS_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -118,7 +119,7 @@ class CatalogController:
         return self.items_with_badges(page.items), page.total
 
     def hidden_count(self, category: str) -> int:
-        if category not in ("games", "anime", "videos", "images", "voice"):
+        if category not in FOLDER_CATEGORIES:
             return 0
         try:
             return int(self._context.library.hidden_counts_by_category().get(category, 0))

@@ -26,8 +26,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..categories import DEFAULT_CATEGORY_REGISTRY, CategoryRegistry, category_label_key
 from ..inbox import INBOX_CATEGORY
-from ..library import FOLDER_CATEGORIES
 from .branding import BRAND_MARK_SIZE, BrandMark
 from .detail_panel import build_detail_panel
 from .dialog_scaffold import WrappedLabel
@@ -70,12 +70,30 @@ MIXED_VIEW = "mixed"
 #: and its Ctrl+1..9 shortcuts untouched); reached from the info-row entry,
 #: the command palette and automatic recovery.
 UNAVAILABLE_VIEW = "unavailable"
-NAV_BROWSE: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
-NAV_ORGANIZE: tuple[str, ...] = (MIXED_VIEW, INBOX_CATEGORY)
-NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("browse", NAV_BROWSE),
-    ("organize", NAV_ORGANIZE),
-)
+
+
+def build_nav_groups(
+    registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Build sidebar groups from folder capabilities without registering surfaces."""
+    browse = (ALL_VIEW, *registry.nav_categories("browse"), BOOKMARKS)
+    organize = (MIXED_VIEW, INBOX_CATEGORY, *registry.nav_categories("organize"))
+    return (("browse", browse), ("organize", organize))
+
+
+def build_cover_keys(registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY) -> dict[str, str]:
+    """Return folder-category cover placeholder keys for one registry."""
+    return registry.cover_keys()
+
+
+def nav_label_key(category: str, registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY) -> str:
+    """Return a navigation label key, including surface-only overrides."""
+    return NAV_LABEL_KEYS.get(category, category_label_key(category, registry=registry))
+
+
+NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = build_nav_groups()
+NAV_BROWSE: tuple[str, ...] = NAV_GROUPS[0][1]
+NAV_ORGANIZE: tuple[str, ...] = NAV_GROUPS[1][1]
 NAV_ENTRIES: tuple[str, ...] = NAV_BROWSE + NAV_ORGANIZE
 # Collections now own a workspace with virtual / mixed tabs; its label stays
 # in the navigation registry while legacy category keys remain unchanged.
@@ -91,7 +109,7 @@ TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("reader", "fulltext_search", "duplicates", "similar_images", "duplicate_pages"),
     ),
 )
-COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
+COVER_KEYS = build_cover_keys()
 # Reserved heading width (covers the longest localized category title at the
 # page-title font). Keeping it fixed stops the telemetry band from moving when
 # the category changes.

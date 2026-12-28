@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ....categories import CATEGORY_LABEL_KEYS
 from ....filesystem import walk_without_links
 from ....games import GameLaunchError, launch_game_process
 from ....library import LibraryItem
@@ -33,14 +34,7 @@ from .mixed_manager_dialog import MixedCollectionsManagerDialog
 
 logger = logging.getLogger(__name__)
 
-_TYPE_KEYS = {
-    "images": "nav.images",
-    "videos": "nav.videos",
-    "anime": "nav.anime",
-    "voice": "nav.voice",
-    "games": "nav.games",
-    "mixed": "mixed.type.mixed",
-}
+_TYPE_KEYS = {**CATEGORY_LABEL_KEYS, "mixed": "mixed.type.mixed"}
 
 
 def _media_count_summary(record: MixedCollection, t) -> str:

@@ -1,5 +1,16 @@
 """Library folder configuration, top-level scanning, and catalog queries."""
 
+from ..categories import (
+    CATEGORY_ORDER,
+    DEFAULT_CATEGORY_REGISTRY,
+    CategoryRegistry,
+    CategorySpec,
+    UnknownCategoryError,
+    all_category_specs,
+    category_cover_key,
+    category_label_key,
+    category_spec,
+)
 from .models import (
     CATEGORY_FOLDER_NAMES,
     FOLDER_CATEGORIES,
@@ -24,7 +35,11 @@ from .volumes import (
 
 __all__ = [
     "CATEGORY_FOLDER_NAMES",
+    "CATEGORY_ORDER",
+    "DEFAULT_CATEGORY_REGISTRY",
     "FOLDER_CATEGORIES",
+    "CategoryRegistry",
+    "CategorySpec",
     "LibraryError",
     "LibraryItem",
     "LibraryStats",
@@ -36,6 +51,11 @@ __all__ = [
     "VolumeResolver",
     "WindowsVolumeResolver",
     "RootFolderResolution",
+    "UnknownCategoryError",
+    "all_category_specs",
+    "category_cover_key",
+    "category_label_key",
+    "category_spec",
     "item_is_missing",
     "is_ignored_name",
     "missing_item_predicate",

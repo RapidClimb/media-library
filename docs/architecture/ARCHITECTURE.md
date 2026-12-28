@@ -20,6 +20,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 领域 | 核心对象 | 说明 |
 |---|---|---|
 | 馆藏 | `library_roots` / `library_items` | 顶层文件或文件夹为一个条目；按“卷标识 + 相对路径”定位，离线保留历史与封面。六个大类：游戏、番剧、视频、图片、音声、书签。 |
+| 分类能力 | `categories.py` | 文件夹分类能力的单一不可变注册表：五个文件夹分类 `games` / `anime` / `videos` / `images` / `voice` 以冻结 `CategorySpec` 声明顺序、默认文件夹名、`label_key` / `cover_key`、扩展名、动作（播放 / 查看 / 启动游戏 / 仅索引）、完成度跟踪、导航分组与根目录 / 移动能力；`all` / `bookmarks` / `mixed` / `inbox` 只是导航表面，不注册为文件夹分类。`library/models.py`、`media_files.py`、`main_window_chrome.py` / `main_window_commands.py`、`mixed/service_common.py`、`storage/inventory.py` 与 `filters.py` / `ui_state.py` 的旧常量、导航、扩展名与排序均从注册表派生；数据库仍存 category id，不改变 schema。新增分类或媒体格式只改一处 spec 并补齐三语 `label_key` / `cover_key`，`tests/test_category_registry.py` 校验旧常量兼容、三语键存在与进程内假分类不污染生产。 |
 | 虚拟合集 | `collections` / `collection_items` | 多对多逻辑合集，不移动文件；汇总时长、完成度、封面与评分。 |
 | 混合合集 | `mixed/` | 独立一级目录，可扫描 `混合合集\` 或引用已有馆藏；成员在原分类隐藏，仍出现在全部馆藏与搜索；文件夹合集改名在同一事务重写忽略成员前缀并保留冲突目标，散文件 `::member` 忽略键随源文件 path_key 保持有效。 |
 | 标签 | `tags` / `item_tags` / `bookmark_tags` | 单父标签树、别名、合并；手动标签与元数据标签分离，重刮不覆盖手动标签；合并标签时同步改写 `saved_filters` / 智能合集中的标签引用，别名提示并带有无障碍名称与说明。 |

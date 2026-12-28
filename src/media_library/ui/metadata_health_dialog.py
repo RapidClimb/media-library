@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..categories import category_cover_key
 from ..metadata_health import (
     HEALTH_ISSUES,
     MetadataHealthRecord,
@@ -304,7 +305,7 @@ class MetadataHealthDialog(QDialog):
         else:
             for record in self._visible:
                 issues = " / ".join(t(f"health.issue.{issue}") for issue in record.missing)
-                category_key = f"library.cover.{record.item.category}"
+                category_key = category_cover_key(record.item.category)
                 category_label = t(category_key)
                 if category_label == category_key:
                     category_label = record.item.category

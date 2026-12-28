@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from ..bookmarks import Bookmark
+from ..categories import category_cover_key
 from ..games import (
     is_game_launch_candidate,
 )
@@ -40,8 +41,8 @@ from .formatting import format_clock, format_local_time, format_size
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
     BOOKMARKS,
-    COVER_KEYS,
     MIXED_VIEW,
+    nav_label_key,
 )
 from .metadata_batch_dialog import MetadataBatchDialog
 from .metadata_dialog import MetadataDialog
@@ -247,7 +248,7 @@ class DetailMixin(MainWindowMixinBase):
         cover_key = (
             "bookmark.cover"
             if is_bookmark
-            else ("inbox.cover" if is_inbox else COVER_KEYS[item.category])
+            else ("inbox.cover" if is_inbox else category_cover_key(item.category))
         )
         self._detail_cover.setPixmap(QPixmap())
         self._detail_cover.setText(t(cover_key))
@@ -516,7 +517,7 @@ class DetailMixin(MainWindowMixinBase):
         bookmark: Bookmark | None,
     ) -> None:
         t = self._t
-        self._detail_values["category"].setText(t(f"nav.{item.category}"))
+        self._detail_values["category"].setText(t(nav_label_key(item.category)))
         if is_bookmark:
             self._detail_key_labels["meta"].setText(t("bookmark.meta_label"))
             self._detail_key_labels["location"].setText(t("bookmark.url_label"))

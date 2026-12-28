@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeGuard
 
+from .categories import FOLDER_CATEGORIES
 from .filters import FILTER_SORTS
 from .json_store import write_json_atomic
 
@@ -34,11 +35,7 @@ MIN_WINDOW_HEIGHT = 680
 #: Navigation categories whose layout is remembered (aligned with NAV_ENTRIES).
 UI_STATE_LAYOUT_CATEGORIES: tuple[str, ...] = (
     "all",
-    "games",
-    "anime",
-    "videos",
-    "images",
-    "voice",
+    *FOLDER_CATEGORIES,
     "bookmarks",
     "mixed",
     "inbox",

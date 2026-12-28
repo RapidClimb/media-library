@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..bookmarks import Bookmark
+from ..categories import category_label_key
 from ..filters import SavedFilterService
 from ..fingerprint_index import FingerprintRefreshReport
 from ..inbox import INBOX_CATEGORY
@@ -55,8 +56,8 @@ from .main_window_chrome import (
     COVER_KEYS,
     MIXED_VIEW,
     NAV_ENTRIES,
-    NAV_LABEL_KEYS,
     MainWindowChromeMixin,
+    nav_label_key,
 )
 from .main_window_commands import CommandMixin
 from .main_window_detail import DetailMixin
@@ -504,7 +505,7 @@ class MainWindow(
         self._section_label.setText(t("nav.browse"))
         self._sidebar_group_labels["organize"].setText(t("nav.organize"))
         for index, category in enumerate(NAV_ENTRIES, start=1):
-            label_key = NAV_LABEL_KEYS.get(category, f"nav.{category}")
+            label_key = nav_label_key(category)
             label = t(label_key)
             button = self._nav_buttons[category]
             visible_label = label.replace("&", "&&")
@@ -522,9 +523,7 @@ class MainWindow(
         if active_smart is not None:
             self._page_title.setText(active_smart.name)
         else:
-            self._page_title.setText(
-                t(NAV_LABEL_KEYS.get(self._current_category, f"nav.{self._current_category}"))
-            )
+            self._page_title.setText(t(nav_label_key(self._current_category)))
         self._settings_button.setText(t("settings.open_button"))
         self._settings_button.setAccessibleName(t("settings.open_button"))
         self._settings_button.setToolTip(t("settings.open_tooltip"))
@@ -587,7 +586,7 @@ class MainWindow(
         self._update_detail_key_column_width()
         self._delegate.set_texts(
             category_labels={
-                category: t(f"nav.{category}")
+                category: t(category_label_key(category))
                 for category in (*FOLDER_CATEGORIES, MIXED_VIEW, BOOKMARKS, INBOX_CATEGORY)
             },
             cover_labels={
@@ -605,7 +604,7 @@ class MainWindow(
         self._model.set_texts(
             headers=tuple(t(f"library.compact.col.{column}") for column in TABLE_COLUMNS),
             category_labels={
-                category: t(f"nav.{category}")
+                category: t(category_label_key(category))
                 for category in (*FOLDER_CATEGORIES, MIXED_VIEW, BOOKMARKS, INBOX_CATEGORY)
             },
             status_labels={

@@ -39,8 +39,8 @@ from .main_window_chrome import (
     BOOKMARKS,
     MIXED_VIEW,
     NAV_ENTRIES,
-    NAV_LABEL_KEYS,
     TOOLS_GROUPS,
+    nav_label_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -141,7 +141,7 @@ class CommandMixin(MainWindowMixinBase):
         self._commands = registry
 
         for index, category in enumerate(NAV_ENTRIES, start=1):
-            title_key = NAV_LABEL_KEYS.get(category, f"nav.{category}")
+            title_key = nav_label_key(category)
 
             def navigate(_ctx: CommandContext, value: str = category) -> None:
                 self._on_category_clicked(value)

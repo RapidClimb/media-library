@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from ..media_files import CATEGORY_MEDIA_EXTENSIONS, MEDIA_EXTENSION_CATEGORIES
+from ..categories import MEMBER_CATEGORY_EXTENSIONS, MEMBER_EXTENSION_CATEGORIES
 from ..path_identity import extension_key, normalize_relative_key
 from .models import MixedValidationError
 
@@ -20,9 +20,9 @@ _WINDOWS_RESERVED = {
     *(f"lpt{i}" for i in range(1, 10)),
 }
 
-_CATEGORY_EXTENSIONS = {**CATEGORY_MEDIA_EXTENSIONS, "games": frozenset({"exe"})}
+_CATEGORY_EXTENSIONS = dict(MEMBER_CATEGORY_EXTENSIONS)
 
-_EXTENSION_CATEGORIES = {**MEDIA_EXTENSION_CATEGORIES, "exe": "games"}
+_EXTENSION_CATEGORIES = dict(MEMBER_EXTENSION_CATEGORIES)
 
 _INSERT_MANAGED_NODE_SQL = """
     INSERT INTO mixed_nodes (

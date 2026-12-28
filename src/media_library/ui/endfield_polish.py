@@ -164,6 +164,7 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "importPreviewExeReason": (13, 400),
     "importPreviewSummary": (13, 400),
     "importPreviewStatus": (13, 400),
+    "maintenanceAttentionSummary": (13, 600),
     "maintenanceRootsSummary": (13, 600),
     "maintenanceMissingSummary": (13, 600),
     "maintenanceFingerprintSummary": (13, 600),
