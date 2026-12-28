@@ -47,7 +47,7 @@
 | 关键服务覆盖率基线 | [coverage_baseline.json](coverage_baseline.json) | `scripts/coverage_trend.py` 对照 |
 | 发布产物大小与哈希 | 正式 Release / `SHA256SUMS.txt` | PACKAGING、`releases/vX.Y.Z.md`、winget / Scoop 清单、`.local/v1.17.0/final-dist/` |
 | 翻译键数 | `src/media_library/locales/{zh_CN,en,ja}.json` | DESIGN_SYSTEM §5、PROJECT_MAP、CONTRIBUTING、ROADMAP「当前状态」、CHANGELOG（当前未发布小节）、HANDOFF |
-| 文件 / 测试计数 | `src/` 与 `tests/` 实际文件 | PROJECT_MAP、ARCHITECTURE、ROADMAP、CONTRIBUTING |
+| 文件 / 测试计数 | [`scripts/repo_metrics.py`](../scripts/repo_metrics.py) | [STATUS.md](STATUS.md) 的 `repo-metrics` 生成块（`--write` 更新、`--check` 校验）；其他文档只链接该指标，不复制数字 |
 | 当前发布快照 | 本表现有权威来源 + 正式 Release | [STATUS.md](STATUS.md)（精简入口）；每次发布或重要维护后先更新它，再同步详细文档 |
 
 ## 4. 维护约定
@@ -58,7 +58,8 @@
 - **链接可点**：相对链接必须指向仓库内真实文件；`.local/` 证据只写路径，不提交文件。
 - **内部交接隔离**：`docs/HANDOFF*.md` 位于 `.git/info/exclude`，不得提交或 `git add -f`。
 - **当前事实自动校验**：修改数据库迁移（schema 版本）或 locale key 集合的提交必须通过 `scripts/check_release.py` 的「当前事实」校验（CI 已自动调用，无需新增依赖）；同时校验设置 schema 当前值。同步当前值时更新以下指定锚点句，**不要**改历史段落：`CONTRIBUTING.md` 的「当前数据库 schema … 设置 schema …」与「当前各 **N keys**」、`docs/architecture/DESIGN_SYSTEM.md` §5 的「当前各 **N keys**」、`docs/ROADMAP.md`「当前状态」首条 `- 基线：数据库 schema` 行、`docs/architecture/ARCHITECTURE.md` §7 的 `| 数据库 / 设置 schema |` 与 `| 翻译 |`（该行「当前各 N keys」片段）。删除或改名上述锚点同样会使校验失败；`docs/history/ROADMAP_HISTORY.md`、`CHANGELOG.md` 历史条目、`docs/architecture/JAPANESE_UI_TERMINOLOGY.md` 注明口径段与带日期历史记录中的 `v24` / `2,009` / `2,027` / `1238` / `1336` 等旧数字一律保留。
-- **改动文档后**：同步上表对应位置，并运行 `scripts/check_release.py`、`scripts/check_repo_hygiene.py`、`git diff --check`；发布前按 [PACKAGING.md](guides/PACKAGING.md) 跑完整验证。
+- **文件 / 测试计数自动生成**：源码 / UI / `test_*.py` 的当前计数只写在 [STATUS.md](STATUS.md) 的 `repo-metrics` 标记块中；运行 `python scripts/repo_metrics.py --write` 更新，不要手工修改该块。其他文档统一引用 STATUS 的自动生成指标，不复制精确数字；CI 的 `Repository metrics` step 与 `release.ps1` 均运行 `--check`。
+- **改动文档后**：同步上表对应位置，并运行 `scripts/repo_metrics.py --check`、`scripts/check_release.py`、`scripts/check_repo_hygiene.py`、`git diff --check`；发布前按 [PACKAGING.md](guides/PACKAGING.md) 跑完整验证。
 - **新增 / 删除文档**：同步更新 [PROJECT_MAP.md](reference/PROJECT_MAP.md)、本页与根 README 的「项目文档」区块。
 - **快速状态入口**：[STATUS.md](STATUS.md) 汇总当前正式发布、基线、未发布维护改动与仍需关注事项；不要在其中复制会长期膨胀的逐次验证日志。
 - **公开文档脱敏**：只写项目规则、任务范围、结果与验证；不得粘贴与用户 / 助手的逐轮对话、指令原话或授权原话，也不得写设计参考的软件 / 作品 / 模板 / 技能名称。第三方依赖、字体与资源的许可来源按必要范围保留。

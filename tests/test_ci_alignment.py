@@ -42,6 +42,8 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     assert "scripts/check_release.py" in workflow
     assert "scripts/check_repo_hygiene.py" in workflow
     assert "- name: Repository hygiene" in workflow
+    assert "scripts/repo_metrics.py --check" in workflow
+    assert "- name: Repository metrics" in workflow
     assert "coverage run --branch" in workflow
     assert "scripts/coverage_trend.py coverage.json" in workflow
     assert "package-windows" in workflow
@@ -196,3 +198,41 @@ def test_coverage_script_runs_as_a_command(tmp_path: Path) -> None:
     )
     assert result.returncode == 0
     assert "library.service" in result.stdout
+
+
+def test_repo_metrics_generates_status_block_and_rejects_drift(tmp_path: Path) -> None:
+    module = _load_script("repo_metrics")
+    root = tmp_path / "repo"
+    (root / "src" / "media_library" / "ui").mkdir(parents=True)
+    (root / "src" / "media_library" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "src" / "media_library" / "ui" / "a.py").write_text("", encoding="utf-8")
+    (root / "src" / "media_library" / "ui" / "b.py").write_text("", encoding="utf-8")
+    (root / "src" / "media_library" / "ignored.txt").write_text("", encoding="utf-8")
+    tests = root / "tests"
+    tests.mkdir()
+    (tests / "test_a.py").write_text("", encoding="utf-8")
+    (tests / "test_b.py").write_text("", encoding="utf-8")
+    (tests / "helper.py").write_text("", encoding="utf-8")
+    status = root / "docs" / "STATUS.md"
+    status.parent.mkdir()
+    status.write_text(
+        "# Status\n\n<!-- repo-metrics:start -->\n- stale\n<!-- repo-metrics:end -->\n\nTail\n",
+        encoding="utf-8",
+    )
+
+    assert module.main(["--root", str(root), "--check"]) == 1
+    assert module.main(["--root", str(root), "--write"]) == 0
+    assert module.main(["--root", str(root), "--check"]) == 0
+    assert module.main(["--root", str(root), "--write"]) == 0
+
+    written = status.read_text(encoding="utf-8")
+    assert "- 源码 Python 文件：**3**（其中 `ui/`：**2**）" in written
+    assert "- `tests/test_*.py` 测试文件：**2**" in written
+    assert written.endswith("\n\nTail\n")
+    assert "stale" not in written
+    assert b"\r\n" not in status.read_bytes()
+
+
+def test_repo_metrics_block_in_current_status_is_current() -> None:
+    module = _load_script("repo_metrics")
+    assert module.main(["--root", str(PROJECT_ROOT), "--check"]) == 0

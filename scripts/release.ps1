@@ -71,6 +71,9 @@ $version = "$(& $python 'scripts\check_release.py' | Out-String)".Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
     throw 'Release metadata check failed (scripts/check_release.py).'
 }
+Write-Host '== Repository metrics =='
+& $python 'scripts\repo_metrics.py' --check
+if ($LASTEXITCODE -ne 0) { throw 'Repository metrics check failed (scripts/repo_metrics.py).' }
 $tag = "v$version"
 Write-Host "== Media Library $version release pipeline =="
 

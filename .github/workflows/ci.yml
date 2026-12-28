@@ -50,6 +50,8 @@ jobs:
         run: python -m ruff format --check .
       - name: Repository hygiene
         run: python scripts/check_repo_hygiene.py
+      - name: Repository metrics
+        run: python scripts/repo_metrics.py --check
       - name: Type check
         run: python -m mypy --ignore-missing-imports src\media_library
       - name: Release metadata check
