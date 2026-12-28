@@ -171,6 +171,46 @@ def _require_lastrowid(cursor: sqlite3.Cursor, message: str) -> int:
     return int(value)
 
 
+_LOCAL_COVER_SNAPSHOT_FIELDS = ("relative_path", "detected_at")
+
+
+def _local_cover_snapshot(connection: sqlite3.Connection, item_id: int) -> dict[str, str] | None:
+    """Snapshot an item's automatic local-cover row for item relink undo."""
+    row = connection.execute(
+        """
+        SELECT relative_path, detected_at
+        FROM item_local_covers
+        WHERE item_id = ?
+        """,
+        (int(item_id),),
+    ).fetchone()
+    if row is None:
+        return None
+    return {"relative_path": str(row["relative_path"]), "detected_at": str(row["detected_at"])}
+
+
+def _write_local_cover_snapshot(
+    connection: sqlite3.Connection, item_id: int, snapshot: dict[str, str] | None
+) -> None:
+    """Restore or clear one item's automatic local-cover row."""
+    if snapshot is None:
+        connection.execute(
+            "DELETE FROM item_local_covers WHERE item_id = ?",
+            (int(item_id),),
+        )
+        return
+    connection.execute(
+        """
+        INSERT INTO item_local_covers (item_id, relative_path, detected_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(item_id) DO UPDATE SET
+            relative_path = excluded.relative_path,
+            detected_at = excluded.detected_at
+        """,
+        (int(item_id), snapshot["relative_path"], snapshot["detected_at"]),
+    )
+
+
 def _parse_evidence(raw: Any) -> dict[str, Any] | None:
     """Parse ``evidence_json``; absent or malformed evidence becomes ``None``."""
     if raw is None:

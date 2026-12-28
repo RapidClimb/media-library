@@ -19,14 +19,39 @@ from .maintenance_common import (
     _coerce_item_id,
     _dump_json,
     _item_row_fields,
+    _local_cover_snapshot,
     _RelinkState,
     _require_lastrowid,
     _root_snapshot,
     _snapshot_row,
     _utc_now,
+    _write_local_cover_snapshot,
 )
+from .metadata.local_sources import discover_local_cover
 from .progress_rekey import ProgressRekeyError, rekey_single_file_progress
 from .search_index import rebuild_database_index
+
+
+def _refresh_relinked_local_cover(
+    connection: sqlite3.Connection,
+    item_id: int,
+    item_path: Path,
+    *,
+    is_folder: bool,
+    category: str,
+    detected_at: str,
+) -> None:
+    """Re-probe the relinked item's automatic local cover at its target path."""
+    try:
+        relative = discover_local_cover(item_path, is_folder=is_folder, category=category)
+    except Exception:
+        logger.exception("Could not refresh local cover after relink for item %s", item_id)
+        return
+    _write_local_cover_snapshot(
+        connection,
+        item_id,
+        {"relative_path": relative, "detected_at": detected_at} if relative is not None else None,
+    )
 
 
 class MaintenanceRelocateMixin:
@@ -306,7 +331,10 @@ class MaintenanceRelocateMixin:
                     "item": _snapshot_row(state.source, fields),
                     "candidate": _snapshot_row(state.candidate, fields),
                     "candidate_fingerprint": dict(state.candidate_fingerprint),
+                    "source_local_cover": _local_cover_snapshot(connection, item_key),
+                    "candidate_local_cover": _local_cover_snapshot(connection, candidate_key),
                 }
+                detected_at = _utc_now()
                 candidate = state.candidate
                 # The candidate still owns (root_id, relative_path), so remove
                 # it before moving the old item onto its unique identity. Both
@@ -344,6 +372,14 @@ class MaintenanceRelocateMixin:
                         )
                     except ProgressRekeyError as exc:
                         raise MaintenanceError(f"Cannot relink: {exc}") from exc
+                _refresh_relinked_local_cover(
+                    connection,
+                    item_key,
+                    Path(state.candidate_path),
+                    is_folder=str(candidate["kind"]) == "folder",
+                    category=str(candidate["category"]),
+                    detected_at=detected_at,
+                )
                 updated = connection.execute(
                     "SELECT * FROM library_items WHERE id = ?", (item_key,)
                 ).fetchone()
@@ -375,7 +411,7 @@ class MaintenanceRelocateMixin:
                         _dump_json(before),
                         _dump_json(after),
                         _dump_json(evidence),
-                        _utc_now(),
+                        detected_at,
                     ),
                 )
                 history_id = _require_lastrowid(cursor, "Could not record the library item relink.")
@@ -466,6 +502,7 @@ class MaintenanceRelocateMixin:
             "item_tags": "tags",
             "item_metadata_fields": "metadata fields",
             "item_metadata_links": "metadata links",
+            "item_manual_covers": "manual cover",
             "collection_items": "collection memberships",
             "playback_sessions": "playback sessions",
             "playback_positions": "playback positions",
@@ -489,6 +526,7 @@ class MaintenanceRelocateMixin:
                 "library_text_search",
                 "library_text_search_short",
                 "text_sources",
+                "item_local_covers",
             }:
                 continue
             quoted = '"' + table.replace('"', '""') + '"'
