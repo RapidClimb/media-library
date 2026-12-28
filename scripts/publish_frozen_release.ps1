@@ -62,6 +62,13 @@ $sumsPath = Join-Path $DistDir 'SHA256SUMS.txt'
 $notesPath = Join-Path $projectRoot "docs\releases\$tag.md"
 $apiBase = "https://api.github.com/repos/$Repository"
 $utf8 = [Text.UTF8Encoding]::new($false)
+# Keep these names in sync with the job display names in .github/workflows/ci.yml.
+# Counting jobs is brittle: the test matrix was collapsed to one Windows/Python
+# 3.14 job plus the package smoke job, while this script still expected four.
+$requiredJobs = @(
+    'Test (Windows, Python 3.14)'
+    'Package and frozen self-check (Windows, Python 3.14)'
+)
 
 function Fail([string]$Message) { throw $Message }
 function Get-Sha256([string]$Path) {
@@ -150,10 +157,20 @@ $ciRun = @(
 if ($ciRun.Count -eq 0) { Fail "No successful completed CI run found for HEAD $head." }
 $ciRun = $ciRun[0]
 $jobs = Invoke-RestMethod -Headers $headers -Uri "$apiBase/actions/runs/$($ciRun.id)/jobs?per_page=100" -TimeoutSec 60
-$badJobs = @($jobs.jobs | Where-Object { $_.conclusion -ne 'success' })
-if ($jobs.jobs.Count -ge 4 -and $badJobs.Count -eq 0 -and $ciRun.conclusion -eq 'success') {
-    # Expected state: all test matrix + package smoke jobs succeeded.
-} else {
+$jobResults = @($jobs.jobs)
+if ([int]$jobs.total_count -gt $jobResults.Count) {
+    Fail "CI run $($ciRun.id) returned an incomplete job list."
+}
+$badJobs = @($jobResults | Where-Object { $_.conclusion -ne 'success' })
+$jobNames = @($jobResults | ForEach-Object { [string]$_.name })
+$missingJobs = @($requiredJobs | Where-Object { $jobNames -notcontains $_ })
+if ($badJobs.Count -ne 0 -or $missingJobs.Count -ne 0 -or $ciRun.conclusion -ne 'success') {
+    if ($missingJobs.Count -ne 0) {
+        Fail "CI run $($ciRun.id) is missing required jobs: $($missingJobs -join ', ')"
+    }
+    if ($badJobs.Count -ne 0) {
+        Fail "CI run $($ciRun.id) has non-successful jobs: $(@($badJobs | ForEach-Object { $_.name }) -join ', ')"
+    }
     Fail "CI run $($ciRun.id) does not have all required jobs successful."
 }
 

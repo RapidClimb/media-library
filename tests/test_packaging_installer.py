@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -109,3 +110,15 @@ def test_release_script_parses_under_windows_powershell() -> None:
             errors="replace",
         )
         assert result.returncode == 0, relative + ": " + result.stdout + result.stderr
+
+
+def test_frozen_publish_script_requires_the_actual_ci_job_names() -> None:
+    script = (PROJECT_ROOT / "scripts" / "publish_frozen_release.ps1").read_text(encoding="utf-8")
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    match = re.search(r"\$requiredJobs\s*=\s*@\((.*?)\n\)", script, re.DOTALL)
+    assert match is not None
+    required = set(re.findall(r"'([^']+)'", match.group(1)))
+    ci_job_names = set(re.findall(r"(?m)^ {4}name: (.+?)\s*$", workflow))
+    assert required == ci_job_names
+    assert "Count -ge 4" not in script
+    assert "$jobNames -notcontains $_" in script
