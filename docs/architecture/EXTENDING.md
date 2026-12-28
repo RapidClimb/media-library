@@ -15,15 +15,15 @@
   - `categories.py`：`CategorySpec` / `CategoryRegistry` / `DEFAULT_CATEGORY_REGISTRY` / `PRODUCTION_CATEGORY_SPECS`（E1）。
   - `ui/command_registry.py` 与 `ui/main_window_commands.py`：`CommandSpec` / `CommandRegistry` / `ToolCommandMeta` / `TOOL_COMMANDS`。
   - `ui/features/shell/surfaces.py`：`SurfaceSpec` / `SurfaceRegistry` / `SurfacePageContract` / `build_surface_registry()` / `DEFAULT_SURFACE_REGISTRY`（E2）。
+  - `ui/features/shell/chrome_model.py` 与 `app_shell.py`：不可变 `ChromeAction` / `ChromeModel` 与 `AppShell`（`render_model()`、动作 / 命令转发、重译与主题刷新；U1 试点页面 `UnavailablePage` / `ImageBrowserWidget` 可注入 `chrome_shell_factory`）。
   - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
   - `ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py`：当前自绘主题 token 与字体 / 间距实现。
   - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。
 - **尚未实现、不要在文档或代码中假设可用的契约**：
-  - `ChromeModel` 菜单 / 工具栏模型（U1，尚未实现）。
   - `ThemeSpec` 主题描述与注册表（U3 / U10 / U12，尚未实现）。
   - `ErrorPresenter` 统一错误展示层（U7，尚未实现）。
-  - 这些能力落地前，不要新增半成品注册表或假 `SurfaceSpec`；相关文档与守卫在对应任务完成时同步更新。
+  - 这些能力落地前，不要新增半成品注册表或假生产 `ThemeSpec` / `ErrorPresenter`；相关文档与守卫在对应任务完成时同步更新。
 
 ## 通用验证环境（PowerShell）
 
@@ -83,6 +83,8 @@ $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 ## 2. 新增页面 / Surface
 
 **当前真实状态**：E2 已实现于 `src/media_library/ui/features/shell/surfaces.py`。`SurfaceSpec` 是单个表面的不可变声明（`key`、`title_key`、`group`、`order`、可选 `factory(context, parent)`、`shortcut`、`lazy`、`command_surfaces`、`tooltip_key`、`signals`、`results_text`，以及 `library_view` / `filter_view` / `compact_view` / `full_width` / `search_enabled` / `transient` / `bookmark_view` / `catalog_source` 等标志）；`SurfaceRegistry` 保持 key 唯一且不可变，提供 `nav_groups()` / `nav_entries()` / `command_surfaces()`，并以 `with_surface()` / `with_specs()` 返回隔离扩展；`SurfacePageContract` 是可选协议（`refresh(query)` / `retranslate()` / `apply_theme()` / `view_snapshot()` / `dispose()`），页面只需实现自己关心的钩子。生产注册表 `DEFAULT_SURFACE_REGISTRY` 由 `build_surface_registry(category_registry)` 从分类注册表派生：browse 为 `all` → 上级分类（`games` / `anime` / `videos` / `images` / `voice`）→ `bookmarks`，organize 为 `mixed` → `inbox` → 其余分类，`unavailable` 隐藏导航、仅命令面板入口。`images` / `mixed` / `unavailable` 通过惰性工厂创建页面，其余 catalog surface 走共享馆藏栈（`factory=None`）。`MainWindow` 据此生成导航按钮、`nav.<key>` 命令 / 快捷键、页面创建与刷新 / 重译 / 主题 / 关闭清理；旧常量与 `_image_page` 等兼容层保留；`CommandRegistry` 仍是命令元数据（标题、快捷键、可用表面与启用条件）的唯一来源，`nav.*` 命令从 SurfaceSpec 生成，不另写第二份。
+
+U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变 `ChromeModel` / `ChromeAction` 与 `AppShell`：页面用 `ChromeModel` 声明 `surface_id`、标题 / 眉题键、统计 `summary_key` + 参数、主次动作、`inline` / `stacked` 布局、空 / 加载 / 错误状态、选中项与可用命令，再通过 `AppShell.render_model()` 渲染；`AppShell` 只负责摆放、翻译与动作 / 命令转发，业务回调留在页面。`UnavailablePage` 与 `ImageBrowserWidget` 为已迁移试点，构造器可注入 `chrome_shell_factory` 换布局外壳，旧公开 / 私有属性与信号仍兼容；新页面按需复用该模型与外壳，不要把业务逻辑塞进 `ChromeModel` 或 `AppShell`。
 
 **必改文件**
 

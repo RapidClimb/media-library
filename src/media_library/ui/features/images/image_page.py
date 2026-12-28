@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Signal
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
-    QHBoxLayout,
-    QLabel,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -25,7 +24,7 @@ from ....media_files import IMAGE_EXTENSIONS, MediaFile
 from ...collections_dialog import CollectionItemPickerDialog
 from ...dialog_base import fit_dialog_to_screen
 from ...dialog_utils import exec_and_release
-from ...endfield_polish import polish_endfield, set_text_tone
+from ...endfield_polish import polish_endfield
 from ...image_compare import (
     MAX_COMPARE_IMAGES,
     MIN_COMPARE_IMAGES,
@@ -34,7 +33,9 @@ from ...image_compare import (
 from ...image_viewer import ImageViewerDialog
 from ...motion import fade_in
 from ...paint_kit import SPACE_SCALE as S
+from ...service_contracts import TranslatorText
 from ..common.card_page import LibraryCardsPage
+from ..shell import AppShell, ChromeAction, ChromeModel, chrome_args
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         parent: QWidget | None = None,
         *,
         defer_load: bool = False,
+        chrome_shell_factory: Callable[[QWidget, TranslatorText], AppShell] | None = None,
     ) -> None:
         super().__init__(
             context,
@@ -76,55 +78,81 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._image_roots: list[str] = []
         self._library_lookup_fresh = False
         self._root_hidden_count = 0
+        self._root_image_total = 0
+        self._root_query = ""
+        self._chrome_empty = True
+        self._chrome_shell_factory = chrome_shell_factory
         self._build_ui()
         if not defer_load:
             self.show_root()
 
+    def _default_chrome_shell(self, parent: QWidget, translator: TranslatorText) -> AppShell:
+        return AppShell(
+            parent,
+            translator=translator,
+            button_factory=QPushButton,
+            preferred_action_object_name="secondaryButton",
+            summary_tone="muted",
+            heading_object_name="imageBreadcrumb",
+            shell_object_name="imageNavBar",
+        )
+
     def _build_ui(self) -> None:
-        t = self._t
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(S["sm"])
-        self.nav_bar = QWidget(self)
-        self.nav_bar.setObjectName("imageNavBar")
-        bar = QHBoxLayout(self.nav_bar)
-        bar.setContentsMargins(0, 0, 0, 0)
-        bar.setSpacing(S["sm"])
-        self.back_button = QPushButton(t("image.page.back"), self)
-        self.back_button.setObjectName("secondaryButton")
-        self.back_button.clicked.connect(self.go_back)
-        bar.addWidget(self.back_button)
-        self.breadcrumb_label = QLabel(t("image.page.root_title"), self)
-        self.breadcrumb_label.setObjectName("imageBreadcrumb")
-        self.breadcrumb_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        bar.addWidget(self.breadcrumb_label)
-        bar.addStretch(1)
-        self.compare_button = QPushButton(t("compare.action"), self)
-        self.compare_button.setObjectName("secondaryButton")
-        self.compare_button.setEnabled(False)
-        self.compare_button.setToolTip(t("compare.action_need"))
-        self.compare_button.clicked.connect(self._open_compare)
-        self.compare_button.setVisible(False)
-        bar.addWidget(self.compare_button)
-        self.hidden_button = QPushButton("", self)
-        self.hidden_button.setObjectName("secondaryButton")
-        self.hidden_button.clicked.connect(self._show_hidden)
-        bar.addWidget(self.hidden_button)
-        self.add_button = QPushButton(t("image.page.add"), self)
-        self.add_button.setObjectName("secondaryButton")
-        self.add_button.clicked.connect(self._add_pictures)
-        bar.addWidget(self.add_button)
-        layout.addWidget(self.nav_bar)
-        self.summary_label = QLabel("", self)
-        set_text_tone(self.summary_label, "muted")
-        layout.addWidget(self.summary_label)
+        factory = self._chrome_shell_factory or self._default_chrome_shell
+        self._chrome_shell = factory(self, self._context.translator)
+        self._chrome_shell.actionTriggered.connect(self._handle_chrome_action)
+        layout.addWidget(self._chrome_shell)
         self._add_card_area(layout)
         self.grid.selectionModel().currentChanged.connect(self._on_grid_current_changed)
         self.grid.selectionModel().selectionChanged.connect(self._on_grid_selection_changed)
+        self._render_chrome()
+        self.nav_bar = self._chrome_shell
+        self.back_button = self._chrome_shell.button("back")
+        self.breadcrumb_label = self._chrome_shell.heading_label
+        self.compare_button = self._chrome_shell.button("compare")
+        self.hidden_button = self._chrome_shell.button("hidden")
+        self.add_button = self._chrome_shell.button("add")
+        self.summary_label = self._chrome_shell.summary_label
 
     # Catalog lookup uses named placeholders instead of QObject.tr's positional signature.
     def tr(self, key: str, **kwargs) -> str:  # type: ignore[override]
         return self._context.translator.tr(key, **kwargs)
+
+    @property
+    def chrome_shell(self) -> AppShell:
+        return self._chrome_shell
+
+    @property
+    def chrome_model(self) -> ChromeModel:
+        return self._chrome_model
+
+    def view_snapshot(self) -> ChromeModel:
+        return self._chrome_model
+
+    def apply_theme(self) -> None:
+        self._chrome_shell.apply_theme()
+
+    def dispose(self) -> None:
+        self._chrome_shell.dispose()
+
+    def retranslate(self) -> None:
+        self._render_chrome()
+        if self._chrome_empty:
+            if self._album_stack:
+                self._set_empty("image.page.empty_album_title", "image.page.empty_album")
+            else:
+                query = self._root_query.strip()
+                if query:
+                    self._set_empty(
+                        "image.page.empty_search_title",
+                        "image.page.empty_search",
+                        query=query,
+                    )
+                else:
+                    self._set_empty("image.page.empty_title", "image.page.empty")
 
     def _set_empty(self, title_key: str, description_key: str, **kwargs) -> None:
         self.empty_title.setText(self.tr(title_key))
@@ -352,24 +380,15 @@ class ImageBrowserWidget(LibraryCardsPage):
                 )
             )
             keys.append(entry.entry_id)
-        self._set_grid_items(items, keys)
-        self.back_button.setVisible(False)
-        self.breadcrumb_label.setVisible(False)
-        self.breadcrumb_label.setText(t("image.page.root_title"))
-        self.add_button.setVisible(False)
-        hidden = self._hidden_count()
-        self._root_hidden_count = hidden
-        self.hidden_button.setVisible(hidden > 0)
-        self.hidden_button.setText(t("image.page.hidden", count=hidden))
-        self.nav_bar.setVisible(hidden > 0)
-        image_total = sum(
+        self._root_hidden_count = self._hidden_count()
+        self._root_image_total = sum(
             entry.image_count for entry in entries if entry.kind in ("image", "image_folder")
         )
-        self.summary_label.setText(t("image.page.root_summary", count=image_total))
-        self.summary_label.setVisible(False)
+        self._root_query = query
+        self._chrome_empty = not items
+        self._set_grid_items(items, keys)
         self.grid.setVisible(bool(items))
         self.empty_state.setVisible(not items)
-        self._update_compare_button()
         if not items:
             if text:
                 self._set_empty(
@@ -379,6 +398,7 @@ class ImageBrowserWidget(LibraryCardsPage):
                 )
             else:
                 self._set_empty("image.page.empty_title", "image.page.empty")
+        self._render_chrome()
 
     def _render_album(self) -> None:
         t = self.tr
@@ -426,31 +446,13 @@ class ImageBrowserWidget(LibraryCardsPage):
             )
             keys.append(f"image:{image.path}")
             index += 1
+        self._chrome_empty = not items
         self._set_grid_items(items, keys)
-        self.back_button.setVisible(True)
-        self.nav_bar.setVisible(True)
-        self.breadcrumb_label.setVisible(True)
-        names = [item.title for item in self._album_stack]
-        self.breadcrumb_label.setText(" / ".join([t("image.page.root_title"), *names]))
-        is_collection = view.ref.kind == "collection"
-        self.add_button.setVisible(is_collection)
-        self.add_button.setEnabled(is_collection)
-        self.hidden_button.setVisible(False)
-        total_folders = sum(folder.image_count for folder in view.folders)
-        total_images = len(view.images) + total_folders
-        self.summary_label.setText(
-            t(
-                "image.page.album_summary",
-                images=total_images,
-                folders=len(view.folders),
-            )
-        )
-        self.summary_label.setVisible(True)
         self.grid.setVisible(bool(items))
         self.empty_state.setVisible(not items)
-        self._update_compare_button()
         if not items:
             self._set_empty("image.page.empty_album_title", "image.page.empty_album")
+        self._render_chrome()
         fade_in(self.grid)
 
     # ------------------------------------------------------------------ actions
@@ -524,19 +526,120 @@ class ImageBrowserWidget(LibraryCardsPage):
             files.append(MediaFile(path=path, relative_path=entry.description or path.name))
         return files
 
-    def _update_compare_button(self) -> None:
-        files = self._selected_compare_files()
-        count = len(files)
-        enabled = MIN_COMPARE_IMAGES <= count <= MAX_COMPARE_IMAGES
-        self.compare_button.setEnabled(enabled)
-        self.compare_button.setToolTip(
-            self.tr("compare.action_tooltip") if enabled else self.tr("compare.action_need")
+    def _selected_row_keys(self) -> tuple[str, ...]:
+        selection = self.grid.selectionModel()
+        if selection is None:
+            return ()
+        rows = sorted({index.row() for index in selection.selectedIndexes()})
+        return tuple(
+            self._grid_row_keys[row] for row in rows if 0 <= row < len(self._grid_row_keys)
         )
-        if self._album_stack:
-            self.compare_button.setVisible(True)
+
+    def _render_chrome(self) -> None:
+        t = self.tr
+        album_mode = bool(self._album_stack)
+        view = self._album_stack[-1] if album_mode else None
+        selection = self._selected_row_keys()
+        files = self._selected_compare_files()
+        compare_count = len(files)
+        compare_enabled = MIN_COMPARE_IMAGES <= compare_count <= MAX_COMPARE_IMAGES
+        compare_visible = True if album_mode else compare_count >= MIN_COMPARE_IMAGES
+        compare_tooltip_key = "compare.action_tooltip" if compare_enabled else "compare.action_need"
+        if album_mode:
+            assert view is not None
+            names = [item.title for item in self._album_stack]
+            heading = " / ".join([t("image.page.root_title"), *names])
+            heading_key = ""
+            heading_visible = True
+            is_collection = view.ref.kind == "collection"
+            add_visible = is_collection
+            add_enabled = is_collection
+            hidden_visible = False
+            back_visible = True
+            shell_visible = True
+            summary_visible = True
+            total_folders = sum(folder.image_count for folder in view.folders)
+            summary_args = chrome_args(
+                images=len(view.images) + total_folders,
+                folders=len(view.folders),
+            )
+            summary_key = "image.page.album_summary"
+            compare_visible = True
         else:
-            self.compare_button.setVisible(count >= MIN_COMPARE_IMAGES)
-            self.nav_bar.setVisible(self._root_hidden_count > 0 or count >= MIN_COMPARE_IMAGES)
+            heading = ""
+            heading_key = "image.page.root_title"
+            heading_visible = False
+            add_visible = False
+            add_enabled = False
+            hidden_visible = self._root_hidden_count > 0
+            back_visible = False
+            shell_visible = hidden_visible or compare_visible
+            summary_visible = False
+            summary_args = chrome_args(count=self._root_image_total)
+            summary_key = "image.page.root_summary"
+        actions = (
+            ChromeAction(
+                "back",
+                label_key="image.page.back",
+                command_id="image.back",
+                placement="leading",
+                visible=back_visible,
+            ),
+            ChromeAction(
+                "compare",
+                label_key="compare.action",
+                command_id="image.compare",
+                tooltip_key=compare_tooltip_key,
+                visible=compare_visible,
+                enabled=compare_enabled,
+            ),
+            ChromeAction(
+                "hidden",
+                label_key="image.page.hidden",
+                label_args=chrome_args(count=self._root_hidden_count),
+                command_id="image.hidden",
+                visible=hidden_visible,
+            ),
+            ChromeAction(
+                "add",
+                label_key="image.page.add",
+                command_id="image.add",
+                visible=add_visible,
+                enabled=add_enabled,
+            ),
+        )
+        model = ChromeModel(
+            surface_id="images",
+            eyebrow_key="nav.images",
+            title_key="image.page.root_title",
+            summary_key=summary_key,
+            summary_args=summary_args,
+            summary_visible=summary_visible,
+            heading=heading,
+            heading_key=heading_key,
+            heading_visible=heading_visible,
+            layout="stacked",
+            visible=shell_visible,
+            secondary_actions=actions,
+            state="empty" if self._chrome_empty else "ready",
+            selection=selection,
+            available_commands=frozenset({"nav.images"}),
+        )
+        self._chrome_model = model
+        self._chrome_shell.render_model(model)
+
+    def _handle_chrome_action(self, action_id: str) -> None:
+        if action_id == "back":
+            self.go_back()
+        elif action_id == "compare":
+            self._open_compare()
+        elif action_id == "hidden":
+            self._show_hidden()
+        elif action_id == "add":
+            self._add_pictures()
+
+    def _update_compare_button(self) -> None:
+        self._render_chrome()
 
     def _open_compare(self) -> None:
         files = self._selected_compare_files()
