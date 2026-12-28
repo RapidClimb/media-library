@@ -21,6 +21,7 @@ from .maintenance_common import (
     _parse_evidence,
     _utc_now,
 )
+from .progress_rekey import ProgressRekeyError, rekey_single_file_progress
 from .search_index import rebuild_database_index
 
 
@@ -275,6 +276,19 @@ class MaintenanceUndoMixin:
             raise MaintenanceError(
                 "Cannot undo: the original candidate entry conflicts with existing data."
             ) from exc
+        if str(before_item.get("kind", "")) != "folder":
+            evidence = _parse_evidence(record["evidence_json"]) or {}
+            source_path = evidence.get("source_path")
+            try:
+                rekey_single_file_progress(
+                    connection,
+                    target_id,
+                    new_relative_path=str(before_item["relative_path"]),
+                    new_full_path=source_path if isinstance(source_path, str) else None,
+                    strict=True,
+                )
+            except ProgressRekeyError as exc:
+                raise MaintenanceError(f"Cannot undo: {exc}") from exc
         fingerprint_snapshot = before.get("candidate_fingerprint")
         if fingerprint_snapshot is not None:
             if not isinstance(fingerprint_snapshot, dict) or not set(

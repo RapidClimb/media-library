@@ -15,6 +15,7 @@ from ..database import Database
 from ..filesystem import entry_lstat, is_link_or_reparse
 from ..metadata.local_sources import discover_local_cover
 from ..paths import AppPaths
+from ..progress_rekey import rekey_single_file_progress
 from ..scan_rules import ScanRules, ScanRulesError
 from ..search_index import insert_items, remove_items, sync_items
 from .models import (
@@ -525,6 +526,18 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                                 item_id,
                             ),
                         )
+                        if (
+                            str(match["kind"]) != "folder"
+                            and kind != "folder"
+                            and str(match["relative_path"]) != name
+                        ):
+                            rekey_single_file_progress(
+                                connection,
+                                item_id,
+                                new_relative_path=name,
+                                new_full_path=Path(entry.path),
+                                strict=False,
+                            )
                     else:
                         skipped += 1
                     if search_changed:

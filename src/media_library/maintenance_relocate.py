@@ -25,6 +25,7 @@ from .maintenance_common import (
     _snapshot_row,
     _utc_now,
 )
+from .progress_rekey import ProgressRekeyError, rekey_single_file_progress
 from .search_index import rebuild_database_index
 
 
@@ -332,6 +333,17 @@ class MaintenanceRelocateMixin:
                         item_key,
                     ),
                 )
+                if str(state.source["kind"]) != "folder":
+                    try:
+                        rekey_single_file_progress(
+                            connection,
+                            item_key,
+                            new_relative_path=str(candidate["relative_path"]),
+                            new_full_path=state.candidate_path,
+                            strict=True,
+                        )
+                    except ProgressRekeyError as exc:
+                        raise MaintenanceError(f"Cannot relink: {exc}") from exc
                 updated = connection.execute(
                     "SELECT * FROM library_items WHERE id = ?", (item_key,)
                 ).fetchone()
