@@ -29,7 +29,7 @@
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**283**（其中 `ui/`：**157**）
-- `tests/test_*.py` 测试文件：**187**
+- `tests/test_*.py` 测试文件：**188**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-28）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -67,6 +67,7 @@
 - 阶段 3 测试世界与架构守卫（2026-12-28，B7）：新增 `tests/support/`（`TestWorld` / `AppContextBuilder` 真实服务临时世界、`FakeExtensionFactory` / 假 Surface / 假主题 / 假错误 / 假服务工厂，仅测试支持不注册生产）；新增 `tests/test_world_invariants.py` 覆盖备份 v1/v2 生成—恢复—校验闭环、失败回滚与清单外文件不动、路径 / junction / 归档成员不越界、元数据导入边界与回滚、搜索索引无重复 / 陈旧引用；新增 `scripts/check_architecture.py` + `scripts/architecture_baseline.json` 与 `tests/test_architecture_guard.py`，守卫 UI 直接 SQL / 阻塞 I/O、功能切片与平铺 UI 模块、新增 mixin、私有控件测试引用基线、`MainWindowMixinBase` 的 `Any` 声明基线及公共异常 / DTO 约束，CI 接入 `--check`；`EXTENDING.md` 同步 B7 已实现状态与守卫命令；不改数据库 schema（仍 v26）、设置 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A 表面契约（2026-12-28，E2）：新增 `ui/features/shell/surfaces.py` 与包入口，提供不可变 `SurfaceSpec` / `SurfaceRegistry` / 可选 `SurfacePageContract` 与由分类注册表派生的 `DEFAULT_SURFACE_REGISTRY`；主窗口导航按钮、`nav.<key>` 命令 / 快捷键、按 key 惰性创建页面及刷新 / 重译 / 主题 / 关闭清理均从注册表派生，保留旧导航常量、`NAV_GROUPS` / `build_nav_groups()` 与私有页面属性兼容层，`CommandRegistry` 仍为命令元数据唯一来源；新增 `tests/test_surface_contract.py` 5 项守卫契约、三语标题与假 Surface 生命周期；不改数据库 schema（仍 v26）、设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A Chrome 模型与 AppShell（2026-12-28，U1）：新增 `ui/features/shell/chrome_model.py`（不可变、无 Qt / 回调的 `ChromeAction` / `ChromeModel`）与 `app_shell.py`（`AppShell.render_model()` 渲染页头 / 动作、翻译解析、`actionTriggered` / `commandRequested` 转发与语言重译）；`UnavailablePage` 与 `ImageBrowserWidget` 试点迁移，保留旧信号 / 属性 / 私有页面属性兼容层与注入 `chrome_shell_factory` 能力；新增 `tests/test_shell_chrome.py` 5 项覆盖模型校验、外壳渲染 / 转发、试点页面与注入布局；不改数据库 schema（仍 v26）、设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
+- 阶段 4A 统一对话框生命周期（2026-12-28，U4）：`CenteredDialog` 提供 `register_cleanup` / `register_timer` / `register_task` / `cleanup_names` / `cleanup_done`，在 `accept` / `reject` / `done` / `closeEvent` / `finished` / `destroyed` 路径做一次性逆序清理，异常写日志不阻断其余回调；设置、搜索、图片查看 / 对比、阅读器、播放器、元数据、更新检查、导入预览、维护、游戏全屏、重复页、决策流程、指南与元数据体检等持资源对话框迁移到统一生命周期并移除分散清理；新增 `tests/test_dialog_lifecycle.py` 5 项；不改数据库 schema（仍 v26）、设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 

@@ -7,11 +7,10 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QKeyEvent, QShowEvent
+from PySide6.QtGui import QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -22,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..games import is_game_launch_candidate
 from ..library import LibraryItem
+from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
@@ -49,7 +49,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-class GameFullscreenDialog(QDialog):
+class GameFullscreenDialog(CenteredDialog):
     """Large-card game overview with explicit launch, history and Esc exit."""
 
     def __init__(
@@ -84,6 +84,7 @@ class GameFullscreenDialog(QDialog):
         self.setMinimumSize(*MIN_FULLSCREEN_SIZE)
         self.resize(1120, 760)
         self._build_ui()
+        self.register_cleanup(self._gamepad_timer.stop, name="game_fullscreen.gamepad_timer")
         polish_endfield(self)
         self._select_index(self._selected_index)
 
@@ -536,10 +537,6 @@ class GameFullscreenDialog(QDialog):
     def hideEvent(self, event: Any) -> None:  # Qt override
         self._gamepad_timer.stop()
         super().hideEvent(event)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._gamepad_timer.stop()
-        super().closeEvent(event)
 
     # ------------------------------------------------------------------ test-friendly API
     @property

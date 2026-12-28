@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt, QThreadPool, Slot
-from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QFileDialog, QListWidgetItem
 
 from ..errors import format_error_for_user, to_app_error
@@ -489,15 +488,9 @@ class MaintenanceDialogActionsMixin(ToolDialog):
                 self._t("maintenance.fingerprint.cancel_requested")
             )
 
-    def reject(self) -> None:
+    def _shutdown_maintenance(self) -> None:
         self._closing = True
         self._request_fingerprint_cancel()
-        super().reject()
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._closing = True
-        self._request_fingerprint_cancel()
-        super().closeEvent(event)
 
 
 logger = logging.getLogger(__name__)

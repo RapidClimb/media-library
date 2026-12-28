@@ -6,7 +6,6 @@ import logging
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -79,7 +78,7 @@ class LocalMetadataDialog(CenteredDialog):
             self._probe = context.local_metadata.probe(item)
             self._probe_ready = True
             self._apply_probe()
-        self.finished.connect(self._shutdown_probe)
+        self.register_cleanup(self._shutdown_probe, name="local_metadata.probe")
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
@@ -229,10 +228,6 @@ class LocalMetadataDialog(CenteredDialog):
 
     def _shutdown_probe(self, _result: int = 0) -> None:
         self._scope.close(cancel=True)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._shutdown_probe()
-        super().closeEvent(event)
 
     # ------------------------------------------------------------------ probe rendering
     def _apply_probe(self) -> None:

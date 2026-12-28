@@ -79,6 +79,7 @@ class MaintenanceDialog(
         self.setMinimumSize(1000, 640)
         self.resize(1260, 860)
         self._build_ui()
+        self.register_cleanup(self._shutdown_maintenance, name="maintenance.fingerprints")
         polish_endfield(self)
         self._refresh_all()
         self._center_on_parent(parent)

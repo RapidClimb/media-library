@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QSize, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QCloseEvent, QImage, QPixmap, QResizeEvent, QShowEvent
+from PySide6.QtGui import QImage, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -207,6 +207,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self.setMinimumSize(880, 620)
         self.resize(1100, 800)
         self._build_ui()
+        self.register_cleanup(self._close_resources, name="reader.shutdown")
         polish_endfield(self)
         self._load()
         self._center_on_parent(parent)
@@ -772,12 +773,6 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         if pool is not None:
             pool.waitForDone(50)
 
-    def done(self, result: int) -> None:
+    def _close_resources(self) -> None:
         self._save_position()
         self._shutdown()
-        super().done(result)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._save_position()
-        self._shutdown()
-        super().closeEvent(event)

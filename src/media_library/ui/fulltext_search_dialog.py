@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QRect, QSize, Qt, QThread, Signal
-from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -133,6 +133,7 @@ class FullTextSearchDialog(CenteredDialog):
         self.setMinimumSize(720, 620)
         self.resize(900, 640)
         self._build_ui()
+        self.register_cleanup(self._cancel_all_searches, name="fulltext.body_search")
         polish_endfield(self)
         self._preview_pane.apply_polish()
         self._apply_preview_orientation()
@@ -531,14 +532,6 @@ class FullTextSearchDialog(CenteredDialog):
                 thread.wait(5000)
         self._threads.clear()
         self._search_thread = None
-
-    def done(self, result: int) -> None:
-        self._cancel_all_searches()
-        super().done(result)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._cancel_all_searches()
-        super().closeEvent(event)
 
     # ------------------------------------------------------------------ preview payloads
     def _item_meta(self, item: Any) -> str:

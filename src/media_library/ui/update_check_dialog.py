@@ -7,7 +7,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QRect, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QResizeEvent, QShowEvent
+from PySide6.QtGui import QDesktopServices, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -63,7 +63,6 @@ class UpdateCheckDialog(CenteredDialog):
         self._bridge = _CheckBridge(self)
         self._bridge.succeeded.connect(self._on_check_succeeded)
         self._bridge.failed.connect(self._on_check_failed)
-        self.finished.connect(self._on_finished)
         self._checking = False
         self._started = False
         self._closed = False
@@ -84,6 +83,7 @@ class UpdateCheckDialog(CenteredDialog):
         if context is not None:
             context.translator.language_changed.connect(self._on_language_changed)
             self._language_connected = True
+        self.register_cleanup(self._detach, name="update_check.detach")
 
     # ------------------------------------------------------------------ construction
     def _build_ui(self) -> None:
@@ -212,13 +212,6 @@ class UpdateCheckDialog(CenteredDialog):
                 self._context.translator.language_changed.disconnect(self._on_language_changed)
             except RuntimeError, TypeError:
                 pass
-
-    def _on_finished(self, _result: int) -> None:
-        self._detach()
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._detach()
-        super().closeEvent(event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)

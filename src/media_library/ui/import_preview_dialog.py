@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QListWidgetItem,
     QWidget,
@@ -235,6 +235,7 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self.setMinimumSize(1000, 640)
         self.resize(1260, 860)
         self._build_ui()
+        self.register_cleanup(self._mark_closing, name="import_preview.closing")
         polish_endfield(self)
         self._fit_field_labels()
         self._update_depth_enabled()
@@ -782,6 +783,9 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         if commit_worker is not None:
             commit_worker.cancel()
 
+    def _mark_closing(self) -> None:
+        self._closing = True
+
     def reject(self) -> None:
         if self._importing and not self._import_applied:
             self._show_status(self._t("import_preview.importing"))
@@ -790,7 +794,7 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self._cancel_background_work()
         super().reject()
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
+    def closeEvent(self, event) -> None:  # Qt override
         if self._importing and not self._import_applied:
             self._show_status(self._t("import_preview.importing"))
             event.ignore()

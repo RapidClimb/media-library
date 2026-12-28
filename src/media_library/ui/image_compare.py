@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QThreadPool
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut, QShowEvent
+from PySide6.QtGui import QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -113,6 +113,7 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
         self.setAccessibleDescription(self._t("compare.hint"))
         self._center_on_parent(parent)
         fit_dialog_to_screen(self)
+        self.register_cleanup(self._shutdown, name="image_compare.shutdown")
         self._start_load()
 
     # ------------------------------------------------------------------ public state
@@ -412,11 +413,3 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
     def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._shutdown()
-        super().closeEvent(event)
-
-    def done(self, result: int) -> None:
-        self._shutdown()
-        super().done(result)

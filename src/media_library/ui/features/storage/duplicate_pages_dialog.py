@@ -15,7 +15,6 @@ from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -39,6 +38,7 @@ from ....duplicate_pages import (
 )
 from ....tasks.center import COMIC_PAGES_JOB_KEY
 from ....tasks.jobs import JobEvent, JobSpec
+from ...dialog_base import CenteredDialog
 from ...dialog_scaffold import DialogHeader, EmptyState
 from ...endfield_polish import polish_endfield, set_text_tone
 from ...endfield_widgets import ChamferButton
@@ -58,7 +58,7 @@ _ISSUE_ORDER = (
 )
 
 
-class DuplicatePagesDialog(QDialog):
+class DuplicatePagesDialog(CenteredDialog):
     """Runs the read-only duplicate page check and renders its grouped report."""
 
     def __init__(
@@ -85,6 +85,7 @@ class DuplicatePagesDialog(QDialog):
         self.resize(1020, 720)
         self.setMinimumSize(840, 580)
         self._build_ui()
+        self.register_cleanup(self._prepare_close, name="duplicate_pages.job")
         polish_endfield(self)
         self._task_center.job_event.connect(self._on_job_event)
 
@@ -375,11 +376,7 @@ class DuplicatePagesDialog(QDialog):
         if self._running:
             self._task_center.cancel_job(COMIC_PAGES_JOB_KEY)
         self._running = False
-
-    def closeEvent(self, event) -> None:  # Qt override
-        self._prepare_close()
-        super().closeEvent(event)
-
-    def done(self, result: int) -> None:
-        self._prepare_close()
-        super().done(result)
+        try:
+            self._task_center.job_event.disconnect(self._on_job_event)
+        except RuntimeError, TypeError:
+            pass

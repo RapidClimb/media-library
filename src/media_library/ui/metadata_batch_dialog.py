@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -23,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..metadata import MetadataCandidate, MetadataQuery, MetadataValidationError
 from ..metadata.providers import provider_available
+from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
@@ -37,7 +37,7 @@ MAX_BATCH_ITEMS = 30
 ALL_ONLINE_SOURCE = "__all_online__"
 
 
-class MetadataBatchDialog(QDialog):
+class MetadataBatchDialog(CenteredDialog):
     """Query several items, compare candidates and bind only what the user confirms."""
 
     batch_item_started = Signal(int)
@@ -92,6 +92,7 @@ class MetadataBatchDialog(QDialog):
         if self._items:
             self._item_list.setCurrentRow(0)
         self._on_current_item_changed()
+        self.register_cleanup(self._cancel_event.set, name="metadata_batch.cancel")
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:

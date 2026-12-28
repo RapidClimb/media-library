@@ -21,7 +21,6 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
-    QCloseEvent,
     QImage,
     QKeyEvent,
     QKeySequence,
@@ -260,6 +259,7 @@ class ImageViewerDialog(CenteredDialog):
         self.setMinimumSize(640, 420)
         self.resize(1120, 760)
         self._build_ui()
+        self.register_cleanup(self._shutdown, name="image_viewer.shutdown")
         polish_endfield(self)
         self._zoom_label.setFont(ui_font(13, 400))
         set_text_tone(self._zoom_label, "muted")
@@ -813,11 +813,3 @@ class ImageViewerDialog(CenteredDialog):
         self._image_errors.clear()
         self._cache_bytes = 0
         self._canvas.set_message("")
-
-    def done(self, result: int) -> None:
-        self._shutdown()
-        super().done(result)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._shutdown()
-        super().closeEvent(event)

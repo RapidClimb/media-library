@@ -7,7 +7,6 @@ import threading
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -107,7 +106,8 @@ class MetadataDialog(CenteredDialog):
         self._refresh_data_labels()
         self._search_candidates("")
         self._schedule_local_probe()
-        self.finished.connect(self._shutdown_probe)
+        self.register_cleanup(self._shutdown_probe, name="metadata.local_probe")
+        self.register_cleanup(self._cancel_metadata_search, name="metadata.online_search")
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
@@ -462,9 +462,8 @@ class MetadataDialog(CenteredDialog):
     def _shutdown_probe(self, _result: int = 0) -> None:
         self._probe_scope.close(cancel=True)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._shutdown_probe()
-        super().closeEvent(event)
+    def _cancel_metadata_search(self) -> None:
+        self._search_generation += 1
 
     def _open_local_metadata(self) -> None:
         dialog = LocalMetadataDialog(self._context, self._item, self)

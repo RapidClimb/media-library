@@ -5,9 +5,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from PySide6.QtGui import QCloseEvent, QShowEvent
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
-    QDialog,
     QLabel,
     QWidget,
 )
@@ -17,7 +16,7 @@ from ..settings import (
     PROXY_MODES,
     SETTINGS_SCHEMA_VERSION,
 )
-from .dialog_base import fit_dialog_to_screen
+from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .settings_dialog_actions import SettingsActionsMixin
@@ -39,7 +38,11 @@ if TYPE_CHECKING:
 
 
 class SettingsDialog(
-    SettingsBuildMixin, SettingsWidgetsMixin, SettingsActionsMixin, SettingsStorageMixin, QDialog
+    SettingsBuildMixin,
+    SettingsWidgetsMixin,
+    SettingsActionsMixin,
+    SettingsStorageMixin,
+    CenteredDialog,
 ):
     """Settings page opened from the main window's top-right button."""
 
@@ -90,8 +93,9 @@ class SettingsDialog(
         signal = getattr(host, "text_index_changed", None)
         if signal is not None:
             signal.connect(self._on_text_index_changed)
-        self.finished.connect(self._detach_translator)
-        self.finished.connect(self._shutdown_storage_tasks)
+        self.register_cleanup(self._detach_translator, name="settings.detach_translator")
+        self.register_cleanup(self._shutdown_storage_tasks, name="settings.storage_tasks")
+        self.register_cleanup(self._disk_usage_panel.shutdown, name="settings.disk_usage")
 
     def _retranslate(self) -> None:
         t = self._t
@@ -217,12 +221,6 @@ class SettingsDialog(
     def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._detach_translator()
-        self._shutdown_storage_tasks()
-        self._disk_usage_panel.shutdown()
-        super().closeEvent(event)
 
     def _detach_translator(self, _result: int = 0) -> None:
         """Disconnect the translator on close, accept, reject and destruction."""
