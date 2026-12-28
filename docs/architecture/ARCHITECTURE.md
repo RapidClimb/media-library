@@ -21,7 +21,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 |---|---|---|
 | 馆藏 | `library_roots` / `library_items` | 顶层文件或文件夹为一个条目；按“卷标识 + 相对路径”定位，离线保留历史与封面。六个大类：游戏、番剧、视频、图片、音声、书签。 |
 | 虚拟合集 | `collections` / `collection_items` | 多对多逻辑合集，不移动文件；汇总时长、完成度、封面与评分。 |
-| 混合合集 | `mixed/` | 独立一级目录，可扫描 `混合合集\` 或引用已有馆藏；成员在原分类隐藏，仍出现在全部馆藏与搜索。 |
+| 混合合集 | `mixed/` | 独立一级目录，可扫描 `混合合集\` 或引用已有馆藏；成员在原分类隐藏，仍出现在全部馆藏与搜索；文件夹合集改名在同一事务重写忽略成员前缀并保留冲突目标，散文件 `::member` 忽略键随源文件 path_key 保持有效。 |
 | 标签 | `tags` / `item_tags` / `bookmark_tags` | 单父标签树、别名、合并；手动标签与元数据标签分离，重刮不覆盖手动标签；合并标签时同步改写 `saved_filters` / 智能合集中的标签引用，别名提示并带有无障碍名称与说明。 |
 | 元数据 | `item_metadata_fields` / `item_metadata_links` | 按字段合并，优先级 `手动 > 本地 > 来源 > 占位`；来源绑定保留置信度与原因。 |
 | 播放 / 阅读 | `playback_sessions`、`game_sessions`、`reading_positions` 等 | 播放位置、历史、完播状态、游戏计时与阅读进度；v25 新增 `reader_profiles`（条目 / 系列阅读配置）、`reading_lists` / `reading_list_items`（有序阅读 / 观看队列）与 `game_progress`（游戏完成状态），并为 `saved_filters` 追加智能合集列；v26（v1.17.3 阶段 1）为 `library_items` 追加 `is_ignored` 忽略保留状态，并新增 `operations` / `operation_resources` 持久操作日志（见 [SCHEMA_V26.md](SCHEMA_V26.md)）。 |
