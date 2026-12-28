@@ -64,12 +64,12 @@ _COMIC_HEADER_PROBE_BYTES = 262_144
 def _probe_image_size(data: bytes) -> tuple[int, int] | None:
     from io import BytesIO
 
-    from PIL import Image
+    from .image_decode import open_image_bounded
 
     try:
-        with Image.open(BytesIO(data)) as image:
+        with open_image_bounded(BytesIO(data)) as image:
             width, height = image.size
-    except Exception:  # corrupt/unsupported pages stay unknown
+    except Exception:  # corrupt/unsupported or oversized pages stay unknown
         return None
     if width <= 0 or height <= 0:
         return None

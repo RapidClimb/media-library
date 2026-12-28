@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from ..image_decode import open_image_bounded
 from ..image_plugins import register_image_plugins
 from ..media_files import IMAGE_EXTENSIONS
 from ..path_identity import extension_key, natural_key
@@ -88,7 +89,7 @@ def hamming_distance(left: int, right: int) -> int:
 def _difference_hash(path: Path) -> tuple[int, tuple[int, int]]:
     """Compute a 64-bit dHash and return it with the source image dimensions."""
     register_image_plugins()
-    with Image.open(path) as image:
+    with open_image_bounded(path) as image:
         width, height = image.size
         # ``draft`` lets JPEGs decode at a reduced scale when possible; this is
         # an optimisation only and never changes the 9x8 comparison grid.

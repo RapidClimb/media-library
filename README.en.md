@@ -100,6 +100,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - Builds are unsigned and have no automatic updates. The installer and portable package have not yet been verified on a second clean machine.
 - The reader does not support CBR / RAR, DRM-protected EPUB, MOBI / AZW3, legacy `.doc`, or `.odt`. The first DOCX version reflows text and does not preserve original fonts, colors, images, annotations, revisions, or macros. PDF viewing is read-only: editing, annotations, forms, JavaScript, and full-text search are not supported. DOCX and PDF are not yet included in full-text indexing or in-app search.
 - Full-text search reads bounded local text sources. Queries shorter than three characters fall back to `LIKE` and may be slow on large libraries. Subtitle, LRC, and NFO hits show a read-only snippet without seeking the playback timeline.
+- Image decoding enforces a shared limit of **48 MP (48,000,000 pixels)**: oversized thumbnails, covers, bookmark icons, comic pages, similar-image scans, image viewer inputs, and self-check inputs are rejected before decoding with an error that states the pixel limit.
 - Large-library benchmarks use synthetic data at the service layer; they do not represent real libraries, real disk I/O, or desktop rendering performance.
 - No plugin system, generic custom fields, or store / emulator configuration yet.
 

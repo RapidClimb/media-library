@@ -11,6 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .cache_contract import THUMBNAIL_CACHE_VERSION
+from .image_decode import ImageTooLargeError, open_image_bounded
 from .image_plugins import register_image_plugins
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ class ThumbnailCache:
         temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             register_image_plugins()
-            with Image.open(source) as source_image:
+            with open_image_bounded(source) as source_image:
                 image = ImageOps.exif_transpose(source_image).convert("RGB")
                 image.thumbnail(
                     (max(1, max_width), max(1, max_height)),
@@ -83,7 +84,13 @@ class ThumbnailCache:
                 self.directory.mkdir(parents=True, exist_ok=True)
                 image.save(temporary, "JPEG", quality=84, optimize=True)
             os.replace(temporary, target)
-        except Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError:
+        except (
+            ImageTooLargeError,
+            Image.DecompressionBombError,
+            UnidentifiedImageError,
+            OSError,
+            ValueError,
+        ):
             logger.warning("Could not create a thumbnail for %s", source, exc_info=True)
             try:
                 temporary.unlink(missing_ok=True)
@@ -99,10 +106,16 @@ class ThumbnailCache:
     @staticmethod
     def _is_valid_thumbnail(path: Path) -> bool:
         try:
-            with Image.open(path) as cached:
+            with open_image_bounded(path) as cached:
                 cached.load()
                 return cached.format == "JPEG"
-        except Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError:
+        except (
+            ImageTooLargeError,
+            Image.DecompressionBombError,
+            UnidentifiedImageError,
+            OSError,
+            ValueError,
+        ):
             return False
 
     def clear(self) -> int:

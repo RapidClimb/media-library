@@ -12,7 +12,6 @@ import hashlib
 import io
 import logging
 import os
-import warnings
 import zipfile
 import zlib
 from collections.abc import Callable, Sequence
@@ -22,6 +21,7 @@ from typing import cast
 
 from PIL import Image, ImageStat, UnidentifiedImageError
 
+from .image_decode import ImageTooLargeError, open_image_bounded
 from .image_plugins import register_image_plugins
 from .library import LibraryService
 from .media_files import IMAGE_EXTENSIONS
@@ -400,20 +400,12 @@ class DuplicatePageScanner:
                     continue
                 total_bytes += len(data)
                 try:
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("error", Image.DecompressionBombWarning)
-                        with Image.open(io.BytesIO(data)) as image:
-                            width, height = image.size
-                            if width <= 0 or height <= 0:
-                                raise ValueError("empty page image")
-                            if width * height > limits.max_image_pixels:
-                                raise _PageTooLarge
-                            rgb = image.convert("RGB")
-                except (
-                    Image.DecompressionBombError,
-                    Image.DecompressionBombWarning,
-                    _PageTooLarge,
-                ):
+                    with open_image_bounded(
+                        io.BytesIO(data), max_pixels=limits.max_image_pixels
+                    ) as image:
+                        width, height = image.size
+                        rgb = image.convert("RGB")
+                except ImageTooLargeError, _PageTooLarge:
                     issues.append(DuplicatePageIssue(target.path, ISSUE_LIMIT))
                     continue
                 except OSError, ValueError, UnidentifiedImageError:

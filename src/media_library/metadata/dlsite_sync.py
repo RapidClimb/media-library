@@ -13,6 +13,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from ..database import Database
+from ..image_decode import ImageTooLargeError, open_image_bounded
 from ..image_plugins import register_image_plugins
 from ..paths import AppPaths
 from ..tagging import TagError, TagService
@@ -279,9 +280,9 @@ class DlsiteMetadataSync:
         temp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             register_image_plugins()
-            with Image.open(io.BytesIO(data)) as image:
+            with open_image_bounded(io.BytesIO(data)) as image:
                 image.verify()
-            with Image.open(io.BytesIO(data)) as image:
+            with open_image_bounded(io.BytesIO(data)) as image:
                 converted = image.convert("RGB")
                 converted.thumbnail(
                     (DLSITE_COVER_MAX_DIMENSION, DLSITE_COVER_MAX_DIMENSION),
@@ -290,7 +291,7 @@ class DlsiteMetadataSync:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 converted.save(temp_path, "JPEG", quality=88)
             os.replace(temp_path, target)
-        except UnidentifiedImageError, OSError, ValueError:
+        except ImageTooLargeError, UnidentifiedImageError, OSError, ValueError:
             try:
                 temp_path.unlink(missing_ok=True)
             except OSError:

@@ -16,6 +16,7 @@ from PIL import Image, UnidentifiedImageError
 
 from .database import Database, escape_like
 from .filters import FILTER_SORTS
+from .image_decode import ImageTooLargeError, open_image_bounded
 from .image_plugins import register_image_plugins
 from .paths import AppPaths
 from .search_index import remove_entity, search_entity_ids, sync_bookmark
@@ -181,9 +182,9 @@ class BookmarkService:
             ) from exc
         try:
             register_image_plugins()
-            with Image.open(source) as image:
+            with open_image_bounded(source) as image:
                 image.verify()
-            with Image.open(source) as source_image:
+            with open_image_bounded(source) as source_image:
                 converted = source_image.convert("RGBA")
                 converted.thumbnail(
                     (BOOKMARK_ICON_SIZE, BOOKMARK_ICON_SIZE), Image.Resampling.LANCZOS
@@ -191,7 +192,13 @@ class BookmarkService:
                 filename = f"{uuid.uuid4().hex}.png"
                 target = self._icon_directory() / filename
                 converted.save(target, "PNG")
-        except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
+        except (
+            ImageTooLargeError,
+            Image.DecompressionBombError,
+            UnidentifiedImageError,
+            OSError,
+            ValueError,
+        ) as exc:
             raise BookmarkError(
                 "图标必须是可读取的图片文件。", code="bookmark.error.icon_invalid"
             ) from exc

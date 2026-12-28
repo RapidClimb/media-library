@@ -26,6 +26,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from ..filesystem import regular_file_stat
+from ..image_decode import ImageTooLargeError, open_image_bounded
 from ..image_plugins import register_image_plugins
 from .local_sources import resolve_local_cover_path
 
@@ -119,12 +120,18 @@ def save_cover_jpeg(data: bytes, destination: Path) -> bool:
         return False
     try:
         register_image_plugins()
-        with Image.open(BytesIO(data)) as image:
+        with open_image_bounded(BytesIO(data)) as image:
             image.load()
             if image.width <= 0 or image.height <= 0:
                 return False
             return _store_cover_image(image, Path(destination))
-    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+    except (
+        ImageTooLargeError,
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+    ):
         logger.info("Could not decode cover image bytes for %s", destination)
         return False
 
@@ -136,12 +143,18 @@ def save_cover_from_path(source: Path, destination: Path) -> bool:
         if not source.is_file() or source.stat().st_size > MAX_MANUAL_COVER_BYTES:
             return False
         register_image_plugins()
-        with Image.open(source) as image:
+        with open_image_bounded(source) as image:
             image.load()
             if image.width <= 0 or image.height <= 0:
                 return False
             return _store_cover_image(image, Path(destination))
-    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+    except (
+        ImageTooLargeError,
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+    ):
         logger.info("Could not decode manual cover image %s", source)
         return False
 

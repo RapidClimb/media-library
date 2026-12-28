@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..image_decode import open_image_bounded
 from ..image_plugins import register_image_plugins
 from ..media_files import MediaFile
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
@@ -66,7 +67,7 @@ logger = logging.getLogger(__name__)
 def load_qimage(path: Path) -> QImage:
     """Decode an image with Pillow (EXIF orientation handled) into a QImage."""
     register_image_plugins()
-    with Image.open(path) as source_image:
+    with open_image_bounded(path) as source_image:
         image = ImageOps.exif_transpose(source_image)
         image.load()
         rgba = image.convert("RGBA")
@@ -84,7 +85,7 @@ def load_qimage(path: Path) -> QImage:
 def load_qimage_preview(path: Path, max_side: int = 1600) -> QImage:
     """Decode a fast bounded preview for very large images (worker thread)."""
     register_image_plugins()
-    with Image.open(path) as source_image:
+    with open_image_bounded(path) as source_image:
         image = ImageOps.exif_transpose(source_image)
         image.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
         rgba = image.convert("RGBA")

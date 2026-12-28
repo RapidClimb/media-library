@@ -11,6 +11,7 @@ from io import BytesIO
 from pathlib import Path
 
 from . import __version__
+from .image_decode import open_image_bounded
 from .image_plugins import register_image_plugins
 
 
@@ -22,7 +23,7 @@ def _image_format_round_trip(image_format: str) -> bool:
         buffer = BytesIO()
         Image.new("RGB", (16, 16), (40, 120, 200)).save(buffer, format=image_format)
         buffer.seek(0)
-        with Image.open(buffer) as decoded:
+        with open_image_bounded(buffer) as decoded:
             decoded.load()
             return decoded.size == (16, 16)
     except Exception:

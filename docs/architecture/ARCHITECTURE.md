@@ -72,6 +72,7 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 
 - **线程与取消**：长任务（扫描、混合扫描、全文索引、指纹、元数据、在线查询、相似图片、封面解码）走后台 `JobManager`，支持进度、取消、去重与单飞；进程级门控保证 `heavy_disk=1`、`cover_art=2` 跨所有 `JobManager` 生效，单队列待执行上限 128，取消保留安全任务的已完成结果；过期结果丢弃。UI 对话框通过 `tasks/boundary.py` 的 `TaskScope` 持有自己提交的 key，结果 / 异常经信号回主线程，关闭时默认取消并断开回调（`release()` 可移交长生命周期 manager）；`require_background_thread` 禁止长 I/O 落在 UI 线程，长 I/O 清单与迁移状态见 [TASK_BOUNDARY.md](TASK_BOUNDARY.md)。
 - **缓存合同**：主要缓存的命名空间、版本、键输入、失效事件、容量/持久化位置与清理入口统一记录在 [CACHING.md](CACHING.md)，并由 `cache_contract.py` 的 `CACHE_SPECS` 声明与测试校验；全文索引入口每次刷新重遍历目录（不依赖根目录 mtime），缩略图 / 在线搜索 / DLsite 元数据 / 全文索引版本提升或缓存损坏时回退重建，不留下坏目标或旧版本结果。
+- **图片解码上限**：所有 Pillow 图片入口统一经 `image_decode.py::open_image_bounded` 打开，默认 `MAX_IMAGE_PIXELS = 48,000,000`（48 MP）；在 `load()` / `convert()` 前检查 header 宽高并把 `DecompressionBombWarning` / `DecompressionBombError` 归一为 `ImageTooLargeError`，不修改 `Image.MAX_IMAGE_PIXELS`；超限图片被缩略图 / 封面 / 书签图标 / DLsite 封面 / 漫画页探测 / 相似图片 / 图片查看 / 自检拒绝且不写坏缓存或临时文件；`duplicate_pages` 使用同一 helper 的可配置像素上限（默认 48 MP）。
 - **事务与恢复**：跨表写入用事务；备份 / 恢复与 JSON 导出 / 导入独立于 UI；完整恢复先校验完整包再生成并验证安全备份与回滚快照，失败按相反顺序回滚已替换资源并校验；回滚本身失败时标记 `needs_attention`、保留安全备份并停止写入，不留下未提示的混合状态；迁移失败不继续启动。
 - **失败隔离**：单个在线 provider 或图片插件失败只记录日志和状态，不影响其他功能；所有外部文本按上限截断。
 - **测试分层**：服务层单元 / 迁移 / 集成测试 + 离屏 Qt 布局审计 + 真机多 DPI 冒烟 + 隔离安装 / 自检 / 升级 / 卸载验证；合成基准区分服务层 / SQLite 与离屏 Qt 交互测量（`scripts/benchmark_ui.py`），只衡量趋势。
