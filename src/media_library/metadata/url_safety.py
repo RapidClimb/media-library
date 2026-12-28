@@ -36,6 +36,7 @@ from urllib.request import (
 )
 
 MAX_URL_LENGTH = 2048
+MAX_REDIRECTS = 10
 
 # Exact hostnames, or a leading dot for a subdomain suffix (".steamstatic.com").
 STEAM_COVER_HOSTS: tuple[str, ...] = (".steamstatic.com", "steamcdn-a.akamaihd.net")
@@ -57,6 +58,15 @@ BANGUMI_API_HOSTS: tuple[str, ...] = ("api.bgm.tv",)
 VNDB_API_HOSTS: tuple[str, ...] = ("api.vndb.org",)
 TMDB_API_HOSTS: tuple[str, ...] = ("api.themoviedb.org",)
 DLSITE_API_HOSTS: tuple[str, ...] = ("dlsite.null-base.com",)
+
+GITHUB_API_HOSTS: tuple[str, ...] = ("api.github.com",)
+GITHUB_RELEASE_HOSTS: tuple[str, ...] = ("github.com", "api.github.com")
+GITHUB_RELEASE_CDN_HOSTS: tuple[str, ...] = (
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+)
+GITHUB_DOWNLOAD_HOSTS: tuple[str, ...] = ("github.com", *GITHUB_RELEASE_CDN_HOSTS)
 
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _FORBIDDEN_URL_CHARS = frozenset("\\")
@@ -277,6 +287,8 @@ def cover_url_validator(
 
 class _GuardedRedirectHandler(HTTPRedirectHandler):
     """Re-validate every redirect target instead of following it blindly."""
+
+    max_redirections = MAX_REDIRECTS
 
     def __init__(self, validate: Callable[[str], str]) -> None:
         super().__init__()

@@ -104,3 +104,5 @@
 - 请求间隔 ≥0.8 秒（DLsite 同步 ≥10 秒），每次最多 4 个候选，响应上限 4 MiB，使用项目 `User-Agent`。
 - 不做自动批量抓取、定时轮询或后台搜索；所有查询都来自用户明确操作。
 - 缓存不存 Cookie、Token 或个人数据；不要复用已有 `provider_id` 改变语义，新增来源应使用新 ID 与迁移路径。
+- 所有出站请求（API 与封面）必须走 `metadata/url_safety.py` 的 `open_public_https_url` / `open_cover_url`，由调用方传入主机白名单；更新检查 API 仅允许 `api.github.com`，发布资产只接受 `github.com` 初始地址并仅允许跳转到显式 GitHub 发布 CDN 主机。重定向逐跳复核且最多 10 跳，响应读取有界；新增 provider 不得直接调用 `urllib.request.urlopen` 或自行构造 opener。
+- 已知边界：直连 / 代理绕过时的本地 DNS 公网校验与实际连接之间存在 DNS 重绑定窗口，本项目未实现连接级 IP 固定；实际经 HTTPS 代理的请求由代理解析目标主机，本地 DNS 校验被有意跳过。这两项是接受的风险，不应在发布说明中描述为已完全消除。

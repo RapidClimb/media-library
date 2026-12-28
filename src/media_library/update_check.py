@@ -23,6 +23,9 @@ from urllib.request import getproxies
 
 from . import __version__
 from .metadata.url_safety import (
+    GITHUB_API_HOSTS,
+    GITHUB_DOWNLOAD_HOSTS,
+    GITHUB_RELEASE_HOSTS,
     UrlSafetyError,
     open_public_https_url,
     validate_https_url,
@@ -118,7 +121,7 @@ def parse_sha256sums(text: str) -> dict[str, str]:
     return sums
 
 
-_RELEASE_URL_HOSTS = ("github.com", "api.github.com")
+_RELEASE_URL_HOSTS = GITHUB_RELEASE_HOSTS
 _DOWNLOAD_URL_HOSTS = ("github.com",)
 
 
@@ -186,12 +189,16 @@ class UpdateChecker:
     def _default_http_request(
         self, method: str, url: str, headers: Mapping[str, str]
     ) -> tuple[int, bytes]:
+        host_allowlist = (
+            GITHUB_API_HOSTS if url == LATEST_RELEASE_API_URL else GITHUB_DOWNLOAD_HOSTS
+        )
         return open_public_https_url(
             url=url,
             headers=headers,
             timeout=self.timeout,
             proxy_map=self._proxy_map(),
             max_bytes=MAX_RELEASE_RESPONSE_BYTES,
+            allowed_hosts=host_allowlist,
             method=method,
         )
 
