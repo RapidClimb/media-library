@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -20,11 +20,16 @@ from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .paint_kit import (
     cut_path,
     draw_focus_keyline,
-    elide,
     text_width,
     ui_font,
     widget_theme,
     widget_token,
+)
+from .rendering import (
+    elide_text,
+    fullscreen_badge_rect,
+    fullscreen_badge_width,
+    fullscreen_card_geometry,
 )
 from .theme import card_palette
 
@@ -141,7 +146,8 @@ class GameFullscreenCard(QAbstractButton):
     def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
         palette = card_palette(widget_theme(self))
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        geometry = fullscreen_card_geometry(self.width(), self.height())
+        rect = geometry.rect
         cut = LAYOUT.cut_panel
         card_path = cut_path(rect, cut, corner="bottom-right")
         painter = QPainter(self)
@@ -153,9 +159,8 @@ class GameFullscreenCard(QAbstractButton):
         painter.fillPath(card_path, background)
 
         width = int(rect.width())
-        height = int(rect.height())
-        cover_height = min(180, max(150, int(height * 0.55)))
-        cover_rect = QRect(0, 0, width, cover_height)
+        cover_height = int(geometry.cover.height())
+        cover_rect = geometry.cover.toRect()
         painter.fillRect(cover_rect, QColor(palette["cover_bg"]))
         cover = self._cover_for(card_width := width, cover_height)
         if not cover.isNull():
@@ -170,26 +175,35 @@ class GameFullscreenCard(QAbstractButton):
             painter.setPen(QColor(palette["cover_ink"]))
             initial = (self.item.effective_title or "?").strip()[:1].upper() or "?"
             painter.drawText(cover_rect, int(Qt.AlignmentFlag.AlignCenter), initial)
-        text_width_available = max(0, width - 24)
+        text_width_available = int(geometry.title.width())
+        badge_font = ui_font(11, 600)
         if self.unavailable_text:
-            unavailable_rect = QRectF(12, 12, self._badge_width(self.unavailable_text, 11) + 16, 24)
+            unavailable_rect = fullscreen_badge_rect(
+                width=width,
+                cover_height=cover_height,
+                measured_text_width=text_width(self.unavailable_text, badge_font),
+                kind="unavailable",
+            )
             painter.fillPath(
                 cut_path(unavailable_rect, LAYOUT.cut_overlay, corner="bottom-right"),
                 QColor(palette["offline_bg"]),
             )
-            badge_font = ui_font(11, 600)
             painter.setFont(badge_font)
             painter.setPen(QColor(palette["offline_text"]))
             painter.drawText(
                 unavailable_rect,
                 int(Qt.AlignmentFlag.AlignCenter),
-                elide(self.unavailable_text, badge_font, unavailable_rect.width() - 8),
+                elide_text(
+                    self.unavailable_text,
+                    unavailable_rect.width() - 8,
+                    lambda value: text_width(value, badge_font),
+                ),
             )
-        status_rect = QRectF(
-            max(12, width - 12 - self._badge_width(self.status_text, 11) - 16),
-            cover_height - 34,
-            self._badge_width(self.status_text, 11) + 16,
-            24,
+        status_rect = fullscreen_badge_rect(
+            width=width,
+            cover_height=cover_height,
+            measured_text_width=text_width(self.status_text, badge_font),
+            kind="status",
         )
         active_color = (
             QColor(palette["selected_bg"]) if self._active else QColor(palette["selected_bg"])
@@ -197,35 +211,47 @@ class GameFullscreenCard(QAbstractButton):
         painter.fillPath(
             cut_path(status_rect, LAYOUT.cut_overlay, corner="bottom-right"), active_color
         )
-        badge_font = ui_font(11, 600)
         painter.setFont(badge_font)
         painter.setPen(QColor(palette["title_selected"]))
         painter.drawText(
             status_rect,
             int(Qt.AlignmentFlag.AlignCenter),
-            elide(self.status_text, badge_font, status_rect.width() - 8),
+            elide_text(
+                self.status_text,
+                status_rect.width() - 8,
+                lambda value: text_width(value, badge_font),
+            ),
         )
 
         title_font = ui_font(15, 700)
         meta_font = ui_font(13, 500)
         painter.setFont(title_font)
-        title_y = cover_height + 12
         painter.setPen(QColor(palette["title_available"]))
         painter.drawText(
-            QRectF(12, title_y, text_width_available, 24),
+            geometry.title,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            elide(self.item.effective_title, title_font, text_width_available),
+            elide_text(
+                self.item.effective_title,
+                float(text_width_available),
+                lambda value: text_width(value, title_font),
+            ),
         )
         painter.setFont(meta_font)
         painter.setPen(QColor(palette["meta_text"]))
-        meta_y = title_y + 28
-        for line in (self.last_started_text, self.total_text):
+        for line, line_rect in zip(
+            (self.last_started_text, self.total_text),
+            geometry.meta_lines,
+            strict=True,
+        ):
             painter.drawText(
-                QRectF(12, meta_y, text_width_available, 20),
+                line_rect,
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                elide(line, meta_font, text_width_available),
+                elide_text(
+                    line,
+                    float(text_width_available),
+                    lambda value: text_width(value, meta_font),
+                ),
             )
-            meta_y += 20
 
         border_color = QColor(
             palette["selected_border"]
@@ -253,7 +279,7 @@ class GameFullscreenCard(QAbstractButton):
     @staticmethod
     def _badge_width(text: str, pixel_size: int) -> int:
         font = ui_font(pixel_size, 600)
-        return min(180, max(44, text_width(text, font) + 8))
+        return fullscreen_badge_width(text_width(text, font))
 
 
 class GameCardGrid(QWidget):
