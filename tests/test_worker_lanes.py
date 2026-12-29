@@ -43,6 +43,17 @@ while True:
     if op == 'cancel':
         send({'request_id': rid, 'ok': True, 'result': {'cancelled': True}})
         continue
+    if op == 'decode_image' and params.get('slow'):
+        try:
+            marker.write_text(str(os.getpid()), encoding='utf-8')
+        except OSError:
+            pass
+        time.sleep(float(params.get('seconds', 0.4)))
+        send(
+            {'request_id': rid, 'ok': True, 'result': {'mime': 'png', 'width': 1, 'height': 1}},
+            b'x' * int(params.get('binary_bytes', 32)),
+        )
+        continue
     if op in ('slow', 'pdf_probe') and (op == 'slow' or params.get('slow')):
         try:
             marker.write_text(str(os.getpid()), encoding='utf-8')
@@ -238,6 +249,57 @@ def test_cancel_wakes_caller_and_hard_cancel_recycles_stuck_lane(tmp_path: Path)
         time.sleep(0.6)
         assert not any(_pid_alive(pid) for pid in pids_before)
         assert client.request("ping", timeout=2.0)["pong"] is True
+    finally:
+        client.close()
+        _wait_dead(pids_before + list(client.pids))
+        assert not any(_pid_alive(pid) for pid in pids_before)
+
+
+def test_cancel_discards_binary_response_without_killing_lane(tmp_path: Path) -> None:
+    client, marker = _make_client(tmp_path, pool_size=1, timeout=10.0, cancel_grace=3.0)
+    request_ids: list[int] = []
+    slow_errors: list[BaseException] = []
+    ping_result: list[bool] = []
+    ping_errors: list[BaseException] = []
+
+    def run_slow() -> None:
+        try:
+            client.request(
+                "decode_image",
+                {"slow": True, "seconds": 0.4, "binary_bytes": 32},
+                timeout=10.0,
+                on_request_id=request_ids.append,
+            )
+        except BaseException as exc:
+            slow_errors.append(exc)
+
+    def run_ping() -> None:
+        try:
+            result = client.request("ping", timeout=5.0)
+            ping_result.append(isinstance(result, dict) and result.get("pong") is True)
+        except BaseException as exc:
+            ping_errors.append(exc)
+
+    slow_thread = threading.Thread(target=run_slow)
+    ping_thread = threading.Thread(target=run_ping)
+    pids_before: list[int] = []
+    try:
+        slow_thread.start()
+        _wait_marker(marker)
+        pids_before = list(client.pids)
+        ping_thread.start()
+        deadline = time.monotonic() + 2.0
+        while not request_ids and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert request_ids
+        assert client.cancel(request_ids[0]) is True
+        slow_thread.join(2.0)
+        ping_thread.join(5.0)
+        assert slow_errors and isinstance(slow_errors[0], MediaWorkerError)
+        assert slow_errors[0].code == "cancelled"
+        assert not ping_errors, ping_errors
+        assert ping_result == [True]
+        assert list(client.pids) == pids_before
     finally:
         client.close()
         _wait_dead(pids_before + list(client.pids))

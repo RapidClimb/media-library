@@ -49,6 +49,12 @@ class _Pending:
     error: LaneError | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _Cancelled:
+    generation: int
+    op: str
+
+
 def _read_exact(stream: Any, size: int) -> bytes | None:
     chunks: list[bytes] = []
     remaining = size
@@ -84,7 +90,7 @@ class WorkerLane:
         self._pending_lock = threading.Lock()
         self._pending: dict[int, _Pending] = {}
         self._control_ids: set[int] = set()
-        self._cancelled: dict[int, int] = {}
+        self._cancelled: dict[int, _Cancelled] = {}
         self._next_request_id = 1
         self._process: subprocess.Popen[bytes] | None = None
         self._generation = 0
@@ -202,27 +208,46 @@ class WorkerLane:
     def _detach_current(self, *, fail_code: str) -> None:
         with self._state_lock:
             process = self._process
+            generation = self._generation
             self._process = None
             self._generation += 1
-        self._fail_pending(LaneError("media worker was restarted", code=fail_code))
+        self._fail_pending_generation(
+            generation, LaneError("media worker was restarted", code=fail_code)
+        )
         self._terminate_current(process, grace=0.05)
-        self._cancelled.clear()
 
-    def _fail_pending(self, error: LaneError) -> None:
+    def _fail_pending_generation(self, generation: int, error: LaneError) -> None:
         with self._pending_lock:
-            pending = list(self._pending.values())
+            items = [item for item in self._pending.values() if item.generation == generation]
+            for item in items:
+                self._pending.pop(item.request_id, None)
+            cancelled_ids = [
+                request_id
+                for request_id, cancelled in self._cancelled.items()
+                if cancelled.generation == generation
+            ]
+            for request_id in cancelled_ids:
+                self._cancelled.pop(request_id, None)
+        for item in items:
+            item.error = error
+            item.event.set()
+
+    def _fail_all_pending(self, error: LaneError) -> None:
+        with self._pending_lock:
+            items = list(self._pending.values())
             self._pending.clear()
             self._cancelled.clear()
-        for item in pending:
+        for item in items:
             item.error = error
             item.event.set()
 
     def _protocol_fail(self, message: str, code: str = "protocol_error") -> None:
         with self._state_lock:
             process = self._process
+            generation = self._generation
             self._process = None
             self._generation += 1
-        self._fail_pending(LaneError(message, code=code))
+        self._fail_pending_generation(generation, LaneError(message, code=code))
         self._terminate_current(process, grace=0.05)
 
     def _reader_loop(self, process: subprocess.Popen[bytes], generation: int) -> None:
@@ -280,6 +305,9 @@ class WorkerLane:
                 pending = self._pending.get(request_id)
                 if pending is not None:
                     return pending.op
+                cancelled = self._cancelled.get(request_id)
+                if cancelled is not None:
+                    return cancelled.op
         return ""
 
     def _dispatch(
@@ -307,6 +335,10 @@ class WorkerLane:
         if control or cancelled:
             return True
         if pending is None:
+            with self._state_lock:
+                stale = self._process is not process or self._generation != generation
+            if stale:
+                return True
             self._on_reader_protocol_error(process, generation, "worker response id mismatch")
             return False
         if pending.generation != generation:
@@ -335,18 +367,8 @@ class WorkerLane:
             if self._process is process and self._generation == generation:
                 self._process = None
                 self._generation += 1
-        self._fail_pending(LaneError(message, code="protocol_error"))
+        self._fail_pending_generation(generation, LaneError(message, code="protocol_error"))
         self._terminate_current(process, grace=0.05)
-
-    def _fail_pending_generation(self, generation: int, error: LaneError) -> None:
-        with self._pending_lock:
-            items = [p for p in self._pending.values() if p.generation == generation]
-            for item in items:
-                self._pending.pop(item.request_id, None)
-                self._cancelled.pop(item.request_id, None)
-        for item in items:
-            item.error = error
-            item.event.set()
 
     def request(
         self,
@@ -414,7 +436,7 @@ class WorkerLane:
             pending = self._pending.pop(request_id, None)
             if pending is None:
                 return False
-            self._cancelled[request_id] = pending.generation
+            self._cancelled[request_id] = _Cancelled(pending.generation, pending.op)
         pending.error = LaneError("media worker request cancelled", code="cancelled")
         pending.event.set()
         self._send_cancel_notice(request_id)
@@ -456,7 +478,7 @@ class WorkerLane:
     def _force_cancel(self, request_id: int, generation: int) -> None:
         with self._pending_lock:
             marker = self._cancelled.get(request_id)
-            if marker != generation:
+            if marker is None or marker.generation != generation:
                 return
             self._cancelled.pop(request_id, None)
             control = set(self._control_ids)
@@ -470,7 +492,9 @@ class WorkerLane:
                 process = None
                 needs_kill = False
         if needs_kill:
-            self._fail_pending(LaneError("media worker was restarted", code="worker_restarted"))
+            self._fail_pending_generation(
+                generation, LaneError("media worker was restarted", code="worker_restarted")
+            )
             self._terminate_current(process, grace=0.05)
         with self._pending_lock:
             self._control_ids.difference_update(control)
@@ -481,7 +505,7 @@ class WorkerLane:
             process = self._process
             self._process = None
             self._generation += 1
-        self._fail_pending(LaneError("worker client is closed", code="closed"))
+        self._fail_all_pending(LaneError("worker client is closed", code="closed"))
         self._terminate_current(process, grace=min(0.15, max(0.0, timeout)))
 
 
