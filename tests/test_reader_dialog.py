@@ -67,8 +67,6 @@ def _wait_pdf_ready(dialog: ReaderDialog, qapp, *, timeout: float = 5.0) -> None
 
 
 def test_pdf_dialog_navigation_zoom_and_position_roundtrip(qapp, tmp_path: Path) -> None:
-    from PySide6.QtPdfWidgets import QPdfView
-
     from media_library.ui.pdf_reader_view import PDF_ZOOM_PRESETS
 
     context = _context(tmp_path, "pdf-dialog-home")
@@ -88,13 +86,20 @@ def test_pdf_dialog_navigation_zoom_and_position_roundtrip(qapp, tmp_path: Path)
         assert pdf_view.current_page == 0
         assert pdf_view._page_label.text() == "1 / 3"
         assert pdf_view.zoom_key == "fit_page"
-        assert pdf_view.view.zoomMode() == QPdfView.ZoomMode.FitInView
+        assert pdf_view.fit_mode == "fit_page"
         assert [
             pdf_view._zoom_combo.itemData(i) for i in range(pdf_view._zoom_combo.count())
         ] == list(PDF_ZOOM_PRESETS)
         assert pdf_view._zoom_combo.itemText(0) == "适合整页"
         assert pdf_view._prev_button.isEnabled() is False
         assert pdf_view._next_button.isEnabled() is True
+        import time
+
+        deadline = time.monotonic() + 10.0
+        while pdf_view.rendered_pages < 1 and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        assert pdf_view.rendered_pages >= 1
 
         pdf_view._next_button.click()
         qapp.processEvents()
@@ -114,15 +119,15 @@ def test_pdf_dialog_navigation_zoom_and_position_roundtrip(qapp, tmp_path: Path)
         pdf_view._zoom_combo.setCurrentIndex(index)
         qapp.processEvents()
         assert pdf_view.zoom_key == "125"
-        assert pdf_view.view.zoomMode() == QPdfView.ZoomMode.Custom
-        assert abs(pdf_view.view.zoomFactor() - 1.25) < 0.01
+        assert pdf_view.fit_mode is None
+        assert abs(pdf_view.zoom_factor - 1.25) < 0.01
         pdf_view.set_zoom_preset("fit_width")
         qapp.processEvents()
-        assert pdf_view.view.zoomMode() == QPdfView.ZoomMode.FitToWidth
+        assert pdf_view.fit_mode == "fit_width"
 
         pdf_view.go_to_page(1)
         qapp.processEvents()
-        scrollbar = pdf_view.view.verticalScrollBar()
+        scrollbar = pdf_view.scroll_area.verticalScrollBar()
         if scrollbar.maximum() > 0:
             scrollbar.setValue(scrollbar.maximum() // 2)
             qapp.processEvents()
@@ -173,6 +178,101 @@ def test_pdf_dialog_corrupt_and_encrypted_error_states(qapp, tmp_path: Path) -> 
         assert dialog._message_kind == "error"
         assert "已加密" in dialog._message_label.text()
         assert pdf_view.error_text == "PDF 已加密，无法打开"
+    finally:
+        _dispose(dialog, qapp)
+
+
+def test_reader_open_is_async_and_discards_late_result_after_close(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    import time
+
+    import media_library.media_parse as media_parse_module
+    from media_library.ui.features.common.decode_runtime import active_decode_threads
+
+    gate = threading.Event()
+    entered = threading.Event()
+    threads: list[bool] = []
+    main_thread = threading.current_thread()
+    real_load = media_parse_module.load_book_isolated
+
+    def blocked_load(path: Path):
+        entered.set()
+        threads.append(threading.current_thread() is main_thread)
+        gate.wait(5.0)
+        return real_load(path)
+
+    monkeypatch.setattr(media_parse_module, "load_book_isolated", blocked_load)
+    context = _context(tmp_path, "reader-load-async-home")
+    path = _write_txt(tmp_path / "异步载入.txt")
+
+    started = time.monotonic()
+    dialog = ReaderDialog(context, path)
+    dialog.resize(1000, 760)
+    dialog.show()
+    qapp.processEvents()
+    try:
+        assert time.monotonic() - started < 2.0
+        assert dialog.is_loading is True
+        assert dialog.view_state().state == "loading"
+        deadline = time.monotonic() + 3.0
+        while not entered.is_set() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert entered.is_set()
+        assert threads == [False]
+        assert dialog.is_loading is True
+        assert dialog.content is None
+
+        # Closing while the worker load is still running must not block.
+        close_started = time.monotonic()
+        dialog.close()
+        qapp.processEvents()
+        assert time.monotonic() - close_started < 0.5
+        assert dialog.cleanup_done is True
+        gate.set()
+        deadline = time.monotonic() + 5.0
+        while active_decode_threads("reader-load") and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        qapp.processEvents()
+        # The late result is discarded: the closed dialog stays empty.
+        assert dialog.content is None
+        assert dialog.error is None
+    finally:
+        gate.set()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_reader_open_completes_in_worker_thread_and_shows_ready_state(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+
+    import media_library.media_parse as media_parse_module
+
+    threads: list[bool] = []
+    main_thread = threading.current_thread()
+    real_load = media_parse_module.load_book_isolated
+
+    def checked_load(path: Path):
+        threads.append(threading.current_thread() is main_thread)
+        return real_load(path)
+
+    monkeypatch.setattr(media_parse_module, "load_book_isolated", checked_load)
+    context = _context(tmp_path, "reader-load-ready-home")
+    path = _write_txt(tmp_path / "后台载入.txt")
+    dialog = _show(ReaderDialog(context, path), qapp)
+    try:
+        assert threads == [False]
+        assert dialog.is_loading is False
+        assert dialog.error is None
+        assert dialog.content is not None
+        state = dialog.view_state()
+        assert state.state == "ready"
+        assert "后台载入" in state.title
     finally:
         _dispose(dialog, qapp)
 
@@ -353,10 +453,22 @@ def _write_epub_with_toc(path: Path, *, title: str = "目录之书") -> Path:
     return path
 
 
+def _wait_reader_loaded(dialog: ReaderDialog, qapp, *, timeout: float = 20.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while dialog.is_loading and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.004)
+    qapp.processEvents()
+    assert dialog.is_loading is False, "reader dialog did not finish loading"
+
+
 def _show(dialog: ReaderDialog, qapp, *, width: int = 1040, height: int = 780) -> ReaderDialog:
     dialog.resize(width, height)
     dialog.show()
     qapp.processEvents()
+    _wait_reader_loaded(dialog, qapp)
     qapp.processEvents()
     return dialog
 
@@ -1229,7 +1341,11 @@ def test_comic_close_cancels_pending_decode(qapp, tmp_path: Path, monkeypatch) -
     dialog.resize(1100, 800)
     dialog.show()
     qapp.processEvents()
-    assert entered.wait(2.0)
+    deadline = time.monotonic() + 3.0
+    while not entered.is_set() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    assert entered.is_set()
     dialog.close()
     qapp.processEvents()
     assert dialog._shut_down is True

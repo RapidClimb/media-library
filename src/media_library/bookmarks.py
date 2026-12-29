@@ -12,12 +12,8 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
 
-from PIL import Image, UnidentifiedImageError
-
 from .database import Database, escape_like
 from .filters import FILTER_SORTS
-from .image_decode import ImageTooLargeError, open_image_bounded
-from .image_plugins import register_image_plugins
 from .paths import AppPaths
 from .search_index import remove_entity, search_entity_ids, sync_bookmark
 from .tagging import ItemTag, TagError, TagService, descendant_tag_sets
@@ -181,24 +177,14 @@ class BookmarkService:
                 "无法读取选择的图标文件。", code="bookmark.error.icon_invalid"
             ) from exc
         try:
-            register_image_plugins()
-            with open_image_bounded(source) as image:
-                image.verify()
-            with open_image_bounded(source) as source_image:
-                converted = source_image.convert("RGBA")
-                converted.thumbnail(
-                    (BOOKMARK_ICON_SIZE, BOOKMARK_ICON_SIZE), Image.Resampling.LANCZOS
-                )
-                filename = f"{uuid.uuid4().hex}.png"
-                target = self._icon_directory() / filename
-                converted.save(target, "PNG")
-        except (
-            ImageTooLargeError,
-            Image.DecompressionBombError,
-            UnidentifiedImageError,
-            OSError,
-            ValueError,
-        ) as exc:
+            from .media_parse import bookmark_icon_isolated
+            from .media_worker_client import MediaWorkerError
+
+            data = bookmark_icon_isolated(source, size=BOOKMARK_ICON_SIZE)
+            filename = f"{uuid.uuid4().hex}.png"
+            target = self._icon_directory() / filename
+            target.write_bytes(data)
+        except (MediaWorkerError, OSError, ValueError) as exc:
             raise BookmarkError(
                 "图标必须是可读取的图片文件。", code="bookmark.error.icon_invalid"
             ) from exc

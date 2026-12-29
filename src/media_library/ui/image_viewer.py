@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PIL import Image, ImageOps
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -37,8 +36,6 @@ from PySide6.QtWidgets import (
 )
 
 from ..errors import sanitize_error_detail
-from ..image_decode import open_image_bounded
-from ..image_plugins import register_image_plugins
 from ..media_files import MediaFile
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .endfield_polish import polish_endfield, set_text_tone
@@ -65,40 +62,25 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _qimage_from_worker_payload(data: bytes) -> QImage:
+    image = QImage.fromData(data)
+    if image.isNull():
+        raise ValueError("decoded image data is empty")
+    return image.convertToFormat(QImage.Format.Format_RGBA8888).copy()
+
+
 def load_qimage(path: Path) -> QImage:
-    """Decode an image with Pillow (EXIF orientation handled) into a QImage."""
-    register_image_plugins()
-    with open_image_bounded(path) as source_image:
-        image = ImageOps.exif_transpose(source_image)
-        image.load()
-        rgba = image.convert("RGBA")
-        width, height = rgba.size
-        data = rgba.tobytes("raw", "RGBA")
-        return QImage(
-            data,
-            width,
-            height,
-            width * 4,
-            QImage.Format.Format_RGBA8888,
-        ).copy()
+    """Decode an image in the W1 worker (EXIF orientation handled) into a QImage."""
+    from ..media_parse import decode_image_isolated
+
+    return _qimage_from_worker_payload(decode_image_isolated(path, max_side=0))
 
 
 def load_qimage_preview(path: Path, max_side: int = 1600) -> QImage:
-    """Decode a fast bounded preview for very large images (worker thread)."""
-    register_image_plugins()
-    with open_image_bounded(path) as source_image:
-        image = ImageOps.exif_transpose(source_image)
-        image.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
-        rgba = image.convert("RGBA")
-        width, height = rgba.size
-        data = rgba.tobytes("raw", "RGBA")
-        return QImage(
-            data,
-            width,
-            height,
-            width * 4,
-            QImage.Format.Format_RGBA8888,
-        ).copy()
+    """Decode a fast bounded preview for very large images in the W1 worker."""
+    from ..media_parse import decode_image_isolated
+
+    return _qimage_from_worker_payload(decode_image_isolated(path, max_side=max_side))
 
 
 class _DecodeToken:

@@ -238,6 +238,12 @@ def test_corrupt_deflate_cbz_dialog_opens_and_shows_page_error_without_crashing(
 
     dialog = ReaderDialog(context, path)
     try:
+        deadline = time.monotonic() + 20.0
+        while dialog.is_loading and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.004)
+        qapp.processEvents()
+        assert dialog.is_loading is False
         assert dialog.is_comic is True
         assert dialog.error is None
         deadline = time.monotonic() + 10.0
@@ -266,6 +272,11 @@ def test_reader_dialog_wraps_comic_setup_failures_into_error_state(
     monkeypatch.setattr(reader_comic_view, "probe_comic_page_sizes", broken_probe)
     dialog = ReaderDialog(context, path)
     try:
+        deadline = time.monotonic() + 20.0
+        while dialog.is_loading and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.004)
+        qapp.processEvents()
         assert dialog.error is not None
         assert dialog.content is None
         assert dialog.is_comic is False

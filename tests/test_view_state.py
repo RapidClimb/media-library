@@ -312,6 +312,14 @@ def test_reader_parsing_pilot_reports_loading_ready_and_error_states(
         dialog = ReaderDialog(context, book)
         dialog.show()
         qapp.processEvents()
+        import time
+
+        deadline = time.monotonic() + 20.0
+        while dialog.is_loading and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.004)
+        qapp.processEvents()
+        assert dialog.is_loading is False
         ready = dialog.view_state()
         assert isinstance(ready, ViewState)
         assert ready.surface_id == "reader"
@@ -325,7 +333,12 @@ def test_reader_parsing_pilot_reports_loading_ready_and_error_states(
         qapp.processEvents()
 
         broken = ReaderDialog(context, tmp_path / "missing.txt")
+        deadline = time.monotonic() + 20.0
+        while broken.is_loading and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.004)
         qapp.processEvents()
+        assert broken.is_loading is False
         failed = broken.view_state()
         assert failed.state == "error"
         assert failed.error

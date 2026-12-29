@@ -52,7 +52,7 @@ def _show(
     dialog.resize(width, height)
     dialog.show()
     qapp.processEvents()
-    qapp.processEvents()
+    _wait_reader_loaded(dialog, qapp)
     if not dialog._comic_webtoon:
         _wait_comic_loaded(dialog, qapp)
     return dialog
@@ -63,9 +63,18 @@ def _show_path(context, path: Path, qapp, *, width: int = 1100, height: int = 80
     dialog.resize(width, height)
     dialog.show()
     qapp.processEvents()
-    qapp.processEvents()
+    _wait_reader_loaded(dialog, qapp)
     _wait_comic_loaded(dialog, qapp)
     return dialog
+
+
+def _wait_reader_loaded(dialog: ReaderDialog, qapp, *, timeout: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout
+    while dialog.is_loading and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.004)
+    qapp.processEvents()
+    assert dialog.is_loading is False, "reader dialog did not finish loading"
 
 
 def _dispose(dialog: ReaderDialog, qapp) -> None:

@@ -191,7 +191,11 @@ def test_reader_comic_close_and_destroy_do_not_block_on_slow_decode(
     dialog.show()
     qapp.processEvents()
     try:
-        assert entered.wait(2.0)
+        deadline = time.monotonic() + 5.0
+        while not entered.is_set() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert entered.is_set()
         assert active_decode_threads("comic") >= 1
         started_at = time.monotonic()
         dialog.reject()

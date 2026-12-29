@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .image_decode import ImageTooLargeError
 from .media_worker import (
     MAX_REQUEST_FRAME_BYTES,
     MAX_RESPONSE_FRAME_BYTES,
@@ -84,6 +85,22 @@ def _raise_remote_error(error: object) -> None:
         raise SourceTooLarge(detail)
     if kind == "SourceUnsupported":
         raise SourceUnsupported(detail)
+    if kind == "ImageTooLargeError":
+        raw_limit = error.get("image_limit")
+        width: int | None = None
+        height: int | None = None
+        limit = 48_000_000
+        if isinstance(raw_limit, Mapping):
+            raw_width = raw_limit.get("width")
+            raw_height = raw_limit.get("height")
+            raw_pixels = raw_limit.get("limit")
+            if isinstance(raw_width, int) and not isinstance(raw_width, bool):
+                width = raw_width
+            if isinstance(raw_height, int) and not isinstance(raw_height, bool):
+                height = raw_height
+            if isinstance(raw_pixels, int) and not isinstance(raw_pixels, bool) and raw_pixels > 0:
+                limit = raw_pixels
+        raise ImageTooLargeError(width, height, limit)
     if kind == "ValueError":
         raise ValueError(detail)
     if kind == "LookupError":
@@ -407,10 +424,195 @@ class MediaWorkerClient:
             raise MediaWorkerError("invalid local metadata candidate", code="protocol_error")
         return candidate
 
+    def read_lrc(
+        self, path: Path | str, *, timeout: float | None = None
+    ) -> list[tuple[float, str]]:
+        result = self.request("read_lrc", {"path": str(Path(path).resolve())}, timeout=timeout)
+        if not isinstance(result, dict) or not isinstance(result.get("lines"), list):
+            raise MediaWorkerError("invalid lyrics result", code="protocol_error")
+        raw_lines = result["lines"]
+        if len(raw_lines) > 100_000:
+            raise MediaWorkerError("lyrics result too large", code="protocol_error")
+        lines: list[tuple[float, str]] = []
+        for entry in raw_lines:
+            if (
+                not isinstance(entry, list)
+                or len(entry) != 2
+                or isinstance(entry[0], bool)
+                or not isinstance(entry[0], (int, float))
+                or not isinstance(entry[1], str)
+            ):
+                raise MediaWorkerError("invalid lyrics entry", code="protocol_error")
+            lines.append((float(entry[0]), entry[1]))
+        return lines
+
+    def decode_image(
+        self,
+        path: Path | str,
+        *,
+        max_side: int = 0,
+        max_pixels: int = 48_000_000,
+        timeout: float | None = None,
+    ) -> tuple[bytes, str]:
+        result = self.request(
+            "decode_image",
+            {
+                "path": str(Path(path).resolve()),
+                "max_side": int(max_side),
+                "max_pixels": int(max_pixels),
+            },
+            timeout=timeout,
+        )
+        data, mime, _width, _height = _image_result(result, "decode_image")
+        return data, mime
+
+    def image_dhash(
+        self,
+        path: Path | str,
+        *,
+        max_pixels: int = 48_000_000,
+        timeout: float | None = None,
+    ) -> tuple[int, tuple[int, int]]:
+        result = self.request(
+            "image_dhash",
+            {"path": str(Path(path).resolve()), "max_pixels": int(max_pixels)},
+            timeout=timeout,
+        )
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("hash"), int)
+            or isinstance(result.get("hash"), bool)
+            or not isinstance(result.get("width"), int)
+            or not isinstance(result.get("height"), int)
+        ):
+            raise MediaWorkerError("invalid image hash result", code="protocol_error")
+        return int(result["hash"]), (int(result["width"]), int(result["height"]))
+
+    def scan_pages(
+        self,
+        path: Path | str,
+        page_format: str,
+        *,
+        limits: Mapping[str, int],
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        result = self.request(
+            "scan_pages",
+            {
+                "path": str(Path(path).resolve()),
+                "format": page_format,
+                "limits": dict(limits),
+            },
+            timeout=timeout,
+        )
+        if not isinstance(result, dict):
+            raise MediaWorkerError("invalid page scan result", code="protocol_error")
+        return result
+
+    def pdf_probe(self, path: Path | str, *, timeout: float | None = None) -> dict[str, Any]:
+        result = self.request("pdf_probe", {"path": str(Path(path).resolve())}, timeout=timeout)
+        if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+            raise MediaWorkerError("invalid pdf probe result", code="protocol_error")
+        return result
+
+    def pdf_render_page(
+        self,
+        path: Path | str,
+        page: int,
+        *,
+        width: int,
+        height: int,
+        timeout: float | None = None,
+    ) -> tuple[bytes, str] | None:
+        result = self.request(
+            "pdf_render_page",
+            {
+                "path": str(Path(path).resolve()),
+                "page": int(page),
+                "width": int(width),
+                "height": int(height),
+            },
+            timeout=timeout,
+        )
+        if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+            raise MediaWorkerError("invalid pdf render result", code="protocol_error")
+        if result["status"] != "ok":
+            return None
+        data, mime, _width, _height = _image_result(result, "pdf_render_page")
+        return data, mime
+
+    def normalize_cover(
+        self,
+        path: Path | str,
+        *,
+        max_side: int = 640,
+        quality: int = 88,
+        max_pixels: int = 48_000_000,
+        timeout: float | None = None,
+    ) -> bytes:
+        result = self.request(
+            "normalize_cover",
+            {
+                "path": str(Path(path).resolve()),
+                "max_side": int(max_side),
+                "quality": int(quality),
+                "max_pixels": int(max_pixels),
+            },
+            timeout=timeout,
+        )
+        if not isinstance(result, dict) or not isinstance(result.get("data"), str):
+            raise MediaWorkerError("invalid cover result", code="protocol_error")
+        try:
+            return base64.b64decode(result["data"], validate=True)
+        except ValueError as exc:
+            raise MediaWorkerError("invalid cover payload", code="protocol_error") from exc
+
+    def bookmark_icon(
+        self,
+        path: Path | str,
+        *,
+        size: int = 64,
+        max_pixels: int = 48_000_000,
+        timeout: float | None = None,
+    ) -> bytes:
+        result = self.request(
+            "bookmark_icon",
+            {
+                "path": str(Path(path).resolve()),
+                "size": int(size),
+                "max_pixels": int(max_pixels),
+            },
+            timeout=timeout,
+        )
+        if not isinstance(result, dict) or not isinstance(result.get("data"), str):
+            raise MediaWorkerError("invalid icon result", code="protocol_error")
+        try:
+            return base64.b64decode(result["data"], validate=True)
+        except ValueError as exc:
+            raise MediaWorkerError("invalid icon payload", code="protocol_error") from exc
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
             self._terminate_locked()
+
+
+def _image_result(result: object, op: str) -> tuple[bytes, str, int, int]:
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("data"), str)
+        or result.get("mime") not in ("png", "jpeg")
+        or not isinstance(result.get("width"), int)
+        or not isinstance(result.get("height"), int)
+    ):
+        raise MediaWorkerError(f"invalid {op} result", code="protocol_error")
+    try:
+        data = base64.b64decode(result["data"], validate=True)
+    except ValueError as exc:
+        raise MediaWorkerError(f"invalid {op} payload", code="protocol_error") from exc
+    if not data or len(data) > MAX_RESPONSE_FRAME_BYTES:
+        raise MediaWorkerError(f"invalid {op} payload size", code="protocol_error")
+    return data, str(result["mime"]), int(result["width"]), int(result["height"])
 
 
 def _limits_payload(limits: ComicArchiveLimits) -> dict[str, int]:

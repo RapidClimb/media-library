@@ -61,6 +61,18 @@ class PageScanLimits:
     max_image_pixels: int = 48_000_000
 
 
+def _page_scan_limits_payload(limits: PageScanLimits) -> dict[str, int]:
+    """Serialize scan limits for the W1 worker boundary."""
+    return {
+        "max_file_bytes": int(limits.max_file_bytes),
+        "max_pages_per_file": int(limits.max_pages_per_file),
+        "max_archive_entries": int(limits.max_archive_entries),
+        "max_entry_bytes": int(limits.max_entry_bytes),
+        "max_total_uncompressed_bytes": int(limits.max_total_uncompressed_bytes),
+        "max_image_pixels": int(limits.max_image_pixels),
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class PageFileTarget:
     path: Path
@@ -344,11 +356,70 @@ class DuplicatePageScanner:
             raise _FileIssue(ISSUE_UNREADABLE)
         if stat_result.st_size > self.limits.max_file_bytes:
             raise _FileIssue(ISSUE_TOO_LARGE)
-        if target.format == PAGE_FORMAT_PDF:
-            return self._scan_pdf(target, cancel_check)
-        if target.format == PAGE_FORMAT_CBZ:
-            return self._scan_cbz(target, cancel_check)
-        raise _FileIssue(ISSUE_UNREADABLE)
+        if target.format not in (PAGE_FORMAT_PDF, PAGE_FORMAT_CBZ):
+            raise _FileIssue(ISSUE_UNREADABLE)
+        if cancel_check():
+            raise _ScanCancelled
+        from .media_parse import scan_pages_isolated
+
+        payload = scan_pages_isolated(
+            target.path,
+            target.format,
+            limits_payload=_page_scan_limits_payload(self.limits),
+        )
+        return self._file_scan_from_payload(target, payload)
+
+    def _file_scan_from_payload(self, target: PageFileTarget, payload: object) -> _FileScan:
+        if not isinstance(payload, dict):
+            raise _FileIssue(ISSUE_UNREADABLE)
+        file_issue = payload.get("file_issue")
+        if isinstance(file_issue, str):
+            raise _FileIssue(file_issue)
+        pages: list[_ScannedPage] = []
+        raw_pages = payload.get("pages", [])
+        if not isinstance(raw_pages, list):
+            raise _FileIssue(ISSUE_UNREADABLE)
+        for raw in raw_pages:
+            try:
+                fingerprint = raw["fingerprint"]
+                mean_rgb = fingerprint["mean_rgb"]
+                pages.append(
+                    _ScannedPage(
+                        page=self._make_page(
+                            target,
+                            int(raw["page_number"]),
+                            str(raw["page_label"]),
+                            int(raw["width"]),
+                            int(raw["height"]),
+                        ),
+                        fingerprint=_Fingerprint(
+                            blank=bool(fingerprint["blank"]),
+                            pixel_hash=str(fingerprint["pixel_hash"]),
+                            dhash=int(fingerprint["dhash"]),
+                            mean_rgb=(
+                                int(mean_rgb[0]),
+                                int(mean_rgb[1]),
+                                int(mean_rgb[2]),
+                            ),
+                            aspect_ratio=float(fingerprint["aspect_ratio"]),
+                        ),
+                    )
+                )
+            except KeyError, IndexError, TypeError, ValueError:
+                raise _FileIssue(ISSUE_UNREADABLE) from None
+        raw_issues = payload.get("issues", [])
+        if not isinstance(raw_issues, list):
+            raise _FileIssue(ISSUE_UNREADABLE)
+        issues: list[DuplicatePageIssue] = []
+        for raw_issue in raw_issues:
+            if not isinstance(raw_issue, list) or len(raw_issue) != 2:
+                raise _FileIssue(ISSUE_UNREADABLE)
+            issues.append(DuplicatePageIssue(target.path, str(raw_issue[0]), str(raw_issue[1])))
+        return _FileScan(
+            pages,
+            int(payload.get("blank_pages", 0)),
+            _dedupe_issues(issues),
+        )
 
     def _scan_cbz(self, target: PageFileTarget, cancel_check: Callable[[], bool]) -> _FileScan:
         limits = self.limits
@@ -623,3 +694,48 @@ def _qimage_to_rgb(image, qimage_class) -> Image.Image:
     rgb = Image.new("RGB", (width, height), (255, 255, 255))
     rgb.paste(rgba_image.convert("RGB"), mask=rgba_image.getchannel("A"))
     return rgb
+
+
+def scan_page_file_payload(
+    path: Path, page_format: str, limits: PageScanLimits
+) -> dict[str, object]:
+    """Scan one CBZ/PDF file inside the W1 worker and return a JSON-safe payload."""
+    scanner = DuplicatePageScanner(limits=limits)
+    target = PageFileTarget(path=Path(path), format=page_format)
+    try:
+        try:
+            stat_result = target.path.stat()
+        except OSError:
+            raise _FileIssue(ISSUE_UNREADABLE) from None
+        if not target.path.is_file():
+            raise _FileIssue(ISSUE_UNREADABLE)
+        if stat_result.st_size > limits.max_file_bytes:
+            raise _FileIssue(ISSUE_TOO_LARGE)
+        if page_format == PAGE_FORMAT_PDF:
+            scan = scanner._scan_pdf(target, _is_cancelled)
+        elif page_format == PAGE_FORMAT_CBZ:
+            scan = scanner._scan_cbz(target, _is_cancelled)
+        else:
+            raise _FileIssue(ISSUE_UNREADABLE)
+    except _FileIssue as issue:
+        return {"file_issue": issue.kind}
+    return {
+        "blank_pages": scan.blank_pages,
+        "issues": [[issue.kind, issue.detail] for issue in scan.issues],
+        "pages": [
+            {
+                "page_number": item.page.page_number,
+                "page_label": item.page.page_label,
+                "width": item.page.width,
+                "height": item.page.height,
+                "fingerprint": {
+                    "blank": item.fingerprint.blank,
+                    "pixel_hash": item.fingerprint.pixel_hash,
+                    "dhash": item.fingerprint.dhash,
+                    "mean_rgb": list(item.fingerprint.mean_rgb),
+                    "aspect_ratio": item.fingerprint.aspect_ratio,
+                },
+            }
+            for item in scan.pages
+        ],
+    }

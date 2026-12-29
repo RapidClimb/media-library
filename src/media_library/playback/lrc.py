@@ -155,13 +155,15 @@ def find_lrc_file(media_path: str | Path) -> Path | None:
 
 
 def read_lrc(path: str | Path) -> list[LrcLine]:
-    """Read and parse one lyric file; missing or unreadable files yield []."""
+    """Read and parse one lyric file in the W1 worker; failures yield []."""
+    from ..media_parse import read_lrc_isolated
+    from ..media_worker_client import MediaWorkerError
+
     try:
-        data = Path(path).read_bytes()
-    except OSError:
+        return read_lrc_isolated(path)
+    except OSError, ValueError, MediaWorkerError:
         logger.warning("Could not read lyric file %s", path, exc_info=True)
         return []
-    return parse_lrc_bytes(data)
 
 
 def load_lrc_for(media_path: str | Path) -> list[LrcLine]:

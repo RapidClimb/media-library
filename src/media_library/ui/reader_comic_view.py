@@ -44,7 +44,7 @@ from ..comic_layout import (
     visual_page_order,
 )
 from ..errors import sanitize_error_detail
-from ..reader import ReaderError, comic_locator, probe_comic_page_sizes, read_comic_page
+from ..reader import ReaderError, comic_locator
 from .endfield import token_color
 from .endfield_menu import EndfieldMenu
 from .paint_kit import ui_font, widget_token
@@ -54,6 +54,22 @@ from .reader_comic_webtoon_view import ReaderComicWebtoonMixin
 from .reader_view_base import coerce_index
 
 logger = logging.getLogger(__name__)
+
+
+def read_comic_page(path: Path, name: str) -> bytes:
+    """Read one comic page in the W1 worker (kept as a test patch seam)."""
+    from ..media_parse import read_comic_page_isolated
+
+    return read_comic_page_isolated(path, name)
+
+
+def probe_comic_page_sizes(
+    path: Path, pages: tuple[str, ...] | list[str]
+) -> tuple[tuple[int, int] | None, ...]:
+    """Probe comic page sizes in the W1 worker (kept as a test patch seam)."""
+    from ..media_parse import probe_comic_pages_isolated
+
+    return probe_comic_pages_isolated(path, pages).sizes
 
 
 class _ComicPageLabel(QLabel):
@@ -375,7 +391,11 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
 
     # ------------------------------------------------------------------ loading
 
-    def _setup_comic(self, saved: dict[str, object] | None) -> None:
+    def _setup_comic(
+        self,
+        saved: dict[str, object] | None,
+        page_sizes: tuple[tuple[int, int] | None, ...] | None = None,
+    ) -> None:
         content = self._content
         if content is None or not content.pages:
             self._show_message(self._t("reader.empty"), kind="empty")
@@ -384,7 +404,9 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
         if saved is not None and saved.get("kind") == "comic":
             page_index = min(coerce_index(saved.get("index")), len(content.pages) - 1)
         self._page_index = page_index
-        self._comic_page_sizes = probe_comic_page_sizes(self._path, content.pages)
+        if page_sizes is None:
+            page_sizes = probe_comic_page_sizes(self._path, content.pages)
+        self._comic_page_sizes = tuple(page_sizes)
         self._comic_webtoon_cache: OrderedDict[int, QImage] = OrderedDict()
         self._comic_webtoon_pending: dict[int, _DecodeToken] = {}
         self._comic_webtoon_failed: set[int] = set()

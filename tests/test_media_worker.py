@@ -184,6 +184,79 @@ def test_w902_reader_error_keeps_public_exception_type(tmp_path: Path) -> None:
         client.close()
 
 
+def test_w1_image_and_local_document_ops_roundtrip(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from media_library.image_decode import ImageTooLargeError
+    from media_library.media_parse import (
+        bookmark_icon_isolated,
+        decode_image_isolated,
+        image_dhash_isolated,
+        normalize_cover_isolated,
+        parse_local_media_isolated,
+    )
+    from media_library.storage.similar_images import difference_hash_local
+
+    source = tmp_path / "photo.png"
+    Image.new("RGBA", (40, 24), (20, 120, 220, 255)).save(source)
+    nfo = tmp_path / "work.nfo"
+    nfo.write_text("<movie><title>Work</title><plot>Plot</plot></movie>", encoding="utf-8")
+    comic_info = tmp_path / "ComicInfo.xml"
+    comic_info.write_text(
+        "<ComicInfo><Title>Issue</Title><Series>Series</Series></ComicInfo>", encoding="utf-8"
+    )
+    lrc = tmp_path / "track.lrc"
+    lrc.write_text("[ti:Song]\n[00:01.00]line\n", encoding="utf-8")
+    client = MediaWorkerClient(timeout=10.0)
+    try:
+        data, mime = client.decode_image(source, max_pixels=48_000_000)
+        assert mime == "png"
+        with Image.open(io.BytesIO(data)) as decoded:
+            assert decoded.size == (40, 24)
+            assert decoded.convert("RGBA").getpixel((0, 0)) == (20, 120, 220, 255)
+        preview, _mime = client.decode_image(source, max_side=16, max_pixels=48_000_000)
+        with Image.open(io.BytesIO(preview)) as small:
+            assert max(small.size) <= 16
+        with pytest.raises(ImageTooLargeError) as limited:
+            client.decode_image(source, max_pixels=100)
+        assert (limited.value.width, limited.value.height, limited.value.limit) == (40, 24, 100)
+        remote_hash, size = client.image_dhash(source)
+        assert size == (40, 24)
+        assert remote_hash == difference_hash_local(source)[0]
+
+        cover = client.normalize_cover(source, max_side=24, quality=85, max_pixels=48_000_000)
+        with Image.open(io.BytesIO(cover)) as normalized:
+            assert normalized.format == "JPEG"
+            assert max(normalized.size) <= 24
+        icon = client.bookmark_icon(source, size=16, max_pixels=48_000_000)
+        with Image.open(io.BytesIO(icon)) as normalized_icon:
+            assert normalized_icon.format == "PNG"
+            assert max(normalized_icon.size) <= 16
+
+        nfo_candidate = client.parse_local_media(nfo, "nfo_file")
+        assert nfo_candidate is not None
+        assert nfo_candidate["source_id"] == "nfo"
+        assert "Work" in nfo_candidate["fields"].values()
+        comic_candidate = client.parse_local_media(comic_info, "comicinfo_file")
+        assert comic_candidate is not None
+        assert comic_candidate["source_id"] == "comicinfo"
+        assert "Issue" in comic_candidate["fields"].values()
+        lrc_candidate = client.parse_local_media(lrc, "lrc_file")
+        assert lrc_candidate is not None
+        assert lrc_candidate["source_id"] == "lrc"
+        assert "Song" in lrc_candidate["fields"].values()
+    finally:
+        client.close()
+
+    isolated = decode_image_isolated(source, max_side=16)
+    assert isolated.startswith(b"\x89PNG")
+    assert isinstance(image_dhash_isolated(source)[0], int)
+    assert normalize_cover_isolated(source, max_side=16).startswith(b"\xff\xd8")
+    assert bookmark_icon_isolated(source, size=16).startswith(b"\x89PNG")
+    parsed_nfo = parse_local_media_isolated(nfo, "nfo_file")
+    assert parsed_nfo is not None and parsed_nfo[0] == "nfo"
+
+
 def test_w902_thumbnail_and_frozen_entry_contract(tmp_path: Path) -> None:
     from PIL import Image
 

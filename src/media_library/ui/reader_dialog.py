@@ -30,7 +30,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -73,6 +73,39 @@ if TYPE_CHECKING:
     from ..app import AppContext
 
 logger = logging.getLogger(__name__)
+
+
+class _BookLoadBridge(QObject):
+    finished = Signal(object)
+
+
+class _BookLoadTask(QRunnable):
+    """Load and probe a book in the W1 worker outside the GUI thread."""
+
+    def __init__(self, *, generation: int, path: Path, bridge: _BookLoadBridge) -> None:
+        super().__init__()
+        self._generation = generation
+        self._path = Path(path)
+        self._bridge = bridge
+
+    def run(self) -> None:  # QRunnable override
+        content: BookContent | None = None
+        page_sizes: tuple[tuple[int, int] | None, ...] | None = None
+        error: Exception | None = None
+        try:
+            from ..media_parse import load_book_isolated
+
+            content = load_book_isolated(self._path)
+            if content.is_comic and content.pages:
+                from . import reader_comic_view as comic_view_module
+
+                page_sizes = comic_view_module.probe_comic_page_sizes(self._path, content.pages)
+        except Exception as exc:  # a broken file must never crash the worker thread
+            error = exc
+        try:
+            self._bridge.finished.emit((self._generation, content, page_sizes, error))
+        except RuntimeError:
+            pass
 
 
 class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin, CenteredDialog):
@@ -185,6 +218,10 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._comic_pool = decode_pool("comic", max_threads=2)
         self._comic_bridge = _ComicDecodeBridge(self)
         self._comic_bridge.finished.connect(self._on_comic_decode_finished)
+        self._load_generation = 0
+        self._load_pool = decode_pool("reader-load", max_threads=2)
+        self._load_bridge = _BookLoadBridge(self)
+        self._load_bridge.finished.connect(self._on_book_loaded)
         self._pending_text_char: int | None = None
         self._restore_scheduled = False
         self._jump_query = jump_query.strip() if isinstance(jump_query, str) else ""
@@ -236,14 +273,19 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
     def error(self) -> str | None:
         return self._error
 
+    @property
+    def is_loading(self) -> bool:
+        """True while the background worker load or PDF probe is pending."""
+        return self.view_state().state == "loading"
+
     def view_state(self) -> ViewState:
         """Return the parsing UI state pilot for W1 async loading / error (U8)."""
         if self._message_kind == "error":
             state = "error"
         elif self._message_kind == "empty":
             state = "empty"
-        elif self._is_pdf and not self._pdf_ready:
-            state = "loading"
+        elif self._is_pdf:
+            state = "ready" if self._pdf_ready else "loading"
         elif self._content is None:
             state = "loading"
         else:
@@ -522,35 +564,47 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         if self._is_pdf:
             self._setup_pdf()
             return
-        self._message_kind = "loading"
-        try:
-            from ..media_parse import load_book_isolated
+        self._load_generation += 1
+        generation = self._load_generation
+        self._show_message(self._t("lab.state.loading"), kind="loading")
+        self._load_pool.start(
+            _BookLoadTask(generation=generation, path=self._path, bridge=self._load_bridge)
+        )
 
-            content = load_book_isolated(self._path)
-            self._content = content
-            title = content.title or self._path.stem
-            self.setWindowTitle(self._t("reader.window_title", title=title))
-            self._title_label.setText(title)
-            if content.is_empty:
-                self._show_message(self._t("reader.empty"), kind="empty")
-                return
-            saved = self._parse_saved_position()
-            if content.is_comic:
-                self._setup_comic(saved)
-            else:
-                self._setup_text(saved)
-            self._view_generation += 1
-        except ReaderError as exc:
+    def _on_book_loaded(self, payload: object) -> None:
+        if self._shut_down or not isinstance(payload, tuple) or len(payload) != 4:
+            return
+        generation, content, page_sizes, error = payload
+        if generation != self._load_generation:
+            return
+        if error is not None:
             self._content = None
-            self._show_error(exc)
-        except Exception as exc:  # a broken file must never crash the dialog
+            if not isinstance(error, ReaderError):
+                logger.error(
+                    "Unexpected failure while opening %s: %s",
+                    self._path,
+                    to_app_error(error).detail or type(error).__name__,
+                )
+            self._show_error(error)
+            return
+        if not isinstance(content, BookContent):
             self._content = None
-            logger.error(
-                "Unexpected failure while opening %s: %s",
-                self._path,
-                to_app_error(exc).detail or type(exc).__name__,
-            )
-            self._show_error(exc)
+            self._show_error("invalid book payload")
+            return
+        self._content = content
+        title = content.title or self._path.stem
+        self.setWindowTitle(self._t("reader.window_title", title=title))
+        self._title_label.setText(title)
+        if content.is_empty:
+            self._show_message(self._t("reader.empty"), kind="empty")
+            return
+        saved = self._parse_saved_position()
+        if content.is_comic:
+            sizes = page_sizes if isinstance(page_sizes, tuple) else None
+            self._setup_comic(saved, sizes)
+        else:
+            self._setup_text(saved)
+        self._view_generation += 1
 
     def _read_position(self) -> ReadingPosition | None:
         if self._item_id is not None and self._relative_path:
@@ -796,6 +850,10 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._cancel_comic_decode()
         try:
             self._comic_bridge.finished.disconnect(self._on_comic_decode_finished)
+        except RuntimeError, TypeError:
+            pass
+        try:
+            self._load_bridge.finished.disconnect(self._on_book_loaded)
         except RuntimeError, TypeError:
             pass
 

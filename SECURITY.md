@@ -65,7 +65,7 @@
 ## 已知限制
 
 - **DNS 重绑定**：直连或代理绕过时会在连接前本地解析并校验所有地址为公网，但校验与实际连接之间存在 DNS 重绑定窗口；应用未实现连接级 IP 固定。实际经 **HTTPS 代理** 的请求由代理解析目标主机，这是有意的代理兼容边界。
-- **worker 边界与残余直接入口（W1）**：`media_worker.py` 独立子进程已承接阅读器 EPUB / DOCX / CBZ / TXT 首次加载、全文索引文本 / 字幕抽取、缩略图生成、本地元数据归档 / EPUB / 音频候选解析及漫画页读取 / 探测 helper；协议白名单不接受网络 / 凭据 / 任意写路径，环境变量白名单剔除代理与密钥，超时 / 崩溃会 kill 并重启，退出由 `atexit` 清理。它用于崩溃 / 卡死 / 内存隔离，**不是 Windows 权限沙箱**，仍与主程序同用户权限；图片查看 / 对比控件直接解码、QtPdf 视图与重复页扫描、以及主进程内已受 1–2 MiB 大小与线性预算约束的 NFO / ComicInfo / LRC 字节解析仍留在主进程（R-17 跟踪）。
+- **worker 边界与残余直接入口（W1）**：`media_worker.py` 独立子进程承接全部用户不可信媒体解析入口：阅读器 EPUB / DOCX / CBZ / TXT 异步加载与漫画页探测、全文索引文本 / 字幕抽取、缩略图、本地元数据 NFO / ComicInfo / LRC / 归档 / EPUB / 音频候选解析、图片解码与预览、封面归一化、书签图标、相似图片 dHash、重复页 CBZ / PDF 扫描、PDF 离屏 QtPdf 探测 / 页面渲染与 LRC 读取；协议白名单不接受网络 / 凭据 / 任意写路径，环境变量白名单剔除代理与密钥，超时 / 崩溃会 kill 并重启，退出由 `atexit` 清理。它用于崩溃 / 卡死 / 内存隔离，属**非沙箱边界**，**不是 Windows 权限沙箱**，仍与主程序同用户权限。有意保留在主进程的路径：网络提供方返回字节的封面解析（`save_cover_jpeg` / `dlsite_sync`，受 4 MiB / 48 MP 上限约束）、`selfcheck.py` 合成内置图与 QtPdf 可用性 import 检查（非用户文件）、缩略图缓存读取（应用生成的派生缓存）以及 `backup.py` / `portable_metadata.py` / `diagnostics.py` 的应用自有 ZIP 格式；`reader_*`、`duplicate_pages._scan_cbz/_scan_pdf`、`similar_images.difference_hash_local` 与 NFO / LRC 纯解析函数是 worker 内部原语或测试用纯函数，生产不可信入口均经 `media_parse.py` 门面提交 worker。
 - **Pillow 告警**：Pillow 13.0.0 尚无修复版；应用不导入 / 调用 `ImageMath`，所以当前无法通过应用路径触发该向量，但依赖库本身仍带该公告，详见「依赖与供应链」。
 - **未签名构建**：v1.17.2 安装器与便携包未进行 Windows 代码签名；下载后应使用 GitHub Release / `SHA256SUMS.txt` 校验哈希并自行评估 SmartScreen 提示。
 - **代理迁移失败**：Windows 凭据管理器写入失败时旧内联代理 userinfo 可能保留在旧 `config.json` 直到下次成功迁移（本地已记录 R-15）；完整备份、诊断与日志已脱敏。

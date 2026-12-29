@@ -340,4 +340,5 @@ git add <变更文件>
   2. 在 `MediaWorkerClient` 增加带结果校验的公开方法，并在 `media_parse.py` 暴露门面；错误保留 `ReaderError` / `SourceTooLarge` / `SourceUnsupported` 等既有类型，父进程负责脱敏与 UI 反馈。
   3. 协议是 4 字节大端长度前缀 + UTF-8 JSON（请求 ≤ 1 MiB、响应 ≤ 16 MiB），带 `protocol_version`、`request_id`、`op`、`params`；不要回传无上限 blob，临时文件只能由父进程写入其缓存目录。
   4. 冻结入口：开发态 `python -m media_library.media_worker`，冻结态 `MediaLibrary --media-worker`（`app.main` 在创建 QApplication 前识别）；新增模块必须加入 `packaging/media_library.spec` hiddenimports。
-  5. 测试：协议 / 版本 / 未知 op / 超限 / 路径校验、超时 kill 与崩溃后重启、并发、输出预算、与直调解析结果一致性；worker 是崩溃 / 资源隔离边界，不是 OS 权限沙箱，不得宣称安全沙箱。
+  5. 测试：协议 / 版本 / 未知 op / 超限 / 路径校验、超时 kill 与崩溃后重启、并发、输出预算、与直调解析结果一致性；worker 是崩溃 / 资源隔离边界，不是 OS 权限沙箱，不得宣称安全沙箱。现有白名单操作：`ping` / `load_book` / `extract_source` / `read_comic_page` / `probe_comic_pages` / `render_thumbnail` / `parse_local_media` / `decode_image` / `image_dhash` / `scan_pages` / `pdf_probe` / `pdf_render_page` / `normalize_cover` / `bookmark_icon` / `read_lrc`；`parse_local_media` 支持 `nfo_file` / `comicinfo_file` / `lrc_file` 等 kind。
+  6. 不迁移范围：仅用户不可信媒体走 worker；网络提供方响应字节、自检合成内置资源、派生缓存读取与应用自有备份 / 导出 ZIP 可留在主进程，但须在 `SECURITY.md` 写明理由与输入上限。

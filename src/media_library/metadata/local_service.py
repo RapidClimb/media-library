@@ -17,20 +17,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..database import Database
-from ..filesystem import entry_stat, regular_file_stat
+from ..filesystem import entry_stat
 from ..path_identity import natural_key
 from ..paths import AppPaths
 from ..settings import AppSettings
 from .derivation import MetadataRuleService
 from .local_sources import (
     AUDIO_EXTENSIONS,
-    MAX_TEXT_BYTES,
-    MAX_XML_BYTES,
     LocalMetadataCandidate,
     discover_local_cover,
-    parse_comic_info,
-    parse_lrc,
-    parse_nfo,
     resolve_local_cover_path,
 )
 from .service import ApplyResult, MetadataService
@@ -46,7 +41,7 @@ def _isolated_local_candidate(path: Path, kind: str) -> LocalMetadataCandidate |
 
     try:
         payload = parse_local_media_isolated(path, kind)
-    except MediaWorkerError:
+    except MediaWorkerError, OSError, ValueError:
         return None
     if payload is None:
         return None
@@ -178,18 +173,6 @@ class LocalMetadataService:
     def _casefold_map(names: list[str]) -> dict[str, str]:
         return {name.casefold(): name for name in names}
 
-    @staticmethod
-    def _read_limited(path: Path, limit: int) -> bytes | None:
-        info = regular_file_stat(path)
-        if info is None or info.st_size > limit:
-            return None
-        try:
-            with path.open("rb") as handle:
-                data = handle.read(limit + 1)
-        except OSError:
-            return None
-        return data if len(data) <= limit else None
-
     def _collect_candidates(
         self,
         item,
@@ -211,21 +194,17 @@ class LocalMetadataService:
             root_files=root_files,
         )
         if nfo_name:
-            data = self._read_limited(parent_path / nfo_name, MAX_TEXT_BYTES)
-            if data is not None:
-                candidate = parse_nfo(data, nfo_name)
-                if candidate is not None:
-                    candidates.append(candidate)
+            candidate = _isolated_local_candidate(parent_path / nfo_name, "nfo_file")
+            if candidate is not None:
+                candidates.append(candidate)
 
         # 2. ComicInfo.xml (loose folder file or archive member)
         if is_folder:
             comic_name = root_map.get("comicinfo.xml")
             if comic_name:
-                data = self._read_limited(item_path / comic_name, MAX_XML_BYTES)
-                if data is not None:
-                    candidate = parse_comic_info(data, comic_name)
-                    if candidate is not None:
-                        candidates.append(candidate)
+                candidate = _isolated_local_candidate(item_path / comic_name, "comicinfo_file")
+                if candidate is not None:
+                    candidates.append(candidate)
         elif _extension(item.name) in {"cbz", "zip"}:
             candidate = _isolated_local_candidate(item_path, "comic_archive")
             if candidate is not None:
@@ -269,11 +248,9 @@ class LocalMetadataService:
             lrc_name = root_map.get(f"{stem}.lrc".casefold())
             lrc_path = parent_path / lrc_name if lrc_name else None
         if lrc_path is not None and lrc_name is not None:
-            data = self._read_limited(lrc_path, 65_536)
-            if data is not None:
-                lrc_candidate = parse_lrc(data, lrc_name)
-                if lrc_candidate is not None:
-                    candidates.append(lrc_candidate)
+            lrc_candidate = _isolated_local_candidate(lrc_path, "lrc_file")
+            if lrc_candidate is not None:
+                candidates.append(lrc_candidate)
 
         # 6. Filename / directory regex derivation rules
         candidates.extend(self.rules.matching_candidates(item_name=item.name, item_stem=stem))

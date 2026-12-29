@@ -136,21 +136,44 @@ def save_cover_jpeg(data: bytes, destination: Path) -> bool:
         return False
 
 
+def _write_atomic_bytes(destination: Path, data: bytes) -> bool:
+    destination = Path(destination)
+    temporary = destination.with_name(
+        f".{destination.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_bytes(data)
+        os.replace(temporary, destination)
+        return True
+    except OSError:
+        logger.info("Could not store cover image at %s", destination)
+        return False
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def save_cover_from_path(source: Path, destination: Path) -> bool:
-    """Read a user-selected image file and atomically write a normalized JPEG."""
+    """Read a user-selected image file and atomically write a normalized JPEG.
+
+    The untrusted image decode and normalization run inside the W1 worker.
+    """
     source = Path(source)
     try:
         if not source.is_file() or source.stat().st_size > MAX_MANUAL_COVER_BYTES:
             return False
-        register_image_plugins()
-        with open_image_bounded(source) as image:
-            image.load()
-            if image.width <= 0 or image.height <= 0:
-                return False
-            return _store_cover_image(image, Path(destination))
+        from ..media_parse import normalize_cover_isolated
+        from ..media_worker_client import MediaWorkerError
+
+        data = normalize_cover_isolated(source, max_side=MAX_COVER_SIDE, quality=88)
+        return _write_atomic_bytes(Path(destination), data)
     except (
         ImageTooLargeError,
         UnidentifiedImageError,
+        MediaWorkerError,
         OSError,
         ValueError,
         Image.DecompressionBombError,
