@@ -29,7 +29,7 @@
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**288**（其中 `ui/`：**162**）
-- `tests/test_*.py` 测试文件：**193**
+- `tests/test_*.py` 测试文件：**194**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-28）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -73,6 +73,7 @@
 - 阶段 4A 扩展设计 Token（2026-12-29，U10）：`ui/features/theme/spec.py` 新增不可变 `LayoutSpec`（窗口 / 侧栏 / 页头 / 详情宽度、卡片与网格尺寸、切角、边框 / 选中 / 焦点 / 强调条 / 命中区、零圆角零阴影、对话框节奏、密度 `compact` 与控件 / 行高）与 `BreakpointSpec`（游戏网格 540 / 900、窄窗口 1120），`ThemeMotion` 扩展缓动控制点 / 淡入起点 / 退出下限；`paint_kit` / `main_window_chrome` / `library_grid_view` / `game_fullscreen_cards`（含 `responsive_columns`）/ `main_window` / `endfield_chrome` / `endfield_buttons` / `endfield_style` / `motion` 改读集中 token，组件目录 `manifest.json` 增加 `layout_tokens` 快照且 18 组仍 0 finding；新增 `tests/test_design_tokens.py` 5 项与评审规则（禁止新增裸布局魔数）；不改数据库 / 设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A ThemeManager 与统一重绘通知（2026-12-29，U12）：新增 `ui/features/theme/manager.py::ThemeManager` 与 `theme.py::theme_manager` 单一切换入口，切换时清空主题派生缓存、发出 `theme_changed` 信号并以弱引用通知注册组件，已销毁 QObject 与监听异常隔离；MainWindow / SettingsDialog / AppShell / 组件目录接入生命周期注销，`set_active_theme` / `active_theme` / `token_color` / `card_palette` 旧 API 兼容；新增 `tests/test_theme_manager.py` 6 项，组件目录 18 组仍 0 finding；不改数据库 / 设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A 统一错误与状态反馈（2026-12-29，U7）：新增 `ui/features/common/error_presenter.py::ErrorPresenter`（三语消息 + 脱敏 detail、对话框 / 内联条 / 状态反馈、重试 / 取消回调、PlainText 与无障碍名称描述、可注入 fake `dialog_runner`），迁移设置保存、设置存储备份恢复导入导出诊断、元数据导入、更新检查、全文索引失败、导入预览、阅读器、图片查看 / 图片页、游戏启动、移动计划与媒体打开错误路径，保留重试并记录待迁移清单；新增 `tests/test_ui_error_presenter.py` 6 项与定向回归 176 passed；不改数据库 / 设置 / 界面状态 schema、locale 键（各 2,397）或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
+- 阶段 4A 公共 UI 测试驱动（2026-12-29，U2）：新增 test-only `tests/support/page_driver.py::PageDriver`（语义快照 / 动作 / 文本 / 公开信号 / 公开导航 / 生命周期，未知动作与缺失能力抛 `PageDriverError`），`test_shell_chrome.py` 的 `UnavailablePage` 与 `ImageBrowserWidget` 试点测试迁移到 Driver 且保持等价语义，新增 `tests/test_page_driver.py` 4 项，私有引用基线保持 6,398 不增加；不改数据库 / 设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 

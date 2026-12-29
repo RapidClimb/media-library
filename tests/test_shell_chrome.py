@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from PySide6.QtWidgets import QApplication
+from support.page_driver import PageDriver
 from support.world import TestWorld
 
 from media_library.ui.features.images import ImageBrowserWidget
@@ -158,41 +159,38 @@ def test_unavailable_page_renders_through_app_shell_and_keeps_action_signals(
         page.show()
         qapp.processEvents()
         try:
+            driver = PageDriver(page)
             assert isinstance(page.chrome_shell, AppShell)
-            model = page.chrome_model
-            assert model.surface_id == "unavailable"
-            assert model.title_key == "nav.unavailable"
+            model = driver.snapshot
+            assert driver.surface_id == "unavailable"
+            assert driver.title_key == "nav.unavailable"
             assert model.eyebrow_key == "nav.organize"
             assert model.layout == "inline"
-            assert model.state == "empty"
-            assert model.available_commands == frozenset({"nav.unavailable"})
-            assert [action.action_id for action in model.secondary_actions] == [
-                "relocate",
-                "roots",
-                "activity",
-            ]
+            assert driver.state_name == "empty"
+            assert driver.available_commands == frozenset({"nav.unavailable"})
+            assert driver.action_ids() == ("relocate", "roots", "activity")
             assert page.view_snapshot() is model
-            assert page.chrome_shell.summary_label.text().startswith("暂不可用 0 项")
-            assert page.chrome_shell.button("relocate").text() == "重新定位…"
+            assert driver.summary_text().startswith("暂不可用 0 项")
+            assert driver.action_text("relocate") == "重新定位…"
 
             calls: list[str] = []
-            page.relocateRequested.connect(lambda: calls.append("relocate"))
-            page.rootsRequested.connect(lambda: calls.append("roots"))
-            page.activityRequested.connect(lambda: calls.append("activity"))
+            driver.connect_signal("relocateRequested", lambda: calls.append("relocate"))
+            driver.connect_signal("rootsRequested", lambda: calls.append("roots"))
+            driver.connect_signal("activityRequested", lambda: calls.append("activity"))
             for action_id in ("relocate", "roots", "activity"):
-                page.chrome_shell.button(action_id).click()
+                assert driver.click(action_id) is True
             qapp.processEvents()
             assert calls == ["relocate", "roots", "activity"]
-            assert model.state == "empty"
+            assert driver.state_name == "empty"
 
             world.context.translator.set_language("en")
-            page.retranslate()
+            driver.retranslate()
             qapp.processEvents()
-            assert page.chrome_shell.button("relocate").text() == "Relocate…"
-            assert page.chrome_model.surface_id == "unavailable"
-            assert page.chrome_shell.summary_label.text().startswith("Unavailable 0")
-            page.apply_theme()
-            page.dispose()
+            assert driver.action_text("relocate") == "Relocate…"
+            assert driver.surface_id == "unavailable"
+            assert driver.summary_text().startswith("Unavailable 0")
+            driver.apply_theme()
+            driver.dispose()
         finally:
             page.close()
             page.deleteLater()
@@ -220,49 +218,45 @@ def test_image_page_renders_through_app_shell_lazily_and_maps_actions(
         page.show()
         qapp.processEvents()
         try:
+            driver = PageDriver(page)
             assert isinstance(page.chrome_shell, AppShell)
-            root_model = page.chrome_model
-            assert root_model.surface_id == "images"
-            assert root_model.title_key == "image.page.root_title"
+            root_model = driver.snapshot
+            assert driver.surface_id == "images"
+            assert driver.title_key == "image.page.root_title"
             assert root_model.layout == "stacked"
-            assert root_model.heading_visible is False
-            assert page.chrome_shell.heading_label.text() == "全部图片"
-            assert page.chrome_shell.isHidden() is True
-            assert page.chrome_shell.button("back").text() == "返回上级"
+            assert driver.heading_visible is False
+            assert driver.heading_text() == "全部图片"
+            assert driver.shell_visible() is False
+            assert driver.action_text("back") == "返回上级"
             assert page.view_snapshot() is root_model
 
-            page.show_collection(album.id)
+            driver.open_collection(album.id)
             qapp.processEvents()
-            album_model = page.chrome_model
-            assert album_model.surface_id == "images"
-            assert album_model.heading_visible is True
-            assert "全部图片" in page.chrome_shell.heading_label.text()
-            assert "Trips" in page.chrome_shell.heading_label.text()
-            assert page.chrome_shell.isHidden() is False
-            assert [action.action_id for action in album_model.secondary_actions] == [
-                "back",
-                "compare",
-                "hidden",
-                "add",
-            ]
-            assert page.chrome_shell.button("back").isVisible() is True
-            assert page.chrome_shell.button("add").isVisible() is True
-            assert page.chrome_shell.button("compare").isEnabled() is False
-            assert page.chrome_shell.summary_label.isVisible() is True
+            album_model = driver.snapshot
+            assert driver.surface_id == "images"
+            assert driver.heading_visible is True
+            assert "全部图片" in driver.heading_text()
+            assert "Trips" in driver.heading_text()
+            assert driver.shell_visible() is True
+            assert driver.action_ids() == ("back", "compare", "hidden", "add")
+            assert album_model.action("back").visible is True
+            assert driver.action_text("back") == "返回上级"
+            assert driver.action_enabled("compare") is False
+            assert driver.summary_visible is True
 
-            page.chrome_shell.button("back").click()
+            assert driver.click("back") is True
             qapp.processEvents()
             assert page.current_album is None
-            assert page.chrome_model.heading_visible is False
-            assert page.chrome_shell.button("back").isHidden() is True
+            assert driver.heading_visible is False
+            assert driver.action("back").visible is False
 
             context.translator.set_language("en")
-            page.retranslate()
+            driver.retranslate()
             qapp.processEvents()
-            assert page.chrome_shell.button("back").text() == "Back"
-            assert page.chrome_model.heading_visible is False
-            page.apply_theme()
-            page.dispose()
+            assert driver.action_text("back") == "Back"
+            assert driver.heading_visible is False
+            driver.apply_theme()
+            driver.dispose()
         finally:
             page.close()
             page.deleteLater()
@@ -290,16 +284,13 @@ def test_pilot_pages_accept_injected_shell_variant_without_private_window_state(
         page.show()
         qapp.processEvents()
         try:
+            driver = PageDriver(page)
             assert isinstance(page.chrome_shell, StackedShell)
             assert page.chrome_shell.layout_kind == "stacked"
-            assert page.chrome_shell.visible_action_ids() == (
-                "relocate",
-                "roots",
-                "activity",
-            )
+            assert driver.action_ids() == ("relocate", "roots", "activity")
             signals: list[str] = []
-            page.activityRequested.connect(lambda: signals.append("activity"))
-            page.chrome_shell.button("activity").click()
+            driver.connect_signal("activityRequested", lambda: signals.append("activity"))
+            assert driver.click("activity") is True
             qapp.processEvents()
             assert signals == ["activity"]
             assert page.chrome_shell.parent() is page

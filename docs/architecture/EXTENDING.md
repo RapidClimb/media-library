@@ -21,7 +21,7 @@
   - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
   - `ui/features/theme/spec.py` / `manager.py`：不可变 `ThemeSpec` / `ThemeRegistry` / `DEFAULT_THEME_REGISTRY` / `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`，以及 U10 的 `LayoutSpec` / `BreakpointSpec` / `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 与 U12 `ThemeManager`（单一切换入口、弱引用注册 / 注销、缓存失效）；`ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py` 保留旧主题 token 与字体 / 间距读取 API，名称统一经注册表解析，迁移模块的布局常量由 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 派生。
-  - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。
+  - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。`tests/support/page_driver.py` 提供仅测试用的 `PageDriver` / `PageActionView` / `PageDriverError`（U2）：通过公开 `view_snapshot()` / `view_state()` 语义快照、公开 `chrome_shell` 文本 / 按钮接口、公开页面方法与公开信号驱动 / 观察页面，不暴露页面内部控件；已迁移 `test_shell_chrome.py` 的两个 U1 试点页面与新增 `test_page_driver.py`。
   - `ui/features/common/error_presenter.py`：`ErrorPresenter` / `ErrorScope` / `ErrorAction`（U7，唯一错误与状态反馈入口；详见 §4.1 与 DECISIONS §25）。
 - **尚未实现、不要在文档或代码中假设可用的契约**：
   - 除上述已落地能力外，无；后续 U2 `PageDriver` / U8 `ViewState` 在对应任务完成前不得在文档或代码中假造接口。现有 `theme_manager` 统一入口（`set_active_theme` / `apply_app_style` 兼容适配，缓存失效，Qt `theme_changed` 信号 + 弱引用 `register(component, callback)` 组件通知，`dispose` / 关闭清理自动注销）与 `ErrorPresenter` 已实现，不得再新增旁路实现或半成品注册表。
@@ -249,7 +249,19 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 - `scripts/check_architecture.py --check` 守卫 UI 直接 SQL / 阻塞 I/O、平铺 UI 模块与功能切片、新增 mixin、私有控件测试引用基线、`MainWindowMixinBase` 的 `Any` 声明以及公共异常 / DTO 约束；基线 `scripts/architecture_baseline.json` 只能下降不能增加，私有引用基线与未来的 U11 共用同一份数据。确需调整基线时用 `--write-baseline` 并审查差异，不要手改 JSON 放宽限制。
 - 三语文件 `src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符一致；禁止 `·`（U+00B7）中间点（日文允许 `・`）；日语废弃写法 0 命中且片假名字符占比 ≤20%，遵循 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)。
 - 无障碍：新交互控件设置可翻译的 `accessibleName` / `toolTip`，键盘可聚焦可达，快捷键与说明从命令注册表 / locale 派生；新增界面需覆盖三语 × 双主题及最小 / 常规尺寸布局审计。
+- 测试驱动（U2）：UI 测试优先通过 `tests/support/page_driver.py::PageDriver(page)` 驱动和观察页面，不新增 `window._xxx` / `dialog._xxx` 私有属性引用（`scripts/check_architecture.py` 私有引用基线只降不升）。Driver 暴露语义状态（`surface_id` / `title_key` / `state_name` / `selection` / `available_commands` / `heading_visible` / `summary_visible`）、动作查询（`action` / `action_ids` / `action_text` / `action_enabled`）、`click(action_id)`（禁用动作返回 `False` 不点击，未知动作抛 `PageDriverError`）、`summary_text()` / `heading_text()` / `shell_visible()`、`connect_signal(公开信号名, callback)`、`open_collection()` / `open_root()` 与 `retranslate()` / `apply_theme()` / `dispose()`；示例已用于 `tests/test_page_driver.py`。需要像素审计时仅用少量布局审计 helper，不在 Driver 暴露内部 widget。
 - 假扩展只存在于 `tests/`：假分类只通过 `CategoryRegistry.with_spec` 建隔离注册表；假命令只在测试自建 `CommandRegistry` 注册；测试 fake 不进入生产常量、不写真实配置 / 凭据 / 媒体目录。
+
+```python
+from support.page_driver import PageDriver
+
+driver = PageDriver(page)
+assert driver.surface_id == "unavailable"
+assert driver.action_text("relocate") == "重新定位…"
+driver.connect_signal("relocateRequested", lambda: calls.append("relocate"))
+assert driver.click("relocate") is True
+driver.retranslate()
+```
 
 **禁止**
 
