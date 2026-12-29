@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..library import LibraryItem
+from .cover_loader import CoverArtLoader
 from .features.theme import DEFAULT_BREAKPOINTS
 from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .paint_kit import (
@@ -64,6 +65,7 @@ class GameFullscreenCard(QAbstractButton):
         unavailable_text: str,
         accessible_text: str,
         active: bool,
+        cover_loader: CoverArtLoader | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -76,9 +78,7 @@ class GameFullscreenCard(QAbstractButton):
         self._active = active
         self._selected = False
         self._hovered = False
-        self._cover = QPixmap(item.cover_path) if item.cover_path else QPixmap()
-        self._cover_cache: QPixmap | None = None
-        self._cover_cache_size: tuple[int, int] | None = None
+        self._cover_loader = cover_loader
         self.setCheckable(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -131,17 +131,18 @@ class GameFullscreenCard(QAbstractButton):
         super().leaveEvent(event)
 
     def _cover_for(self, width: int, height: int) -> QPixmap:
-        if self._cover.isNull() or width <= 0 or height <= 0:
+        if self._cover_loader is None or not self.item.cover_path or width <= 0 or height <= 0:
             return QPixmap()
-        if self._cover_cache_size != (width, height) or self._cover_cache is None:
-            self._cover_cache = self._cover.scaled(
-                width,
-                height,
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self._cover_cache_size = (width, height)
-        return self._cover_cache
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        pixmap = self._cover_loader.lookup(
+            self.item.cover_path,
+            width,
+            height,
+            fit="cover",
+            use_thumbnail=True,
+            device_pixel_ratio=dpr,
+        )
+        return pixmap if pixmap is not None and not pixmap.isNull() else QPixmap()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
@@ -162,13 +163,9 @@ class GameFullscreenCard(QAbstractButton):
         cover_height = int(geometry.cover.height())
         cover_rect = geometry.cover.toRect()
         painter.fillRect(cover_rect, QColor(palette["cover_bg"]))
-        cover = self._cover_for(card_width := width, cover_height)
+        cover = self._cover_for(width, cover_height)
         if not cover.isNull():
-            source_x = max(0, (cover.width() - card_width) // 2)
-            source_y = max(0, (cover.height() - cover_height) // 2)
-            painter.drawPixmap(
-                cover_rect, cover, QRect(source_x, source_y, card_width, cover_height)
-            )
+            painter.drawPixmap(cover_rect, cover)
         else:
             placeholder_font = ui_font(38, 800)
             painter.setFont(placeholder_font)

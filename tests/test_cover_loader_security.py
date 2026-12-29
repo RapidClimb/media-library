@@ -7,8 +7,10 @@ from pathlib import Path
 
 from PySide6.QtGui import QColor, QImage
 
+from media_library.library import LibraryItem
 from media_library.ui.branding import BRAND_MARK_FILE, BRANDING_DIR
 from media_library.ui.cover_loader import CoverArtLoader, decode_cover_art
+from media_library.ui.game_fullscreen_cards import GameFullscreenCard
 
 
 def _save(path: Path, color: str, size: tuple[int, int] = (120, 90)) -> Path:
@@ -102,4 +104,69 @@ def test_cover_loader_without_thumbnails_never_decodes_original_media(qapp, tmp_
             time.sleep(0.01)
         assert loader.lookup(source, 40, 30) is None
     finally:
+        loader.shutdown()
+
+
+def test_fullscreen_card_reads_local_cover_only_through_thumbnail_loader(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    raw_cover = _save(tmp_path / "raw-cover.png", "#cc2222", (120, 90))
+    item = LibraryItem(
+        id=1,
+        root_id=1,
+        category="games",
+        relative_path="Game",
+        name="Game",
+        title="Game",
+        kind="folder",
+        size_bytes=None,
+        modified_ns=None,
+        indexed_at="",
+        is_missing=False,
+        availability="available",
+        root_path=str(tmp_path),
+        full_path=str(tmp_path / "Game"),
+        cover_path=str(raw_cover),
+    )
+    calls: list[tuple[str, int, int, dict[str, object]]] = []
+
+    def fake_lookup(
+        self: CoverArtLoader,
+        source: object,
+        width: int,
+        height: int,
+        **kwargs: object,
+    ) -> None:
+        del self
+        calls.append((str(source), int(width), int(height), dict(kwargs)))
+        return None
+
+    monkeypatch.setattr(CoverArtLoader, "lookup", fake_lookup)
+    loader = CoverArtLoader()
+    card = GameFullscreenCard(
+        0,
+        item,
+        status_text="",
+        last_started_text="",
+        total_text="",
+        unavailable_text="",
+        accessible_text="tile",
+        active=False,
+        cover_loader=loader,
+    )
+    card.resize(300, 300)
+    try:
+        image = QImage(card.size(), QImage.Format.Format_ARGB32)
+        image.fill(QColor(0, 0, 0, 0))
+        card.render(image)
+        assert calls
+        source, width, height, kwargs = calls[0]
+        assert source == item.cover_path
+        assert width > 0 and height > 0
+        assert kwargs.get("use_thumbnail") is True
+        # With no thumbnail decoded, the raw red original must not be painted.
+        assert image.pixelColor(150, 50) != QColor("#cc2222")
+    finally:
+        card.close()
+        card.deleteLater()
         loader.shutdown()

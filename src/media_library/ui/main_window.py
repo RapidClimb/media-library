@@ -41,6 +41,7 @@ from .branding import make_app_icon
 from .collections_workspace import CollectionsWorkspacePage
 from .command_registry import SURFACE_NAV, CommandContext, CommandRegistry
 from .controllers import CatalogController, ScanController, SelectionController
+from .cover_loader import CoverArtLoader
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
@@ -240,6 +241,11 @@ class MainWindow(
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
         self._delegate.thumbnails = getattr(context, "thumbnails", None)
+        self._detail_cover_loader = CoverArtLoader(parent=self)
+        self._detail_cover_loader.thumbnails = getattr(context, "thumbnails", None)
+        self._detail_cover_loader.changed.connect(self._on_detail_cover_ready)
+        self._detail_cover_request: tuple[str, int, int, bool, float] | None = None
+        self._detail_cover_placeholder = ""
 
         self.setWindowIcon(make_app_icon())
         theme_manager.set_theme(self._settings.theme)
@@ -897,6 +903,7 @@ class MainWindow(
         self._startup_timer.stop()
         self._unavailable_timer.stop()
         self._task_center.shutdown()
+        self._detail_cover_loader.shutdown()
         self._watcher.stop()
         self._dispose_theme_listener()
         self._dispose_surface_pages()

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..games import is_game_launch_candidate
 from ..library import LibraryItem
+from .cover_loader import CoverArtLoader
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState
 from .dialog_utils import exec_and_release
@@ -72,6 +73,9 @@ class GameFullscreenDialog(CenteredDialog):
         )
         self._items = [item for item in items if item.category == "games"]
         self._cards: list[GameFullscreenCard] = []
+        self._cover_loader = CoverArtLoader(parent=self)
+        self._cover_loader.thumbnails = getattr(context, "thumbnails", None)
+        self._cover_loader.changed.connect(self._on_cover_ready)
         self._selected_index = 0 if self._items else -1
         self._focused_card_index = self._selected_index
         self._gamepad_timer = QTimer(self)
@@ -85,6 +89,7 @@ class GameFullscreenDialog(CenteredDialog):
         self.resize(1120, 760)
         self._build_ui()
         self.register_cleanup(self._gamepad_timer.stop, name="game_fullscreen.gamepad_timer")
+        self.register_cleanup(self._cover_loader.shutdown, name="game_fullscreen.cover_loader")
         polish_endfield(self)
         self._select_index(self._selected_index)
 
@@ -185,6 +190,7 @@ class GameFullscreenDialog(CenteredDialog):
                 unavailable_text=unavailable_text,
                 accessible_text=accessible,
                 active=active,
+                cover_loader=self._cover_loader,
             )
             card.clicked.connect(lambda _checked=False, i=index: self._select_index(i))
             card.cardFocused.connect(self._on_card_focused)
@@ -260,6 +266,10 @@ class GameFullscreenDialog(CenteredDialog):
     def _on_card_focused(self, index: int) -> None:
         self._focused_card_index = int(index)
         self._select_index(index)
+
+    def _on_cover_ready(self) -> None:
+        for card in self._cards:
+            card.update()
 
     def _selected_stats_text(self, item: LibraryItem) -> str:
         t = self._t
