@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..errors import sanitize_error_detail, to_app_error
+from ..errors import to_app_error
 from ..import_preview import (
     ImportCandidate,
     ImportCommitResult,
@@ -37,6 +37,7 @@ from ..import_preview import (
 from ..library import FOLDER_CATEGORIES
 from .dialog_base import ToolDialog
 from .endfield_polish import polish_endfield
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .import_preview_dialog_build import ImportPreviewDialogBuildMixin
 
 if TYPE_CHECKING:
@@ -337,12 +338,11 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         if self._closing or not self._alive():
             return
         self._summary_label.setText(self._t("import_preview.summary.none"))
-        self._show_status(
-            self._t(
-                "import_preview.analyze_failed",
-                detail=sanitize_error_detail(message),
-            ),
-            error=True,
+        ErrorPresenter(self._t).present(
+            message,
+            scope=ErrorScope.INLINE,
+            target=lambda text: self._show_status(text, error=True),
+            message_key="import_preview.analyze_failed",
         )
         self._update_action_buttons()
 
@@ -744,9 +744,11 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
             return
         self._last_result = None
         self._update_action_buttons()
-        self._show_status(
-            self._t("import_preview.import_failed", detail=sanitize_error_detail(message)),
-            error=True,
+        ErrorPresenter(self._t).present(
+            message,
+            scope=ErrorScope.INLINE,
+            target=lambda text: self._show_status(text, error=True),
+            message_key="import_preview.import_failed",
         )
 
     def _show_result(self, result: ImportCommitResult) -> None:

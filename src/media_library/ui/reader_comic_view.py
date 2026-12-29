@@ -43,6 +43,7 @@ from ..comic_layout import (
     normalize_comic_choice,
     visual_page_order,
 )
+from ..errors import sanitize_error_detail
 from ..reader import ReaderError, comic_locator, probe_comic_page_sizes, read_comic_page
 from .endfield import token_color
 from .endfield_menu import EndfieldMenu
@@ -263,7 +264,7 @@ class _ComicDecodeTask(QRunnable):
                 self._target,
                 None,
                 original,
-                str(exc),
+                sanitize_error_detail(str(exc)) or type(exc).__name__,
                 failed_name,
             )
         if self._token.cancelled:
@@ -806,7 +807,9 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
             if error or scaled is None or not isinstance(scaled, QImage) or scaled.isNull():
                 self._page_pixmap = None
                 self._page_image = None
-                self._page_load_error = str(error) if error else "invalid image data"
+                self._page_load_error = (
+                    sanitize_error_detail(str(error)) if error else "invalid image data"
+                )
                 self._scaled_target = None
                 content = self._content
                 if failed_name:

@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from ..diagnostics import build_diagnostic_bundle, write_diagnostic_bundle
-from ..errors import ErrorInfo, format_error_for_user, sanitize_error_detail
+from ..errors import ErrorInfo, sanitize_error_detail
 from ..tasks.boundary import TaskScope, require_background_thread
 from ..tasks.jobs import JobManager, JobSpec
 from .dialog_utils import exec_and_release
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .guide_dialog import GuideDialog
 from .update_check_dialog import UpdateCheckDialog
 
@@ -123,7 +124,16 @@ class SettingsStorageMixin(QDialog):
             info.code,
             info.detail or "?",
         )
-        self._set_storage_status(format_error_for_user(info, self._t, message_key=error_key))
+        self._set_storage_status(
+            ErrorPresenter(self._t)
+            .present(
+                info,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key=error_key,
+            )
+            .message
+        )
 
     def _on_storage_task_cancelled(self, key: str, _reason: str) -> None:
         getattr(self, "_storage_pending", {}).pop(key, None)
@@ -396,7 +406,12 @@ class SettingsStorageMixin(QDialog):
             path = self._context.backup_service.backup_database()
         except Exception as exc:
             logger.exception("Could not create database backup")
-            self._set_storage_status(self._t("settings.storage.backup_failed", detail=str(exc)))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.backup_failed",
+            )
             return
         self._set_storage_status(self._t("settings.storage.backup_done", path=str(path)))
 
@@ -405,8 +420,11 @@ class SettingsStorageMixin(QDialog):
             path = self._context.backup_service.backup_full()
         except Exception as exc:
             logger.exception("Could not create full backup package")
-            self._set_storage_status(
-                self._t("settings.storage.full_backup_failed", detail=str(exc))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.full_backup_failed",
             )
             return
         self._set_storage_status(self._t("settings.storage.full_backup_done", path=str(path)))
@@ -435,8 +453,11 @@ class SettingsStorageMixin(QDialog):
             result = self._context.backup_service.restore_full_backup(path)
         except Exception as exc:
             logger.exception("Could not restore full backup package")
-            self._set_storage_status(
-                self._t("settings.storage.full_restore_failed", detail=str(exc))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.full_restore_failed",
             )
             return False
         volumes = getattr(self._context, "playback_volumes", None)
@@ -468,8 +489,11 @@ class SettingsStorageMixin(QDialog):
             preview = self._context.backup_service.preview_metadata_import(path)
         except Exception as exc:
             logger.exception("Could not preview metadata JSON import")
-            self._set_storage_status(
-                self._t("settings.storage.import_metadata_failed", detail=str(exc))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.import_metadata_failed",
             )
             return False
         if preview.conflicts:
@@ -510,8 +534,11 @@ class SettingsStorageMixin(QDialog):
             result = self._context.backup_service.import_metadata(path)
         except Exception as exc:
             logger.exception("Could not import metadata JSON")
-            self._set_storage_status(
-                self._t("settings.storage.import_metadata_failed", detail=str(exc))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.import_metadata_failed",
             )
             return False
         self._set_storage_status(
@@ -528,7 +555,12 @@ class SettingsStorageMixin(QDialog):
             path = self._context.backup_service.export_metadata()
         except Exception as exc:
             logger.exception("Could not export metadata JSON")
-            self._set_storage_status(self._t("settings.storage.export_failed", detail=str(exc)))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.export_failed",
+            )
             return
         self._set_storage_status(self._t("settings.storage.export_done", path=str(path)))
 
@@ -537,8 +569,11 @@ class SettingsStorageMixin(QDialog):
             result = self._context.backup_service.export_portable_metadata(archive=True)
         except Exception as exc:
             logger.exception("Could not export portable metadata package")
-            self._set_storage_status(
-                self._t("settings.storage.export_portable_failed", detail=str(exc))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.export_portable_failed",
             )
             return
         self._set_storage_status(
@@ -555,8 +590,11 @@ class SettingsStorageMixin(QDialog):
             bundle = build_diagnostic_bundle(self._context)
         except Exception as exc:
             logger.exception("Could not collect diagnostics")
-            self._set_storage_status(
-                self._t("settings.storage.diagnostics_failed", detail=str(exc))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.diagnostics_failed",
             )
             return
         entries = "\n".join(
@@ -581,8 +619,11 @@ class SettingsStorageMixin(QDialog):
             path = write_diagnostic_bundle(bundle, self._context.backup_service.exports_dir)
         except Exception as exc:
             logger.exception("Could not write the diagnostic bundle")
-            self._set_storage_status(
-                self._t("settings.storage.diagnostics_failed", detail=str(exc))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.diagnostics_failed",
             )
             return
         self._set_storage_status(self._t("settings.storage.diagnostics_done", path=str(path)))
@@ -611,7 +652,12 @@ class SettingsStorageMixin(QDialog):
             result = self._context.backup_service.restore_database(path)
         except Exception as exc:
             logger.exception("Could not restore database backup")
-            self._set_storage_status(self._t("settings.storage.restore_failed", detail=str(exc)))
+            ErrorPresenter(self._t).present(
+                exc,
+                scope=ErrorScope.STATUS,
+                target=self._set_storage_status,
+                message_key="settings.storage.restore_failed",
+            )
             return False
         self._set_storage_status(
             self._t("settings.storage.restore_done", path=str(result.restored_from))

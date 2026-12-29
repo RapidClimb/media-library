@@ -29,6 +29,7 @@ from .collections_dialog import CollectionsDialog
 from .continue_reading_dialog import ContinueReadingDialog
 from .continue_watching_dialog import ContinueWatchingDialog
 from .dialog_utils import exec_and_release
+from .features.common.error_presenter import ErrorPresenter
 from .features.storage import (
     DuplicatePagesDialog,
     DuplicatesDialog,
@@ -98,10 +99,12 @@ class ActionsMixin(MainWindowMixinBase):
                 dialog = PlayerDialog(self._context, item, files, self)
         except Exception as exc:
             logger.exception("Could not open media dialog for %s", item.full_path)
-            QMessageBox.warning(
-                self,
-                t("player.no_media_title"),
-                t("player.load_error", detail=str(exc)),
+            ErrorPresenter(t).present(
+                exc,
+                parent=self,
+                title=t("player.no_media_title"),
+                message_key="player.load_error",
+                retry=lambda: self._open_media_for_item(item),
             )
             return
         exec_and_release(dialog)

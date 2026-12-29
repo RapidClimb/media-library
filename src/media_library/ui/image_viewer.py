@@ -36,12 +36,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..errors import sanitize_error_detail
 from ..image_decode import open_image_bounded
 from ..image_plugins import register_image_plugins
 from ..media_files import MediaFile
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .endfield_polish import polish_endfield, set_text_tone
 from .features.common.decode_runtime import decode_pool
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .image_canvas import ImageViewCanvas
 from .paint_kit import cut_path, elide_middle, ui_font, widget_token
 from .viewer_icons import (
@@ -171,7 +173,7 @@ class _ImageDecodeTask(QRunnable):
             if image is None or image.isNull():
                 raise ValueError("decoded image is empty")
         except Exception as exc:  # reported to the viewer UI
-            error = str(exc)
+            error = sanitize_error_detail(str(exc)) or type(exc).__name__
             self._emit(self._purpose, None, error, True)
             return
         if self._token.cancelled:
@@ -609,8 +611,14 @@ class ImageViewerDialog(CenteredDialog):
         )
 
     def _set_load_error(self, media: MediaFile, detail: str) -> None:
-        self._last_error = detail
-        self._canvas.set_message(self._t("image.load_error", name=Path(media.relative_path).name))
+        presentation = ErrorPresenter(self._t).present(
+            detail,
+            scope=ErrorScope.INLINE,
+            target=self._canvas.set_message,
+            message_key="image.load_error",
+            message_params={"name": Path(media.relative_path).name},
+        )
+        self._last_error = presentation.detail
 
     def _on_decode_finished(self, payload: object) -> None:
         if self._shut_down or not isinstance(payload, tuple) or len(payload) != 7:
@@ -635,10 +643,11 @@ class ImageViewerDialog(CenteredDialog):
                 self._last_error = None
             return
         if error:
-            self._image_errors[path] = str(error)
+            sanitized = sanitize_error_detail(str(error)) or "decode failed"
+            self._image_errors[path] = sanitized
             if purpose == "current":
-                logger.warning("Could not display image %s: %s", path, error)
-                self._set_load_error(current_media, str(error))
+                logger.warning("Could not display image %s: %s", path, sanitized)
+                self._set_load_error(current_media, sanitized)
                 self._prefetch_one()
             return
         if not isinstance(image, QImage) or image.isNull():

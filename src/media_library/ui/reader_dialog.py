@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..errors import ErrorInfo, sanitize_error_detail, to_app_error
+from ..errors import ErrorInfo, to_app_error
 from ..reader import (
     BookContent,
     ReaderError,
@@ -58,6 +58,7 @@ from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .endfield_widgets import ElidedLabel
 from .features.common.decode_runtime import decode_pool
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .pdf_reader_view import PdfReaderView
 from .reader_comic_view import (
     ReaderComicViewMixin,
@@ -557,24 +558,17 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._enable_comic_shortcuts(False)
 
     def _show_error(self, detail: str | BaseException | ErrorInfo) -> None:
-        if isinstance(detail, ErrorInfo):
-            info = detail
-        elif isinstance(detail, BaseException):
-            info = to_app_error(detail).info
-        else:
-            info = ErrorInfo(
-                code="reader_failed",
-                message_key="error.app.reader",
-                detail=sanitize_error_detail(detail),
-            )
-        self._error_info = info
-        self._error = info.detail
-        text = (
-            self._t("reader.error_message", detail=info.detail)
-            if info.detail.strip()
-            else self._t("reader.error_title")
+        presenter = ErrorPresenter(self._t)
+        described = presenter.describe(detail)
+        key = "reader.error_message" if described.detail.strip() else "reader.error_title"
+        presentation = presenter.present(
+            detail,
+            scope=ErrorScope.INLINE,
+            target=lambda text: self._show_message(text, kind="error"),
+            message_key=key,
         )
-        self._show_message(text, kind="error")
+        self._error_info = presentation.info
+        self._error = presentation.detail
 
     def _persist_reader_preferences(self) -> None:
         """Persist the global text reader layout (font size / leading / measure).

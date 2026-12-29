@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit
 
+from ..errors import ErrorInfo
 from ..settings import (
     ONLINE_METADATA_SOURCE_IDS,
     build_proxy_url_with_credentials,
@@ -16,6 +17,7 @@ from ..settings import (
     split_proxy_url_credentials,
 )
 from .endfield_widgets import ChamferButton as QPushButton
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .formatting import format_local_time
 from .status_feedback import announce_status
 
@@ -219,13 +221,23 @@ class SettingsActionsMixin(QDialog):
         )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         QApplication.processEvents()
+        failure: BaseException | None = None
         try:
             ok, detail = self._run_connection_test(mode, test_url)
         except Exception as exc:
-            ok, detail = False, str(exc)
+            ok, detail = False, ""
+            failure = exc
         finally:
             QApplication.restoreOverrideCursor()
             self._test_connection_button.setEnabled(True)
+        if failure is not None:
+            ErrorPresenter(self._t).present(
+                failure,
+                scope=ErrorScope.STATUS,
+                target=self._network_status_label,
+                message_key="settings.network.test_failed",
+            )
+            return
         if ok:
             text = self._t("settings.network.test_ok", detail=detail)
         else:
@@ -405,8 +417,17 @@ class SettingsActionsMixin(QDialog):
                 status_text = t("settings.fulltext.status.preparing")
             tooltip = self._host.text_index_progress_message()
         elif self._host.text_index_error() is not None:
-            status_text = t(
-                "settings.fulltext.status.failed", detail=self._host.text_index_error() or ""
+            status_text = (
+                ErrorPresenter(t)
+                .describe(
+                    ErrorInfo(
+                        code="unexpected",
+                        message_key="error.app.unexpected",
+                        detail=self._host.text_index_error() or "",
+                    ),
+                    message_key="settings.fulltext.status.failed",
+                )
+                .message
             )
             tooltip = ""
         elif self._host.text_index_was_cancelled():

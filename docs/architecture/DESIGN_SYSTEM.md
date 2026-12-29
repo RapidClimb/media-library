@@ -23,6 +23,7 @@
   - `ui/dialog_scaffold.py`：`DialogHeader`、`EmptyState` 等对话框骨架。
   - `ui/list_rows.py`：两级行控件与 `RowWidgetDelegate`（带 `ROW_WIDGET_ROLE` 的行跳过默认文本绘制，避免文字重影）。
   - `ui/status_feedback.py`：状态行成功提示短时淡入后清空。
+  - `ui/features/common/error_presenter.py`：U7 统一错误与状态展示入口（`ErrorPresenter` / `ErrorScope` / `ErrorAction`）；按模态框 / 内联条 / 状态反馈展示三语消息，技术 detail 仅在对话框详情或脱敏状态中，不展示原始异常串；调用方提供重试 / 取消回调并遵守 U4 生命周期。已完成迁移与待迁移清单见 [DECISIONS.md](DECISIONS.md) §25。
   - `ui/motion.py`：统一动效时长（`ROW_MS` / `WIPE_MS` / `PAGE_MS` / `EXIT_RATIO` / `EXIT_MIN_MS`）与缓动控制点 / 淡入起点（`MOTION_CURVE_CONTROL1/2` / `FADE_FROM`）由 `DEFAULT_THEME_MOTION` 派生，并保留减少动态效果策略。
   - `scripts/ui_component_catalog.py`：U3 开发 / 审计用组件目录（非生产入口），以真实核心控件与 `ThemeSpec` 生成 3 语言 × 2 主题 × 100/125/150% 缩放截图基线与 `manifest.json`，并对每组运行离屏布局审计（`tests/ui_layout_audit.py`）。
 
@@ -58,7 +59,7 @@
   - 卡片选中：不铺标题带；保留切角 + 2 px `trace` 边框、底边 4 px `signal` 条（随选中动画展开）与 `No.001` 编号的 `signal` 小切角块（`on_signal` 字）；`on_signal` 只用于 `signal` 填充块之上。
   - 紧凑列表选中行：`chip` 底 + 左缘 4 px `trace` 条，文字 `ink` / `ink2`；焦点括号一律用 `trace`。
 - **选择与详情**：评分 / 收藏等就地更新详情，不重载列表、不丢失选中；列表刷新必须保留当前选中键与滚动位置。
-- **状态反馈**：普通成功使用 `status_feedback` 短时淡入清空；错误留在可读位置并说明下一步。
+- **状态反馈**：普通成功使用 `status_feedback` 短时淡入清空；错误留在可读位置并说明下一步。错误展示统一经 `ui/features/common/error_presenter.py::ErrorPresenter`：对话框用无障碍名称与默认焦点，内联 / 状态条写可读文案，技术详情只在对话框详情区且已脱敏，不把原始异常文本显示给用户。
 - **只读能力**：重复 / 相似 / 磁盘统计等只读工具不提供删除或移动按钮，界面文案明确“只读参考”。
 - **项目接受的例外（2026-12-23，与项目设计规范固定规则的对齐结论）**：
   - **容器级切角**：切角用于两类——交互控件（按钮、菜单项、切角图标按钮等）表示可点击；装饰性容器（详情面板 `CornerPanel(cut=18)`、`EmptyCanvas(cut=22)`、`RailNote(cut=9)`）保留切角作为 工业机能风几何语言，不表示可点击。除这三类外不新增非交互切角容器。

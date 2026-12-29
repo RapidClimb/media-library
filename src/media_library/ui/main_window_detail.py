@@ -18,7 +18,7 @@ from shiboken6 import isValid
 
 from ..bookmarks import Bookmark
 from ..categories import category_cover_key
-from ..errors import format_error_for_user, to_app_error
+from ..errors import to_app_error
 from ..games import (
     is_game_launch_candidate,
 )
@@ -38,6 +38,7 @@ from ..undo import OperationReceipt
 from .command_registry import CommandContext
 from .detail_panel import DETAIL_KEY_MAX_WIDTH, DETAIL_KEY_MIN_WIDTH
 from .dialog_utils import exec_and_release
+from .features.common.error_presenter import ErrorPresenter
 from .formatting import format_clock, format_local_time, format_size
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
@@ -727,10 +728,12 @@ class DetailMixin(MainWindowMixinBase):
                 item.full_path,
                 to_app_error(exc).detail,
             )
-            QMessageBox.warning(
-                self,
-                self._t("inbox.move.badge"),
-                format_error_for_user(exc, self._t, message_key="inbox.move.plan_failed"),
+            ErrorPresenter(self._t).present(
+                exc,
+                parent=self,
+                title=self._t("inbox.move.badge"),
+                message_key="inbox.move.plan_failed",
+                retry=lambda: self._open_move_dialog(item),
             )
             return
         exec_and_release(dialog)

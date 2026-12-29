@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..bookmarks import Bookmark
 from ..categories import category_label_key
+from ..errors import ErrorInfo
 from ..filters import SavedFilterService
 from ..fingerprint_index import FingerprintRefreshReport
 from ..inbox import INBOX_CATEGORY
@@ -43,6 +44,7 @@ from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
 from .endfield_widgets import ChamferButton
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .features.images import ImageBrowserWidget
 from .features.mixed import MixedCollectionsPage
 from .features.shell.surfaces import (
@@ -505,7 +507,12 @@ class MainWindow(
 
     def _show_settings_error(self) -> None:
         key = self._settings_ctl.last_error_key or "error.title"
-        QMessageBox.warning(self, self._translator.tr("error.title"), self._translator.tr(key))
+        ErrorPresenter(self._translator.tr).present(
+            ErrorInfo(code="unexpected", message_key=key),
+            scope=ErrorScope.DIALOG,
+            parent=self,
+            title=self._translator.tr("error.title"),
+        )
 
     def set_language(self, language: str) -> bool:
         """Persist and apply a language; return False if saving failed."""

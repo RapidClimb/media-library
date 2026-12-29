@@ -9,6 +9,7 @@ from typing import Any
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 
+from ..errors import sanitize_error_detail
 from ..tasks.jobs import JobEvent, JobSpec
 from ..text_index import TextHit, TextIndexReport
 from .dialog_utils import exec_and_release
@@ -112,7 +113,9 @@ class FullTextMixin(MainWindowMixinBase):
             self._text_index_running = False
             self._text_index_progress = None
             self._text_index_progress_message = ""
-            self._text_index_error = str(event.error or "full-text index failed")
+            self._text_index_error = (
+                sanitize_error_detail(str(event.error)) if event.error else "full-text index failed"
+            )
             self._text_index_cancelled = False
             logger.warning("Full-text index job failed: %s", self._text_index_error)
         self._update_text_index_ui()

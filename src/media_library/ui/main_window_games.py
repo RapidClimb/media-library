@@ -27,6 +27,7 @@ from ..games import (
 )
 from ..library import LibraryItem
 from .dialog_utils import exec_and_release
+from .features.common.error_presenter import ErrorPresenter
 from .formatting import format_clock, format_local_time
 from .game_actions_dialog import GameActionsDialog
 from .game_fullscreen_dialog import GameFullscreenDialog
@@ -161,10 +162,12 @@ class GamesMixin(MainWindowMixinBase):
             )
         except Exception as exc:
             logger.exception("Could not launch game %s", target.path)
-            QMessageBox.warning(
-                self,
-                t("game.launch.failed_title"),
-                t("game.launch.failed_message", detail=str(exc)),
+            ErrorPresenter(t).present(
+                exc,
+                parent=self,
+                title=t("game.launch.failed_title"),
+                message_key="game.launch.failed_message",
+                retry=lambda: self._launch_game_item(item),
             )
             return
         active = _ActiveGame(

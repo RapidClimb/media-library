@@ -22,13 +22,14 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..errors import sanitize_error_detail, to_app_error
+from ..errors import ErrorInfo, sanitize_error_detail, to_app_error
 from ..update_check import ReleaseAsset, ReleaseInfo, UpdateCheckError
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .endfield_widgets import Hairline
+from .features.common.error_presenter import ErrorPresenter
 from .formatting import format_local_time, format_size
 
 if TYPE_CHECKING:
@@ -314,22 +315,34 @@ class UpdateCheckDialog(CenteredDialog):
         self._copy_status_label.setText("")
 
     def _error_text(self) -> str:
-        t = self._t
         code = self._error_code
         detail = self._error_detail
+        params: dict[str, object] = {}
         if code == "network":
-            return t("update.error.network")
-        if code == "timeout":
-            return t("update.error.timeout")
-        if code == "http":
-            return t("update.error.http", status=detail or "?")
-        if code == "invalid_response":
-            return t("update.error.invalid_response", detail=detail or "?")
-        if code == "unsupported_version":
-            return t("update.error.unsupported_version", detail=detail or "?")
-        if code == "unavailable":
-            return t("update.error.unavailable")
-        return t("update.error.unexpected", detail=detail or "?")
+            key = "update.error.network"
+        elif code == "timeout":
+            key = "update.error.timeout"
+        elif code == "http":
+            key = "update.error.http"
+            params["status"] = detail or "?"
+        elif code == "invalid_response":
+            key = "update.error.invalid_response"
+            params["detail"] = detail or "?"
+        elif code == "unsupported_version":
+            key = "update.error.unsupported_version"
+            params["detail"] = detail or "?"
+        elif code == "unavailable":
+            key = "update.error.unavailable"
+        else:
+            key = "update.error.unexpected"
+            params["detail"] = detail or "?"
+        info = ErrorInfo(
+            code=code or "unexpected",
+            message_key=key,
+            message_params=params,
+            detail=detail,
+        )
+        return ErrorPresenter(self._t).describe(info, message_key=key).message
 
     def _render_state(self) -> None:
         t = self._t

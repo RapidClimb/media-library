@@ -6,6 +6,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, Signal
@@ -35,6 +36,7 @@ from ...motion import fade_in
 from ...paint_kit import SPACE_SCALE as S
 from ...service_contracts import TranslatorText
 from ..common.card_page import LibraryCardsPage
+from ..common.error_presenter import ErrorPresenter
 from ..shell import AppShell, ChromeAction, ChromeModel, chrome_args
 
 logger = logging.getLogger(__name__)
@@ -471,7 +473,12 @@ class ImageBrowserWidget(LibraryCardsPage):
                     self.show_folder(entry.folder_path, title=entry.title)
             except Exception as exc:
                 logger.exception("Could not open image album")
-                QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+                ErrorPresenter(self.tr).present(
+                    exc,
+                    parent=self,
+                    title=self.tr("image.page.error_title"),
+                    retry=partial(self._activate_card, key),
+                )
             return
         view = self._album_stack[-1]
         if key.startswith("folder:"):
@@ -485,7 +492,12 @@ class ImageBrowserWidget(LibraryCardsPage):
                 self._render_album()
             except Exception as exc:
                 logger.exception("Could not open image folder")
-                QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+                ErrorPresenter(self.tr).present(
+                    exc,
+                    parent=self,
+                    title=self.tr("image.page.error_title"),
+                    retry=partial(self._activate_card, key),
+                )
             return
         if key.startswith("image:"):
             path = key[len("image:") :]
@@ -654,7 +666,12 @@ class ImageBrowserWidget(LibraryCardsPage):
         try:
             view = self._service.open_entry(entry)
         except Exception as exc:
-            QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+            ErrorPresenter(self.tr).present(
+                exc,
+                parent=self,
+                title=self.tr("image.page.error_title"),
+                retry=lambda: self._open_single_entry(entry),
+            )
             return
         self._show_viewer(view, entry.folder_path)
 
@@ -746,7 +763,12 @@ class ImageBrowserWidget(LibraryCardsPage):
             self.refresh()
         except Exception as exc:
             logger.exception("Could not add pictures to collection")
-            QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+            ErrorPresenter(self.tr).present(
+                exc,
+                parent=self,
+                title=self.tr("image.page.error_title"),
+                retry=self._add_pictures,
+            )
 
     def _show_hidden(self) -> None:
         try:
@@ -759,7 +781,12 @@ class ImageBrowserWidget(LibraryCardsPage):
         except Exception as exc:
             logger.exception("Could not list hidden images")
             titles = []
-            QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+            ErrorPresenter(self.tr).present(
+                exc,
+                parent=self,
+                title=self.tr("image.page.error_title"),
+                retry=self._show_hidden,
+            )
         body = "\n".join(f"• {title}" for title in titles) or self.tr("image.page.hidden_empty")
         QMessageBox.information(
             self,

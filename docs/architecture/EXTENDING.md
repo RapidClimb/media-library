@@ -22,10 +22,9 @@
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
   - `ui/features/theme/spec.py` / `manager.py`：不可变 `ThemeSpec` / `ThemeRegistry` / `DEFAULT_THEME_REGISTRY` / `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`，以及 U10 的 `LayoutSpec` / `BreakpointSpec` / `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 与 U12 `ThemeManager`（单一切换入口、弱引用注册 / 注销、缓存失效）；`ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py` 保留旧主题 token 与字体 / 间距读取 API，名称统一经注册表解析，迁移模块的布局常量由 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 派生。
   - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。
+  - `ui/features/common/error_presenter.py`：`ErrorPresenter` / `ErrorScope` / `ErrorAction`（U7，唯一错误与状态反馈入口；详见 §4.1 与 DECISIONS §25）。
 - **尚未实现、不要在文档或代码中假设可用的契约**：
-  - `ui/features/theme/manager.py` / `ui/theme.py`：U12 `ThemeManager` 唯一主题切换入口（`set_active_theme` / `apply_app_style` 兼容适配，缓存失效，Qt `theme_changed` 信号 + 弱引用 `register(component, callback)` 组件通知，`dispose` / 关闭清理自动注销）；MainWindow、SettingsDialog、AppShell 与组件目录已接入，已销毁对象不再收到通知；语言切换只更新字体栈，主题切换不改语言。
-  - `ErrorPresenter` 统一错误展示层（U7，尚未实现）。
-  - 这些能力落地前，不要新增半成品注册表或假生产 `ErrorPresenter`；相关文档与守卫在对应任务完成时同步更新。
+  - 除上述已落地能力外，无；后续 U2 `PageDriver` / U8 `ViewState` 在对应任务完成前不得在文档或代码中假造接口。现有 `theme_manager` 统一入口（`set_active_theme` / `apply_app_style` 兼容适配，缓存失效，Qt `theme_changed` 信号 + 弱引用 `register(component, callback)` 组件通知，`dispose` / 关闭清理自动注销）与 `ErrorPresenter` 已实现，不得再新增旁路实现或半成品注册表。
 
 ## 通用验证环境（PowerShell）
 
@@ -182,6 +181,29 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 4. 补充亮 / 暗主题、旧 API 兼容、ThemeManager 广播 / 缓存失效 / 销毁隔离、硬编码 / token 守卫与三语布局测试；运行主题、焦点、排版与布局相关定向测试，并按需更新 `DESIGN_SYSTEM.md`。
 
 **反例**：给新按钮在 `paintEvent` 里写死 `#FFFA00`，导致深色主题仍用亮色文字；在 `paint_kit` 外写 `if theme == "dark"` 分支；向 `DEFAULT_THEME_REGISTRY` 塞入测试主题导致生产可见；新增动态 objectName 标签不登记 `_LABEL_FONTS` 导致字体角色不一致。
+
+### 4.1 错误与状态反馈（ErrorPresenter，U7）
+
+**当前真实状态**：`ui/features/common/error_presenter.py::ErrorPresenter` 是统一错误 / 状态呈现入口，已迁移设置保存、设置存储页备份恢复导入导出诊断、更新检查、全文索引失败、导入预览、阅读器、图片查看 / 图片页 / 游戏启动 / 移动计划 / 媒体打开等路径；完整已迁移 / 待迁移清单见 [DECISIONS.md](DECISIONS.md) §25。
+
+**必改文件**
+
+- `src/media_library/ui/features/common/error_presenter.py`：仅在此维护错误作用域 / 动作 / 消息框构建与回调语义；不在页面里新增旁路消息框。
+- 新增或修改的 UI 错误路径：调用 `ErrorPresenter(translate).present(...)` 或 `.describe()`，传入三语 `message_key`、`scope`（对话框 / 内联 / 状态）、`parent` / `title`、可选 `retry` / `cancel`；保留可操作重试与必要路径信息，技术 detail 只在脱敏后用于诊断。
+- `tests/test_ui_error_presenter.py`：三语 / 脱敏 / 回调 / 无障碍 / 迁移守卫。
+
+**禁止**
+
+- 禁止直接向用户显示 `str(exc)` 或用原始异常拼消息；禁止为了新功能另建第二套消息框 / `ErrorPresenter`。
+- 禁止丢失可操作重试回调或以改变成功文案 / 布局方式破坏既有行为；不新增 locale key 以外的运行时依赖或 QSS。
+
+**最小步骤**
+
+1. 在调用点把 `BaseException` / `ErrorInfo` / 现有错误字符串交给 `ErrorPresenter(translate)`，选择作用域并传 `message_key`；对话框传 `title` 与可用的 `retry` / `cancel`，内联 / 状态传 `target`。
+2. 对无法立即迁移的旧 `QMessageBox` / 字符串调用，登记到 DECISIONS §25 待迁移清单，不复制新实现。
+3. 运行 `tests/test_ui_error_presenter.py`、`tests/test_error_contract.py` 与受影响 UI 定向测试，并核对三语 `message_key` 完整。
+
+**反例**：在对话框 catch 中继续 `QMessageBox.warning(self, title, str(exc))`；把原始异常写进可见标签；忘记传入 `parent=self` 或重试回调；绕过 `ErrorPresenter` 在页面自行弹框。
 
 ## 5. 新增设置字段、数据库迁移与完整备份字段
 
