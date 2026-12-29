@@ -52,6 +52,7 @@ from .features.shell.surfaces import (
     SurfaceRegistry,
     SurfaceSpec,
 )
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .formatting import format_local_time, format_size
 from .library_view import TABLE_COLUMNS, LibraryCardDelegate, LibraryListModel
 from .main_window_actions import ActionsMixin
@@ -224,7 +225,7 @@ class MainWindow(
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.setPalette(endfield_palette(self._settings.theme))
-        self.setMinimumSize(1120, 680)
+        self.setMinimumSize(LAYOUT.min_window_width, LAYOUT.min_window_height)
         self.resize(1380, 860)
         self._image_page_instance: ImageBrowserWidget | None = None
         self._mixed_page_instance: MixedCollectionsPage | None = None

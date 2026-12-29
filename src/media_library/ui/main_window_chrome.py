@@ -59,10 +59,12 @@ from .features.shell.surfaces import (
 )
 
 __all__ = ["ALL_VIEW", "BOOKMARKS", "MIXED_VIEW", "UNAVAILABLE_VIEW"]
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .filter_chips import FilterChipsBar
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView, LibraryTableView
 from .main_window_base import MainWindowMixinBase
 from .paint_kit import SPACE_SCALE as S
+from .paint_kit import TYPE_SCALE as T
 from .paint_kit import text_width, ui_font
 from .receipt_bar import ReceiptBar
 from .scan_receipt import ScanReceiptBar
@@ -125,8 +127,8 @@ TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 COVER_KEYS = build_cover_keys()
 # Reserved heading width (covers the longest localized category title at the
 # page-title font). Keeping it fixed stops the telemetry band from moving when
-# the category changes.
-HEADER_TITLE_WIDTH = 288
+# the category changes. U10: values derive from LayoutSpec.
+HEADER_TITLE_WIDTH = LAYOUT.header_title_width
 # Fixed heading height covers eyebrow (15) + gap (4) + page title (51) = 70.
 # With the compact inline telemetry row (28 px) this is the header row height,
 # so it cannot vary with the title's font fallback or the readout.
@@ -134,15 +136,15 @@ HEADER_TITLE_WIDTH = 288
 # CJK fallback) = 81px.  70px looked fine only when a probe missed the
 # app font bootstrap and measured a 51px title line box; RV-17's label-fit
 # guard caught the 49px title column squeezing the title in all languages.
-HEADER_TITLE_HEIGHT = 82
-SIDEBAR_WIDTH = 248
+HEADER_TITLE_HEIGHT = LAYOUT.header_title_height
+SIDEBAR_WIDTH = LAYOUT.sidebar_width
 # Text column left of the brand tile: width - horizontal margins - tile - gap.
 SIDEBAR_BRAND_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - BRAND_MARK_SIZE - S["md"]
 # Copy area inside RailNote: width - horizontal margins - note padding.
 SIDEBAR_NOTE_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - S["lg"] - S["md"]
 # Brand title sizes tried, largest first, when the localized name is too wide
 # for the 140 px column (ja "メディアライブラリ" is 162 px at 18 px).
-BRAND_TITLE_SIZES = (18, 15, 13, 11)
+BRAND_TITLE_SIZES = (T["heading"], T["body"], T["small"], T["micro"])
 
 
 class _EmptyRootsLabel(ElidedLabel):

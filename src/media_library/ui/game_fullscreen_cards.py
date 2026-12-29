@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..library import LibraryItem
+from .features.theme import DEFAULT_BREAKPOINTS
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .paint_kit import (
     cut_path,
     draw_focus_keyline,
@@ -26,9 +28,19 @@ from .paint_kit import (
 )
 from .theme import card_palette
 
-MIN_FULLSCREEN_SIZE = (760, 600)
-CARD_MIN_WIDTH = 260
-CARD_MIN_HEIGHT = 300
+MIN_FULLSCREEN_SIZE = (LAYOUT.min_fullscreen_width, LAYOUT.min_fullscreen_height)
+CARD_MIN_WIDTH = LAYOUT.game_card_min_width
+CARD_MIN_HEIGHT = LAYOUT.game_card_min_height
+
+
+def responsive_columns(width: int) -> int:
+    """Return the game-card column count for *width* from breakpoint tokens."""
+    available = max(0, int(width))
+    if available < DEFAULT_BREAKPOINTS.game_grid_single_max:
+        return 1
+    if available < DEFAULT_BREAKPOINTS.game_grid_double_max:
+        return 2
+    return 3
 
 
 class GameFullscreenCard(QAbstractButton):
@@ -130,7 +142,7 @@ class GameFullscreenCard(QAbstractButton):
         del event
         palette = card_palette(widget_theme(self))
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        cut = 14.0
+        cut = LAYOUT.cut_panel
         card_path = cut_path(rect, cut, corner="bottom-right")
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -162,7 +174,7 @@ class GameFullscreenCard(QAbstractButton):
         if self.unavailable_text:
             unavailable_rect = QRectF(12, 12, self._badge_width(self.unavailable_text, 11) + 16, 24)
             painter.fillPath(
-                cut_path(unavailable_rect, 6, corner="bottom-right"),
+                cut_path(unavailable_rect, LAYOUT.cut_overlay, corner="bottom-right"),
                 QColor(palette["offline_bg"]),
             )
             badge_font = ui_font(11, 600)
@@ -182,7 +194,9 @@ class GameFullscreenCard(QAbstractButton):
         active_color = (
             QColor(palette["selected_bg"]) if self._active else QColor(palette["selected_bg"])
         )
-        painter.fillPath(cut_path(status_rect, 6, corner="bottom-right"), active_color)
+        painter.fillPath(
+            cut_path(status_rect, LAYOUT.cut_overlay, corner="bottom-right"), active_color
+        )
         badge_font = ui_font(11, 600)
         painter.setFont(badge_font)
         painter.setPen(QColor(palette["title_selected"]))
@@ -219,7 +233,12 @@ class GameFullscreenCard(QAbstractButton):
             else (palette["hover_border"] if self._hovered else palette["card_border"])
         )
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(border_color, 2.0 if self._selected else 1.0))
+        painter.setPen(
+            QPen(
+                border_color,
+                LAYOUT.selected_border_width if self._selected else LAYOUT.border_width,
+            )
+        )
         painter.drawPath(card_path)
         if self.hasFocus():
             draw_focus_keyline(
@@ -227,7 +246,7 @@ class GameFullscreenCard(QAbstractButton):
                 rect,
                 cut=cut,
                 color=widget_token(self, "trace"),
-                inset=4.0,
+                inset=LAYOUT.focus_inset_large,
             )
         painter.end()
 
@@ -262,12 +281,7 @@ class GameCardGrid(QWidget):
     def _relayout(self) -> None:
         parent = self.parentWidget()
         width = max(self.width(), parent.width() if parent is not None else 0)
-        if width < 540:
-            columns = 1
-        elif width < 900:
-            columns = 2
-        else:
-            columns = 3
+        columns = responsive_columns(width)
         if columns == self._columns:
             return
         self._columns = columns

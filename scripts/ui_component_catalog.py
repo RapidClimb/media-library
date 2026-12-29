@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,11 +103,19 @@ def _run_parent(args: argparse.Namespace) -> int:
         entries.extend(payload["entries"])
     entries.sort(key=lambda entry: (entry["scale"], entry["theme"], entry["language"]))
     finding_count = sum(len(entry["findings"]) for entry in entries)
+    src_dir = str(ROOT / "src")
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    from media_library.ui.features.theme import DEFAULT_BREAKPOINTS, DEFAULT_LAYOUT_SPEC
+
+    layout_tokens = asdict(DEFAULT_LAYOUT_SPEC)
+    layout_tokens.update(asdict(DEFAULT_BREAKPOINTS))
     manifest = {
         "schema": 1,
         "scales": scales,
         "themes": themes,
         "languages": languages,
+        "layout_tokens": layout_tokens,
         "finding_count": finding_count,
         "entries": entries,
     }
@@ -162,7 +171,7 @@ def _run_child(args: argparse.Namespace) -> int:
     from media_library.ui.endfield_style import endfield_palette
     from media_library.ui.endfield_telemetry import SignalBar
     from media_library.ui.endfield_widgets import ChamferButton
-    from media_library.ui.features.theme import DEFAULT_THEME_REGISTRY
+    from media_library.ui.features.theme import DEFAULT_LAYOUT_SPEC, DEFAULT_THEME_REGISTRY
     from media_library.ui.library_grid_view import (
         CELL_HEIGHT,
         CELL_WIDTH,
@@ -238,7 +247,7 @@ def _run_child(args: argparse.Namespace) -> int:
         root = CatalogSurface()
         root.setObjectName("componentCatalog")
         root.setWindowTitle(tr("settings.theme.title"))
-        root.setFixedSize(1120, 760)
+        root.setFixedSize(DEFAULT_LAYOUT_SPEC.min_window_width, 760)
         root.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         layout = QVBoxLayout(root)
         layout.setContentsMargins(24, 20, 24, 24)
@@ -274,7 +283,7 @@ def _run_child(args: argparse.Namespace) -> int:
         right = QVBoxLayout()
         right.setSpacing(12)
 
-        panel = CornerPanel(root, cut=14.0)
+        panel = CornerPanel(root, cut=DEFAULT_LAYOUT_SPEC.cut_panel)
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(16, 16, 16, 16)
         panel_layout.setSpacing(8)

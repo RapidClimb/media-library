@@ -76,11 +76,169 @@ def _freeze_scale(name: str, values: Mapping[str, int], keys: tuple[str, ...]) -
 
 
 @dataclass(frozen=True, slots=True)
+class BreakpointSpec:
+    """Responsive width thresholds shared by shell and card grids."""
+
+    game_grid_single_max: int = 540
+    game_grid_double_max: int = 900
+    narrow_window_width: int = 1120
+
+    def __post_init__(self) -> None:
+        for name in (
+            "game_grid_single_max",
+            "game_grid_double_max",
+            "narrow_window_width",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.game_grid_single_max >= self.game_grid_double_max:
+            raise ValueError("game_grid_single_max must be smaller than game_grid_double_max")
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutSpec:
+    """Central geometry, state, dialog and density tokens (U10).
+
+    Values are logical pixels.  Production visuals stay flat: rounded corners
+    and shadows are explicit zero tokens instead of ad-hoc omissions.
+    """
+
+    # Window / shell
+    min_window_width: int = 1120
+    min_window_height: int = 680
+    sidebar_width: int = 248
+    header_title_width: int = 288
+    header_title_height: int = 82
+    detail_panel_width: int = 332
+    # Grid / cards
+    card_width: int = 240
+    card_height: int = 196
+    card_cover_height: int = 114
+    grid_target_width: int = 244
+    grid_min_width: int = 214
+    grid_scroll_reserve: int = 18
+    wheel_scroll_step: int = 56
+    game_card_min_width: int = 260
+    game_card_min_height: int = 300
+    min_fullscreen_width: int = 760
+    min_fullscreen_height: int = 600
+    # Geometry and interaction states
+    corner_radius: int = 0
+    shadow_blur: int = 0
+    shadow_offset_y: int = 0
+    cut_chip: float = 3.0
+    cut_badge: float = 4.0
+    cut_control_small: float = 5.0
+    cut_control: float = 7.0
+    cut_control_large: float = 8.0
+    cut_note: float = 9.0
+    cut_overlay: float = 6.0
+    cut_card: float = 12.0
+    cut_panel: float = 14.0
+    cut_hero: float = 18.0
+    cut_canvas: float = 22.0
+    border_width: float = 1.0
+    selected_border_width: float = 2.0
+    focus_width: float = 1.4
+    focus_inset: float = 3.0
+    focus_inset_large: float = 4.0
+    active_bar_width: float = 4.0
+    hit_target: int = 44
+    # Dialog rhythm and density
+    dialog_pad_x: int = 24
+    dialog_pad_y: int = 24
+    dialog_section_gap: int = 24
+    dialog_field_gap: int = 16
+    dialog_inline_gap: int = 8
+    dialog_tight_gap: int = 4
+    dialog_description_width: int = 640
+    control_height: int = 34
+    row_height: int = 30
+    density: str = "compact"
+
+    def __post_init__(self) -> None:
+        nonnegative = {"corner_radius", "shadow_blur", "shadow_offset_y"}
+        integer_fields = (
+            "min_window_width",
+            "min_window_height",
+            "sidebar_width",
+            "header_title_width",
+            "header_title_height",
+            "detail_panel_width",
+            "card_width",
+            "card_height",
+            "card_cover_height",
+            "grid_target_width",
+            "grid_min_width",
+            "grid_scroll_reserve",
+            "wheel_scroll_step",
+            "game_card_min_width",
+            "game_card_min_height",
+            "min_fullscreen_width",
+            "min_fullscreen_height",
+            "hit_target",
+            "dialog_pad_x",
+            "dialog_pad_y",
+            "dialog_section_gap",
+            "dialog_field_gap",
+            "dialog_inline_gap",
+            "dialog_tight_gap",
+            "dialog_description_width",
+            "control_height",
+            "row_height",
+        )
+        float_fields = (
+            "cut_chip",
+            "cut_badge",
+            "cut_control_small",
+            "cut_control",
+            "cut_control_large",
+            "cut_note",
+            "cut_overlay",
+            "cut_card",
+            "cut_panel",
+            "cut_hero",
+            "cut_canvas",
+            "border_width",
+            "selected_border_width",
+            "focus_width",
+            "focus_inset",
+            "focus_inset_large",
+            "active_bar_width",
+        )
+        for name in integer_fields:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        for name in nonnegative:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        for name in float_fields:
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or float(value) <= 0.0
+            ):
+                raise ValueError(f"{name} must be a positive number")
+        if not isinstance(self.density, str) or not self.density.strip():
+            raise ValueError("density must be a non-empty string")
+
+
+DEFAULT_BREAKPOINTS = BreakpointSpec()
+DEFAULT_LAYOUT_SPEC = LayoutSpec()
+
+
+@dataclass(frozen=True, slots=True)
 class ThemeLayout:
-    """References to the shared layout scales used by painted controls."""
+    """References to the shared layout, breakpoint and density tokens."""
 
     type_scale: Mapping[str, int]
     space_scale: Mapping[str, int]
+    layout_spec: LayoutSpec = field(default_factory=lambda: DEFAULT_LAYOUT_SPEC)
+    breakpoints: BreakpointSpec = field(default_factory=lambda: DEFAULT_BREAKPOINTS)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -89,24 +247,45 @@ class ThemeLayout:
         object.__setattr__(
             self, "space_scale", _freeze_scale("space_scale", self.space_scale, SPACE_SCALE_KEYS)
         )
+        if not isinstance(self.layout_spec, LayoutSpec):
+            raise TypeError("theme layout_spec must be a LayoutSpec")
+        if not isinstance(self.breakpoints, BreakpointSpec):
+            raise TypeError("theme breakpoints must be a BreakpointSpec")
 
 
 @dataclass(frozen=True, slots=True)
 class ThemeMotion:
-    """References to the motion timings used by animated controls."""
+    """Motion timings and easing used by animated controls."""
 
     row_ms: int = 200
     wipe_ms: int = 280
     page_ms: int = 160
     exit_ratio: float = 0.66
+    curve_control1: tuple[float, float] = (0.7, 0.0)
+    curve_control2: tuple[float, float] = (0.2, 1.0)
+    fade_from: float = 0.72
+    exit_min_ms: int = 100
 
     def __post_init__(self) -> None:
-        for name in ("row_ms", "wipe_ms", "page_ms"):
+        for name in ("row_ms", "wipe_ms", "page_ms", "exit_min_ms"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")
         if not 0.0 < float(self.exit_ratio) < 1.0:
             raise ValueError("exit_ratio must be between 0 and 1")
+        if not 0.0 < float(self.fade_from) < 1.0:
+            raise ValueError("fade_from must be between 0 and 1")
+        for name in ("curve_control1", "curve_control2"):
+            point = getattr(self, name)
+            if not isinstance(point, tuple) or len(point) != 2:
+                raise ValueError(f"{name} must be a (x, y) tuple")
+            if any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not 0.0 <= float(value) <= 1.0
+                for value in point
+            ):
+                raise ValueError(f"{name} coordinates must be between 0 and 1")
 
 
 DEFAULT_THEME_LAYOUT = ThemeLayout(
@@ -279,12 +458,16 @@ def theme_registry() -> ThemeRegistry:
 
 
 __all__ = [
+    "BreakpointSpec",
     "COLOR_ROLES",
     "DARK_THEME_NAME",
+    "DEFAULT_BREAKPOINTS",
+    "DEFAULT_LAYOUT_SPEC",
     "DEFAULT_THEME_LAYOUT",
     "DEFAULT_THEME_MOTION",
     "DEFAULT_THEME_REGISTRY",
     "LIGHT_THEME_NAME",
+    "LayoutSpec",
     "SPACE_SCALE_KEYS",
     "TYPE_SCALE_KEYS",
     "ThemeLayout",

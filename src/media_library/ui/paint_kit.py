@@ -16,7 +16,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import QWidget
 
 from .endfield import is_theme_name, theme_spec
-from .features.theme import DEFAULT_THEME_LAYOUT
+from .features.theme import DEFAULT_LAYOUT_SPEC, DEFAULT_THEME_LAYOUT
 
 UI_FAMILIES = ["Saira", "Segoe UI", "Microsoft YaHei UI"]
 _UI_FAMILY_STACKS: dict[str, tuple[str, ...]] = {
@@ -31,22 +31,25 @@ _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 # One compact desktop scale shared by painted chrome, roles and labels.
 # Values are logical pixels; do not add one-off sizes outside this table.
-# U3: the canonical values live on DEFAULT_THEME_LAYOUT; these public dicts
-# keep the existing import surface (and insertion order) compatible.
+# U3/U10: the canonical values live on DEFAULT_THEME_LAYOUT / LayoutSpec;
+# these public aliases keep the existing import surface compatible.
+LAYOUT_TOKENS = DEFAULT_LAYOUT_SPEC
 TYPE_SCALE: dict[str, int] = dict(DEFAULT_THEME_LAYOUT.type_scale)
 SPACE_SCALE: dict[str, int] = dict(DEFAULT_THEME_LAYOUT.space_scale)
 
 # Dialog shell rhythm. Every dialog uses these aliases instead of one-off
 # 26/22/20/18/14/10 literals so the whole tool-window family shares one scale.
-DIALOG_PAD_X = SPACE_SCALE["xl"]  # 24: outer left/right margin
-DIALOG_PAD_Y = SPACE_SCALE["xl"]  # 24: outer top/bottom margin
-DIALOG_SECTION_GAP = SPACE_SCALE["xl"]  # 24: between major blocks
-DIALOG_FIELD_GAP = SPACE_SCALE["lg"]  # 16: between fields / rows
-DIALOG_INLINE_GAP = SPACE_SCALE["sm"]  # 8: between controls on one row
-DIALOG_TIGHT_GAP = SPACE_SCALE["xs"]  # 4: eyebrow-to-title and similar pairs
+DIALOG_PAD_X = LAYOUT_TOKENS.dialog_pad_x  # 24: outer left/right margin
+DIALOG_PAD_Y = LAYOUT_TOKENS.dialog_pad_y  # 24: outer top/bottom margin
+DIALOG_SECTION_GAP = LAYOUT_TOKENS.dialog_section_gap  # 24: between major blocks
+DIALOG_FIELD_GAP = LAYOUT_TOKENS.dialog_field_gap  # 16: between fields / rows
+DIALOG_INLINE_GAP = LAYOUT_TOKENS.dialog_inline_gap  # 8: between controls on one row
+DIALOG_TIGHT_GAP = LAYOUT_TOKENS.dialog_tight_gap  # 4: eyebrow-to-title and similar pairs
 DIALOG_MARGINS = (DIALOG_PAD_X, DIALOG_PAD_Y, DIALOG_PAD_X, DIALOG_PAD_Y)
 # Reading measure for helper copy inside dialogs (~40 CJK glyphs at 16px).
-DIALOG_DESCRIPTION_WIDTH = 640
+DIALOG_DESCRIPTION_WIDTH = LAYOUT_TOKENS.dialog_description_width
+FOCUS_INSET = LAYOUT_TOKENS.focus_inset
+FOCUS_WIDTH = LAYOUT_TOKENS.focus_width
 
 
 def ui_families(language: str | None = None) -> list[str]:
@@ -322,13 +325,15 @@ def draw_focus_keyline(
     *,
     cut: float,
     color: QColor,
-    inset: float = 3.0,
+    inset: float | None = None,
 ) -> None:
     """Draw the Endfield keyboard-focus ring: an inset cut-corner keyline.
 
     It follows the silhouette of the control instead of a dotted rectangle,
     so it stays legible on paper, yellow and dark command surfaces alike.
     """
+    if inset is None:
+        inset = FOCUS_INSET
     ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
     if ring.width() <= 4 or ring.height() <= 4:
         return
@@ -336,7 +341,7 @@ def draw_focus_keyline(
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(QPen(color, 1.4))
+    painter.setPen(QPen(color, FOCUS_WIDTH))
     painter.drawPath(path)
     painter.restore()
 

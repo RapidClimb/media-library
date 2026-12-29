@@ -22,6 +22,10 @@ ROW_MS = DEFAULT_THEME_MOTION.row_ms
 WIPE_MS = DEFAULT_THEME_MOTION.wipe_ms
 EXIT_RATIO = DEFAULT_THEME_MOTION.exit_ratio
 PAGE_MS = DEFAULT_THEME_MOTION.page_ms
+MOTION_CURVE_CONTROL1 = DEFAULT_THEME_MOTION.curve_control1
+MOTION_CURVE_CONTROL2 = DEFAULT_THEME_MOTION.curve_control2
+FADE_FROM = DEFAULT_THEME_MOTION.fade_from
+EXIT_MIN_MS = DEFAULT_THEME_MOTION.exit_min_ms
 
 _SPI_GETCLIENTAREAANIMATION = 0x1042
 
@@ -72,12 +76,12 @@ def _bezier_curve(control1: tuple[float, float], control2: tuple[float, float]) 
 
 def mech_curve() -> QEasingCurve:
     """Starts slow, stops hard: wipes, fills, tabs and every exit."""
-    return _bezier_curve((0.7, 0.0), (0.2, 1.0))
+    return _bezier_curve(MOTION_CURVE_CONTROL1, MOTION_CURVE_CONTROL2)
 
 
 def exit_duration(duration_ms: int) -> int:
     """An exit lasts roughly two thirds of its entrance."""
-    return max(100, int(round(duration_ms * EXIT_RATIO)))
+    return max(EXIT_MIN_MS, int(round(duration_ms * EXIT_RATIO)))
 
 
 def make_animation(
@@ -111,10 +115,10 @@ def fade_in(widget: QWidget, duration_ms: int = PAGE_MS) -> QPropertyAnimation |
     if not isinstance(effect, QGraphicsOpacityEffect):
         effect = QGraphicsOpacityEffect(widget)
         widget.setGraphicsEffect(effect)
-    effect.setOpacity(0.72)
+    effect.setOpacity(FADE_FROM)
     animation = QPropertyAnimation(effect, b"opacity", widget)
     animation.setDuration(max(0, int(duration_ms)))
-    animation.setStartValue(0.72)
+    animation.setStartValue(FADE_FROM)
     animation.setEndValue(1.0)
     animation.setEasingCurve(mech_curve())
     animation.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
@@ -122,7 +126,11 @@ def fade_in(widget: QWidget, duration_ms: int = PAGE_MS) -> QPropertyAnimation |
 
 
 __all__ = [
+    "EXIT_MIN_MS",
     "EXIT_RATIO",
+    "FADE_FROM",
+    "MOTION_CURVE_CONTROL1",
+    "MOTION_CURVE_CONTROL2",
     "ROW_MS",
     "WIPE_MS",
     "PAGE_MS",

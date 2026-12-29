@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOpti
 
 from ..library import LibraryItem
 from .cover_loader import CoverArtLoader
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .item_drag import ItemDragMixin
 from .motion import ROW_MS, animations_enabled, make_animation, mech_curve
 from .paint_kit import cut_path, draw_corner_brackets, elide, widget_theme
@@ -32,22 +33,22 @@ if TYPE_CHECKING:
 ITEM_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
 
-CELL_WIDTH = 240
+CELL_WIDTH = LAYOUT.card_width
 
 
-CELL_HEIGHT = 196
+CELL_HEIGHT = LAYOUT.card_height
 
 
-GRID_TARGET_WIDTH = 244
+GRID_TARGET_WIDTH = LAYOUT.grid_target_width
 
 
-GRID_MIN_WIDTH = 214
+GRID_MIN_WIDTH = LAYOUT.grid_min_width
 
 
-GRID_SCROLL_RESERVE = 18
+GRID_SCROLL_RESERVE = LAYOUT.grid_scroll_reserve
 
 
-WHEEL_SCROLL_STEP = 56
+WHEEL_SCROLL_STEP = LAYOUT.wheel_scroll_step
 
 
 def fit_grid_size(available_width: int, *, cell_height: int = CELL_HEIGHT) -> QSize:
@@ -293,18 +294,31 @@ class LibraryCardDelegate(QStyledItemDelegate):
             background, border, border_width = (
                 palette["card_bg"],
                 palette["selected_border"],
-                2.0,
+                LAYOUT.selected_border_width,
             )
         elif hovered:
-            background, border, border_width = palette["hover_bg"], palette["hover_border"], 1.0
+            background, border, border_width = (
+                palette["hover_bg"],
+                palette["hover_border"],
+                LAYOUT.border_width,
+            )
         else:
-            background, border, border_width = palette["card_bg"], palette["card_border"], 1.0
-        path = cut_path(card, 12.0)
+            background, border, border_width = (
+                palette["card_bg"],
+                palette["card_border"],
+                LAYOUT.border_width,
+            )
+        path = cut_path(card, LAYOUT.cut_card)
         painter.fillPath(path, QColor(background))
         painter.setPen(QPen(QColor(border), border_width))
         painter.drawPath(path)
 
-        cover = QRectF(card.left() + 2, card.top() + 2, card.width() - 4, 114)
+        cover = QRectF(
+            card.left() + LAYOUT.border_width,
+            card.top() + LAYOUT.border_width,
+            card.width() - 2 * LAYOUT.border_width,
+            LAYOUT.card_cover_height,
+        )
         self._paint_cover(painter, item, cover, palette, index.row(), widget)
         if item.availability != "available":
             self._paint_status_overlay(painter, item, cover, palette)
@@ -315,7 +329,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         # landing animation) and the file-number block; the title band stays
         # on the paper ground so no large signal slab competes with content.
         if selected:
-            bar_height = 4.0
+            bar_height = LAYOUT.active_bar_width
             bar_width = max(0.0, (card.width() - 4.0) * progress)
             painter.save()
             painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
@@ -382,7 +396,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 measure_text(number_text, number_font) + 8.0,
                 meta_rect.height() - 1.0,
             )
-            painter.fillPath(cut_path(marker, 3.0), QColor(palette["selected_bg"]))
+            painter.fillPath(cut_path(marker, LAYOUT.cut_chip), QColor(palette["selected_bg"]))
             painter.setFont(number_font)
             painter.setPen(QColor(palette["title_selected"]))
             painter.drawText(marker, int(Qt.AlignmentFlag.AlignCenter), number_text)
