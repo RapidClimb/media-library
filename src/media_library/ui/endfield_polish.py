@@ -292,7 +292,7 @@ _TONE_COLOR = {
     "muted": "ink2",
     "attention": "ink",
     # Text that sits on the signal fill (selected rows, highlighted panels):
-    # white ink on #FFFA00 is only 1.15:1 in dark mode, so selected rows flip
+    # white ink on signal yellow is only 1.15:1 in dark mode, so selected rows flip
     # their labels to the same foreground the palette uses for HighlightedText.
     "on_signal": "on_signal",
 }

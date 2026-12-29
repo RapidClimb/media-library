@@ -246,7 +246,9 @@ class CommandRail(QFrame):
         painter.save()
         band = QRectF(0, rect.height() - 132, rect.width(), 132)
         painter.setClipRect(band)
-        painter.setPen(QPen(QColor(237, 237, 237, 13), 1.0))
+        hatch = QColor(_widget_token(self, "command_text"))
+        hatch.setAlpha(13)
+        painter.setPen(QPen(hatch, 1.0))
         for offset in range(-int(band.height()), int(band.width() + band.height()), 9):
             painter.drawLine(
                 QPointF(offset, band.bottom()),

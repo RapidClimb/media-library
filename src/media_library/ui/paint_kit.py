@@ -15,7 +15,8 @@ from PySide6.QtCore import QLine, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from .endfield import token_color
+from .endfield import is_theme_name, theme_spec
+from .features.theme import DEFAULT_THEME_LAYOUT
 
 UI_FAMILIES = ["Saira", "Segoe UI", "Microsoft YaHei UI"]
 _UI_FAMILY_STACKS: dict[str, tuple[str, ...]] = {
@@ -30,23 +31,10 @@ _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 # One compact desktop scale shared by painted chrome, roles and labels.
 # Values are logical pixels; do not add one-off sizes outside this table.
-TYPE_SCALE: dict[str, int] = {
-    "micro": 11,
-    "small": 13,
-    "body": 15,
-    "heading": 18,
-    "title": 24,
-    "display": 30,
-    "hero": 38,
-}
-SPACE_SCALE: dict[str, int] = {
-    "xs": 4,
-    "sm": 8,
-    "md": 12,
-    "lg": 16,
-    "xl": 24,
-    "xxl": 32,
-}
+# U3: the canonical values live on DEFAULT_THEME_LAYOUT; these public dicts
+# keep the existing import surface (and insertion order) compatible.
+TYPE_SCALE: dict[str, int] = dict(DEFAULT_THEME_LAYOUT.type_scale)
+SPACE_SCALE: dict[str, int] = dict(DEFAULT_THEME_LAYOUT.space_scale)
 
 # Dialog shell rhythm. Every dialog uses these aliases instead of one-off
 # 26/22/20/18/14/10 literals so the whole tool-window family shares one scale.
@@ -149,14 +137,14 @@ def widget_theme(widget: QWidget | None) -> str:
     while current is not None and id(current) not in visited:
         visited.add(id(current))
         forced = current.property("endfieldTheme")
-        if forced in {"default", "dark"}:
+        if is_theme_name(forced):
             return str(forced)
         current = current.parent()
     if widget is not None:
         window = widget.window()
         if window is not None and id(window) not in visited:
             forced = window.property("endfieldTheme")
-            if forced in {"default", "dark"}:
+            if is_theme_name(forced):
                 return str(forced)
     from .theme import active_theme
 
@@ -164,7 +152,7 @@ def widget_theme(widget: QWidget | None) -> str:
 
 
 def widget_token(widget: QWidget | None, key: str) -> QColor:
-    return QColor(token_color(key, widget_theme(widget)))
+    return QColor(theme_spec(widget_theme(widget)).color(key))
 
 
 def cut_path(rect: QRectF, cut: float, *, corner: str = "bottom-right") -> QPainterPath:

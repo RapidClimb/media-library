@@ -1,8 +1,9 @@
 """B7: test-only fake extension and service factories.
 
 Nothing in this module is imported by production code.  Surface/Theme/Error
-presenter stand-ins are explicitly local placeholders; they do not claim the
-future E2/U1/U3/U7 contracts and never mutate production registries or globals.
+presenter stand-ins are local test doubles; E2/U1/U3 production contracts are
+verified separately in their own modules, and fakes never mutate production
+registries or globals.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ class FakeSurface:
 
 @dataclass(frozen=True, slots=True)
 class FakeTheme:
-    """Immutable test-only token table until U3/U10/U12 provide ThemeSpec."""
+    """Lightweight immutable test-only token table; production themes use ThemeSpec (U3)."""
 
     name: str
     tokens: Mapping[str, str]

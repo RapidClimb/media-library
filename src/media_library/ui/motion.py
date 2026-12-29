@@ -16,10 +16,12 @@ import sys
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QPropertyAnimation, QVariantAnimation
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QWidget
 
-ROW_MS = 200
-WIPE_MS = 280
-EXIT_RATIO = 0.66
-PAGE_MS = 160
+from .features.theme import DEFAULT_THEME_MOTION
+
+ROW_MS = DEFAULT_THEME_MOTION.row_ms
+WIPE_MS = DEFAULT_THEME_MOTION.wipe_ms
+EXIT_RATIO = DEFAULT_THEME_MOTION.exit_ratio
+PAGE_MS = DEFAULT_THEME_MOTION.page_ms
 
 _SPI_GETCLIENTAREAANIMATION = 0x1042
 

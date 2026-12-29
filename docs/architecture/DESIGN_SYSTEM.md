@@ -14,15 +14,17 @@
 
 - **禁止 Qt 样式表**：源码不得出现 `setStyleSheet(`、`style_for(`、`QStyleSheetStyle`。所有控件通过 `QPainter` / `QPalette` 与 `EndfieldStyle` 绘制。
 - 设计系统模块分工：
-  - `ui/paint_kit.py`：颜色 token、字体栈 `ui_font` / `button_font`、文本测量 `text_width` / `elide` / `elide_middle`。中文宽度必须用 `paint_kit` 测量，不用 `QFontMetrics` 直接估算。
-  - `ui/theme.py`：主题切换、`set_active_theme`、`active_theme`、颜色与调色板；`apply_app_language` 切换语义字体栈。
+  - `ui/features/theme/spec.py`：U3 不可变 `ThemeSpec` / `ThemeRegistry`（语义颜色角色、`ThemeLayout` 字体 / 间距刻度引用、`ThemeMotion` 动效时长引用）；生产注册表仅含 `default` / `dark`，`with_spec()` 返回隔离扩展，不提供插件主题机制。
+  - `ui/endfield.py` / `ui/theme.py`：旧主题读取 API 兼容层（`endfield_tokens` / `token_color` / `endfield_card_palette` / `card_palette` / `THEMES`）与活动主题切换，名称统一经注册表解析并回落到 `default`。
+  - `ui/paint_kit.py`：字体栈 `ui_font` / `button_font`、文本测量 `text_width` / `elide` / `elide_middle`、`TYPE_SCALE` / `SPACE_SCALE`（由 `DEFAULT_THEME_LAYOUT` 派生）与 `widget_token`（经活动 `ThemeSpec` 取色）。中文宽度必须用 `paint_kit` 测量，不用 `QFontMetrics` 直接估算。
   - `ui/endfield_style.py`：`EndfieldStyle` 自绘控件（按钮、输入框、下拉、滚动条、复选框等）；未处理内容类型必须委托 Fusion 基线，避免尺寸计算错误。
-  - `ui/endfield_widgets.py` / `endfield.py`：通用自绘控件与布局辅助。
+  - `ui/endfield_widgets.py`：通用自绘控件与块级绘制辅助（`endfield_buttons` / `endfield_chrome` / `endfield_labels` / `endfield_telemetry` 为 N-19 拆出的内聚模块）。
   - `ui/endfield_polish.py`：统一字体角色、标签 tone、控件调色板与空态。
   - `ui/dialog_scaffold.py`：`DialogHeader`、`EmptyState` 等对话框骨架。
   - `ui/list_rows.py`：两级行控件与 `RowWidgetDelegate`（带 `ROW_WIDGET_ROLE` 的行跳过默认文本绘制，避免文字重影）。
   - `ui/status_feedback.py`：状态行成功提示短时淡入后清空。
-  - `ui/motion.py`：统一动效时长与减少动态效果策略。
+  - `ui/motion.py`：统一动效时长（`ROW_MS` / `WIPE_MS` / `PAGE_MS` / `EXIT_RATIO` 由 `DEFAULT_THEME_MOTION` 派生）与减少动态效果策略。
+  - `scripts/ui_component_catalog.py`：U3 开发 / 审计用组件目录（非生产入口），以真实核心控件与 `ThemeSpec` 生成 3 语言 × 2 主题 × 100/125/150% 缩放截图基线与 `manifest.json`，并对每组运行离屏布局审计（`tests/ui_layout_audit.py`）。
 
 ## 3. 字体与排版
 
@@ -42,8 +44,8 @@
 ## 5. 主题、语言与高 DPI
 
 - 三语：`zh_CN` / `en` / `ja`，键集合与占位符完全一致（当前各 **2,397 keys**）；测试会检查英文无 CJK、徽标同值、键完整性。日语 UI 用字按 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) 的「采用 / 废弃 / 保留 / 备注」对照表执行：废弃写法 0 命中、片假名字符占比 ≤20%（P2-4 守卫），允许日文中点 `・`，继续禁止 `·`（U+00B7）。
-- 两主题：`default`（浅色 archive）/ `dark`。`docs/screenshots/` 的主图必须来自真实重拍；深色与浅色截图必须哈希不同并目视确认。
-- 高 DPI：真机检查 100% / 125% / 150% × 三语；离屏布局审计覆盖 3 窗口尺寸 × 3 语言。视觉改动必须覆盖最小窗口、最大文本长度和 150% 缩放。
+- 两主题：`default`（浅色 archive）/ `dark`；主题定义与注册表为 `ui/features/theme/spec.py` 的不可变 `ThemeSpec` + `DEFAULT_THEME_REGISTRY`（仅这两个生产主题），颜色角色键集合固定为 `COLOR_ROLES`，布局 / 动效引用取自 `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`。旧 `END_LIGHT` / `END_DARK`、`endfield_tokens`、`token_color`、`endfield_card_palette`、`card_palette`、`THEMES`、`set_active_theme` 与 `widget_theme` 保持兼容但名称统一经注册表解析。新增主题 / token 只改 `ThemeSpec` 定义与组件目录，不逐个业务页面改色；U10 扩展布局 token 与 U12 `ThemeManager` 统一重绘通知尚未实现，不提供公共插件主题机制。`docs/screenshots/` 的主图必须来自真实重拍；深色与浅色截图必须哈希不同并目视确认。
+- 高 DPI：真机检查 100% / 125% / 150% × 三语；离屏布局审计覆盖 3 窗口尺寸 × 3 语言；U3 组件目录 `scripts/ui_component_catalog.py --output <dir>` 额外生成 3 语言 × 2 主题 × 100/125/150% 共 18 张 PNG 与 `manifest.json`（每项 0 finding）。视觉改动必须覆盖最小窗口、最大文本长度和 150% 缩放。
 - 动效只用于直接响应用户操作或状态变化（选中行位移、短擦除等），不循环；`reduce_motion_requested()` 为真时直接跳到终态（测试可用 `MEDIA_LIBRARY_REDUCE_MOTION=1`）。
 
 ## 6. 组件语义
@@ -117,7 +119,7 @@
 ## 8. 修改与审计流程
 
 1. 改 UI 前先读 `endfield_polish.py`、`paint_kit.py`、信息架构约定与对应对话框 / 页面；不要引入 QSS 或新硬编码字体 / 间距。
-2. 必要守卫：`tests/test_ui_stage1_guards.py`、`tests/test_ui_typography.py`、`tests/test_ui_layout_audit.py`、`tests/test_ui_list_rows.py`、`tests/test_status_feedback.py`、`tests/test_i18n.py`；RV-17 起 `tests/ui_layout_audit.py` 还检查普通 QLabel / `WrappedLabel` 文本适配、`QTextLayout` 缺字与主题对比度（含选中 / 禁用 / 非文本）。
+2. 必要守卫：`tests/test_theme_system.py`（`ThemeSpec` / 注册表契约、旧主题 API 兼容、禁止 UI 新增硬编码色值与主题名字面量分支、组件目录 18 组基线 0 finding 与可重复生成）、`tests/test_ui_stage1_guards.py`、`tests/test_ui_typography.py`、`tests/test_ui_layout_audit.py`、`tests/test_ui_list_rows.py`、`tests/test_status_feedback.py`、`tests/test_i18n.py`；RV-17 起 `tests/ui_layout_audit.py` 还检查普通 QLabel / `WrappedLabel` 文本适配、`QTextLayout` 缺字与主题对比度（含选中 / 禁用 / 非文本）。
 3. 真机多 DPI 冒烟：`scripts/ui_layout_smoke.py`（含卡片与紧凑列表的主窗口审计，`--scales 1,1.25,1.5 --lang all --themes default,dark`）；截图审计：`scripts/ui_audit_shots.py --output <dir> --lang <zh_CN|en|ja> --theme <default|dark> --quick --tag after`（真实截图需 `QT_QPA_PLATFORM=windows`、`QT_QPA_FONTDIR=C:\Windows\Fonts`；本机系统显示缩放已是 150% 时**不要**再叠加 `QT_SCALE_FACTOR`，否则会出现 200% 以上的失真尺寸。阶段 7 的 `docs/screenshots/` 5 张发布图来自 `.local/stage7/shots_default_native/` 与 `shots_dark_native/`：default-light / dark 为主窗口 1280×800→1920×1200，metadata 1120×800→1680×1200，settings 1000×820→1500×1230，player 1280×760→1920×1140；阶段 8 于 2026-12-23 以同一原生 150% 方式重拍主界面并更新 `default-light.png` / `dark.png`（来源 `.local/stage8/8d/shots_default_native/` 与 `shots_dark_native/`，反映选中操作条单行化与详情面板折行最终态；`settings.png` 重拍后与现图逐像素一致未改动，metadata / player 不受阶段 8 影响；阶段 9D 于 2026-12-24 按同一原生 150% 方式复核 5 张发布图：仅 `player.png` 因 9C-4 右侧栏「延迟 / 归零」换行与 A-B 布局变化重拍更新（来源 `.local/v1.17.2/stage9/closeout_9d/release_native150_default/`，`player` 强制深色，`default` / `dark` 两组候选主题外观一致），`settings.png` 与候选逐像素一致未改动，`default-light` / `dark` / `metadata` 仅状态栏临时路径省略段或时间戳瞬时差异而未改动）。
 4. 更新截图后检查图片清晰、文字完整、无重叠 / 裁切，并同步 README 与相关发布说明。
 5. 涉及一级 / 二级导航、工具栏、选中态、空态、会话状态、活动中心或阅读器的改动，先对照本节与 ROADMAP 的 UI 计划及工作包 A–G 验收，再提交可审阅的 diff。

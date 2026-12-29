@@ -5,72 +5,55 @@ warm archive paper / ink, one acid-yellow signal used as a fill, thin rules
 and real numbers. Both light and dark are complete themes. This is the
 standard variant's "archive" branch: yellow / warm / standard / contours /
 compact / calm.
+
+U3: the token tables now belong to immutable ``ThemeSpec`` definitions in
+``ui/features/theme/spec.py``; this module keeps the legacy read API and the
+module-level ``END_LIGHT`` / ``END_DARK`` aliases for existing callers.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import lru_cache
 
-END_LIGHT: dict[str, str] = {
-    "paper": "#F3F1EA",
-    "panel": "#FFFEFA",
-    "ink": "#161616",
-    "ink2": "#5C5C5C",
-    "rule": "#DCD8CC",
-    "chip": "#E7E3D8",
-    "signal": "#FFFA00",
-    "on_signal": "#161616",
-    "trace": "#161616",
-    "danger": "#B3261E",
-    "command": "#161616",
-    "command_text": "#EDEDED",
-    "command_muted": "#A3A3A3",
-    "command_line": "#353535",
-    "command_hover": "#2A2A2A",
-}
+from .features.theme import (
+    DARK_THEME_NAME,
+    DEFAULT_THEME_REGISTRY,
+    LIGHT_THEME_NAME,
+    ThemeSpec,
+)
 
-END_DARK: dict[str, str] = {
-    "paper": "#1B1A17",
-    "panel": "#24221E",
-    "ink": "#EDEDED",
-    "ink2": "#A3A3A3",
-    "rule": "#38352F",
-    "chip": "#302D28",
-    "signal": "#FFFA00",
-    "on_signal": "#161616",
-    "trace": "#FFFA00",
-    "danger": "#FF8A7A",
-    "command": "#111111",
-    "command_text": "#EDEDED",
-    "command_muted": "#A3A3A3",
-    "command_line": "#353535",
-    "command_hover": "#242424",
-}
+END_LIGHT: Mapping[str, str] = DEFAULT_THEME_REGISTRY.spec(LIGHT_THEME_NAME).colors
+END_DARK: Mapping[str, str] = DEFAULT_THEME_REGISTRY.spec(DARK_THEME_NAME).colors
 
 
-def endfield_tokens(theme: str | None = None) -> dict[str, str]:
-    """Return the active token table (read-only; callers must not mutate it).
+def is_theme_name(value: object) -> bool:
+    """Return whether *value* is a registered production theme name."""
+    return DEFAULT_THEME_REGISTRY.contains(value)
 
-    The module-level tables are returned directly because ``token_color`` and
-    ``widget_token`` read them on hot painting paths; copying the dict on every
-    call was unnecessary allocation.
-    """
-    if theme not in {"default", "dark"}:
-        from .theme import active_theme
 
-        theme = active_theme()
-    name = "dark" if theme == "dark" else "default"
-    return END_DARK if name == "dark" else END_LIGHT
+def theme_spec(theme: str | None = None) -> ThemeSpec:
+    """Resolve *theme* through the registry; unknown/None falls back to active."""
+    if is_theme_name(theme):
+        return DEFAULT_THEME_REGISTRY.spec(str(theme))
+    from .theme import active_theme
+
+    return DEFAULT_THEME_REGISTRY.spec(active_theme())
+
+
+def endfield_tokens(theme: str | None = None) -> Mapping[str, str]:
+    """Return the read-only token table for *theme* / the active theme."""
+    return theme_spec(theme).colors
 
 
 def token_color(key: str, theme: str | None = None) -> str:
-    return endfield_tokens(theme).get(key, "#161616")
+    return theme_spec(theme).color(key)
 
 
 @lru_cache(maxsize=4)
 def _card_palette_for(theme_name: str) -> dict[str, str]:
     """Build one read-only card palette per theme (shared by the delegate)."""
-    t = endfield_tokens(theme_name)
+    t = DEFAULT_THEME_REGISTRY.spec(theme_name).colors
     return {
         "card_bg": t["panel"],
         "card_border": t["rule"],
@@ -93,8 +76,4 @@ def _card_palette_for(theme_name: str) -> dict[str, str]:
 
 
 def endfield_card_palette(theme: str | None = None) -> dict[str, str]:
-    if theme not in {"default", "dark"}:
-        from .theme import active_theme
-
-        theme = active_theme()
-    return _card_palette_for("dark" if theme == "dark" else "default")
+    return _card_palette_for(theme_spec(theme).name)

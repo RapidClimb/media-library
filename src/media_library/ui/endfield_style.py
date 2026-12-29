@@ -59,10 +59,6 @@ def _tok(widget: QWidget | None, key: str) -> str:
 
 def endfield_palette(theme: str | None = None) -> QPalette:
     """Build a complete light or dark palette for the Endfield tokens."""
-    if theme not in {"default", "dark"}:
-        from .theme import active_theme
-
-        theme = active_theme()
     t = endfield_tokens(theme)
     pal = QPalette()
     group = QPalette.ColorGroup

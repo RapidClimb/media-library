@@ -16,15 +16,16 @@ from PySide6.QtWidgets import QApplication
 from .branding import make_app_icon
 from .endfield import endfield_card_palette, token_color
 from .endfield_style import EndfieldStyle, endfield_palette
+from .features.theme import DEFAULT_THEME_REGISTRY
 from .paint_kit import UI_FAMILIES, configure_font, set_ui_language, ui_families
 
-THEMES: tuple[str, ...] = ("default", "dark")
-_active_theme = "default"
+THEMES: tuple[str, ...] = DEFAULT_THEME_REGISTRY.names()
+_active_theme = DEFAULT_THEME_REGISTRY.default_name
 
 
 def set_active_theme(theme: str) -> None:
     global _active_theme
-    _active_theme = theme if theme in THEMES else "default"
+    _active_theme = DEFAULT_THEME_REGISTRY.resolve_name(theme)
 
 
 def active_theme() -> str:

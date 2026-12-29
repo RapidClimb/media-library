@@ -28,8 +28,8 @@
 - 数据库 schema **v26**；设置 schema **v13**；界面状态 schema **v2**；三语 locale 各 **2,397 keys**。
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
-- 源码 Python 文件：**284**（其中 `ui/`：**158**）
-- `tests/test_*.py` 测试文件：**189**
+- 源码 Python 文件：**286**（其中 `ui/`：**160**）
+- `tests/test_*.py` 测试文件：**190**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-28）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -69,6 +69,7 @@
 - 阶段 4A Chrome 模型与 AppShell（2026-12-28，U1）：新增 `ui/features/shell/chrome_model.py`（不可变、无 Qt / 回调的 `ChromeAction` / `ChromeModel`）与 `app_shell.py`（`AppShell.render_model()` 渲染页头 / 动作、翻译解析、`actionTriggered` / `commandRequested` 转发与语言重译）；`UnavailablePage` 与 `ImageBrowserWidget` 试点迁移，保留旧信号 / 属性 / 私有页面属性兼容层与注入 `chrome_shell_factory` 能力；新增 `tests/test_shell_chrome.py` 5 项覆盖模型校验、外壳渲染 / 转发、试点页面与注入布局；不改数据库 schema（仍 v26）、设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A 统一对话框生命周期（2026-12-28，U4）：`CenteredDialog` 提供 `register_cleanup` / `register_timer` / `register_task` / `cleanup_names` / `cleanup_done`，在 `accept` / `reject` / `done` / `closeEvent` / `finished` / `destroyed` 路径做一次性逆序清理，异常写日志不阻断其余回调；设置、搜索、图片查看 / 对比、阅读器、播放器、元数据、更新检查、导入预览、维护、游戏全屏、重复页、决策流程、指南与元数据体检等持资源对话框迁移到统一生命周期并移除分散清理；新增 `tests/test_dialog_lifecycle.py` 5 项；不改数据库 schema（仍 v26）、设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A 后台资源清理（2026-12-28，F-02/F-08/F-09）：全文搜索改为应用级 `_BodySearchRuntime`（`QRunnable` + 结果桥，关闭只取消不阻塞，SQLite / 短索引 / 结果循环取消点）；图片查看 / 对比 / 漫画解码迁到 `ui/features/common/decode_runtime.py` 应用级具名池（关闭取消并丢弃结果，不析构运行中的池）；设置存储页磁盘扫描在 Esc / X / accept 路径通过 `CenteredDialog` 清理幂等取消并释放 `heavy_disk` 槽位；新增 `tests/test_ui_lifecycle_cleanup.py` 7 项；不改数据库 schema（仍 v26）、设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
+- 阶段 4A 语义主题与组件目录（2026-12-29，U3）：新增 `ui/features/theme/spec.py` 与包入口，提供不可变 `ThemeSpec`（语义颜色角色 + `ThemeLayout` / `ThemeMotion` 引用）和 `DEFAULT_THEME_REGISTRY`（仅 `default` / `dark`，隔离 `with_spec()`）；旧 `END_LIGHT` / `END_DARK` / `endfield_tokens` / `token_color` / `card_palette` / `THEMES` / `set_active_theme` / `widget_theme` API 保持兼容并统一经注册表解析，`TYPE_SCALE` / `SPACE_SCALE` 与 `motion.py` 时长由 ThemeSpec 派生，移除 `CommandRail` 硬编码斜线色；新增开发用 `scripts/ui_component_catalog.py`（3 语言 × 2 主题 × 100/125/150% 共 18 张截图 + `manifest.json`，布局审计 0 finding）与 `tests/test_theme_system.py` 6 项守卫；不改数据库 / 设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 
