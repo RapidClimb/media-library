@@ -117,6 +117,32 @@ def _seed_related(
     return tag, collection, mixed_collection, reading_list, mixed_item_id, root_id
 
 
+def test_restored_ignored_item_syncs_search_once(
+    tmp_path: Path, resolver_class, monkeypatch
+) -> None:
+    import media_library.library.service as service_module
+
+    service, _paths, _database, volume = _make_service(tmp_path, resolver_class)
+    _write(volume / "games" / "Secret" / "inside.mp4")
+    root = service.add_root("games", volume / "games")
+    service.scan(root_ids=[root.id])
+    item = service.list_items("games")[0]
+    service.set_scan_rules(root.id, {"ignore_names": ["Secret"]})
+    service.scan(root_ids=[root.id])
+    calls: list[list[int]] = []
+    original = service_module.sync_items
+
+    def spy(connection, item_ids):
+        calls.append(list(item_ids))
+        return original(connection, item_ids)
+
+    monkeypatch.setattr(service_module, "sync_items", spy)
+    service.set_scan_rules(root.id, {"ignore_names": []})
+    service.scan(root_ids=[root.id])
+    flattened = [item_id for batch in calls for item_id in batch]
+    assert flattened.count(item.id) == 1
+
+
 def test_ignored_item_is_hidden_with_related_data_preserved_and_restored_by_same_id(
     tmp_path: Path, resolver_class
 ) -> None:

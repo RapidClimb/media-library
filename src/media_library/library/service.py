@@ -602,7 +602,7 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             if removed_search_ids:
                 remove_items(connection, removed_search_ids)
             if changed_search_ids:
-                sync_items(connection, changed_search_ids)
+                sync_items(connection, list(dict.fromkeys(changed_search_ids)))
             if new_item_ids:
                 insert_items(connection, new_item_ids)
             # Mark only entries that disappeared as missing (no blanket
