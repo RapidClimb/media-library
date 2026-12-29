@@ -40,6 +40,8 @@
 - 公共 UI 测试驱动（2026-12-29，1.17.3 开发线，**尚未发布**，U2）：新增 test-only `tests/support/page_driver.py::PageDriver`，以语义快照 / 动作 / 文本 / 公开信号 / 公开页面方法驱动和观察页面而不访问内部控件；`UnavailablePage` 与 `ImageBrowserWidget` 的 U1 试点测试迁移到 Driver，新增 `tests/test_page_driver.py` 4 项，私有引用基线不增加；不改变数据库 / 设置 / 界面状态 schema、三语键或版本号。
 - 页面 UI 稳定状态契约（2026-12-29，1.17.3 开发线，**尚未发布**，U8）：新增 `ui/features/shell/view_state.py::ViewState` / `CommandSnapshot` / `QueryState` 及 `view_state_from_chrome` / `view_state_for_page` / `legacy_page_view_state` 适配器，状态可 JSON 序列化并对未知字段 / 损坏载荷安全回退，`CommandSnapshot` 复用 `CommandRegistry.resolve` 的命令定义与三语禁用原因；`UnavailablePage`、`ImageBrowserWidget`、`ReaderDialog`（W1 解析试点）新增 `view_state()` 并保留旧 `view_snapshot()` 兼容；`PageDriver.snapshot` 只暴露 `ViewState` / `CommandSnapshot`；`UiState` 按稳定 `surface_id` 保存 / 恢复布局并兼容 `nav.*` / 旧 `collections` 别名，界面状态 schema 仍为 v2；新增 `tests/test_view_state.py` 6 项；不改变数据库 / 设置 / 界面状态 schema、三语键或版本号。
 
+- 工程结构（未发布开发线，2026-12-29，阶段 4B 前四项）：新增纯 Python `ScanController` / `SelectionController` / 页级 ViewModel（B4），通用 `QueryListViewModel` 接入图片、混合、阅读队列、合集与 Catalog 列表（U5），抽取 `ui/rendering` 共享卡片/列表绘制几何与省略（U6），并将图片页试点测试迁至公开卡片/查看器契约，私有引用基线 6,398 → 6,388、`test_image_ui.py` 10 → 0（U11）；未提升版本号、未发布 1.17.3，阶段 5 V1 再跑全量验证（R-08）。
+
 ## v1.17.2（2026-12-26，已发布，未签名）
 
 ### v1.17.2 正式发布（2026-12-26）

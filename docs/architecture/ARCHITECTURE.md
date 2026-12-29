@@ -118,3 +118,4 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 | 平台 | Windows 10/11 x64，Python 3.14+（CI 仅验证 3.14），PySide6 6.12.1，libmpv 1.0.8 |
 
 后续方向见 [ROADMAP.md](../ROADMAP.md)，发布与构建见 [PACKAGING.md](../guides/PACKAGING.md)。
+- **控制器、列表状态与绘制层（B4/U5/U6/U11）**：`ui/controllers/` 的 `ScanController` / `SelectionController` 与 `ui/viewmodels/` 的页级 ViewModel、`QueryListViewModel` 均为纯 Python（`controller_layer_violations` 守卫）；`ui/rendering/` 提供网格卡片 / 全屏卡片 / 列表行的纯几何、省略、徽标与状态样式，三个 Delegate 仅作为绘图壳（`rendering_layer_violations` 守卫）；图片页测试迁至公开卡片与查看器契约，私有引用总基线降至 6,388。
