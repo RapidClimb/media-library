@@ -260,17 +260,79 @@ def _ensure_offscreen_qt_app() -> None:
     _QT_APP = app
 
 
-def _encode_image_payload(image: Any) -> BinaryResult:
-    """Encode a decoded Pillow image as lossless PNG preserving alpha."""
-    import io
+class _PngOutputTooLarge(Exception):
+    """Internal signal that an encoded PNG exceeded its operation budget."""
 
-    rgba = image.convert("RGBA")
-    width, height = rgba.size
-    buffer = io.BytesIO()
-    rgba.save(buffer, "PNG", compress_level=1)
-    data = buffer.getvalue()
-    if len(data) > MAX_IMAGE_OUTPUT_BYTES:
-        raise ReaderError("图片解码结果超过安全上限")
+
+class _PngOutputSink:
+    """Bounded in-memory PNG sink used without temporary files."""
+
+    def __init__(self, limit: int, *, collect: bool) -> None:
+        self._limit = int(limit)
+        self._collect = collect
+        self._size = 0
+        self._buffer = bytearray() if collect else None
+
+    @property
+    def size(self) -> int:
+        return self._size
+
+    def write(self, data: bytes) -> int:
+        next_size = self._size + len(data)
+        if next_size > self._limit:
+            raise _PngOutputTooLarge
+        self._size = next_size
+        if self._buffer is not None:
+            self._buffer.extend(data)
+        return len(data)
+
+    def tell(self) -> int:
+        return self._size
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        if whence == 0 and offset == 0:
+            self._size = 0
+            if self._buffer is not None:
+                self._buffer.clear()
+            return 0
+        raise OSError("unsupported seek")
+
+    def flush(self) -> None:
+        return None
+
+    def to_bytes(self) -> bytes:
+        if self._buffer is None:
+            raise ValueError("sink is not collecting output")
+        return bytes(self._buffer)
+
+
+def _encode_image_payload(
+    image: Any,
+    *,
+    max_bytes: int = MAX_IMAGE_OUTPUT_BYTES,
+    error_message: str = "图片解码结果超过安全上限",
+) -> BinaryResult:
+    """Encode a decoded image as lossless PNG with a bounded memory-first pass.
+
+    The first pass discards bytes and aborts as soon as the encoded size would
+    exceed the operation budget; only a size that fits is encoded a second time
+    into the returned binary payload. This keeps oversized high-entropy images
+    from materializing a full output buffer next to the decoded bitmap.
+    """
+    width, height = image.size
+    counting = _PngOutputSink(max_bytes, collect=False)
+    try:
+        image.save(counting, "PNG", compress_level=1)
+    except _PngOutputTooLarge:
+        raise ReaderError(error_message) from None
+    if counting.size > max_bytes:
+        raise ReaderError(error_message)
+    collecting = _PngOutputSink(counting.size, collect=True)
+    try:
+        image.save(collecting, "PNG", compress_level=1)
+    except _PngOutputTooLarge:
+        raise ReaderError(error_message) from None
+    data = collecting.to_bytes()
     return BinaryResult(
         {"mime": "png", "width": int(width), "height": int(height)},
         data,
@@ -292,23 +354,29 @@ def _decode_comic_page_result(
     try:
         register_image_plugins()
         with open_image_bounded(io.BytesIO(raw), max_pixels=max_pixels) as source_image:
-            image = ImageOps.exif_transpose(source_image)
-            image.load()
-            rgba = image.convert("RGBA")
+            ImageOps.exif_transpose(source_image, in_place=True)
+            source_image.load()
+            encoded = source_image
+            owns_encoded = False
+            if source_image.mode not in ("RGB", "RGBA", "L", "LA"):
+                encoded = source_image.convert("RGBA")
+                owns_encoded = True
+                source_image.close()
+            try:
+                return _encode_image_payload(
+                    encoded,
+                    max_bytes=MAX_COMIC_PAGE_OUTPUT_BYTES,
+                    error_message="漫画页面解码结果超过安全上限",
+                )
+            finally:
+                if owns_encoded:
+                    encoded.close()
+    except ReaderError:
+        raise
     except ImageTooLargeError:
         raise
     except Exception as exc:
         raise ReaderError("漫画页面图像数据损坏或格式不受支持") from exc
-    width, height = rgba.size
-    buffer = io.BytesIO()
-    rgba.save(buffer, "PNG", compress_level=1)
-    output = buffer.getvalue()
-    if len(output) > MAX_COMIC_PAGE_OUTPUT_BYTES:
-        raise ReaderError("漫画页面解码结果超过安全上限")
-    return BinaryResult(
-        {"mime": "png", "width": int(width), "height": int(height)},
-        output,
-    )
 
 
 def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryResult:
@@ -445,12 +513,21 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryRe
         max_pixels = _max_pixels_param(params)
         register_image_plugins()
         with open_image_bounded(path, max_pixels=max_pixels) as source_image:
-            image = ImageOps.exif_transpose(source_image)
+            ImageOps.exif_transpose(source_image, in_place=True)
             if max_side > 0:
-                image.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
-            image.load()
-            rgba = image.convert("RGBA")
-            return _encode_image_payload(rgba)
+                source_image.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
+            source_image.load()
+            encoded_image = source_image
+            owns_image = False
+            if source_image.mode not in ("RGB", "RGBA", "L", "LA"):
+                encoded_image = source_image.convert("RGBA")
+                owns_image = True
+                source_image.close()
+            try:
+                return _encode_image_payload(encoded_image)
+            finally:
+                if owns_image:
+                    encoded_image.close()
     if op == "image_dhash":
         from .storage.similar_images import difference_hash_local
 
