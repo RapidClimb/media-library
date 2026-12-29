@@ -67,10 +67,17 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     )
     assert "- name: Export coverage and check trend" in coverage_block
     # pytest is now its own step, so its non-zero exit cannot be overwritten by a
-    # successful coverage export. The remaining pwsh step still checks both commands.
+    # successful coverage export. Sharded tests already write coverage.json, so
+    # the trend step verifies that artifact directly and never re-exports it.
     trend_start = coverage_block.index("- name: Export coverage and check trend")
     trend_block = coverage_block[trend_start:]
-    assert trend_block.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 2
+    assert "python -m coverage json" not in trend_block
+    assert "Test-Path -LiteralPath coverage.json" in trend_block
+    assert (
+        "python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json "
+        '--require-all-services --summary "$env:GITHUB_STEP_SUMMARY"' in trend_block
+    )
+    assert trend_block.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 1
     assert (PROJECT_ROOT / ".github" / "dependabot.yml").is_file()
     audit_workflow = (PROJECT_ROOT / ".github" / "workflows" / "security-audit.yml").read_text(
         encoding="utf-8"
@@ -172,6 +179,68 @@ def test_coverage_trend_reports_current_baseline_and_regressions(tmp_path: Path)
         module.main([str(current_path), "--baseline", str(new_baseline), "--update-baseline"]) == 0
     )
     assert module.load_baseline(new_baseline) == {"library.service": 85.0, "backup": 80.0}
+
+
+def test_coverage_trend_require_all_services_rejects_empty_or_partial_json(
+    tmp_path: Path, capsys
+) -> None:
+    module = _load_script("coverage_trend")
+    services = [service for service, _ in module.KEY_SERVICES]
+    full_payload = {
+        "files": {
+            f"src/media_library/{suffix}": {"summary": {"percent_covered": 90.0}}
+            for _, suffix in module.KEY_SERVICES
+        }
+    }
+    full_path = tmp_path / "full.json"
+    full_path.write_text(json.dumps(full_payload), encoding="utf-8")
+    missing_baseline = tmp_path / "missing-baseline.json"
+    assert (
+        module.main(
+            [
+                str(full_path),
+                "--baseline",
+                str(missing_baseline),
+                "--require-all-services",
+            ]
+        )
+        == 0
+    )
+
+    partial = json.loads(json.dumps(full_payload))
+    removed = next(iter(partial["files"]))
+    partial["files"].pop(removed)
+    partial_path = tmp_path / "partial.json"
+    partial_path.write_text(json.dumps(partial), encoding="utf-8")
+    assert (
+        module.main(
+            [
+                str(partial_path),
+                "--baseline",
+                str(missing_baseline),
+                "--require-all-services",
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "missing required services" in err
+    assert any(service in err for service in services)
+
+    empty_path = tmp_path / "empty.json"
+    empty_path.write_text(json.dumps({"files": {}}), encoding="utf-8")
+    assert (
+        module.main(
+            [
+                str(empty_path),
+                "--baseline",
+                str(missing_baseline),
+                "--require-all-services",
+            ]
+        )
+        == 2
+    )
+    assert "missing required services" in capsys.readouterr().err
 
 
 def test_fetch_ci_libmpv_picks_the_x64_lgpl_asset() -> None:

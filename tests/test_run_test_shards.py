@@ -127,6 +127,12 @@ def test_sharded_run_succeeds_and_checks_counts(tmp_path: Path) -> None:
     assert (tmp_path / "out" / "shard-1" / "tmp").is_dir()
     assert (tmp_path / "out" / "shard-1" / "home").is_dir()
     assert (tmp_path / "coverage.json").is_file()
+    coverage = json.loads((tmp_path / "coverage.json").read_text(encoding="utf-8"))
+    assert coverage["files"], "sharded coverage.json must contain measured files"
+    assert any(
+        name.replace("\\", "/").endswith("src/dummy/__init__.py") for name in coverage["files"]
+    )
+    assert not (tmp_path / ".coverage").exists()
 
 
 def test_sharded_run_propagates_failure_and_keeps_logs(tmp_path: Path) -> None:

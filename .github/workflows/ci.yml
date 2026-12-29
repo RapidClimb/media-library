@@ -64,9 +64,10 @@ jobs:
       - name: Export coverage and check trend
         shell: pwsh
         run: |
-          python -m coverage json -o coverage.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json --summary "$env:GITHUB_STEP_SUMMARY"
+          if (-not (Test-Path -LiteralPath coverage.json) -or (Get-Item -LiteralPath coverage.json).Length -le 0) {
+            throw "coverage.json was not produced by run_test_shards.py"
+          }
+          python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json --require-all-services --summary "$env:GITHUB_STEP_SUMMARY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload coverage data
         if: always()
