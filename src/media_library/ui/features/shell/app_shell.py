@@ -21,6 +21,7 @@ from ...endfield_labels import ElidedLabel
 from ...endfield_polish import set_text_tone
 from ...paint_kit import SPACE_SCALE as S
 from ...service_contracts import TranslatorText
+from ...theme import theme_manager
 from .chrome_model import ChromeAction, ChromeModel
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,9 @@ class AppShell(QWidget):
         self._model: ChromeModel | None = None
         self._buttons: dict[str, QPushButton] = {}
         self._command_dispatcher: Callable[[str], None] | None = None
+        self._theme_disposer: Callable[[], None] | None = theme_manager.register(
+            self, self.apply_theme
+        )
         if shell_object_name:
             self.setObjectName(shell_object_name)
 
@@ -191,6 +195,10 @@ class AppShell(QWidget):
 
     def dispose(self) -> None:
         self._command_dispatcher = None
+        disposer = self._theme_disposer
+        self._theme_disposer = None
+        if disposer is not None:
+            disposer()
 
     # ------------------------------------------------------------------ layout helpers
     @staticmethod

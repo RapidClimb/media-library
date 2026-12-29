@@ -28,8 +28,8 @@
 - 数据库 schema **v26**；设置 schema **v13**；界面状态 schema **v2**；三语 locale 各 **2,397 keys**。
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
-- 源码 Python 文件：**286**（其中 `ui/`：**160**）
-- `tests/test_*.py` 测试文件：**191**
+- 源码 Python 文件：**287**（其中 `ui/`：**161**）
+- `tests/test_*.py` 测试文件：**192**
 <!-- repo-metrics:end -->
 - Ruff check / format、mypy 通过（2026-12-28）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
@@ -71,6 +71,7 @@
 - 阶段 4A 后台资源清理（2026-12-28，F-02/F-08/F-09）：全文搜索改为应用级 `_BodySearchRuntime`（`QRunnable` + 结果桥，关闭只取消不阻塞，SQLite / 短索引 / 结果循环取消点）；图片查看 / 对比 / 漫画解码迁到 `ui/features/common/decode_runtime.py` 应用级具名池（关闭取消并丢弃结果，不析构运行中的池）；设置存储页磁盘扫描在 Esc / X / accept 路径通过 `CenteredDialog` 清理幂等取消并释放 `heavy_disk` 槽位；新增 `tests/test_ui_lifecycle_cleanup.py` 7 项；不改数据库 schema（仍 v26）、设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A 语义主题与组件目录（2026-12-29，U3）：新增 `ui/features/theme/spec.py` 与包入口，提供不可变 `ThemeSpec`（语义颜色角色 + `ThemeLayout` / `ThemeMotion` 引用）和 `DEFAULT_THEME_REGISTRY`（仅 `default` / `dark`，隔离 `with_spec()`）；旧 `END_LIGHT` / `END_DARK` / `endfield_tokens` / `token_color` / `card_palette` / `THEMES` / `set_active_theme` / `widget_theme` API 保持兼容并统一经注册表解析，`TYPE_SCALE` / `SPACE_SCALE` 与 `motion.py` 时长由 ThemeSpec 派生，移除 `CommandRail` 硬编码斜线色；新增开发用 `scripts/ui_component_catalog.py`（3 语言 × 2 主题 × 100/125/150% 共 18 张截图 + `manifest.json`，布局审计 0 finding）与 `tests/test_theme_system.py` 6 项守卫；不改数据库 / 设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 - 阶段 4A 扩展设计 Token（2026-12-29，U10）：`ui/features/theme/spec.py` 新增不可变 `LayoutSpec`（窗口 / 侧栏 / 页头 / 详情宽度、卡片与网格尺寸、切角、边框 / 选中 / 焦点 / 强调条 / 命中区、零圆角零阴影、对话框节奏、密度 `compact` 与控件 / 行高）与 `BreakpointSpec`（游戏网格 540 / 900、窄窗口 1120），`ThemeMotion` 扩展缓动控制点 / 淡入起点 / 退出下限；`paint_kit` / `main_window_chrome` / `library_grid_view` / `game_fullscreen_cards`（含 `responsive_columns`）/ `main_window` / `endfield_chrome` / `endfield_buttons` / `endfield_style` / `motion` 改读集中 token，组件目录 `manifest.json` 增加 `layout_tokens` 快照且 18 组仍 0 finding；新增 `tests/test_design_tokens.py` 5 项与评审规则（禁止新增裸布局魔数）；不改数据库 / 设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
+- 阶段 4A ThemeManager 与统一重绘通知（2026-12-29，U12）：新增 `ui/features/theme/manager.py::ThemeManager` 与 `theme.py::theme_manager` 单一切换入口，切换时清空主题派生缓存、发出 `theme_changed` 信号并以弱引用通知注册组件，已销毁 QObject 与监听异常隔离；MainWindow / SettingsDialog / AppShell / 组件目录接入生命周期注销，`set_active_theme` / `active_theme` / `token_color` / `card_palette` 旧 API 兼容；新增 `tests/test_theme_manager.py` 6 项，组件目录 18 组仍 0 finding；不改数据库 / 设置 / 界面状态 schema、locale 键或版本号。以上仍属 1.17.3 未发布开发线，正式发布仍为 v1.17.2。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtGui import QShowEvent
@@ -25,6 +26,7 @@ from .settings_dialog_common import _SECTION_ORDER
 from .settings_dialog_storage import SettingsStorageMixin
 from .settings_dialog_widgets import SettingsWidgetsMixin
 from .status_feedback import announce_status
+from .theme import theme_manager
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,21 @@ class SettingsDialog(
         self.register_cleanup(self._detach_translator, name="settings.detach_translator")
         self.register_cleanup(self._shutdown_storage_tasks, name="settings.storage_tasks")
         self.register_cleanup(self._disk_usage_panel.shutdown, name="settings.disk_usage")
+        self._theme_disposer: Callable[[], None] | None = theme_manager.register(
+            self, self._apply_dialog_theme
+        )
+        self.register_cleanup(self._detach_theme, name="settings.detach_theme")
+
+    def _apply_dialog_theme(self) -> None:
+        polish_endfield(self)
+        for widget in self.findChildren(QWidget):
+            widget.update()
+
+    def _detach_theme(self) -> None:
+        disposer = getattr(self, "_theme_disposer", None)
+        self._theme_disposer = None
+        if disposer is not None:
+            disposer()
 
     def _retranslate(self) -> None:
         t = self._t

@@ -20,10 +20,10 @@
 - `ui/features/common/decode_runtime.py`：应用级具名解码 `QThreadPool`（`decode_pool("image_view" | "image_compare" | "comic")` / `active_decode_threads(...)`），对话框只持取消令牌与桥，不拥有运行中的池；`ui/fulltext_search_dialog.py` 的 `_BodySearchRuntime` 以应用级池运行可取消的全文搜索任务（F-02/F-08）。
   - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
-  - `ui/features/theme/spec.py`：不可变 `ThemeSpec` / `ThemeRegistry` / `DEFAULT_THEME_REGISTRY` / `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`，以及 U10 的 `LayoutSpec` / `BreakpointSpec` / `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS`（窗口、卡片、切角、边框 / 焦点 / 选中 / 命中区、对话框、密度、响应式断点与动效缓动 / 淡入 / 退出下限）；`ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py` 保留旧主题 token 与字体 / 间距读取 API，名称统一经注册表解析，迁移模块的布局常量由 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 派生。
+  - `ui/features/theme/spec.py` / `manager.py`：不可变 `ThemeSpec` / `ThemeRegistry` / `DEFAULT_THEME_REGISTRY` / `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`，以及 U10 的 `LayoutSpec` / `BreakpointSpec` / `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 与 U12 `ThemeManager`（单一切换入口、弱引用注册 / 注销、缓存失效）；`ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py` 保留旧主题 token 与字体 / 间距读取 API，名称统一经注册表解析，迁移模块的布局常量由 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 派生。
   - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。
 - **尚未实现、不要在文档或代码中假设可用的契约**：
-  - `ThemeManager` 统一重绘通知（U12，尚未实现）；U3 语义颜色与共享引用、U10 `LayoutSpec` / `BreakpointSpec` / 扩展 `ThemeMotion` 已可用，生产注册表仍为封闭双主题，不提供公共插件主题目录。
+  - `ui/features/theme/manager.py` / `ui/theme.py`：U12 `ThemeManager` 唯一主题切换入口（`set_active_theme` / `apply_app_style` 兼容适配，缓存失效，Qt `theme_changed` 信号 + 弱引用 `register(component, callback)` 组件通知，`dispose` / 关闭清理自动注销）；MainWindow、SettingsDialog、AppShell 与组件目录已接入，已销毁对象不再收到通知；语言切换只更新字体栈，主题切换不改语言。
   - `ErrorPresenter` 统一错误展示层（U7，尚未实现）。
   - 这些能力落地前，不要新增半成品注册表或假生产 `ErrorPresenter`；相关文档与守卫在对应任务完成时同步更新。
 
@@ -151,7 +151,7 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 
 ## 4. 新增主题 token / ThemeSpec
 
-**当前真实状态**：U3/U10 已提供 `src/media_library/ui/features/theme/spec.py` 的不可变 `ThemeSpec`（`name` / `label_key` / `is_dark` / 语义颜色 `colors` / 布局引用 `layout: ThemeLayout` / 动效引用 `motion: ThemeMotion`）与 `ThemeRegistry`（`DEFAULT_THEME_REGISTRY` 仅注册 `default` / `dark`，`with_spec()` / `with_specs()` 返回隔离副本，不污染生产）。颜色 token 唯一来源为 spec 内的 `_DEFAULT_SPEC` / `_DARK_SPEC` 定义；布局 / 状态 / 密度 token 唯一来源为 `DEFAULT_LAYOUT_SPEC`（`LayoutSpec`），断点为 `DEFAULT_BREAKPOINTS`（`BreakpointSpec`），动效缓动 / 淡入 / 退出下限扩展在 `ThemeMotion`。`ui/endfield.py` 的 `END_LIGHT` / `END_DARK`、`endfield_tokens(theme)`、`token_color(key, theme)`、`endfield_card_palette(theme)` 与 `ui/theme.py` 的 `THEMES` / `set_active_theme` / `active_theme`、`ui/paint_kit.py` 的 `widget_theme` / `widget_token` 保持旧 API 兼容，主题名字符串统一经注册表解析（未知 → 活动主题 / 默认主题）。`TYPE_SCALE` / `SPACE_SCALE` / `DIALOG_*` / `FOCUS_*` 由 `DEFAULT_THEME_LAYOUT` / `LayoutSpec` 派生；`paint_kit`、`main_window_chrome`、`library_grid_view`、`game_fullscreen_cards`、`main_window`、`endfield_chrome`、`endfield_buttons`、`endfield_style` 的几何、切角、边框与焦点常量读取这些 token；`motion.py` 的时长、缓动控制点、淡入起点与退出下限由 `DEFAULT_THEME_MOTION` 派生。`ui/endfield_polish.py` 的 `_LABEL_FONTS` / `_MUTED` 仍登记动态 `objectName` 标签角色。U12 `ThemeManager` 统一重绘通知尚未实现；不提供插件主题机制。
+**当前真实状态**：U3/U10 已提供 `src/media_library/ui/features/theme/spec.py` 的不可变 `ThemeSpec`（`name` / `label_key` / `is_dark` / 语义颜色 `colors` / 布局引用 `layout: ThemeLayout` / 动效引用 `motion: ThemeMotion`）与 `ThemeRegistry`（`DEFAULT_THEME_REGISTRY` 仅注册 `default` / `dark`，`with_spec()` / `with_specs()` 返回隔离副本，不污染生产）。颜色 token 唯一来源为 spec 内的 `_DEFAULT_SPEC` / `_DARK_SPEC` 定义；布局 / 状态 / 密度 token 唯一来源为 `DEFAULT_LAYOUT_SPEC`（`LayoutSpec`），断点为 `DEFAULT_BREAKPOINTS`（`BreakpointSpec`），动效缓动 / 淡入 / 退出下限扩展在 `ThemeMotion`。`ui/endfield.py` 的 `END_LIGHT` / `END_DARK`、`endfield_tokens(theme)`、`token_color(key, theme)`、`endfield_card_palette(theme)` 与 `ui/theme.py` 的 `THEMES` / `set_active_theme` / `active_theme`、`ui/paint_kit.py` 的 `widget_theme` / `widget_token` 保持旧 API 兼容，主题名字符串统一经注册表解析（未知 → 活动主题 / 默认主题）。`TYPE_SCALE` / `SPACE_SCALE` / `DIALOG_*` / `FOCUS_*` 由 `DEFAULT_THEME_LAYOUT` / `LayoutSpec` 派生；`paint_kit`、`main_window_chrome`、`library_grid_view`、`game_fullscreen_cards`、`main_window`、`endfield_chrome`、`endfield_buttons`、`endfield_style` 的几何、切角、边框与焦点常量读取这些 token；`motion.py` 的时长、缓动控制点、淡入起点与退出下限由 `DEFAULT_THEME_MOTION` 派生。`ui/endfield_polish.py` 的 `_LABEL_FONTS` / `_MUTED` 仍登记动态 `objectName` 标签角色。U12 `ThemeManager` 统一重绘通知已实现（`theme.py::theme_manager` / `ThemeManager`，单一切换入口 + 弱引用组件注册 + 缓存失效）；不提供插件主题机制。
 
 **必改文件**
 
@@ -159,7 +159,7 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 - `src/media_library/ui/endfield.py`：保持旧 token 读取 API 与 `END_LIGHT` / `END_DARK` 兼容（派生自注册表，不复制十六进制色值）；绘制处用 `token_color` / `widget_token` / `card_palette` 读取。
 - `src/media_library/ui/paint_kit.py` / `endfield_polish.py`：仅当新增间距 / 字体角色时加入 `SPACE_SCALE` 或 `_LABEL_FONTS` / `_MUTED`；中文宽度使用 `text_width` / `elide` / `elide_middle`，不用 `QFontMetrics` 估算。
 - `scripts/ui_component_catalog.py`：新增 / 调整核心控件目录场景；运行 `--output <dir>` 生成 3 语言 × 2 主题 × 100/125/150% 截图基线与 `manifest.json`（含 `layout_tokens` 快照）并审计 0 finding（开发 / 审计工具，不进生产入口）。
-- `tests/test_theme_system.py` / `tests/test_design_tokens.py`（及 `test_endfield_theme.py` / `test_style_focus.py` / `test_tone_semantics.py` / `test_ui_typography.py` 中相关项）：覆盖 `ThemeSpec` / 注册表不可变与校验、旧主题 API 兼容、硬编码色值与字面量主题名守卫、`LayoutSpec` / `BreakpointSpec` / `ThemeMotion` 不可变校验与响应式行为、迁移模块 token 派生、组件目录 18 组基线 0 finding 与可重复生成、三语 × 双主题布局。
+- `tests/test_theme_system.py` / `tests/test_design_tokens.py` / `tests/test_theme_manager.py`（及 `test_endfield_theme.py` / `test_style_focus.py` / `test_tone_semantics.py` / `test_ui_typography.py` 中相关项）：覆盖 `ThemeSpec` / 注册表不可变与校验、旧主题 API 兼容、硬编码色值与字面量主题名守卫、`LayoutSpec` / `BreakpointSpec` / `ThemeMotion` 不可变校验与响应式行为、迁移模块 token 派生、ThemeManager 广播 / 缓存失效 / 弱引用注销 / 销毁对象隔离、组件目录 18 组基线 0 finding 与可重复生成、三语 × 双主题布局。
 - `docs/architecture/DESIGN_SYSTEM.md`：同步 token 或字体规则。
 
 **可改文件**
@@ -172,14 +172,14 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 
 - 禁止只改亮色不改暗色、禁止在绘制处硬编码颜色 / 字体 / 间距；除 `ui/branding.py`、`ui/endfield_telemetry.py`（`SignalBar` 三色标记）与 `ui/features/theme/spec.py`（主题定义）外，UI 源码不得出现十六进制色值或非透明 `QColor(r, g, b)` 字面量，也不得在核心主题模块中分支字面量主题名（`tests/test_theme_system.py` 守卫）。
 - 禁止引入 QSS（`setStyleSheet(`、`style_for(`、`QStyleSheetStyle`）、圆角、阴影；保留切角、纯色、无圆角与无阴影规则（`LayoutSpec` 中 `corner_radius` / `shadow_blur` / `shadow_offset_y` 显式为零）。
-- 新增 UI 代码禁止写裸布局 / 切角 / 边框 / 焦点 / 命中区 / 动效魔数，必须从 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` / `LayoutSpec` / `ThemeMotion` / `SPACE_SCALE` / `TYPE_SCALE` 读取（评审检查 + `test_design_tokens.py` 守卫迁移模块）；禁止在 U12 未落地前假造 `ThemeManager` 或公共插件主题目录；新增主题只改 `ThemeSpec` 定义与组件目录，不逐个修改业务页面；禁止空白硬编码字体绕过 `paint_kit`。
+- 新增 UI 代码禁止写裸布局 / 切角 / 边框 / 焦点 / 命中区 / 动效魔数，必须从 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` / `LayoutSpec` / `ThemeMotion` / `SPACE_SCALE` / `TYPE_SCALE` 读取（评审检查 + `test_design_tokens.py` 守卫迁移模块）；组件需要响应主题切换时注册到 `theme_manager` 并用返回 disposer 在 U4 清理 / `dispose()` 中注销，禁止直接改模块全局 `_active_theme` 或绕开 `ThemeManager` 广播；禁止假造公共插件主题目录；新增主题只改 `ThemeSpec` 定义与组件目录，不逐个修改业务页面；禁止空白硬编码字体绕过 `paint_kit`。
 
 **最小步骤**
 
 1. 在 `ThemeSpec` 的 `default` 与 `dark` 定义中同时添加语义 token 或调整共享引用，保持 `COLOR_ROLES` 键集合一致；布局 / 断点 / 动效扩展集中到 `LayoutSpec` / `BreakpointSpec` / `ThemeMotion` 并加入正数与范围校验。
-2. 在绘制处通过 `widget_token` / `token_color` / `card_palette` 与 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 读取，必要时登记 `_LABEL_FONTS` / `_MUTED`；旧 API 与 `THEMES` 保持兼容。
+2. 在绘制处通过 `widget_token` / `token_color` / `card_palette` 与 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 读取，必要时登记 `_LABEL_FONTS` / `_MUTED`；旧 API 与 `THEMES` 保持兼容。组件响应切换时 `theme_manager.register(component, component.apply_theme)`，在 `dispose()` / U4 清理中调用 disposer，组件销毁后弱引用自动丢弃。
 3. 在 `scripts/ui_component_catalog.py` 同步组件场景并保持 `layout_tokens` 快照，运行 `python scripts/ui_component_catalog.py --output <dir>` 并确认 18 组 0 finding。
-4. 补充亮 / 暗主题、旧 API 兼容、硬编码 / token 守卫与三语布局测试；运行主题、焦点、排版与布局相关定向测试，并按需更新 `DESIGN_SYSTEM.md`。
+4. 补充亮 / 暗主题、旧 API 兼容、ThemeManager 广播 / 缓存失效 / 销毁隔离、硬编码 / token 守卫与三语布局测试；运行主题、焦点、排版与布局相关定向测试，并按需更新 `DESIGN_SYSTEM.md`。
 
 **反例**：给新按钮在 `paintEvent` 里写死 `#FFFA00`，导致深色主题仍用亮色文字；在 `paint_kit` 外写 `if theme == "dark"` 分支；向 `DEFAULT_THEME_REGISTRY` 塞入测试主题导致生产可见；新增动态 objectName 标签不登记 `_LABEL_FONTS` 导致字体角色不一致。
 
@@ -223,7 +223,7 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 **必改文件**
 
 - 新增 / 修改 `tests/` 中对应功能测试；回归修复必须先写失败测试并确认在当前代码上为红，再实现转绿。
-- 涉及分类、命令、主题、设置、数据库、备份或文档索引时同步契约守卫：`tests/test_category_registry.py`、`tests/test_extension_guide.py`、`tests/test_theme_system.py`、`tests/test_design_tokens.py`、`tests/test_ui_stage6_commands.py`、`tests/test_service_contracts.py`、`tests/test_error_contract.py`、`tests/test_ci_alignment.py`、`tests/test_world_invariants.py`、`tests/test_architecture_guard.py`、`tests/test_version.py`（按需）。
+- 涉及分类、命令、主题、设置、数据库、备份或文档索引时同步契约守卫：`tests/test_category_registry.py`、`tests/test_extension_guide.py`、`tests/test_theme_system.py`、`tests/test_design_tokens.py`、`tests/test_theme_manager.py`、`tests/test_ui_stage6_commands.py`、`tests/test_service_contracts.py`、`tests/test_error_contract.py`、`tests/test_ci_alignment.py`、`tests/test_world_invariants.py`、`tests/test_architecture_guard.py`、`tests/test_version.py`（按需）。
 - `scripts/check_architecture.py --check` 守卫 UI 直接 SQL / 阻塞 I/O、平铺 UI 模块与功能切片、新增 mixin、私有控件测试引用基线、`MainWindowMixinBase` 的 `Any` 声明以及公共异常 / DTO 约束；基线 `scripts/architecture_baseline.json` 只能下降不能增加，私有引用基线与未来的 U11 共用同一份数据。确需调整基线时用 `--write-baseline` 并审查差异，不要手改 JSON 放宽限制。
 - 三语文件 `src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符一致；禁止 `·`（U+00B7）中间点（日文允许 `・`）；日语废弃写法 0 命中且片假名字符占比 ≤20%，遵循 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)。
 - 无障碍：新交互控件设置可翻译的 `accessibleName` / `toolTip`，键盘可聚焦可达，快捷键与说明从命令注册表 / locale 派生；新增界面需覆盖三语 × 双主题及最小 / 常规尺寸布局审计。

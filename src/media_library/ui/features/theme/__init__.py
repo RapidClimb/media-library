@@ -7,6 +7,7 @@ breakpoint and motion tokens.  Business pages keep using the legacy helpers in
 
 from __future__ import annotations
 
+from .manager import ThemeManager
 from .spec import (
     COLOR_ROLES,
     DARK_THEME_NAME,
@@ -40,6 +41,7 @@ __all__ = [
     "LayoutSpec",
     "SPACE_SCALE_KEYS",
     "TYPE_SCALE_KEYS",
+    "ThemeManager",
     "ThemeLayout",
     "ThemeMotion",
     "ThemeRegistry",

@@ -77,3 +77,8 @@ def _card_palette_for(theme_name: str) -> dict[str, str]:
 
 def endfield_card_palette(theme: str | None = None) -> dict[str, str]:
     return _card_palette_for(theme_spec(theme).name)
+
+
+def clear_theme_caches() -> None:
+    """Drop theme-derived caches after active theme change (U12)."""
+    _card_palette_for.cache_clear()

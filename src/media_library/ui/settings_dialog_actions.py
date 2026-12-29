@@ -6,7 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit
 
 from ..settings import (
     ONLINE_METADATA_SOURCE_IDS,
@@ -15,7 +15,6 @@ from ..settings import (
     normalize_proxy_url,
     split_proxy_url_credentials,
 )
-from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .formatting import format_local_time
 from .status_feedback import announce_status
@@ -115,10 +114,8 @@ class SettingsActionsMixin(QDialog):
         self._sync_controls()
 
     def _on_theme_button_clicked(self, theme: str) -> None:
-        if theme != self._context.settings.theme and self._host.set_theme(theme):
-            polish_endfield(self)
-            for widget in self.findChildren(QWidget):
-                widget.update()
+        if theme != self._context.settings.theme:
+            self._host.set_theme(theme)
         self._sync_controls()
 
     def _on_proxy_mode_changed(self, _index: int | None = None) -> None:

@@ -15,7 +15,7 @@
 - **禁止 Qt 样式表**：源码不得出现 `setStyleSheet(`、`style_for(`、`QStyleSheetStyle`。所有控件通过 `QPainter` / `QPalette` 与 `EndfieldStyle` 绘制。
 - 设计系统模块分工：
   - `ui/features/theme/spec.py`：U3/U10 不可变 `ThemeSpec` / `ThemeRegistry`（语义颜色角色、`ThemeLayout` 字体 / 间距 / `LayoutSpec` / `BreakpointSpec` 引用、`ThemeMotion` 动效时长 / 缓动 / 淡入 / 退出下限引用）；生产注册表仅含 `default` / `dark`，`with_spec()` 返回隔离扩展，不提供插件主题机制。
-  - `ui/endfield.py` / `ui/theme.py`：旧主题读取 API 兼容层（`endfield_tokens` / `token_color` / `endfield_card_palette` / `card_palette` / `THEMES`）与活动主题切换，名称统一经注册表解析并回落到 `default`。
+  - `ui/features/theme/manager.py` / `ui/theme.py`：U12 `ThemeManager` 是唯一主题切换入口（持有当前 `ThemeSpec`，切换时清空主题派生缓存并经 Qt 信号 + 弱引用组件钩子广播；`register(component, callback)` 返回注销 callable，`shutdown()` 清空，已销毁 QObject 自动丢弃）。`ui/endfield.py` / `ui/theme.py` 旧主题读取 API 兼容层（`endfield_tokens` / `token_color` / `endfield_card_palette` / `card_palette` / `THEMES`）与活动主题切换，名称统一经注册表解析并回落到 `default`。
   - `ui/paint_kit.py`：字体栈 `ui_font` / `button_font`、文本测量 `text_width` / `elide` / `elide_middle`、`TYPE_SCALE` / `SPACE_SCALE` / `DIALOG_*` / `FOCUS_*`（由 `DEFAULT_THEME_LAYOUT` / `LayoutSpec` 派生）与 `widget_token`（经活动 `ThemeSpec` 取色）。中文宽度必须用 `paint_kit` 测量，不用 `QFontMetrics` 直接估算。
   - `ui/endfield_style.py`：`EndfieldStyle` 自绘控件（按钮、输入框、下拉、滚动条、复选框等）；未处理内容类型必须委托 Fusion 基线，避免尺寸计算错误。
   - `ui/endfield_widgets.py`：通用自绘控件与块级绘制辅助（`endfield_buttons` / `endfield_chrome` / `endfield_labels` / `endfield_telemetry` 为 N-19 拆出的内聚模块）。
@@ -45,7 +45,7 @@
 ## 5. 主题、语言与高 DPI
 
 - 三语：`zh_CN` / `en` / `ja`，键集合与占位符完全一致（当前各 **2,397 keys**）；测试会检查英文无 CJK、徽标同值、键完整性。日语 UI 用字按 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) 的「采用 / 废弃 / 保留 / 备注」对照表执行：废弃写法 0 命中、片假名字符占比 ≤20%（P2-4 守卫），允许日文中点 `・`，继续禁止 `·`（U+00B7）。
-- 两主题：`default`（浅色 archive）/ `dark`；主题定义与注册表为 `ui/features/theme/spec.py` 的不可变 `ThemeSpec` + `DEFAULT_THEME_REGISTRY`（仅这两个生产主题），颜色角色键集合固定为 `COLOR_ROLES`，布局 / 动效引用取自 `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`。旧 `END_LIGHT` / `END_DARK`、`endfield_tokens`、`token_color`、`endfield_card_palette`、`card_palette`、`THEMES`、`set_active_theme` 与 `widget_theme` 保持兼容但名称统一经注册表解析。新增主题 / token 只改 `ThemeSpec` 定义与组件目录，不逐个业务页面改色；U10 扩展布局 / 断点 / 动效 token 已实现，U12 `ThemeManager` 统一重绘通知尚未实现，不提供公共插件主题机制。`docs/screenshots/` 的主图必须来自真实重拍；深色与浅色截图必须哈希不同并目视确认。
+- 两主题：`default`（浅色 archive）/ `dark`；主题定义与注册表为 `ui/features/theme/spec.py` 的不可变 `ThemeSpec` + `DEFAULT_THEME_REGISTRY`（仅这两个生产主题），颜色角色键集合固定为 `COLOR_ROLES`，布局 / 动效引用取自 `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`。旧 `END_LIGHT` / `END_DARK`、`endfield_tokens`、`token_color`、`endfield_card_palette`、`card_palette`、`THEMES`、`set_active_theme` 与 `widget_theme` 保持兼容但名称统一经注册表解析。新增主题 / token 只改 `ThemeSpec` 定义与组件目录，不逐个业务页面改色；U10 扩展布局 / 断点 / 动效 token 与 U12 `ThemeManager` 统一重绘通知均已实现，不提供公共插件主题机制。主题切换只清空主题派生缓存（卡片调色板等）并由 `ThemeManager` 通知 MainWindow / 设置对话框 / AppShell / 组件目录刷新与重绘；语言切换仍由 `apply_app_language` 更新字体栈并清空 `ui_font` 缓存（主题不改变语言字体族），两条边界互不混用。`docs/screenshots/` 的主图必须来自真实重拍；深色与浅色截图必须哈希不同并目视确认。
 - 高 DPI：真机检查 100% / 125% / 150% × 三语；离屏布局审计覆盖 3 窗口尺寸 × 3 语言；U3/U10 组件目录 `scripts/ui_component_catalog.py --output <dir>` 额外生成 3 语言 × 2 主题 × 100/125/150% 共 18 张 PNG 与 `manifest.json`（每项 0 finding，并记录 `layout_tokens` 快照）。视觉改动必须覆盖最小窗口、最大文本长度和 150% 缩放。
 - 动效只用于直接响应用户操作或状态变化（选中行位移、短擦除等），不循环；`reduce_motion_requested()` 为真时直接跳到终态（测试可用 `MEDIA_LIBRARY_REDUCE_MOTION=1`）。
 

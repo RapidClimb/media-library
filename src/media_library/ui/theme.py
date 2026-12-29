@@ -14,26 +14,35 @@ from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
 from .branding import make_app_icon
-from .endfield import endfield_card_palette, token_color
+from .endfield import (
+    clear_theme_caches,
+    endfield_card_palette,
+    endfield_tokens,
+    token_color,
+)
 from .endfield_style import EndfieldStyle, endfield_palette
-from .features.theme import DEFAULT_THEME_REGISTRY
+from .features.theme import DEFAULT_THEME_REGISTRY, ThemeManager, ThemeSpec
 from .paint_kit import UI_FAMILIES, configure_font, set_ui_language, ui_families
 
 THEMES: tuple[str, ...] = DEFAULT_THEME_REGISTRY.names()
-_active_theme = DEFAULT_THEME_REGISTRY.default_name
+theme_manager = ThemeManager(cache_invalidator=clear_theme_caches)
 
 
 def set_active_theme(theme: str) -> None:
-    global _active_theme
-    _active_theme = DEFAULT_THEME_REGISTRY.resolve_name(theme)
+    """Compatibility entry point; all switches go through ThemeManager."""
+    theme_manager.set_theme(theme)
 
 
 def active_theme() -> str:
-    return _active_theme
+    return theme_manager.current
+
+
+def active_theme_spec() -> ThemeSpec:
+    return theme_manager.current_spec
 
 
 def card_palette(theme: str | None = None) -> dict[str, str]:
-    return endfield_card_palette(theme or _active_theme)
+    return endfield_card_palette(theme or theme_manager.current)
 
 
 def apply_app_style(app: QApplication, theme: str | None = None, language: str = "zh_CN") -> None:
@@ -71,10 +80,14 @@ def apply_app_language(app: QApplication | None, language: str) -> None:
 # Kept only for callers that prefer to read tokens from theme.py.
 __all__ = [
     "THEMES",
+    "ThemeManager",
     "active_theme",
+    "active_theme_spec",
     "apply_app_language",
     "apply_app_style",
     "card_palette",
+    "endfield_tokens",
     "set_active_theme",
+    "theme_manager",
     "token_color",
 ]

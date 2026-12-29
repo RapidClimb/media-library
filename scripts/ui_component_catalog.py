@@ -179,7 +179,12 @@ def _run_child(args: argparse.Namespace) -> int:
         LibraryCardDelegate,
     )
     from media_library.ui.paint_kit import widget_token
-    from media_library.ui.theme import apply_app_language, apply_app_style, set_active_theme
+    from media_library.ui.theme import (
+        apply_app_language,
+        apply_app_style,
+        set_active_theme,
+        theme_manager,
+    )
 
     scale = float(args.scale)
     themes = _csv(args.themes)
@@ -199,6 +204,12 @@ def _run_child(args: argparse.Namespace) -> int:
             painter = QPainter(self)
             painter.fillRect(self.rect(), widget_token(self, "paper"))
             painter.end()
+
+        def apply_theme(self) -> None:
+            polish_endfield(self)
+            for widget in self.findChildren(QWidget):
+                widget.update()
+            self.update()
 
     class CardModel(QAbstractListModel):
         def __init__(self, item: LibraryItem, parent: QWidget | None = None) -> None:
@@ -404,13 +415,13 @@ def _run_child(args: argparse.Namespace) -> int:
     entries: list[dict[str, object]] = []
     for theme_name in themes:
         for language in languages:
-            set_active_theme(theme_name)
             apply_app_language(app, language)
-            app.setPalette(endfield_palette(theme_name))
             catalog = build_catalog(language)
             catalog.show()
+            dispose_theme = theme_manager.register(catalog, catalog.apply_theme)
+            set_active_theme(theme_name)
+            app.setPalette(endfield_palette(theme_name))
             _settle(app, 0.08)
-            polish_endfield(catalog)
             _settle(app, 0.02)
             findings = [str(finding) for finding in audit_layout(catalog)]
             percent = int(round(scale * 100))
@@ -433,6 +444,7 @@ def _run_child(args: argparse.Namespace) -> int:
                     "findings": findings,
                 }
             )
+            dispose_theme()
             catalog.close()
             catalog.deleteLater()
             _settle(app, 0.02)

@@ -83,7 +83,7 @@ from .metadata_controller import MetadataController
 from .paint_kit import text_width
 from .settings_controller import SettingsController
 from .settings_dialog import SettingsDialog
-from .theme import set_active_theme
+from .theme import theme_manager
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -221,10 +221,10 @@ class MainWindow(
         self._delegate.thumbnails = getattr(context, "thumbnails", None)
 
         self.setWindowIcon(make_app_icon())
-        set_active_theme(self._settings.theme)
+        theme_manager.set_theme(self._settings.theme)
         app = QApplication.instance()
         if isinstance(app, QApplication):
-            app.setPalette(endfield_palette(self._settings.theme))
+            app.setPalette(endfield_palette(theme_manager.current))
         self.setMinimumSize(LAYOUT.min_window_width, LAYOUT.min_window_height)
         self.resize(1380, 860)
         self._image_page_instance: ImageBrowserWidget | None = None
@@ -242,6 +242,9 @@ class MainWindow(
         self._restore_session_state()
         self._rating_widget.valueChanged.connect(self._on_rating_changed)
         polish_endfield(self)
+        self._theme_disposer: Callable[[], None] | None = theme_manager.register(
+            self, self._refresh_theme_visuals
+        )
         self._settings_ctl.theme_changed.connect(self._apply_theme)
         self._task_center.scan_finished.connect(self._on_scan_finished)
         self._task_center.scan_failed.connect(self._on_scan_failed)
@@ -393,6 +396,12 @@ class MainWindow(
             if surface.factory is not None and not surface.lazy:
                 self._ensure_surface_page(surface)
 
+    def _dispose_theme_listener(self) -> None:
+        disposer = getattr(self, "_theme_disposer", None)
+        self._theme_disposer = None
+        if disposer is not None:
+            disposer()
+
     def _dispose_surface_pages(self) -> None:
         if self._surfaces_disposed:
             return
@@ -513,7 +522,10 @@ class MainWindow(
         return True
 
     def _apply_theme(self, theme: str) -> None:
-        set_active_theme(theme)
+        theme_manager.set_theme(theme)
+
+    def _refresh_theme_visuals(self) -> None:
+        theme = theme_manager.current
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.setPalette(endfield_palette(theme))
@@ -844,5 +856,6 @@ class MainWindow(
         self._unavailable_timer.stop()
         self._task_center.shutdown()
         self._watcher.stop()
+        self._dispose_theme_listener()
         self._dispose_surface_pages()
         super().closeEvent(event)
