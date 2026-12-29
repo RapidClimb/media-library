@@ -351,6 +351,90 @@ def test_worker_image_transforms_apply_exif_orientation(tmp_path: Path) -> None:
         client.close()
 
 
+def test_worker_protocol_payload_validation(tmp_path: Path) -> None:
+    from media_library.media_worker import deserialize_book
+
+    base = {
+        "kind": "txt",
+        "title": "Book",
+        "chapters": [{"title": "Chapter", "text_length": 0}],
+        "pages": [],
+        "toc": [],
+    }
+    malformed = [
+        {**base, "kind": "bogus"},
+        {**base, "toc": [{"title": "x", "chapter": None}]},
+        {**base, "toc": [{"title": "x", "chapter": 0, "level": "bad"}]},
+        {**base, "toc": [{"title": "x", "chapter": 9}]},
+        {**base, "toc": [{"chapter": 0}]},
+        {**base, "toc": ["bad"]},
+        {**base, "pages": [123]},
+        {**base, "chapters": [{"title": 7, "text_length": 0}]},
+    ]
+    for payload in malformed:
+        with pytest.raises(ValueError):
+            deserialize_book(payload, b"", fallback_path=tmp_path / "book.txt")
+
+    script = r"""
+import json, struct, sys
+while True:
+    raw = sys.stdin.buffer.read(4)
+    if len(raw) < 4:
+        break
+    length = struct.unpack('>I', raw)[0]
+    data = sys.stdin.buffer.read(length)
+    if len(data) != length:
+        break
+    message = json.loads(data.decode('utf-8'))
+    op = message.get('op')
+    rid = message.get('request_id')
+    if op == 'load_book':
+        result = {
+            'kind': 'txt', 'title': 'x',
+            'chapters': [{'title': 'c', 'text_length': 0}], 'pages': [],
+            'toc': [{'title': 'x', 'chapter': None}],
+        }
+    elif op == 'pdf_probe':
+        result = {'status': 'ok', 'page_count': 1, 'sizes': [[float('nan'), 100.0]]}
+    elif op == 'read_lrc':
+        result = {'lines': [[float('nan'), 'line']]}
+    elif op == 'image_dhash':
+        result = {'hash': 1, 'width': -1, 'height': 1}
+    elif op == 'probe_comic_pages':
+        result = {'sizes': [[0, 1]], 'pages_probed': -1, 'bytes_read': 0, 'budget_exhausted': 'yes'}
+    else:
+        result = {}
+    response = {
+        'request_id': rid, 'protocol_version': 2, 'ok': True,
+        'result': result, 'binary_length': 0,
+    }
+    payload = json.dumps(response).encode('utf-8')
+    sys.stdout.buffer.write(struct.pack('>I', len(payload)) + payload)
+    sys.stdout.buffer.flush()
+"""
+    client = MediaWorkerClient(timeout=10.0, command=[sys.executable, "-c", script])
+    try:
+        book = tmp_path / "book.txt"
+        book.write_text("", encoding="utf-8")
+        with pytest.raises(MediaWorkerError) as bad_book:
+            client.load_book(book)
+        assert bad_book.value.code == "protocol_error"
+        with pytest.raises(MediaWorkerError) as bad_probe:
+            client.pdf_probe(tmp_path / "book.pdf")
+        assert bad_probe.value.code == "protocol_error"
+        with pytest.raises(MediaWorkerError) as bad_lrc:
+            client.read_lrc(tmp_path / "song.lrc")
+        assert bad_lrc.value.code == "protocol_error"
+        with pytest.raises(MediaWorkerError) as bad_hash:
+            client.image_dhash(tmp_path / "photo.png")
+        assert bad_hash.value.code == "protocol_error"
+        with pytest.raises(MediaWorkerError) as bad_comic:
+            client.probe_comic_pages(tmp_path / "comic.cbz", ["page-1.png"])
+        assert bad_comic.value.code == "protocol_error"
+    finally:
+        client.close()
+
+
 def test_w902_thumbnail_and_frozen_entry_contract(tmp_path: Path) -> None:
     from PIL import Image
 

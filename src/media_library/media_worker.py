@@ -147,7 +147,11 @@ def deserialize_book(
     path = Path(path_value) if isinstance(path_value, str) and path_value else fallback_path
     kind = data.get("kind")
     title = data.get("title")
-    if not isinstance(kind, str) or not isinstance(title, str):
+    if (
+        not isinstance(kind, str)
+        or kind not in {"txt", "epub", "docx", "comic", "pdf"}
+        or not isinstance(title, str)
+    ):
         raise ValueError("book result fields are invalid")
     chapters_raw = data.get("chapters", [])
     pages_raw = data.get("pages", [])
@@ -161,7 +165,7 @@ def deserialize_book(
     chapters: list[BookChapter] = []
     offset = 0
     for item in chapters_raw:
-        if not isinstance(item, dict) or "title" not in item:
+        if not isinstance(item, dict) or "title" not in item or not isinstance(item["title"], str):
             raise ValueError("book chapter entry is invalid")
         length = item.get("text_length")
         if isinstance(length, bool) or not isinstance(length, int) or length < 0:
@@ -173,24 +177,40 @@ def deserialize_book(
             text = binary[offset:end].decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError("book text payload is not valid UTF-8") from exc
-        chapters.append(BookChapter(title=str(item["title"]), text=text))
+        chapters.append(BookChapter(title=item["title"], text=text))
         offset = end
     if offset != len(binary):
         raise ValueError("book text payload length mismatch")
-    toc = tuple(
-        TocEntry(
-            title=str(item["title"]), chapter=int(item["chapter"]), level=int(item.get("level", 0))
-        )
-        for item in toc_raw
-        if isinstance(item, dict) and "title" in item and "chapter" in item
-    )
+    pages: list[str] = []
+    for page in pages_raw:
+        if not isinstance(page, str):
+            raise ValueError("book page entry is invalid")
+        pages.append(page)
+    toc: list[TocEntry] = []
+    for item in toc_raw:
+        if (
+            not isinstance(item, dict)
+            or "title" not in item
+            or "chapter" not in item
+            or not isinstance(item["title"], str)
+        ):
+            raise ValueError("book toc entry is invalid")
+        chapter = item["chapter"]
+        level = item.get("level", 0)
+        if isinstance(chapter, bool) or not isinstance(chapter, int):
+            raise ValueError("book toc chapter is invalid")
+        if isinstance(level, bool) or not isinstance(level, int) or level < 0:
+            raise ValueError("book toc level is invalid")
+        if chapter < 0 or chapter >= len(chapters):
+            raise ValueError("book toc chapter is out of range")
+        toc.append(TocEntry(title=item["title"], chapter=chapter, level=level))
     return BookContent(
         path=path,
         kind=kind,
         title=title,
         chapters=tuple(chapters),
-        pages=tuple(str(page) for page in pages_raw),
-        toc=toc,
+        pages=tuple(pages),
+        toc=tuple(toc),
     )
 
 

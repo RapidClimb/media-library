@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import math
 import os
 import sys
 import threading
@@ -47,6 +48,23 @@ class MediaWorkerError(RuntimeError):
     def __init__(self, message: str, *, code: str = "worker_error") -> None:
         super().__init__(message)
         self.code = code
+
+
+def _protocol_int(value: object, *, minimum: int, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise MediaWorkerError("invalid worker integer result", code="protocol_error")
+    if value < minimum or (maximum is not None and value > maximum):
+        raise MediaWorkerError("worker integer result out of range", code="protocol_error")
+    return value
+
+
+def _protocol_positive_float(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise MediaWorkerError("invalid worker number result", code="protocol_error")
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise MediaWorkerError("worker number result out of range", code="protocol_error")
+    return number
 
 
 def _worker_command() -> list[str]:
@@ -205,8 +223,8 @@ class MediaWorkerClient:
             raise MediaWorkerError("invalid book result", code="protocol_error")
         try:
             return deserialize_book(result, binary, fallback_path=target)
-        except ValueError as exc:
-            raise MediaWorkerError(str(exc), code="protocol_error") from exc
+        except (ValueError, TypeError, KeyError) as exc:
+            raise MediaWorkerError("invalid book result", code="protocol_error") from exc
 
     def extract_source(
         self,
@@ -272,16 +290,23 @@ class MediaWorkerClient:
                 and len(item) == 2
                 and all(isinstance(value, int) and not isinstance(value, bool) for value in item)
             ):
-                sizes.append((item[0], item[1]))
+                width = _protocol_int(item[0], minimum=1)
+                height = _protocol_int(item[1], minimum=1)
+                sizes.append((width, height))
             else:
                 raise MediaWorkerError("invalid comic probe size", code="protocol_error")
         if len(sizes) != len(pages):
             raise MediaWorkerError("comic probe size count mismatch", code="protocol_error")
+        pages_probed = _protocol_int(result.get("pages_probed", 0), minimum=0)
+        bytes_read = _protocol_int(result.get("bytes_read", 0), minimum=0)
+        budget_exhausted = result.get("budget_exhausted", False)
+        if not isinstance(budget_exhausted, bool):
+            raise MediaWorkerError("invalid comic probe budget flag", code="protocol_error")
         return ComicProbeResult(
             sizes=tuple(sizes),
-            pages_probed=int(result.get("pages_probed", 0)),
-            bytes_read=int(result.get("bytes_read", 0)),
-            budget_exhausted=bool(result.get("budget_exhausted", False)),
+            pages_probed=pages_probed,
+            bytes_read=bytes_read,
+            budget_exhausted=budget_exhausted,
         )
 
     def render_thumbnail(
@@ -346,7 +371,10 @@ class MediaWorkerClient:
                 or not isinstance(entry[1], str)
             ):
                 raise MediaWorkerError("invalid lyrics entry", code="protocol_error")
-            lines.append((float(entry[0]), entry[1]))
+            timestamp = float(entry[0])
+            if not math.isfinite(timestamp) or timestamp < 0:
+                raise MediaWorkerError("invalid lyrics timestamp", code="protocol_error")
+            lines.append((timestamp, entry[1]))
         return lines
 
     def decode_image(
@@ -389,7 +417,12 @@ class MediaWorkerClient:
             or not isinstance(result.get("height"), int)
         ):
             raise MediaWorkerError("invalid image hash result", code="protocol_error")
-        return int(result["hash"]), (int(result["width"]), int(result["height"]))
+        hash_value = int(result["hash"])
+        if hash_value < 0 or hash_value >= 1 << 64:
+            raise MediaWorkerError("invalid image hash value", code="protocol_error")
+        width = _protocol_int(result["width"], minimum=1)
+        height = _protocol_int(result["height"], minimum=1)
+        return hash_value, (width, height)
 
     def scan_pages(
         self,
@@ -420,9 +453,12 @@ class MediaWorkerClient:
         error_code = str(result.get("error_code") or "")
         if status != "ok":
             raw_count = result.get("page_count")
-            count = (
-                raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
-            )
+            if raw_count is None:
+                count = 0
+            elif isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count >= 0:
+                count = raw_count
+            else:
+                raise MediaWorkerError("invalid pdf probe page count", code="protocol_error")
             return PdfProbeResult(status=status, page_count=count, error_code=error_code)
         raw_sizes = result.get("sizes")
         raw_count = result.get("page_count")
@@ -444,7 +480,7 @@ class MediaWorkerClient:
                 )
             ):
                 raise MediaWorkerError("invalid pdf probe size entry", code="protocol_error")
-            sizes.append((float(raw[0]), float(raw[1])))
+            sizes.append((_protocol_positive_float(raw[0]), _protocol_positive_float(raw[1])))
         return PdfProbeResult(
             status="ok", page_count=int(raw_count), sizes=tuple(sizes), error_code=""
         )
