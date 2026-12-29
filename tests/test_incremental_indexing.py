@@ -180,7 +180,7 @@ def test_fulltext_extracts_before_taking_the_write_transaction(tmp_path: Path, m
     assert lock_ok == [True, True]
 
 
-def test_fulltext_refresh_rewalks_folder_without_reextracting_unchanged_sources(
+def test_fulltext_refresh_reuses_unchanged_folder_and_rewalks_on_membership_change(
     tmp_path: Path, monkeypatch
 ) -> None:
     home = tmp_path / "home"
@@ -209,7 +209,7 @@ def test_fulltext_refresh_rewalks_folder_without_reextracting_unchanged_sources(
     monkeypatch.setattr(text_index_module, "extract_source", counting_extract)
     unchanged = index.refresh()
     assert (unchanged.indexed, unchanged.unchanged) == (0, 2)
-    assert walks == [str(folder)]
+    assert walks == []
     assert extracted == []
 
     story = folder / "story.txt"
@@ -217,14 +217,14 @@ def test_fulltext_refresh_rewalks_folder_without_reextracting_unchanged_sources(
     modified = index.refresh()
     assert (modified.indexed, modified.unchanged) == (1, 1)
     assert extracted == ["story.txt"]
-    assert len(walks) == 2
+    assert walks == []
 
     added = folder / "notes.txt"
     added.write_text("newly added comet note", encoding="utf-8")
     located = index.refresh()
     assert (located.indexed, located.unchanged) == (1, 2)
     assert extracted == ["story.txt", "notes.txt"]
-    assert len(walks) == 3
+    assert walks == [str(folder)]
     assert [hit.relative_path for hit in index.search_hits("comet")] == ["notes.txt"]
 
 

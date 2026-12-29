@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -92,7 +93,7 @@ class TextHit:
 @dataclass(frozen=True, slots=True)
 class _Candidate:
     item_id: int
-    path: Path
+    path: str
     relative_path: str
     source_kind: str
     file_size: int
@@ -110,6 +111,14 @@ class _RefreshItem:
     full_path: str
     effective_title: str
     availability: str
+
+
+@dataclass(frozen=True, slots=True)
+class _FolderListingCache:
+    """Directory mtime snapshot plus the sorted source listing it produced."""
+
+    directory_mtimes: tuple[tuple[str, int], ...]
+    sources: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,40 +181,56 @@ class FullTextIndex:
     def __init__(self, database: Database, library: LibraryService) -> None:
         self.database = database
         self.library = library
-        # Folder sources are re-listed on every refresh: directory mtime is
-        # not recursive, so a cached root listing misses nested additions,
-        # deletions and renames. Unchanged sources are still skipped by
-        # _is_unchanged using size, mtime and terminal status, so re-walking
-        # never re-extracts unchanged file contents.
+        # Folder listings retain a per-directory mtime snapshot. A refresh
+        # validates every cached directory before reusing the listing, so
+        # nested additions, deletions and renames invalidate the cache even
+        # when the item's root directory mtime is unchanged. Any mismatch
+        # triggers a complete safe re-walk; unchanged sources are still
+        # skipped by _is_unchanged using size, mtime and terminal status.
+        self._folder_listing_cache: dict[str, _FolderListingCache] = {}
 
     # ------------------------------------------------------------------ discovery
-    def _discover_item(self, item: _RefreshItem) -> list[_Candidate] | None:
-        """Return candidates for one available item, or ``None`` to keep its rows."""
-        if item.availability != "available":
-            return None
-        base = Path(item.full_path)
-        if item.kind != "folder":
-            info = regular_file_stat(base)
-            if info is None:
-                return None
-            kind = source_kind_for(item.name)
-            if kind is None or (item.category == "games" and is_book_source(item.name)):
-                return []
-            return [
-                _Candidate(
-                    item_id=item.id,
-                    path=base,
-                    relative_path=item.name,
-                    source_kind=kind,
-                    file_size=int(info.st_size),
-                    modified_ns=int(info.st_mtime_ns),
-                )
-            ]
-        if directory_stat(base) is None:
-            return None
+    @staticmethod
+    def _folder_cache_is_current(
+        base: str,
+        cached: _FolderListingCache,
+        root_mtime_ns: int,
+    ) -> bool:
+        for relative_dir, cached_mtime_ns in cached.directory_mtimes:
+            if not relative_dir:
+                if cached_mtime_ns != root_mtime_ns:
+                    return False
+                continue
+            info = directory_stat(os.path.join(base, relative_dir))
+            if info is None or int(info.st_mtime_ns) != cached_mtime_ns:
+                return False
+        return True
+
+    @staticmethod
+    def _scan_folder_listing(
+        item: _RefreshItem,
+        base: Path,
+    ) -> tuple[list[tuple[str, str]], tuple[tuple[str, int], ...]]:
         found: list[tuple[str, str]] = []
+        directory_mtimes: list[tuple[str, int]] = []
+
+        def record_directory(directory: Path, _info: os.stat_result) -> None:
+            if directory == base:
+                relative_dir = ""
+            else:
+                try:
+                    relative_dir = directory.relative_to(base).as_posix()
+                except ValueError:
+                    return
+            actual = directory_stat(directory)
+            if actual is None:
+                return
+            directory_mtimes.append((relative_dir, int(actual.st_mtime_ns)))
+
         for directory, _dirnames, filenames in walk_without_links(
-            base, prune_dirs=_is_ignored_entry
+            base,
+            prune_dirs=_is_ignored_entry,
+            on_directory=record_directory,
         ):
             directory_path = Path(directory)
             for filename in sorted(filenames):
@@ -223,9 +248,47 @@ class FullTextIndex:
                     continue
                 found.append((relative, kind))
         found.sort(key=lambda entry: entry[0].casefold())
+        return found, tuple(directory_mtimes)
+
+    def _discover_item(self, item: _RefreshItem) -> list[_Candidate] | None:
+        """Return candidates for one available item, or ``None`` to keep its rows."""
+        if item.availability != "available":
+            return None
+        base = item.full_path
+        if item.kind != "folder":
+            info = regular_file_stat(base)
+            if info is None:
+                return None
+            kind = source_kind_for(item.name)
+            if kind is None or (item.category == "games" and is_book_source(item.name)):
+                return []
+            return [
+                _Candidate(
+                    item_id=item.id,
+                    path=base,
+                    relative_path=item.name,
+                    source_kind=kind,
+                    file_size=int(info.st_size),
+                    modified_ns=int(info.st_mtime_ns),
+                )
+            ]
+        root_info = directory_stat(base)
+        if root_info is None:
+            self._folder_listing_cache.pop(base, None)
+            return None
+        root_mtime_ns = int(root_info.st_mtime_ns)
+        cached = self._folder_listing_cache.get(base)
+        if cached is not None and self._folder_cache_is_current(base, cached, root_mtime_ns):
+            found = list(cached.sources)
+        else:
+            found, directory_mtimes = self._scan_folder_listing(item, Path(base))
+            self._folder_listing_cache[base] = _FolderListingCache(
+                directory_mtimes=directory_mtimes,
+                sources=tuple(found),
+            )
         candidates: list[_Candidate] = []
         for relative, kind in found[:MAX_SOURCES_PER_ITEM]:
-            full = base / relative
+            full = os.path.join(base, relative)
             info = regular_file_stat(full)
             if info is None:
                 continue
@@ -408,6 +471,14 @@ class FullTextIndex:
                 for item in self.library.list_items(None, include_mixed_hidden=True)
             ]
         roots = {root.id: root for root in self.library.list_roots()}
+        root_bases: dict[int, str] = {}
+        for root_id, root_info in roots.items():
+            root_base = (
+                root_info.resolved_root
+                if root_info.online and root_info.resolved_root is not None
+                else Path(root_info.last_known_path)
+            )
+            root_bases[root_id] = str(root_base)
         with self.database.connection() as connection:
             rows = connection.execute(
                 """
@@ -438,11 +509,9 @@ class FullTextIndex:
             online = root.online and root.resolved_root is not None
             missing = item_is_missing(row["is_missing"], row["missing_at"])
             availability = "offline" if not online else ("missing" if missing else "available")
-            base = (
-                root.resolved_root
-                if online and root.resolved_root is not None
-                else Path(root.last_known_path)
-            )
+            relative_path = str(row["relative_path"])
+            base = root_bases[int(row["root_id"])]
+            full_path = os.path.join(base, relative_path) if relative_path else base
             display_title = row["metadata_title"] or row["title"] or row["name"]
             items.append(
                 _RefreshItem(
@@ -450,7 +519,7 @@ class FullTextIndex:
                     name=str(row["name"]),
                     category=str(row["category"]),
                     kind=str(row["kind"]),
-                    full_path=str(base / str(row["relative_path"])),
+                    full_path=full_path,
                     effective_title=str(display_title),
                     availability=availability,
                 )

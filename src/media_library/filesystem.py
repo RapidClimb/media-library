@@ -122,6 +122,7 @@ def walk_without_links(
     root: str | os.PathLike[str],
     *,
     prune_dirs: Callable[[str], bool] | None = None,
+    on_directory: Callable[[Path, os.stat_result], None] | None = None,
 ) -> Iterator[tuple[Path, list[str], list[str]]]:
     """Walk ``root`` without following symlinks, junctions, or other reparse points.
 
@@ -129,7 +130,8 @@ def walk_without_links(
     but only regular directories and regular files are returned. Unlike
     ``os.walk(followlinks=False)`` on Windows, directory junctions are skipped
     instead of being traversed. ``prune_dirs`` receives each safe directory
-    name before it is returned and queued.
+    name before it is returned and queued. ``on_directory`` (when provided)
+    observes each directory and its lstat result before its entries are read.
     """
     try:
         root_info = os.lstat(root)
@@ -137,9 +139,11 @@ def walk_without_links(
         return
     if is_link_or_reparse(root_info) or not stat.S_ISDIR(root_info.st_mode):
         return
-    pending = [Path(root)]
+    pending: list[tuple[Path, os.stat_result]] = [(Path(root), root_info)]
     while pending:
-        directory = pending.pop()
+        directory, directory_info = pending.pop()
+        if on_directory is not None:
+            on_directory(directory, directory_info)
         try:
             with os.scandir(directory) as iterator:
                 entries = sorted(iterator, key=lambda entry: entry.name.casefold())
@@ -147,6 +151,7 @@ def walk_without_links(
             continue
         dirnames: list[str] = []
         filenames: list[str] = []
+        child_infos: dict[str, os.stat_result] = {}
         for entry in entries:
             try:
                 info = entry.stat(follow_symlinks=False)
@@ -158,11 +163,12 @@ def walk_without_links(
                 if prune_dirs is not None and prune_dirs(entry.name):
                     continue
                 dirnames.append(entry.name)
+                child_infos[entry.name] = info
             elif stat.S_ISREG(info.st_mode):
                 filenames.append(entry.name)
         yield directory, dirnames, filenames
         for name in reversed(dirnames):
-            pending.append(directory / name)
+            pending.append((directory / name, child_infos[name]))
 
 
 __all__ = [
