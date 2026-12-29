@@ -205,14 +205,13 @@ class GameFullscreenCard(QAbstractButton):
             measured_text_width=text_width(self.status_text, badge_font),
             kind="status",
         )
-        active_color = (
-            QColor(palette["selected_bg"]) if self._active else QColor(palette["selected_bg"])
-        )
+        badge_bg = palette["selected_bg"] if self._active else palette["offline_bg"]
+        badge_fg = palette["title_selected"] if self._active else palette["offline_text"]
         painter.fillPath(
-            cut_path(status_rect, LAYOUT.cut_overlay, corner="bottom-right"), active_color
+            cut_path(status_rect, LAYOUT.cut_overlay, corner="bottom-right"), QColor(badge_bg)
         )
         painter.setFont(badge_font)
-        painter.setPen(QColor(palette["title_selected"]))
+        painter.setPen(QColor(badge_fg))
         painter.drawText(
             status_rect,
             int(Qt.AlignmentFlag.AlignCenter),

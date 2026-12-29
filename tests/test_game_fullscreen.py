@@ -375,3 +375,60 @@ def test_fullscreen_empty_state_history_and_disabled_launch(qapp, games_env, mon
         dialog.close()
         dialog.deleteLater()
         _settle(qapp)
+
+
+def test_fullscreen_active_badge_uses_theme_semantic_roles(qapp, games_env) -> None:
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QColor, QImage
+
+    from media_library.ui.endfield import endfield_card_palette
+    from media_library.ui.game_fullscreen_cards import GameFullscreenCard
+    from media_library.ui.paint_kit import text_width, ui_font
+    from media_library.ui.rendering import fullscreen_badge_rect, fullscreen_card_geometry
+    from media_library.ui.theme import active_theme, set_active_theme
+
+    context, items = games_env
+    previous_theme = active_theme()
+    card = GameFullscreenCard(
+        0,
+        items[0],
+        status_text="RUNNING",
+        last_started_text="",
+        total_text="",
+        unavailable_text="",
+        accessible_text="tile",
+        active=True,
+    )
+    card.resize(QSize(280, CARD_MIN_HEIGHT))
+    try:
+        for theme in ("default", "dark"):
+            set_active_theme(theme)
+            palette = endfield_card_palette(theme)
+            background: list[tuple[str, bool, int]] = []
+            for active in (False, True):
+                card.set_active(active)
+                image = QImage(card.size(), QImage.Format.Format_ARGB32)
+                image.fill(QColor(0, 0, 0, 0))
+                card.render(image)
+                cover_height = int(
+                    fullscreen_card_geometry(card.width(), card.height()).cover.height()
+                )
+                geometry = fullscreen_badge_rect(
+                    width=card.width(),
+                    cover_height=cover_height,
+                    measured_text_width=float(text_width("RUNNING", ui_font(11, 600))),
+                    kind="status",
+                )
+                sample = image.pixelColor(int(geometry.left()) + 5, int(geometry.top()) + 5)
+                expected = palette["selected_bg"] if active else palette["offline_bg"]
+                assert sample.name().lower() == QColor(expected).name().lower()
+                background.append((theme, active, sample.rgb()))
+            assert background[0][2] != background[1][2]
+        # Geometry and accessibility contract remain unchanged.
+        assert card.accessibleName() == "tile"
+        assert card.minimumWidth() == CARD_MIN_WIDTH
+    finally:
+        set_active_theme(previous_theme)
+        card.close()
+        card.deleteLater()
+        _settle(qapp)
