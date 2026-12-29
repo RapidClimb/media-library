@@ -24,10 +24,7 @@ from PySide6.QtWidgets import (
 
 from ..library import FOLDER_CATEGORIES
 from ..unavailable import (
-    REASON_ITEM_MISSING,
     REASON_MOVING,
-    REASON_ROOT_MISSING,
-    REASON_VOLUME_OFFLINE,
     ROOT_REASONS,
     UNAVAILABLE_REASONS,
     UnavailableEntry,
@@ -38,10 +35,8 @@ from ..unavailable import (
 from .dialog_scaffold import WrappedLabel
 from .features.shell import (
     AppShell,
-    ChromeAction,
     ChromeModel,
     ViewState,
-    chrome_args,
     view_state_from_chrome,
 )
 from .features.storage.decision_flow import wrapped_item_height
@@ -49,6 +44,7 @@ from .formatting import format_local_time
 from .paint_kit import SPACE_SCALE as S
 from .paint_kit import ui_font
 from .service_contracts import TranslatorText
+from .viewmodels import UnavailableViewModel
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -85,6 +81,7 @@ class UnavailablePage(QWidget):
         self._group_rows = 0
         self._chrome_error = ""
         self._chrome_shell_factory = chrome_shell_factory
+        self._view_model = UnavailableViewModel()
         self._view_generation = 0
         self._build_ui()
         self.retranslate()
@@ -308,61 +305,18 @@ class UnavailablePage(QWidget):
         return self._t(f"unavailable.group.{reason}", count=counts.get(reason, 0))
 
     def _render_chrome(self) -> None:
-        counts = self._snapshot.counts
-        actions = (
-            ChromeAction(
-                "relocate",
-                label_key="unavailable.action.relocate",
-                tooltip_key="unavailable.action.relocate.tooltip",
-                accessible_key="unavailable.action.relocate",
-            ),
-            ChromeAction(
-                "roots",
-                label_key="unavailable.action.roots",
-                tooltip_key="unavailable.action.roots.tooltip",
-                accessible_key="unavailable.action.roots",
-            ),
-            ChromeAction(
-                "activity",
-                label_key="unavailable.action.activity",
-                tooltip_key="unavailable.action.activity.tooltip",
-                accessible_key="unavailable.action.activity",
-            ),
-        )
-        if self._chrome_error:
-            state = "error"
-        elif self._snapshot.is_empty:
-            state = "empty"
-        else:
-            state = "ready"
-        model = ChromeModel(
-            surface_id="unavailable",
-            eyebrow_key="nav.organize",
-            title_key="nav.unavailable",
-            summary_key="unavailable.summary",
-            summary_args=chrome_args(
-                total=self._snapshot.total,
-                volume_offline=counts.get(REASON_VOLUME_OFFLINE, 0),
-                path_missing=counts.get(REASON_ROOT_MISSING, 0),
-                item_missing=counts.get(REASON_ITEM_MISSING, 0),
-                moving=counts.get(REASON_MOVING, 0),
-            ),
-            layout="inline",
-            secondary_actions=actions,
-            state=state,
-            error_message=self._chrome_error,
-            available_commands=frozenset({"nav.unavailable"}),
-        )
+        model = self._view_model.set_snapshot(self._snapshot, error=self._chrome_error)
         self._chrome_model = model
-        self._view_generation += 1
+        self._view_generation = self._view_model.generation
         self._chrome_shell.render_model(model)
 
     def _handle_chrome_action(self, action_id: str) -> None:
-        if action_id == "relocate":
+        signal_name = self._view_model.action_signal(action_id)
+        if signal_name == "relocateRequested":
             self.relocateRequested.emit()
-        elif action_id == "roots":
+        elif signal_name == "rootsRequested":
             self.rootsRequested.emit()
-        elif action_id == "activity":
+        elif signal_name == "activityRequested":
             self.activityRequested.emit()
 
     def _render(self, snapshot: UnavailableSnapshot) -> None:

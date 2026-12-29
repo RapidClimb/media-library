@@ -14,6 +14,7 @@ from .main_window_base import MainWindowMixinBase
 from .main_window_catalog_empty import MainWindowCatalogEmptyMixin
 from .main_window_catalog_view import MainWindowCatalogViewMixin
 from .main_window_chrome import ALL_VIEW
+from .viewmodels import QueryListViewModel
 
 if TYPE_CHECKING:
     from .features.shell.surfaces import SurfaceSpec
@@ -34,10 +35,16 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
         def _active_smart_collection(self) -> Any: ...
         def _smart_warning_text(self, saved: Any) -> str: ...
 
+    @property
+    def catalog_list_state(self) -> QueryListViewModel[int]:
+        """Shared query / list state for the virtualized catalog query."""
+        self._ensure_catalog_query_state()
+        return self._catalog_list_state
+
     def _reload_items(self, *, preserve_selection: bool = False) -> None:
         self._ensure_catalog_query_state()
         self._refresh_smart_collection_counts()
-        selected_id = self._current_item.id if preserve_selection and self._current_item else None
+        selected_id = self._selection_ctl.preserved_id(preserve_selection=preserve_selection)
         filter_view = self._is_filter_view()
         tag_ids = self._selected_tag_ids if filter_view else []
         excluded_tag_ids = self._excluded_tag_ids if filter_view else []
@@ -99,7 +106,15 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
             )
             items = self._catalog_ctl.items_with_badges(items)
             self._bookmark_map = {}
-        self._current_item = None
+            sync_generation = self._catalog_list_state.request(query_text)
+            if sync_generation is not None:
+                self._catalog_list_state.apply_result(
+                    sync_generation,
+                    [item.id for item in items],
+                    total=len(items),
+                )
+                self._catalog_query_generation = sync_generation
+        self._selection_ctl.clear_current_item()
         self._catalog_loaded_total = len(items)
         self._catalog_result_total = len(items)
         self._model.set_items(items)
@@ -124,7 +139,7 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
     ) -> None:
         """Reload any page surface through its factory and optional page hooks."""
         page = self._ensure_surface_page(surface)
-        self._current_item = None
+        self._selection_ctl.clear_current_item()
         self._model.set_items([])
         self._bookmark_map = {}
         self._hidden_mixed_button.hide()
@@ -238,6 +253,7 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
     def _ensure_catalog_query_state(self) -> None:
         if hasattr(self, "_catalog_job_manager"):
             return
+        self._catalog_list_state = QueryListViewModel[int](debounce_ms=CATALOG_SEARCH_DEBOUNCE_MS)
         manager = JobManager(self)
         manager.event.connect(self._on_catalog_query_event)
         self._catalog_job_manager = manager
@@ -276,9 +292,7 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
         append: bool = False,
     ) -> CatalogPageQuery:
         filter_view = self._is_filter_view()
-        selected = (
-            self._current_item.id if preserve_selection and self._current_item is not None else None
-        )
+        selected = self._selection_ctl.preserved_id(preserve_selection=preserve_selection)
         scroll_value = (
             self._active_catalog_view().verticalScrollBar().value() if preserve_selection else 0
         )
@@ -312,7 +326,8 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
 
     def _cancel_catalog_query(self) -> None:
         self._ensure_catalog_query_state()
-        self._catalog_query_generation += 1
+        self._catalog_list_state.cancel()
+        self._catalog_query_generation = self._catalog_list_state.generation
         self._catalog_query_timer.stop()
         self._catalog_pending_request = None
         self._catalog_loading_more = False
@@ -341,8 +356,16 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
                 self._catalog_active_request = None
             self._catalog_loading_more = False
             self._catalog_input_started_at = time.perf_counter()
-        self._catalog_query_generation += 1
-        generation = self._catalog_query_generation
+        selected_id = self._selection_ctl.preserved_id(preserve_selection=preserve_selection)
+        generation = self._catalog_list_state.request(
+            self._search_input.text(),
+            preserve_keys=(selected_id,) if selected_id is not None else (),
+            append=append,
+            debounce_ms=debounce,
+        )
+        if generation is None:
+            return
+        self._catalog_query_generation = generation
         request = self._build_catalog_query(
             generation=generation,
             preserve_selection=preserve_selection,
@@ -361,6 +384,10 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
         if request is None:
             return
         if request.generation != self._catalog_query_generation:
+            return
+        if self._catalog_list_state.pending_generation == request.generation:
+            self._catalog_list_state.activate(request.generation)
+        if self._catalog_list_state.active_generation != request.generation:
             return
         if request.append:
             self._catalog_loading_more = True
@@ -399,18 +426,38 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
         self._catalog_active_key = None
         self._catalog_active_request = None
         self._catalog_loading_more = False
-        if request is None or event.event != "finished":
+        if request is None:
+            return
+        if event.event in ("failed", "cancelled"):
+            if event.event == "failed":
+                self._catalog_list_state.fail(
+                    request.generation,
+                    str(getattr(event, "error", "") or "catalog query failed"),
+                )
+            else:
+                self._catalog_list_state.cancel()
+                self._catalog_query_generation = self._catalog_list_state.generation
+            return
+        if event.event != "finished":
             return
         if request.generation != self._catalog_query_generation:
             return
         result = event.result
         if not isinstance(result, tuple) or len(result) != 2:
+            self._catalog_list_state.fail(request.generation, "invalid catalog result")
             return
         items, total = result
+        items_list = list(items)
+        if not self._catalog_list_state.apply_result(
+            request.generation,
+            [int(getattr(item, "id", -1)) for item in items_list],
+            total=int(total),
+        ):
+            return
         if request.append:
             self._catalog_result_total = int(total)
             self._finish_catalog_reload(
-                list(items),
+                items_list,
                 total=int(total),
                 query_text=request.query,
                 tag_ids=list(request.tag_ids),
@@ -426,7 +473,7 @@ class CatalogMixin(MainWindowCatalogViewMixin, MainWindowCatalogEmptyMixin, Main
                 time.perf_counter() - self._catalog_input_started_at
             ) * 1000.0
         apply_started = time.perf_counter()
-        self._current_item = None
+        self._selection_ctl.clear_current_item()
         self._catalog_loaded_total = len(items)
         self._catalog_result_total = int(total)
         self._model.set_items(list(items))

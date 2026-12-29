@@ -231,3 +231,53 @@ class MutableDto:
         encoding="utf-8",
     )
     assert any("missing" in item for item in guard.check_architecture(tmp_path, baseline))
+
+
+def test_architecture_guard_keeps_controllers_and_viewmodels_qt_free(tmp_path: Path) -> None:
+    guard = _load_guard()
+    ui = tmp_path / "ui"
+    (ui / "controllers").mkdir(parents=True)
+    (ui / "viewmodels").mkdir(parents=True)
+    (ui / "controllers" / "clean.py").write_text(
+        "from dataclasses import dataclass\n\n\n@dataclass\nclass State:\n    value: int = 0\n",
+        encoding="utf-8",
+    )
+    (ui / "controllers" / "bad_qt.py").write_text(
+        "from PySide6.QtWidgets import QWidget\n",
+        encoding="utf-8",
+    )
+    (ui / "viewmodels" / "bad_window.py").write_text(
+        "from ..main_window import MainWindow\n",
+        encoding="utf-8",
+    )
+    (ui / "viewmodels" / "bad_shell.py").write_text(
+        "from ..features.shell import AppShell\n",
+        encoding="utf-8",
+    )
+    violations = guard.controller_layer_violations(ui)
+    assert not any("clean.py" in item for item in violations)
+    assert any("bad_qt.py" in item and "Qt-free" in item for item in violations)
+    assert any("bad_window.py" in item for item in violations)
+    assert any("bad_shell.py" in item and "features.shell" in item for item in violations)
+
+
+def test_architecture_guard_keeps_rendering_layer_widget_and_service_free(tmp_path: Path) -> None:
+    guard = _load_guard()
+    ui = tmp_path / "ui"
+    (ui / "rendering").mkdir(parents=True)
+    (ui / "rendering" / "clean.py").write_text(
+        "from PySide6.QtCore import QRectF\nfrom PySide6.QtGui import QFont\n",
+        encoding="utf-8",
+    )
+    (ui / "rendering" / "bad_widget.py").write_text(
+        "from PySide6.QtWidgets import QWidget\n",
+        encoding="utf-8",
+    )
+    (ui / "rendering" / "bad_service.py").write_text(
+        "from ..services.library import LibraryService\n",
+        encoding="utf-8",
+    )
+    violations = guard.rendering_layer_violations(ui)
+    assert not any("clean.py" in item for item in violations)
+    assert any("bad_widget.py" in item and "QtWidgets" in item for item in violations)
+    assert any("bad_service.py" in item and "services" in item for item in violations)

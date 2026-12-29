@@ -28,6 +28,7 @@ from ...formatting import format_clock
 from ...motion import fade_in
 from ...paint_kit import SPACE_SCALE as S
 from ...player_dialog import PlayerDialog
+from ...viewmodels import QueryListViewModel
 from ..common.card_page import LibraryCardsPage
 from ..images.image_page import AlbumBrowserDialog
 from .mixed_manager_dialog import MixedCollectionsManagerDialog
@@ -76,6 +77,7 @@ class MixedCollectionsPage(LibraryCardsPage):
         self._members: dict[str, MixedMember] = {}
         self._filter = "all"
         self._query = ""
+        self.list_state: QueryListViewModel[str] = QueryListViewModel()
         self._build_ui()
         if not defer_load:
             self.refresh()
@@ -110,6 +112,7 @@ class MixedCollectionsPage(LibraryCardsPage):
         self.summary_label.setObjectName("settingsHint")
         layout.addWidget(self.summary_label)
         self._add_card_area(layout)
+        self.grid.selectionModel().currentChanged.connect(self._remember_card_selection)
 
     # Catalog lookup uses named placeholders instead of QObject.tr's positional signature.
     def tr(self, key: str, **kwargs) -> str:  # type: ignore[override]
@@ -133,25 +136,56 @@ class MixedCollectionsPage(LibraryCardsPage):
         self.refresh(self._query)
 
     # ------------------------------------------------------------------ state
+    def _remember_card_selection(self, current, previous=None) -> None:
+        del previous
+        row = current.row() if current is not None and current.isValid() else -1
+        if 0 <= row < len(self._grid_row_keys):
+            self.list_state.set_selected_keys((self._grid_row_keys[row],))
+        else:
+            self.list_state.set_selected_keys(())
+
+    def _selection_keys(self) -> tuple[str, ...]:
+        row = self.grid.currentIndex().row()
+        if 0 <= row < len(self._grid_row_keys):
+            return (self._grid_row_keys[row],)
+        return ()
+
+    def _restore_card_selection(self) -> None:
+        keys = self.list_state.restored_keys(self._grid_row_keys)
+        if not keys:
+            return
+        row = self._grid_row_index.get(keys[0])
+        if row is None:
+            return
+        index = self.grid.model().index(row, 0)
+        self.grid.setCurrentIndex(index)
+
     def refresh(self, query: str = "") -> None:
         self._query = query.strip()
-        if self._collection is not None:
-            try:
-                self._collection = self._service.get_collection(self._collection.id)
-            except Exception:
-                logger.exception("Selected mixed collection disappeared")
-                self._collection = None
-                self._node_stack.clear()
-        if self._collection is None:
-            self._render_collections()
-        else:
-            self._render_members()
+        generation = self.list_state.request(self._query, preserve_keys=self._selection_keys())
+        try:
+            if self._collection is not None:
+                try:
+                    self._collection = self._service.get_collection(self._collection.id)
+                except Exception:
+                    logger.exception("Selected mixed collection disappeared")
+                    self._collection = None
+                    self._node_stack.clear()
+            if self._collection is None:
+                self._render_collections(generation)
+            else:
+                self._render_members(generation)
+        except Exception as exc:
+            if generation is not None:
+                self.list_state.fail(generation, str(exc))
+            raise
         self.contentChanged.emit()
 
     def go_back(self) -> None:
         if self._node_stack:
             self._node_stack.pop()
-            self._render_members()
+            generation = self.list_state.request(self._query)
+            self._render_members(generation)
             self.contentChanged.emit()
         elif self._collection is not None:
             self._collection = None
@@ -160,7 +194,8 @@ class MixedCollectionsPage(LibraryCardsPage):
             self.filter_combo.blockSignals(True)
             self.filter_combo.setCurrentIndex(0)
             self.filter_combo.blockSignals(False)
-            self._render_collections()
+            generation = self.list_state.request(self._query)
+            self._render_collections(generation)
             self.contentChanged.emit()
         else:
             self.scanRequested.emit()
@@ -168,7 +203,8 @@ class MixedCollectionsPage(LibraryCardsPage):
     def open_collection(self, collection_id: int) -> None:
         self._collection = self._service.get_collection(collection_id)
         self._node_stack.clear()
-        self._render_members()
+        generation = self.list_state.request(self._query)
+        self._render_members(generation)
         self.contentChanged.emit()
 
     @property
@@ -178,7 +214,8 @@ class MixedCollectionsPage(LibraryCardsPage):
     def _on_filter_changed(self, _index: int) -> None:
         self._filter = str(self.filter_combo.currentData() or "all")
         if self._collection is not None:
-            self._render_members()
+            generation = self.list_state.request(self._query)
+            self._render_members(generation)
 
     def _set_empty(self, title: str, description: str) -> None:
         self.empty_title.setText(title)
@@ -219,7 +256,7 @@ class MixedCollectionsPage(LibraryCardsPage):
         member = next((node for node in roots if node.id == record.effective_cover_node_id), None)
         return self._node_cover(member) if member is not None else None
 
-    def _render_collections(self) -> None:
+    def _render_collections(self, generation: int | None = None) -> None:
         t = self.tr
         records = self._service.list_collections()
         visible = [record for record in records if not record.is_empty]
@@ -267,6 +304,9 @@ class MixedCollectionsPage(LibraryCardsPage):
                     t("mixed.page.empty_title"),
                     t("mixed.page.empty"),
                 )
+        if generation is not None:
+            self.list_state.apply_result(generation, keys, total=len(items))
+            self._restore_card_selection()
 
     def _current_nodes(self) -> list[MixedMember]:
         if self._collection is None:
@@ -321,7 +361,7 @@ class MixedCollectionsPage(LibraryCardsPage):
             return t("mixed.member_folder", type=type_label)
         return type_label
 
-    def _render_members(self) -> None:
+    def _render_members(self, generation: int | None = None) -> None:
         t = self.tr
         if self._collection is None:
             return
@@ -361,6 +401,9 @@ class MixedCollectionsPage(LibraryCardsPage):
                 t("mixed.page.empty_collection_title"),
                 t("mixed.page.empty_collection"),
             )
+        if generation is not None:
+            self.list_state.apply_result(generation, keys, total=len(items))
+            self._restore_card_selection()
         fade_in(self.grid)
 
     # ------------------------------------------------------------------ actions

@@ -63,7 +63,7 @@ class DetailMixin(MainWindowMixinBase):
     """Detail panel population, cover, actions, metadata and move entry points."""
 
     def _show_no_detail(self) -> None:
-        self._current_item = None
+        self._selection_ctl.clear_current_item()
         self._play_button.hide()
         self._read_button.hide()
         self._detail_stack.setCurrentIndex(0)
@@ -79,7 +79,7 @@ class DetailMixin(MainWindowMixinBase):
         if item is None:
             self._show_no_detail()
             return
-        self._current_item = item
+        self._selection_ctl.set_current_item(item)
         self._populate_detail(item)
 
     def _on_selection_changed(self, selected, deselected) -> None:
@@ -140,7 +140,7 @@ class DetailMixin(MainWindowMixinBase):
         if item is None:
             self._show_no_detail()
             return
-        self._current_item = item
+        self._selection_ctl.set_current_item(item)
         self._populate_detail(item)
         if item.id >= 0:
             return

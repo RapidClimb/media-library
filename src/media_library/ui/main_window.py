@@ -39,7 +39,7 @@ from ..undo import OperationReceipt
 from .branding import make_app_icon
 from .collections_workspace import CollectionsWorkspacePage
 from .command_registry import SURFACE_NAV, CommandContext, CommandRegistry
-from .controllers import CatalogController
+from .controllers import CatalogController, ScanController, SelectionController
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
 from .endfield_style import endfield_palette
@@ -128,6 +128,22 @@ class MainWindow(
 
     text_index_changed = Signal()
 
+    @property
+    def _current_item(self) -> LibraryItem | None:
+        return self._selection_ctl.current_item
+
+    @_current_item.setter
+    def _current_item(self, item: LibraryItem | None) -> None:
+        self._selection_ctl.set_current_item(item)
+
+    @property
+    def _selection_sync_pending(self) -> bool:
+        return self._selection_ctl.sync_pending
+
+    @_selection_sync_pending.setter
+    def _selection_sync_pending(self, pending: bool) -> None:
+        self._selection_ctl.set_sync_pending(pending)
+
     def __init__(
         self,
         context: AppContext,
@@ -153,6 +169,8 @@ class MainWindow(
         self._fingerprints = context.fingerprints
         self._text_index = context.text_index
         self._catalog_ctl = CatalogController(context)
+        self._scan_ctl = ScanController()
+        self._selection_ctl: SelectionController[LibraryItem] = SelectionController()
 
         self._current_category = ALL_VIEW
         self._current_item: LibraryItem | None = None

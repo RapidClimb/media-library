@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QMainWindow, QWidget
 
+    from ..library import LibraryItem
+    from .controllers.scan_controller import ScanController
+    from .controllers.selection_controller import SelectionController
     from .features.shell.surfaces import SurfaceRegistry, SurfaceSpec
+    from .viewmodels import QueryListViewModel
 
     class _MixinBase(QMainWindow):
         """Static base so mixin ``self`` is a QMainWindow for type checkers."""
@@ -29,6 +33,8 @@ class MainWindowMixinBase(_MixinBase):
     """Typing surface shared by the MainWindow mixins (no runtime behaviour)."""
 
     # -- window state and chrome widgets (created in MainWindow.__init__ / _build_ui)
+    _scan_ctl: ScanController
+    _selection_ctl: SelectionController[LibraryItem]
     _active_games: Any
     _artists_query: Any
     _auto_fingerprint_rerun: Any
@@ -48,6 +54,7 @@ class MainWindowMixinBase(_MixinBase):
     _catalog_loading_more: Any
     _catalog_pending_request: Any
     _catalog_query_generation: Any
+    _catalog_list_state: QueryListViewModel[int]
     _catalog_query_timer: Any
     _catalog_result_total: Any
     _catalog_search_debounce_ms: Any

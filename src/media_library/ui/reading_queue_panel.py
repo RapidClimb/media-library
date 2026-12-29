@@ -39,6 +39,8 @@ from .status_feedback import announce_status
 if TYPE_CHECKING:
     from ..app import AppContext
 
+from .viewmodels import QueryListViewModel
+
 logger = logging.getLogger(__name__)
 
 _ERRORS = (ReadingListError, sqlite3.Error)
@@ -72,6 +74,7 @@ class ReadingQueuePanel(QWidget):
         self._current_id: int | None = None
         self._updating = False
         self.last_receipt: OperationReceipt | None = None
+        self.list_state: QueryListViewModel[int] = QueryListViewModel()
         self.setObjectName("readingQueuePanel")
         self._build_ui()
         self.retranslate()
@@ -255,14 +258,35 @@ class ReadingQueuePanel(QWidget):
         prefer_index: int | None = None,
     ) -> None:
         target = select_id if select_id is not None else self._current_id
+        preserve = (target,) if target is not None else ()
+        generation = self.list_state.request(preserve_keys=preserve)
         try:
             self._records = self._service.list_lists()
         except _ERRORS:
             logger.exception("Could not load reading queues")
             self._records = []
+            if generation is not None:
+                self.list_state.fail(generation, "Could not load reading queues")
+        else:
+            if generation is not None:
+                self.list_state.apply_result(
+                    generation,
+                    [record.id for record in self._records],
+                    total=len(self._records),
+                )
+        restored = self.list_state.selected_keys
+        remembered = restored[0] if restored else None
+        resolved_target = (
+            remembered
+            if isinstance(remembered, int) and not isinstance(remembered, bool)
+            else target
+        )
         self._updating = True
         try:
-            self._populate_lists(select_id=target, prefer_index=prefer_index)
+            self._populate_lists(select_id=resolved_target, prefer_index=prefer_index)
+            self.list_state.set_selected_keys(
+                (self._current_id,) if self._current_id is not None else ()
+            )
             self._populate_detail(select_member_id=select_member_id)
         finally:
             self._updating = False

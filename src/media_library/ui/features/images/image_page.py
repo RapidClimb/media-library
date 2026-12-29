@@ -35,15 +35,18 @@ from ...image_viewer import ImageViewerDialog
 from ...motion import fade_in
 from ...paint_kit import SPACE_SCALE as S
 from ...service_contracts import TranslatorText
+from ...viewmodels import (
+    ImageBrowserViewModel,
+    ImageChromeState,
+    QueryListViewModel,
+)
 from ..common.card_page import LibraryCardsPage
 from ..common.error_presenter import ErrorPresenter
 from ..shell import (
     AppShell,
-    ChromeAction,
     ChromeModel,
     QueryState,
     ViewState,
-    chrome_args,
     view_state_from_chrome,
 )
 
@@ -92,6 +95,8 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._root_query = ""
         self._chrome_empty = True
         self._chrome_shell_factory = chrome_shell_factory
+        self._browser_view_model = ImageBrowserViewModel()
+        self.list_state: QueryListViewModel[str] = QueryListViewModel()
         self._view_generation = 0
         self._build_ui()
         if not defer_load:
@@ -185,57 +190,87 @@ class ImageBrowserWidget(LibraryCardsPage):
         self.empty_state.setVisible(True)
 
     # ------------------------------------------------------------------ state
+    def _selection_keys(self) -> tuple[str, ...]:
+        key = self.current_card_key()
+        return (key,) if key is not None else ()
+
     def show_root(self, query: str = "") -> None:
         self._album_stack.clear()
         self._view = None
-        self._render_root(query)
+        generation = self.list_state.request(query, preserve_keys=self._selection_keys())
+        self._render_root(query, generation)
 
     def show_collection(self, collection_id: int) -> None:
         view = self._service.open_collection(collection_id)
         self._album_stack = [view]
         self._view = view
-        self._render_album()
+        generation = self.list_state.request(preserve_keys=self._selection_keys())
+        self._render_album(generation)
 
     def show_folder(self, folder_path: str | Path, title: str | None = None) -> None:
         view = self._service.open_folder(folder_path, title=title)
         self._album_stack = [view]
         self._view = view
-        self._render_album()
+        generation = self.list_state.request(preserve_keys=self._selection_keys())
+        self._render_album(generation)
 
     def refresh(self, query: str = "") -> None:
+        generation = self.list_state.request(query, preserve_keys=self._selection_keys())
         if self._album_stack:
             current = self._album_stack[-1]
             if current.ref.kind == "collection" and current.ref.collection_id is not None:
                 try:
                     self._album_stack[-1] = self._service.open_collection(current.ref.collection_id)
                     self._view = self._album_stack[-1]
-                    self._render_album()
+                    self._render_album(generation)
                     return
                 except Exception:
                     logger.exception("Could not refresh image collection")
+                    if generation is not None:
+                        self.list_state.fail(generation, "Could not refresh image collection")
             elif current.ref.kind == "folder" and current.ref.path:
                 try:
                     self._album_stack[-1] = self._service.open_folder(
                         current.ref.path, title=current.title
                     )
                     self._view = self._album_stack[-1]
-                    self._render_album()
+                    self._render_album(generation)
                     return
                 except Exception:
                     logger.exception("Could not refresh image folder")
-        self.show_root(query)
+                    if generation is not None:
+                        self.list_state.fail(generation, "Could not refresh image folder")
+        self._album_stack.clear()
+        self._view = None
+        fallback = self.list_state.request(query, preserve_keys=self._selection_keys())
+        self._render_root(query, fallback)
 
     def go_back(self) -> None:
         if len(self._album_stack) > 1:
             self._album_stack.pop()
             self._view = self._album_stack[-1]
-            self._render_album()
+            generation = self.list_state.request(preserve_keys=self._selection_keys())
+            self._render_album(generation)
         else:
             self.show_root()
 
     @property
     def current_album(self) -> AlbumView | None:
         return self._view
+
+    @property
+    def card_keys(self) -> tuple[str, ...]:
+        """Public stable keys of the cards currently shown in the grid."""
+        return tuple(self._grid_row_keys)
+
+    @property
+    def card_titles(self) -> tuple[str, ...]:
+        """Public titles of the items currently shown in the grid."""
+        return tuple(item.title for item in self._grid_model.items())
+
+    def activate_card(self, key: str) -> None:
+        """Activate the card for ``key`` using public stable key routing."""
+        self._activate_card(key)
 
     def _on_grid_current_changed(self, current: QModelIndex, previous: QModelIndex) -> None:
         del previous
@@ -366,7 +401,7 @@ class ImageBrowserWidget(LibraryCardsPage):
             logger.exception("Could not read hidden image count")
             return 0
 
-    def _render_root(self, query: str = "") -> None:
+    def _render_root(self, query: str = "", generation: int | None = None) -> None:
         t = self.tr
         # Detail lookup is only needed once a card is selected.  Loading every
         # image row here doubled the DB work on each root/album render.
@@ -423,9 +458,14 @@ class ImageBrowserWidget(LibraryCardsPage):
                 )
             else:
                 self._set_empty("image.page.empty_title", "image.page.empty")
+        if generation is not None:
+            self.list_state.apply_result(generation, keys, total=len(items))
+            restored = self.list_state.selected_keys
+            if restored and restored[0] in self._grid_row_index:
+                self.select_card(str(restored[0]))
         self._render_chrome()
 
-    def _render_album(self) -> None:
+    def _render_album(self, generation: int | None = None) -> None:
         t = self.tr
         self._library_lookup_fresh = False
         view = self._album_stack[-1]
@@ -477,7 +517,12 @@ class ImageBrowserWidget(LibraryCardsPage):
         self.empty_state.setVisible(not items)
         if not items:
             self._set_empty("image.page.empty_album_title", "image.page.empty_album")
+        if generation is not None:
+            self.list_state.apply_result(generation, keys, total=len(items))
         self._render_chrome()
+        restored = self.list_state.selected_keys
+        if restored and restored[0] in self._grid_row_index:
+            self.select_card(str(restored[0]))
         fade_in(self.grid)
 
     # ------------------------------------------------------------------ actions
@@ -571,97 +616,42 @@ class ImageBrowserWidget(LibraryCardsPage):
         )
 
     def _render_chrome(self) -> None:
-        t = self.tr
         album_mode = bool(self._album_stack)
         view = self._album_stack[-1] if album_mode else None
         selection = self._selected_row_keys()
         files = self._selected_compare_files()
-        compare_count = len(files)
-        compare_enabled = MIN_COMPARE_IMAGES <= compare_count <= MAX_COMPARE_IMAGES
-        compare_visible = True if album_mode else compare_count >= MIN_COMPARE_IMAGES
-        compare_tooltip_key = "compare.action_tooltip" if compare_enabled else "compare.action_need"
         if album_mode:
             assert view is not None
-            names = [item.title for item in self._album_stack]
-            heading = " / ".join([t("image.page.root_title"), *names])
-            heading_key = ""
-            heading_visible = True
-            is_collection = view.ref.kind == "collection"
-            add_visible = is_collection
-            add_enabled = is_collection
-            hidden_visible = False
-            back_visible = True
-            shell_visible = True
-            summary_visible = True
-            total_folders = sum(folder.image_count for folder in view.folders)
-            summary_args = chrome_args(
-                images=len(view.images) + total_folders,
-                folders=len(view.folders),
+            album_images = len(view.images) + sum(folder.image_count for folder in view.folders)
+            state = ImageChromeState(
+                album_mode=True,
+                album_titles=tuple(item.title for item in self._album_stack),
+                is_collection=view.ref.kind == "collection",
+                album_images=album_images,
+                album_folders=len(view.folders),
+                root_hidden_count=self._root_hidden_count,
+                root_image_total=self._root_image_total,
+                compare_count=len(files),
+                empty=self._chrome_empty,
+                selection=selection,
             )
-            summary_key = "image.page.album_summary"
-            compare_visible = True
         else:
-            heading = ""
-            heading_key = "image.page.root_title"
-            heading_visible = False
-            add_visible = False
-            add_enabled = False
-            hidden_visible = self._root_hidden_count > 0
-            back_visible = False
-            shell_visible = hidden_visible or compare_visible
-            summary_visible = False
-            summary_args = chrome_args(count=self._root_image_total)
-            summary_key = "image.page.root_summary"
-        actions = (
-            ChromeAction(
-                "back",
-                label_key="image.page.back",
-                command_id="image.back",
-                placement="leading",
-                visible=back_visible,
-            ),
-            ChromeAction(
-                "compare",
-                label_key="compare.action",
-                command_id="image.compare",
-                tooltip_key=compare_tooltip_key,
-                visible=compare_visible,
-                enabled=compare_enabled,
-            ),
-            ChromeAction(
-                "hidden",
-                label_key="image.page.hidden",
-                label_args=chrome_args(count=self._root_hidden_count),
-                command_id="image.hidden",
-                visible=hidden_visible,
-            ),
-            ChromeAction(
-                "add",
-                label_key="image.page.add",
-                command_id="image.add",
-                visible=add_visible,
-                enabled=add_enabled,
-            ),
-        )
-        model = ChromeModel(
-            surface_id="images",
-            eyebrow_key="nav.images",
-            title_key="image.page.root_title",
-            summary_key=summary_key,
-            summary_args=summary_args,
-            summary_visible=summary_visible,
-            heading=heading,
-            heading_key=heading_key,
-            heading_visible=heading_visible,
-            layout="stacked",
-            visible=shell_visible,
-            secondary_actions=actions,
-            state="empty" if self._chrome_empty else "ready",
-            selection=selection,
-            available_commands=frozenset({"nav.images"}),
+            state = ImageChromeState(
+                album_mode=False,
+                root_hidden_count=self._root_hidden_count,
+                root_image_total=self._root_image_total,
+                compare_count=len(files),
+                empty=self._chrome_empty,
+                selection=selection,
+            )
+        model = self._browser_view_model.build_model(
+            state,
+            self.tr,
+            min_compare=MIN_COMPARE_IMAGES,
+            max_compare=MAX_COMPARE_IMAGES,
         )
         self._chrome_model = model
-        self._view_generation += 1
+        self._view_generation = self._browser_view_model.generation
         self._chrome_shell.render_model(model)
 
     def _handle_chrome_action(self, action_id: str) -> None:

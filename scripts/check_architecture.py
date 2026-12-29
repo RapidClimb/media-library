@@ -294,6 +294,69 @@ def _module_imports_qt(tree: ast.Module) -> list[str]:
     return imports
 
 
+def controller_layer_violations(ui_dir: Path) -> list[str]:
+    """Controllers / view models stay pure Python: no Qt and no main-window imports."""
+    violations: list[str] = []
+    for dirname in ("controllers", "viewmodels"):
+        base = ui_dir / dirname
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            rel = path.relative_to(ui_dir).as_posix()
+            try:
+                tree = _parse_tree(path)
+            except (OSError, SyntaxError) as exc:
+                violations.append(f"{rel}: could not parse: {exc}")
+                continue
+            qt_imports = _module_imports_qt(tree)
+            if qt_imports:
+                violations.append(
+                    f"{rel} must stay Qt-free (controllers / view models): {', '.join(qt_imports)}"
+                )
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom):
+                    continue
+                module = node.module or ""
+                if "main_window" in module or module == "features.shell":
+                    violations.append(
+                        f"{rel} must not import window mixins or Qt shell package: {module}"
+                    )
+    return violations
+
+
+def rendering_layer_violations(ui_dir: Path) -> list[str]:
+    """Rendering helpers may use Qt geometry/fonts only: no widgets or services."""
+    violations: list[str] = []
+    base = ui_dir / "rendering"
+    if not base.is_dir():
+        return violations
+    allowed_qt = {"PySide6.QtCore", "PySide6.QtGui"}
+    for path in sorted(base.rglob("*.py")):
+        rel = path.relative_to(ui_dir).as_posix()
+        try:
+            tree = _parse_tree(path)
+        except (OSError, SyntaxError) as exc:
+            violations.append(f"{rel}: could not parse: {exc}")
+            continue
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.ImportFrom):
+                modules.append(node.module or "")
+            elif isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            for module in modules:
+                if module.startswith("PySide6") and module not in allowed_qt:
+                    violations.append(
+                        f"{rel} may only use QtCore/QtGui geometry and fonts: {module}"
+                    )
+                if any(
+                    token in module
+                    for token in ("QtWidgets", "main_window", "services", "database")
+                ):
+                    violations.append(f"{rel} must not import widgets or services: {module}")
+    return violations
+
+
 def contract_violations(src_dir: Path) -> list[str]:
     """Public error/DTO modules must stay Qt-free with frozen/slots dataclasses."""
     violations: list[str] = []
@@ -500,6 +563,8 @@ def check_architecture(
             int(baseline["private_reference_total"]),
         )
     )
+    violations.extend(controller_layer_violations(ui_dir))
+    violations.extend(rendering_layer_violations(ui_dir))
     violations.extend(contract_violations(src_dir))
     violations.extend(category_violations(root))
     return violations
