@@ -13,6 +13,7 @@ from media_library.app import bootstrap
 from media_library.credentials import MemoryCredentialStore
 from media_library.settings import PROXY_CREDENTIAL_NAME, TMDB_CREDENTIAL_NAME, SettingsStore
 from media_library.ui.dialog_scaffold import WrappedLabel
+from media_library.ui.features.common.error_presenter import ErrorAction, ErrorPresenter
 from media_library.ui.main_window import ALL_VIEW, MIXED_VIEW, NAV_ENTRIES, MainWindow
 from media_library.ui.paint_kit import TYPE_SCALE
 from media_library.ui.settings_dialog import SettingsDialog
@@ -292,41 +293,45 @@ def test_language_save_failure_keeps_previous_language(
     monkeypatch, qapp, window: MainWindow
 ) -> None:
     warnings: list[str] = []
+
+    def fake_present(_self, error, **kwargs):
+        del kwargs
+        warnings.append(error.message_key)
+        return ErrorAction.NONE
+
     monkeypatch.setattr(
         window._settings_store,
         "save",
         lambda _settings: (_ for _ in ()).throw(OSError("read only")),
     )
-    monkeypatch.setattr(
-        QMessageBox,
-        "warning",
-        lambda *args, **kwargs: warnings.append(args[2]),
-    )
+    monkeypatch.setattr(ErrorPresenter, "present", fake_present)
 
     assert window.set_language("en") is False
     qapp.processEvents()
 
     assert window._translator.language == "zh_CN"
     assert window.findChild(QLabel, "pageTitle").text() == "全部馆藏"
-    assert warnings == ["无法把界面语言保存到本机。请检查安装目录是否可写。"]
+    assert warnings == ["error.save_settings"]
 
 
 def test_theme_save_failure_keeps_previous_theme(monkeypatch, qapp, window: MainWindow) -> None:
     warnings: list[str] = []
+
+    def fake_present(_self, error, **kwargs):
+        del kwargs
+        warnings.append(error.message_key)
+        return ErrorAction.NONE
+
     monkeypatch.setattr(
         window._settings_store,
         "save",
         lambda _settings: (_ for _ in ()).throw(OSError("read only")),
     )
-    monkeypatch.setattr(
-        QMessageBox,
-        "warning",
-        lambda *args, **kwargs: warnings.append(args[2]),
-    )
+    monkeypatch.setattr(ErrorPresenter, "present", fake_present)
     assert window.set_theme("dark") is False
     assert active_theme() == "default"
     assert window._settings.theme == "default"
-    assert warnings == ["无法把外观设置保存到本机。请检查安装目录是否可写。"]
+    assert warnings == ["error.save_theme"]
 
 
 def test_network_apply_failure_rolls_back_saved_settings(
