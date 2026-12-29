@@ -2,13 +2,13 @@
 
 > 快速状态快照见 [STATUS.md](STATUS.md)。历史工作项与逐项验证在 [ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)（已脱敏）；本页只保留当前状态、版本里程碑与长期护栏。
 
-## 当前状态（2026-12-27）
+## 当前状态（2026-12-30）
 
-- 版本：**源码 1.17.2**（2026-12-26 已正式发布，未签名；GitHub Latest 为 `v1.17.2`，tag → `a4ff250`；[Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.2)）。`main` 已包含发布后维护、仓库卫生、Python 3.14-only 与依赖升级，但尚未提升版本号。
+- 版本：**源码 1.17.2**（2026-12-26 已正式发布，未签名；GitHub Latest 为 `v1.17.2`，tag → `a4ff250`；[Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.2)）。`main` 已包含发布后维护、仓库卫生、Python 3.14-only 与依赖升级，但尚未提升版本号；1.17.3 开发线仍在本地分支 `1.17.3-stability`。
 - 基线：数据库 schema **v26**、设置 schema **v13**、界面状态 schema **v2**、三语各 **2,401 keys**；文件 / 测试计数见 [STATUS.md](STATUS.md) 的自动生成指标。
 - 运行 / 工程基线：Python 最低 **3.14**（当前 CI 只验证 3.14；3.15 尚无 CI 证据）；PySide6 6.12.1；mypy 2.5.0；libmpv 1.0.8（固定哈希见 [THIRD_PARTY.md](reference/THIRD_PARTY.md)）。CI 只有 `Test (Windows, Python 3.14)` 与 `Package and frozen self-check (Windows, Python 3.14)` 两个 job，`main` 两项必需检查对应这两个 job。
 - 发布与证据：当前发布状态以 [STATUS.md](STATUS.md) 为准；发布流程、冻结字节与安装验证见 [PACKAGING.md](guides/PACKAGING.md)；历史发布说明在 [releases/](releases/)。
-- 当前工作：发布后维护、仓库卫生、Python 3.14-only 与 Dependabot 升级已完成；暂无已承诺的新功能，下一版先由维护者决定是否需要 patch 版本。新功能开工仍需明确指令。
+- 当前工作：1.17.3 稳定性与架构加固开发线已完成阶段 0～4B、批次 P/A/B/C/C4b、V1 收口（维护者 1A 确认）、批次 D1–D6 与静态全扫复验（未 push / tag / 升版）。下一步是待维护者明确授权的 **V2 发布准备**（版本号、CHANGELOG 定稿、tracked 文档当前事实与 v1.17.3 发布说明整理）；V2～V4 规格见本地忽略目录中的 `.local/v1.17.3/execution/TASKS_06_RELEASE.md` 与 `HANDOFF.md`。
 
 ## 版本里程碑
 

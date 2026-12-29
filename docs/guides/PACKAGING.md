@@ -23,11 +23,11 @@
 
 ## 2. 构建前提
 
-- Windows x64。最终发布构建使用官方 Python 3.14.11 的独立干净环境（`.local\release-env`，`include-system-site-packages=false`，PyPI PySide6 6.12.1）。可运行 `scripts\bootstrap_release_env.ps1` 下载并校验官方安装包、安装到 `.local\tooling\python-3.14.11`、创建 venv 并安装 `.[dev,build]`；该脚本不修改系统 PATH 或启动器。仅开发用途的 `.venv`（当前复用 Anaconda PySide6）可用于日常运行，但不作为最终构建 / mypy 证据。
+- Windows x64。最终发布构建使用官方 Python 3.14.11 的独立干净环境（`.local\release-env`，`include-system-site-packages=false`，PyPI PySide6 6.12.1）。可运行 `scripts\bootstrap_release_env.ps1` 下载并校验官方安装包、安装到 `.local\tooling\python-3.14.11`、创建 venv 并安装 `.[dev,build]`；该脚本不修改系统 PATH 或启动器。本地旧 `.venv`（复用 Anaconda PySide6、缺 `py.typed`）已于 2026-12-30 授权清理移除，本机构建与验证统一使用官方 Python 3.14 独立环境（如 `.local\v1.17.2\release-env`），下文命令以 `.local\release-env` 示例路径书写、按实际环境目录替换。
 - 安装依赖：
 
   ```powershell
-  .\.venv\Scripts\python.exe -m pip install -e '.[dev,build]'
+  .\.local\release-env\Scripts\python.exe -m pip install -e '.[dev,build]'
   ```
 
   `build` 仅额外固定 `pyinstaller==6.22.3`，不是运行时依赖。
@@ -47,7 +47,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
 
 `build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。`build.ps1` 不包含代码签名逻辑（v1.17.1 决定不签名）。
 
-参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用 `.venv\Scripts\python.exe`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`）；该脚本经统一 URL 策略限制 GitHub API / 资产 / 重定向 CDN 主机，要求资产 digest 或 `--sha256` 并通过 SHA-256 校验，限制归档 / 成员 / 条目大小，失败即退出。CI 仍以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
+参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用脚本默认的 `.venv\Scripts\python.exe` 路径；本地 `.venv` 已移除，本机调用必须显式传 `-Python` 或设置 `MEDIA_LIBRARY_PYTHON`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`）；该脚本经统一 URL 策略限制 GitHub API / 资产 / 重定向 CDN 主机，要求资产 digest 或 `--sha256` 并通过 SHA-256 校验，限制归档 / 成员 / 条目大小，失败即退出。CI 仍以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
 
 产物：
 
@@ -71,7 +71,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
 无窗口诊断：初始化后写出 `<home>\data\self-check.json`，退出码 0 / 1，不联网、不改媒体文件。源码模式：
 
 ```powershell
-.\.venv\Scripts\python.exe -m media_library --self-check
+.\.local\release-env\Scripts\python.exe -m media_library --self-check
 ```
 
 冻结程序注意：窗口化 exe 在部分 shell 下用 `&` 会先返回，建议 `Start-Process -Wait` 并等待报告写入：
@@ -89,21 +89,21 @@ Get-Content "$env:MEDIA_LIBRARY_HOME\data\self-check.json" -Raw
 ```powershell
 $env:PYTHONUTF8='1'; $env:QT_QPA_PLATFORM='offscreen'
 $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE='1'
-.\.venv\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m ruff format --check .
-.\.venv\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
-.\.venv\Scripts\python.exe scripts\check_release.py
-.\.venv\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
-.\.venv\Scripts\python.exe scripts\benchmark_search.py --items 50000 --check-budget
+.\.local\release-env\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider
+.\.local\release-env\Scripts\python.exe -m ruff check .
+.\.local\release-env\Scripts\python.exe -m ruff format --check .
+.\.local\release-env\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
+.\.local\release-env\Scripts\python.exe scripts\check_release.py
+.\.local\release-env\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
+.\.local\release-env\Scripts\python.exe scripts\benchmark_search.py --items 50000 --check-budget
 ```
 
 分支覆盖率趋势（与 CI Python 3.14 一致）：
 
 ```powershell
-.\.venv\Scripts\python.exe -m coverage run --branch --source=src/media_library -m pytest -q -W error
-.\.venv\Scripts\python.exe -m coverage json -o coverage.json
-.\.venv\Scripts\python.exe scripts\coverage_trend.py coverage.json --baseline docs\coverage_baseline.json
+.\.local\release-env\Scripts\python.exe -m coverage run --branch --source=src/media_library -m pytest -q -W error
+.\.local\release-env\Scripts\python.exe -m coverage json -o coverage.json
+.\.local\release-env\Scripts\python.exe scripts\coverage_trend.py coverage.json --baseline docs\coverage_baseline.json
 ```
 
 `scripts/coverage_trend.py` 只统计关键服务（database、library.service、search_index、text_index、backup、maintenance、tagging、collections、bookmarks、metadata.service、playback.positions、playback.volumes、settings），默认允许回退 1.0 个百分点，`--update-baseline` 刷新 `docs/coverage_baseline.json`；CI 会把表格写入 `$GITHUB_STEP_SUMMARY`。`--self-check` 仍要求 `.local/libmpv` 或构建脚本提供的 libmpv 运行库。
@@ -176,7 +176,7 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 - 清单刷新：
 
   ```powershell
-  .\.venv\Scripts\python.exe scripts\generate_package_manifests.py --checksums .local\v1.17.2\final-dist-release\SHA256SUMS.txt
+  .\.local\release-env\Scripts\python.exe scripts\generate_package_manifests.py --checksums .local\v1.17.2\final-dist-release\SHA256SUMS.txt
   winget validate --manifest packaging\winget\manifests\r\RapidClimb\MediaLibrary\1.17.2
   ```
 

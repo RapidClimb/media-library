@@ -47,7 +47,7 @@
 | `metadata_search_remote` | `ui/metadata_dialog.py` 在线候选 daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期，线程本身仍为 daemon） |
 | `metadata_batch` | `ui/metadata_batch_dialog.py` daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期） |
 | `update_check` | `ui/update_check_dialog.py` daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期） |
-| `import_preview_commit` | `ui/import_preview_dialog.py` 自建 QRunnable/池 | S4 / 后续专项 |
+| `import_preview_commit` | `ui/import_preview_dialog.py` 自建 QRunnable/池 | 后续专项（S4 已完成导入边界与代理加固，后台提交生命周期未迁） |
 
 `fulltext_body_search`（F-02，应用级 `_BodySearchRuntime`）、`image_viewer_decode` / `image_compare_decode` / `reader_comic_decode`（F-08，应用级具名解码池）与设置磁盘扫描关闭清理（F-09，`DiskUsagePanel.shutdown`）已在 `ui-lifecycle-cleanup` 迁移并补充回归测试。
 

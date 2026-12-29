@@ -47,9 +47,11 @@
 
 ## 未发布的 1.17.3 开发线
 
-以下改动尚未提升版本号，当前分支 `1.17.3-stability`，最新代码验证提交 `f80a8ee`；**未 push、未打 v1.17.3 tag、未创建或修改 GitHub Release**，源码版本仍为 `1.17.2`。发布仍以 [CHANGELOG.md](CHANGELOG.md) 顶部「未发布」与 `.local/v1.17.3/execution/HANDOFF.md` 为准。
+以下改动尚未提升版本号，当前分支 `1.17.3-stability`，最近全量门禁验证提交 `f80a8ee`（其后仅有文档整理与 worker 管道并发修复等，详见 `.local/v1.17.3/execution/HANDOFF.md`）；**未 push、未打 v1.17.3 tag、未创建或修改 GitHub Release**，源码版本仍为 `1.17.2`。发布仍以 [CHANGELOG.md](CHANGELOG.md) 顶部「未发布」与本地交接文档为准。
 
-- 数据安全与持久化：完整备份增加 **50,000 条目 / 2 GiB 总解压大小**上限且创建前对齐恢复端约束；Windows 目录联接不跟随；v25 忽略隐藏与操作日志，v26 完整备份 v2 / 校验与拒绝保留设备名；统一 `AppError` / `ErrorInfo` 错误合同与脱敏（B5）；任务边界（B3）、缓存合同（B6）、测试世界与架构守卫（B7）；`static-full-scan` 加固活动 / 向导 / 设置 / 待办 / 音量 / 在线缓存 / 更新检查 / 扫描规则 / 重复页 worker payload 的数值与版本边界，并修复阅读器非有限比例。
+- 当前开发基线：数据库 schema **v26**（忽略隐藏 `is_ignored` 与操作日志迁移）、设置 schema **v13**、界面状态 schema **v2**；完整备份包格式为 v2（备份包格式版本，不是数据库迁移版本）。
+
+- 数据安全与持久化：完整备份增加 **50,000 条目 / 2 GiB 总解压大小**上限且创建前对齐恢复端约束；Windows 目录联接不跟随；忽略隐藏与操作日志持久化、完整备份包格式 v2 与拒绝保留设备名校验；统一 `AppError` / `ErrorInfo` 错误合同与脱敏（B5）；任务边界（B3）、缓存合同（B6）、测试世界与架构守卫（B7）；`static-full-scan` 加固活动 / 向导 / 设置 / 待办 / 音量 / 在线缓存 / 更新检查 / 扫描规则 / 重复页 worker payload 的数值与版本边界，并修复阅读器非有限比例。
 - 架构与扩展：`categories.py` 不可变分类注册表（E1）、`ui/features/shell/surfaces.py` 表面契约（E2）、`app.py` 五段 wiring + `service_contracts.py` 窄协议（E3）、`EXTENDING.md` 扩展指南（E4）；纯 Python 控制器 / ViewModel（B4/U5）、`ui/rendering` 绘制层（U6）、图片页测试迁至公开契约（U11）、`ui/features/__init__.py` 功能切片登记（U9）。
 - UI 与后台隔离：`AppShell` / `ChromeModel`（U1）、`PageDriver`（U2）、`ThemeSpec` / `LayoutSpec` / `ThemeManager` 与统一重绘（U3/U10/U12）、`CenteredDialog` 统一生命周期（U4）、`ErrorPresenter`（U7）、`ViewState`（U8）；用户媒体解析全部迁入隔离 worker（W1），PDF / 漫画 / 图片异步加载与关闭取消，封面统一走缩略图异步加载（C4）。
 - V1 后审阅修复与复验：D1–D5 修复 worker 取消二进制响应、封面 / 书签图标 EXIF 方向、PDF 加密探测问题分类缓存、worker 协议反序列化校验、搜索刷新重复 id；D6 完成 V1b 全量复验；D1–D4 对应风险 R-30～R-33 已关闭。
