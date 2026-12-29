@@ -166,25 +166,28 @@ class WorkerLane:
             pass
         self._close_streams(process)
 
-    @staticmethod
-    def _close_streams(process: subprocess.Popen[bytes]) -> None:
-        for stream in (process.stdin, process.stdout):
-            if stream is not None:
+    def _close_stdin(self, process: subprocess.Popen[bytes]) -> None:
+        with self._write_lock:
+            if process.stdin is not None and not process.stdin.closed:
                 try:
-                    stream.close()
-                except OSError:
+                    process.stdin.close()
+                except OSError, ValueError:
                     pass
+
+    def _close_streams(self, process: subprocess.Popen[bytes]) -> None:
+        self._close_stdin(process)
+        if process.stdout is not None:
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
 
     def _terminate_current(self, process: subprocess.Popen[bytes] | None, *, grace: float) -> None:
         if process is None:
             return
         try:
             if process.poll() is None:
-                try:
-                    if process.stdin is not None:
-                        process.stdin.close()
-                except OSError:
-                    pass
+                self._close_stdin(process)
                 try:
                     process.wait(timeout=grace)
                 except subprocess.TimeoutExpired:
@@ -384,15 +387,12 @@ class WorkerLane:
                 raise LaneError("worker client is closed", code="closed")
             request_id = self._next_request_id
             self._next_request_id += 1
-            pending = _Pending(
-                request_id=request_id,
-                op=op,
-                generation=generation,
-                event=threading.Event(),
-            )
-            self._pending[request_id] = pending
-        if on_request_id is not None:
-            on_request_id(request_id)
+        pending = _Pending(
+            request_id=request_id,
+            op=op,
+            generation=generation,
+            event=threading.Event(),
+        )
         message = {
             "protocol_version": PROTOCOL_VERSION,
             "request_id": request_id,
@@ -402,21 +402,36 @@ class WorkerLane:
         try:
             frame = encode_packet(message)
         except FrameError as exc:
-            with self._pending_lock:
-                self._pending.pop(request_id, None)
             self._protocol_fail("invalid worker request frame")
             raise LaneError(str(exc), code="protocol_error") from exc
-        try:
-            with self._write_lock:
-                if process.stdin is None:
-                    raise OSError("worker stdin unavailable")
+        write_error: Exception | None = None
+        with self._write_lock:
+            if self._closed:
+                raise LaneError("worker client is closed", code="closed")
+            if (
+                self._process is not process
+                or self._generation != generation
+                or process.poll() is not None
+                or process.stdin is None
+            ):
+                raise LaneError("media worker was restarted", code="worker_restarted")
+            with self._pending_lock:
+                self._pending[request_id] = pending
+            try:
                 process.stdin.write(frame)
                 process.stdin.flush()
-        except OSError as exc:
-            with self._pending_lock:
-                self._pending.pop(request_id, None)
+            except (OSError, ValueError) as exc:
+                with self._pending_lock:
+                    self._pending.pop(request_id, None)
+                write_error = exc
+
+        if write_error is not None:
             self._on_reader_exit(process, generation, "media worker pipe closed")
-            raise LaneError("media worker pipe closed", code="worker_exited") from exc
+            raise LaneError("media worker pipe closed", code="worker_exited") from write_error
+        # Notify only after the request frame is on the pipe and outside _write_lock
+        # so an immediate cancel cannot send its notice ahead of the request or deadlock.
+        if on_request_id is not None:
+            on_request_id(request_id)
 
         if not pending.event.wait(timeout):
             with self._pending_lock:
