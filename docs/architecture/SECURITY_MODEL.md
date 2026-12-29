@@ -21,7 +21,7 @@ Media Library 是本地优先、无遥测的 Windows 桌面媒体馆藏工具。
 | 用户选择的媒体目录 / 归档 / 元数据文件 | **不可信输入** | 文件名、路径、图片、文档 XML、字幕、CBZ / ZIP / EPUB、导入 JSON 都按可能畸形、超大或带路径穿越 / 链接重解析点的数据处理。 |
 | 在线来源与更新服务 | **不可信远程响应** | 仅按用户配置手动访问固定 HTTPS 白名单主机；对响应体、重定向、封面 URL 与字段长度做校验。 |
 | 代理与 DNS 环境 | 部分不可信 / 已文档化残余风险 | 代理配置归用户；直连与代理绕过时做本地公网 DNS 校验，但不固定连接级 IP；HTTPS 代理由其代理解析目标主机。 |
-| 后台任务与 worker | 非沙箱边界 | 当前后台任务运行在同一进程内（线程 / Qt 异步任务），共享用户权限、配置与网络能力；不是安全沙箱或低权限进程。后续独立 worker 需遵守同一边界并禁止读取凭据 / 直接联网。 |
+| 后台任务与 worker | 非沙箱边界 | W1 独立 `media_worker.py` 已承接主要不可信书籍 / 文本抽取 / 缩略图 / 本地元数据归档音频候选解析；只接受白名单操作与绝对媒体路径、不联网、不读配置 / 凭据、环境变量白名单、请求 / 响应帧与超时 / 输出上限、崩溃或超时 kill 重启。其余后台任务仍为同进程线程 / Qt 异步任务，共享用户权限与网络；整个边界不是 OS 权限沙箱。 |
 | 发布供应链 | 外部输入 | 固定版本与哈希、失败关闭校验、最小 CI 权限、Dependabot 与 `pip-audit`；Actions 目前按 major tag 引用，作为已接受残余风险跟踪。 |
 
 ## 3. 威胁与控制矩阵
@@ -36,7 +36,7 @@ Media Library 是本地优先、无遥测的 Windows 桌面媒体馆藏工具。
 | 依赖漏洞 | 运行时依赖精确固定；每周 `pip-audit` + Dependabot；当前唯一已知 Pillow `CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9` 无修复版，应用不使用 `ImageMath`，以带复查日期与移除条件的单一 ignore 跟踪。 | `test_supply_chain.py`、`test_ci_alignment.py` | 上游漏洞出现到修复 / 升级之间的时间窗；第三方组件漏洞需同时反馈上游。 |
 | 错误消息 / 日志 / 活动记录泄露 | 网络传输异常只展示异常类型，不回显 URL、query 或原始异常文本；诊断与活动错误脱敏；封面非法 URL 只记来源与 ID；凭据相关日志不含密码。 | `test_security_regression.py`、`test_diagnostics.py`、`test_online_metadata.py`、`test_activity.py` | 用户自行分享日志 / 截图仍可能包含路径或标题，分享前需检查。 |
 | 备份恢复破坏 / 数据不一致 | 完整备份先写一致快照、记录 SHA-256、写后校验、恢复前安全备份与失败回滚；恢复拒绝非白名单条目、损坏校验和与超限包；数据库 / 设置 / 元数据导出使用原子替换。 | `test_backup.py`、`test_full_backup_and_metadata_import.py`、`test_full_backup_v2.py`、`test_restore_atomicity.py`、`test_operation_journal.py` | 备份包不含媒体文件、不加密；磁盘损坏或用户误删仍依赖系统备份策略。 |
-| 后台任务 / worker 越权 | 当前后台任务是同进程线程，不提升权限、不绕过服务层校验；没有独立 worker 进程或孤儿进程；后续 W1 若引入独立进程，必须只传不可变输入、不读取凭据、不直接联网，并验证取消 / 退出无孤儿进程。 | `test_activity.py`、`test_tasks.py`、`test_task_boundary.py`、`test_ui_*` 任务取消 / 关闭用例 | 当前不是安全沙箱；同进程插件式代码与主程序同权。 |
+| 后台任务 / worker 越权 | W1 `media_worker` 独立子进程仅按版本化帧协议接受操作白名单与受限路径 / 参数，不读凭据 / 配置、不直接联网、不写文件，环境变量白名单剔除代理与密钥；超时 / 退出 / 崩溃 kill 并在下一请求重启，客户端关闭清理子进程。其余后台任务仍同进程且不提升权限、不绕过服务层校验。 | `test_media_worker.py`（帧 / 版本 / 未知 op / 路径 / 超时 kill / 重启 / 并发 / 解析一致 / 缩略图）、`test_activity.py`、`test_tasks.py`、`test_task_boundary.py`、`test_ui_*` 任务取消 / 关闭用例 | 进程隔离用于崩溃 / 资源回收，不是权限沙箱；图片查看 / 对比直接解码、QtPdf 视图 / 重复页扫描与主进程内受限 NFO / ComicInfo / LRC 解析仍直接运行（R-17）。 |
 
 ## 4. 数据与备份范围
 

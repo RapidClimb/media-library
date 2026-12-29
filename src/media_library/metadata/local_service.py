@@ -28,10 +28,7 @@ from .local_sources import (
     MAX_XML_BYTES,
     LocalMetadataCandidate,
     discover_local_cover,
-    parse_audio_file,
-    parse_comic_archive,
     parse_comic_info,
-    parse_epub_file,
     parse_lrc,
     parse_nfo,
     resolve_local_cover_path,
@@ -41,6 +38,20 @@ from .service import ApplyResult, MetadataService
 logger = logging.getLogger(__name__)
 
 SOURCE_ORDER: tuple[str, ...] = ("nfo", "comicinfo", "epub_opf", "audio_tags", "lrc", "regex")
+
+
+def _isolated_local_candidate(path: Path, kind: str) -> LocalMetadataCandidate | None:
+    from ..media_parse import parse_local_media_isolated
+    from ..media_worker_client import MediaWorkerError
+
+    try:
+        payload = parse_local_media_isolated(path, kind)
+    except MediaWorkerError:
+        return None
+    if payload is None:
+        return None
+    source_id, source_ref, fields = payload
+    return LocalMetadataCandidate(source_id=source_id, source_ref=source_ref, fields=fields)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,19 +227,19 @@ class LocalMetadataService:
                     if candidate is not None:
                         candidates.append(candidate)
         elif _extension(item.name) in {"cbz", "zip"}:
-            candidate = parse_comic_archive(item_path)
+            candidate = _isolated_local_candidate(item_path, "comic_archive")
             if candidate is not None:
                 candidates.append(candidate)
 
         # 3. EPUB OPF metadata
         if not is_folder and _extension(item.name) == "epub":
-            candidate = parse_epub_file(item_path)
+            candidate = _isolated_local_candidate(item_path, "epub_file")
             if candidate is not None:
                 candidates.append(candidate)
         elif is_folder:
             epubs = [name for name in root_files if _extension(name) == "epub"]
             if epubs:
-                candidate = parse_epub_file(item_path / epubs[0])
+                candidate = _isolated_local_candidate(item_path / epubs[0], "epub_file")
                 if candidate is not None:
                     candidates.append(candidate)
 
@@ -241,7 +252,7 @@ class LocalMetadataService:
             audio_lookup_name = item.name
         if audio_lookup_name:
             audio_path = item_path / audio_lookup_name if is_folder else item_path
-            audio_candidate = parse_audio_file(audio_path)
+            audio_candidate = _isolated_local_candidate(audio_path, "audio_file")
             if audio_candidate is not None:
                 candidates.append(audio_candidate)
 

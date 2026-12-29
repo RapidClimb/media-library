@@ -8,11 +8,11 @@ import os
 import threading
 from pathlib import Path
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
 from .cache_contract import THUMBNAIL_CACHE_VERSION
 from .image_decode import ImageTooLargeError, open_image_bounded
-from .image_plugins import register_image_plugins
+from .media_worker_client import MediaWorkerError
 
 logger = logging.getLogger(__name__)
 
@@ -74,20 +74,19 @@ class ThumbnailCache:
             return target if target.is_file() else None
         temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            register_image_plugins()
-            with open_image_bounded(source) as source_image:
-                image = ImageOps.exif_transpose(source_image).convert("RGB")
-                image.thumbnail(
-                    (max(1, max_width), max(1, max_height)),
-                    Image.Resampling.LANCZOS,
-                )
-                self.directory.mkdir(parents=True, exist_ok=True)
-                image.save(temporary, "JPEG", quality=84, optimize=True)
+            from .media_parse import render_thumbnail_isolated
+
+            data = render_thumbnail_isolated(
+                source, max_width=max(1, max_width), max_height=max(1, max_height)
+            )
+            self.directory.mkdir(parents=True, exist_ok=True)
+            temporary.write_bytes(data)
             os.replace(temporary, target)
         except (
             ImageTooLargeError,
             Image.DecompressionBombError,
             UnidentifiedImageError,
+            MediaWorkerError,
             OSError,
             ValueError,
         ):

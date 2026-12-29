@@ -414,6 +414,10 @@ def bootstrap(
 def main(argv: Sequence[str] | None = None) -> int:
     """Start the desktop application and return its exit code."""
     qt_argv = list(sys.argv if argv is None else argv)
+    if "--media-worker" in qt_argv:
+        from .media_worker import main as worker_main
+
+        return worker_main()
     if "--self-check" in qt_argv:
         from .selfcheck import run_self_check
 

@@ -39,6 +39,8 @@ from .text_sources import (
     source_kind_for,
 )
 
+_DIRECT_EXTRACT_SOURCE = extract_source
+
 if TYPE_CHECKING:
     from .library.service import LibraryService
 
@@ -533,13 +535,21 @@ class FullTextIndex:
         chunks: list[str] = []
         chunk_offsets: list[int] = []
         try:
-            text = normalize_text(
-                extract_source(
+            if extract_source is _DIRECT_EXTRACT_SOURCE:
+                from .media_parse import extract_source_isolated
+
+                raw_text = extract_source_isolated(
                     candidate.path,
                     candidate.source_kind,
                     relative_path=candidate.relative_path,
                 )
-            )
+            else:  # test seam: explicit monkeypatch keeps local fake extraction
+                raw_text = extract_source(
+                    candidate.path,
+                    candidate.source_kind,
+                    relative_path=candidate.relative_path,
+                )
+            text = normalize_text(raw_text)
             pairs = chunk_text_with_offsets(text)
             chunks = [piece for piece, _offset in pairs]
             chunk_offsets = [offset for _piece, offset in pairs]

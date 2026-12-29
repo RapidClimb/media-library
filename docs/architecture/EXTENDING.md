@@ -332,3 +332,12 @@ git add <变更文件>
 - 每个切片必须有带说明的 `__init__.py`，对外只经稳定入口暴露页面 / surface / command 注册入口；在 `ui/features/__init__.py` 的字面量 `FEATURE_SLICES` 清单登记切片名与入口模块（如 `"demo": ("page",)`），不要只建目录不登记。
 - 依赖方向：切片可依赖 `ui/features/common` 与 `ui/features/shell` 的公开契约，不得导入 `main_window*` 私有实现；`check_architecture.py::feature_slice_violations` 校验清单一致性、入口文件存在、`__init__.py` 文档字符串与非法导入。
 - 现有 `common` / `images` / `mixed` / `shell` / `storage` / `theme` 切片保持并作为示例；旧平铺功能按“触碰即迁”逐步迁入，单次只迁一个功能，保留旧 imports / 测试兼容。测试示例见 `tests/test_feature_slices.py` 的临时 fake feature（只存在测试，不为示例写生产空壳）。
+
+## 11. 不可信媒体解析 worker（W1）
+
+- 解析入口分为可信内置资源（图标 / 字体 / 主题 / 测试夹具，可直接解码）与用户媒体（经 `media_parse.py` 门面提交到 `MediaWorkerClient`）。新增或迁移不可信媒体解析时：
+  1. 在 `media_worker.ALLOWED_OPS` 与 `handle_request` 增加白名单操作，只接受绝对路径 / 受限基本类型，校验路径长度、页名、上限值与输出大小；不得接受任意代码、表达式、URL 或写文件路径。
+  2. 在 `MediaWorkerClient` 增加带结果校验的公开方法，并在 `media_parse.py` 暴露门面；错误保留 `ReaderError` / `SourceTooLarge` / `SourceUnsupported` 等既有类型，父进程负责脱敏与 UI 反馈。
+  3. 协议是 4 字节大端长度前缀 + UTF-8 JSON（请求 ≤ 1 MiB、响应 ≤ 16 MiB），带 `protocol_version`、`request_id`、`op`、`params`；不要回传无上限 blob，临时文件只能由父进程写入其缓存目录。
+  4. 冻结入口：开发态 `python -m media_library.media_worker`，冻结态 `MediaLibrary --media-worker`（`app.main` 在创建 QApplication 前识别）；新增模块必须加入 `packaging/media_library.spec` hiddenimports。
+  5. 测试：协议 / 版本 / 未知 op / 超限 / 路径校验、超时 kill 与崩溃后重启、并发、输出预算、与直调解析结果一致性；worker 是崩溃 / 资源隔离边界，不是 OS 权限沙箱，不得宣称安全沙箱。

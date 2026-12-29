@@ -121,3 +121,5 @@ Media Library 是一个**本地优先的 Windows 桌面媒体馆藏**，服务�
 - **控制器、列表状态与绘制层（B4/U5/U6/U11）**：`ui/controllers/` 的 `ScanController` / `SelectionController` 与 `ui/viewmodels/` 的页级 ViewModel、`QueryListViewModel` 均为纯 Python（`controller_layer_violations` 守卫）；`ui/rendering/` 提供网格卡片 / 全屏卡片 / 列表行的纯几何、省略、徽标与状态样式，三个 Delegate 仅作为绘图壳（`rendering_layer_violations` 守卫）；图片页测试迁至公开卡片与查看器契约，私有引用总基线降至 6,388。
 
 - **功能切片注册（U9）**：`ui/features/__init__.py` 的 `FEATURE_SLICES` 清单登记现有六个切片与入口模块，`check_architecture.py::feature_slice_violations` 守卫清单一致 / 入口存在 / 包文档字符串 / 禁止切片导入 `main_window*`；新 UI 功能进入切片而非平铺 `ui/*.py`，旧模块触碰即迁。
+
+- **独立解析 worker（W1）**：`media_worker.py` / `media_worker_client.py` / `media_parse.py` 提供带版本帧协议、操作白名单、输出 / 超时 / 崩溃重启边界的长期子进程；阅读器首次加载、全文索引文本抽取、缩略图生成与本地元数据归档 / EPUB / 音频解析经该边界执行，冻结入口 `--media-worker` 与打包隐藏导入同步；用于崩溃 / 资源隔离，不是权限沙箱（残余直接入口见 `SECURITY.md`）。

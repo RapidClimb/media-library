@@ -51,7 +51,6 @@ from ..reader import (
     ReadingPosition,
     ReadingPositions,
     TocEntry,
-    load_book,
 )
 from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
@@ -523,8 +522,11 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         if self._is_pdf:
             self._setup_pdf()
             return
+        self._message_kind = "loading"
         try:
-            content = load_book(self._path)
+            from ..media_parse import load_book_isolated
+
+            content = load_book_isolated(self._path)
             self._content = content
             title = content.title or self._path.stem
             self.setWindowTitle(self._t("reader.window_title", title=title))

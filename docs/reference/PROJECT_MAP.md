@@ -109,3 +109,5 @@
 - `ui/controllers/`（`catalog_controller.py`、`settings_controller.py`、`scan_controller.py`、`selection_controller.py`）、`ui/viewmodels/`（`page_view_model.py`、`query_list_state.py`）与 `ui/rendering/`（共享卡片/列表几何与绘制辅助）为纯 Python/QtCore+QtGui 边界，由 `scripts/check_architecture.py` 守卫。
 
 - 切片与交互（U9/F-07/F-14）：`ui/features/__init__.py` 为 `FEATURE_SLICES` 清单（common / images / mixed / shell / storage / theme），`check_architecture.py` 增加 `feature_slice_violations`；`image_page.py` / `mixed_manager_dialog.py` 集合选择器仅在 `Accepted` 时读取选中项；`SettingsDialog.metadataImported` 连接 `MainWindow.apply_metadata_import_result()` 刷新导入后的列表 / 详情 / 统计；测试见 `tests/test_feature_slices.py`、`tests/test_picker_metadata_refresh.py`。
+
+- 解析隔离（W1）：`media_worker.py`（协议、操作白名单、帧编解码）、`media_worker_client.py`（长生命周期子进程、超时 kill / 重启、环境白名单）、`media_parse.py`（隔离门面）；`tests/test_media_worker.py`；打包入口经 `app.main(["--media-worker"])` 与 `media_library.spec` hiddenimports 接入。
