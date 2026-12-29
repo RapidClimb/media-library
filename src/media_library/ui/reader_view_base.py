@@ -8,6 +8,7 @@ small helper shared by every view (the keyboard modifier check).
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
@@ -39,6 +40,19 @@ def coerce_index(value: object, default: int = 0) -> int:
         except ValueError:
             return default
     return default
+
+
+def coerce_ratio(value: object) -> float | None:
+    """Clamp a finite scroll ratio to ``[0, 1]``; reject invalid values."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        ratio = float(value)
+    except OverflowError:
+        return None
+    if not math.isfinite(ratio):
+        return None
+    return max(0.0, min(1.0, ratio))
 
 
 class ReaderViewMixinBase(_MixinBase):

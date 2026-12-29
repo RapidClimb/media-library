@@ -46,21 +46,31 @@ class PlaybackVolumeStore:
                 logger.warning("Could not read playback volume memory; using defaults")
                 raw = None
             if isinstance(raw, Mapping):
-                entries = raw.get("volumes")
-                if isinstance(entries, Mapping):
-                    for key, value in entries.items():
-                        if not isinstance(key, str) or not key:
-                            continue
-                        if isinstance(value, bool) or not isinstance(value, int):
-                            continue
-                        if MIN_VOLUME <= value <= MAX_VOLUME:
-                            try:
-                                volumes[canonical_key(key)] = value
-                            except OSError, ValueError:
-                                continue
-                elif raw:
+                version = raw.get("version")
+                if (
+                    isinstance(version, bool)
+                    or not isinstance(version, int)
+                    or version != STORE_VERSION
+                ):
                     self.last_error = "invalid"
-                    logger.warning("Ignoring playback volume memory with an unexpected layout")
+                    logger.warning("Ignoring playback volume memory with unsupported version")
+                    raw = {}
+                else:
+                    entries = raw.get("volumes")
+                    if isinstance(entries, Mapping):
+                        for key, value in entries.items():
+                            if not isinstance(key, str) or not key:
+                                continue
+                            if isinstance(value, bool) or not isinstance(value, int):
+                                continue
+                            if MIN_VOLUME <= value <= MAX_VOLUME:
+                                try:
+                                    volumes[canonical_key(key)] = value
+                                except OSError, ValueError:
+                                    continue
+                    elif raw:
+                        self.last_error = "invalid"
+                        logger.warning("Ignoring playback volume memory with an unexpected layout")
             elif raw is not None:
                 self.last_error = "invalid"
                 logger.warning("Ignoring playback volume memory with an unexpected root type")

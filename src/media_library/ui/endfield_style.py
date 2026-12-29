@@ -672,13 +672,7 @@ class EndfieldStyle(QProxyStyle):
         flashing = bool(widget.property("activityFlash")) if widget is not None else False
         if not enabled:
             bg, fg, border = _tok(widget, "chip"), _tok(widget, "ink2"), _tok(widget, "rule")
-        elif flashing:
-            bg, fg, border = (
-                _tok(widget, "signal"),
-                _tok(widget, "on_signal"),
-                _tok(widget, "signal"),
-            )
-        elif checked or hovered:
+        elif flashing or checked or hovered:
             bg, fg, border = (
                 _tok(widget, "signal"),
                 _tok(widget, "on_signal"),

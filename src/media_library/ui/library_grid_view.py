@@ -335,9 +335,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
 
         title_font = _font(13, 800)
         painter.setFont(title_font)
-        if selected:
-            title_color = QColor(palette["title_available"])
-        elif item.availability == "available":
+        if selected or item.availability == "available":
             title_color = QColor(palette["title_available"])
         else:
             title_color = QColor(palette["title_unavailable"])

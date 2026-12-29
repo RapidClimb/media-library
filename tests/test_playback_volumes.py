@@ -80,6 +80,18 @@ def test_volume_store_handles_corrupt_files_and_odd_entries(tmp_path: Path) -> N
     assert loaded.get("C:/media/a.mkv") == 55
 
 
+def test_volume_store_rejects_unsupported_schema_version(tmp_path: Path) -> None:
+    path = tmp_path / "playback_volumes.json"
+    payload = json.dumps({"version": 2, "volumes": {"C:/media/a.mkv": 55}})
+    path.write_text(payload, encoding="utf-8")
+    store = PlaybackVolumeStore(path)
+
+    assert len(store) == 0
+    assert store.get("C:/media/a.mkv") is None
+    assert store.last_error == "invalid"
+    assert path.read_text(encoding="utf-8") == payload
+
+
 def test_volume_store_clears_and_prunes_oldest_entries(tmp_path: Path, monkeypatch) -> None:
     import media_library.playback.volumes as volumes_module
 

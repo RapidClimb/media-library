@@ -117,8 +117,6 @@ def _run_default_dialog(request: ErrorDialogRequest) -> ErrorAction:
             return ErrorAction.RETRY
         if cancel_button is not None and (clicked is cancel_button or clicked is None):
             return ErrorAction.CANCEL
-        if clicked is None and request.cancel_available:
-            return ErrorAction.CANCEL
         return ErrorAction.NONE
     finally:
         box.deleteLater()

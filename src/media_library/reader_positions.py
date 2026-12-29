@@ -156,7 +156,7 @@ def comic_locator(index: int, scroll_ratio: float | None = None) -> str:
     if scroll_ratio is not None:
         try:
             ratio = float(scroll_ratio)
-        except TypeError, ValueError:
+        except TypeError, ValueError, OverflowError:
             ratio = 0.0
         if not math.isfinite(ratio):
             ratio = 0.0
@@ -168,7 +168,7 @@ def pdf_locator(page: int, scroll_ratio: float = 0.0) -> str:
     """Encode a zero-based PDF page index and vertical scroll ratio."""
     try:
         ratio = float(scroll_ratio)
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         ratio = 0.0
     if not math.isfinite(ratio):
         ratio = 0.0
@@ -187,9 +187,13 @@ def _validate_position(locator: str, percent: float) -> float:
         raise ValueError("Reading position needs a non-empty locator")
     if isinstance(percent, bool) or not isinstance(percent, (int, float)):
         raise ValueError("Reading position percent must be a finite number")
-    if not math.isfinite(percent):
+    try:
+        numeric = float(percent)
+    except OverflowError:
+        raise ValueError("Reading position percent must be a finite number") from None
+    if not math.isfinite(numeric):
         raise ValueError("Reading position percent must be a finite number")
-    return max(0.0, min(100.0, float(percent)))
+    return max(0.0, min(100.0, numeric))
 
 
 def _position_from_row(row: sqlite3.Row) -> ReadingPosition:

@@ -111,9 +111,7 @@ def _version_tuple(version: str) -> tuple[int, int, int]:
 def _valid_sha256(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    digest = value.strip().lower()
-    if digest.startswith("sha256:"):
-        digest = digest[7:]
+    digest = value.strip().lower().removeprefix("sha256:")
     return digest if _SHA256_RE.match(digest) else None
 
 
@@ -302,7 +300,7 @@ class UpdateChecker:
                 continue
             try:
                 size_bytes = max(0, int(entry.get("size") or 0))
-            except TypeError, ValueError:
+            except TypeError, ValueError, OverflowError:
                 size_bytes = 0
             digest = _valid_sha256(entry.get("digest")) or checksum_map.get(name.strip())
             assets.append(

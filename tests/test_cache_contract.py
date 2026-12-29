@@ -248,6 +248,29 @@ def test_online_session_cache_and_dlsite_cache_survive_corrupt_payloads(tmp_path
     assert cache.get(key) is None
     assert cache.stats().fresh == 0
 
+    nonfinite_key = cache.make_key("steam", "Portal 2 Infinity", "games", "zh_CN")
+    cache.put(
+        nonfinite_key,
+        provider_id="steam",
+        query_text="Portal 2 Infinity",
+        category="games",
+        language="zh_CN",
+        candidates=[],
+    )
+    connection = database.connect()
+    try:
+        connection.execute(
+            "UPDATE online_metadata_cache SET candidates_json = ? WHERE cache_key = ?",
+            (
+                '[{"provider_id": "steam", "provider_item_id": "1", "confidence": Infinity}]',
+                nonfinite_key,
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    assert cache.get(nonfinite_key) is None
+
     dlsite = DlsiteMetadataCache(database)
     work = DlsiteWork(
         product_id="RJ12345678",

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from .endfield_widgets import ChamferButton
 from .features.common.decode_runtime import decode_pool
+from .reader_view_base import coerce_ratio
 
 PDF_ZOOM_PRESETS = ("fit_page", "fit_width", "100", "125", "150")
 DEFAULT_PDF_ZOOM = "fit_page"
@@ -378,11 +379,8 @@ class PdfReaderView(QWidget):
 
     def restore_position(self, page: int, scroll_ratio: float) -> None:
         self._restore_page = max(0, min(int(page), max(0, self.page_count - 1)))
-        try:
-            ratio = float(scroll_ratio)
-        except TypeError, ValueError:
-            ratio = 0.0
-        self._restore_ratio = max(0.0, min(1.0, ratio))
+        ratio = coerce_ratio(scroll_ratio)
+        self._restore_ratio = 0.0 if ratio is None else ratio
         self._restore_pending = True
         self._restore_attempts = 0
         QTimer.singleShot(0, self._apply_restore)

@@ -118,8 +118,7 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
             not self.is_comic
             or self._message_kind is not None
             or not self._comic_webtoon
-            or not self._comic_webtoon_layout_ready
-            and not initial
+            or (not self._comic_webtoon_layout_ready and not initial)
         ):
             return
         view = self._comic_webtoon_view

@@ -8,6 +8,7 @@ path/credential-like text and converts non-JSON values to a safe preview.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -19,9 +20,7 @@ def _serialize(value: object) -> object:
     if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
-        if value != value or value in (float("inf"), float("-inf")):
-            return str(value)
-        return value
+        return str(value) if not math.isfinite(value) else value
     if isinstance(value, str):
         return sanitize_error_detail(value)
     if isinstance(value, Mapping):

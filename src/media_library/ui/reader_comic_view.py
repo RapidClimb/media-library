@@ -51,7 +51,7 @@ from .paint_kit import ui_font, widget_token
 from .reader_comic_profile import ReaderComicProfileMixin
 from .reader_comic_webtoon import ComicWebtoonView
 from .reader_comic_webtoon_view import ReaderComicWebtoonMixin
-from .reader_view_base import coerce_index
+from .reader_view_base import coerce_index, coerce_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -426,13 +426,9 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
         self._comic_pending_webtoon_ratio: float | None = None
         self._comic_webtoon_last_config: tuple[int, int, str] | None = None
         if saved is not None and saved.get("kind") == "comic":
-            raw_ratio = saved.get("scroll_ratio")
-            if (
-                isinstance(raw_ratio, (int, float))
-                and not isinstance(raw_ratio, bool)
-                and raw_ratio == raw_ratio
-            ):
-                self._comic_pending_webtoon_ratio = max(0.0, min(1.0, float(raw_ratio)))
+            ratio = coerce_ratio(saved.get("scroll_ratio"))
+            if ratio is not None:
+                self._comic_pending_webtoon_ratio = ratio
         self._message_kind = None
         self._title_label.setObjectName("readerComicTitle")
         self._title_label.setFont(ui_font(18, 800))

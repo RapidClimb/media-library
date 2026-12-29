@@ -123,6 +123,14 @@ def test_full_backup_creation_rejects_corrupt_config_and_playback_volumes(
     assert list(backups_dir.glob("*.mlfull.zip")) == []
     assert list(backups_dir.glob(".*.tmp")) == []
 
+    source.paths.playback_volumes_path.write_text(
+        json.dumps({"version": 2, "volumes": {}}), encoding="utf-8"
+    )
+    with pytest.raises(BackupError, match="playback_volumes.json is invalid"):
+        source.backup_service.backup_full()
+    assert list(backups_dir.glob("*.mlfull.zip")) == []
+    assert list(backups_dir.glob(".*.tmp")) == []
+
 
 def test_full_backup_creation_rejects_an_oversized_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

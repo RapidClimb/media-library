@@ -205,6 +205,92 @@ def test_bootstrap_with_invalid_utf8_config_keeps_tmdb_credential(
     assert config.read_bytes() == payload
 
 
+def test_settings_huge_numeric_value_falls_back_without_crashing(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    payload = '{"schema_version": 13, "subtitle_outline": 1' + "0" * 400 + "}"
+    path.write_text(payload, encoding="utf-8")
+    store = SettingsStore(path, credential_store=MemoryCredentialStore())
+
+    loaded = store.load()
+
+    assert loaded.subtitle_outline == AppSettings().subtitle_outline
+    assert path.read_text(encoding="utf-8") == payload
+
+
+def test_activity_store_skips_unhashable_non_finite_and_huge_records(tmp_path: Path) -> None:
+    path = tmp_path / "activity.json"
+    valid = {
+        "id": "ok",
+        "kind": "scan",
+        "title_key": "activity.task.scan",
+        "status": "failed",
+        "started_at": 1.0,
+        "finished_at": 2.0,
+        "done": 1,
+        "total": 2,
+    }
+    records = [
+        valid,
+        {**valid, "id": "nan-done", "done": float("nan")},
+        {**valid, "id": "inf-total", "total": float("inf")},
+        {**valid, "id": "huge-time", "started_at": 10**400},
+        {**valid, "id": "unhashable-status", "status": []},
+        {**valid, "id": "inf-finished", "finished_at": float("inf")},
+    ]
+    payload = json.dumps({"schema": 1, "records": records})
+    path.write_text(payload, encoding="utf-8")
+    store = ActivityStore(path)
+
+    loaded = store.load()
+
+    assert [record.id for record in loaded] == ["ok", "nan-done", "inf-total"]
+    assert loaded[1].done == 0
+    assert loaded[2].total == 0
+    assert store.last_error == "invalid"
+    assert path.read_text(encoding="utf-8") == payload
+
+
+@pytest.mark.parametrize("raw_value", ["NaN", "Infinity", "1" + "0" * 400])
+def test_onboarding_store_rejects_non_finite_completed_at(tmp_path: Path, raw_value: str) -> None:
+    path = tmp_path / "onboarding.json"
+    payload = f'{{"schema": 1, "completed": true, "completed_at": {raw_value}}}'
+    path.write_text(payload, encoding="utf-8")
+    store = OnboardingStore(path)
+
+    assert store.load() == OnboardingState()
+    assert store.last_error == "invalid"
+    assert path.read_text(encoding="utf-8") == payload
+
+
+def test_pending_store_rejects_non_finite_bool_and_future_version(tmp_path: Path) -> None:
+    path = tmp_path / "pending_tasks.json"
+    entry = {"rj_code": "RJ01234567", "category": "voice"}
+    payload = json.dumps(
+        {
+            "version": 1,
+            "metadata_failures": [
+                {**entry, "item_id": 1},
+                {**entry, "item_id": float("inf")},
+                {**entry, "item_id": True},
+            ],
+        }
+    )
+    path.write_text(payload, encoding="utf-8")
+    store = PendingTaskStore(path)
+
+    assert [task.item_id for task in store.load()] == [1]
+    assert store.is_readable() is False
+    assert path.read_text(encoding="utf-8") == payload
+
+    future_payload = json.dumps({"version": 2, "metadata_failures": []})
+    path.write_text(future_payload, encoding="utf-8")
+    future_store = PendingTaskStore(path)
+
+    assert future_store.load() == ()
+    assert future_store.is_readable() is False
+    assert path.read_text(encoding="utf-8") == future_payload
+
+
 def test_main_window_starts_with_corrupt_ui_state_then_saves_new_state(
     qapp, tmp_path: Path, wait_for_scan
 ) -> None:

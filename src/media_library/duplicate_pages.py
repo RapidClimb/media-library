@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import math
 import os
 import zipfile
 import zlib
@@ -71,6 +72,14 @@ def _page_scan_limits_payload(limits: PageScanLimits) -> dict[str, int]:
         "max_total_uncompressed_bytes": int(limits.max_total_uncompressed_bytes),
         "max_image_pixels": int(limits.max_image_pixels),
     }
+
+
+def _payload_int(value: object, *, minimum: int = 0, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("expected an integer")
+    if value < minimum or (maximum is not None and value > maximum):
+        raise ValueError("integer is out of range")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,53 +382,80 @@ class DuplicatePageScanner:
         if not isinstance(payload, dict):
             raise _FileIssue(ISSUE_UNREADABLE)
         file_issue = payload.get("file_issue")
-        if isinstance(file_issue, str):
+        if file_issue is not None:
+            if not isinstance(file_issue, str):
+                raise _FileIssue(ISSUE_UNREADABLE)
             raise _FileIssue(file_issue)
-        pages: list[_ScannedPage] = []
-        raw_pages = payload.get("pages", [])
-        if not isinstance(raw_pages, list):
-            raise _FileIssue(ISSUE_UNREADABLE)
-        for raw in raw_pages:
-            try:
+        try:
+            raw_pages = payload.get("pages", [])
+            if not isinstance(raw_pages, list):
+                raise ValueError("pages must be a list")
+            pages: list[_ScannedPage] = []
+            for raw in raw_pages:
+                if not isinstance(raw, dict):
+                    raise ValueError("page must be an object")
+                page_number = _payload_int(raw["page_number"], minimum=1)
+                page_label = raw["page_label"]
+                if not isinstance(page_label, str):
+                    raise ValueError("page_label must be a string")
+                width = _payload_int(raw["width"], minimum=1)
+                height = _payload_int(raw["height"], minimum=1)
                 fingerprint = raw["fingerprint"]
+                if not isinstance(fingerprint, dict):
+                    raise ValueError("fingerprint must be an object")
                 mean_rgb = fingerprint["mean_rgb"]
+                if not isinstance(mean_rgb, (list, tuple)) or len(mean_rgb) != 3:
+                    raise ValueError("mean_rgb must have three channels")
+                blank = fingerprint["blank"]
+                pixel_hash = fingerprint["pixel_hash"]
+                dhash = fingerprint["dhash"]
+                if not isinstance(blank, bool) or not isinstance(pixel_hash, str):
+                    raise ValueError("invalid fingerprint fields")
+                if isinstance(dhash, bool) or not isinstance(dhash, int):
+                    raise ValueError("dhash must be an integer")
+                channels = (
+                    _payload_int(mean_rgb[0], maximum=255),
+                    _payload_int(mean_rgb[1], maximum=255),
+                    _payload_int(mean_rgb[2], maximum=255),
+                )
+                aspect_ratio = fingerprint["aspect_ratio"]
+                if isinstance(aspect_ratio, bool) or not isinstance(aspect_ratio, (int, float)):
+                    raise ValueError("aspect_ratio must be a number")
+                try:
+                    aspect_ratio_value = float(aspect_ratio)
+                except OverflowError:
+                    raise ValueError("aspect_ratio is out of range") from None
+                if not math.isfinite(aspect_ratio_value) or aspect_ratio_value <= 0:
+                    raise ValueError("aspect_ratio must be finite and positive")
                 pages.append(
                     _ScannedPage(
-                        page=self._make_page(
-                            target,
-                            int(raw["page_number"]),
-                            str(raw["page_label"]),
-                            int(raw["width"]),
-                            int(raw["height"]),
-                        ),
+                        page=self._make_page(target, page_number, page_label, width, height),
                         fingerprint=_Fingerprint(
-                            blank=bool(fingerprint["blank"]),
-                            pixel_hash=str(fingerprint["pixel_hash"]),
-                            dhash=int(fingerprint["dhash"]),
-                            mean_rgb=(
-                                int(mean_rgb[0]),
-                                int(mean_rgb[1]),
-                                int(mean_rgb[2]),
-                            ),
-                            aspect_ratio=float(fingerprint["aspect_ratio"]),
+                            blank=blank,
+                            pixel_hash=pixel_hash,
+                            dhash=dhash,
+                            mean_rgb=channels,
+                            aspect_ratio=aspect_ratio_value,
                         ),
                     )
                 )
-            except KeyError, IndexError, TypeError, ValueError:
-                raise _FileIssue(ISSUE_UNREADABLE) from None
-        raw_issues = payload.get("issues", [])
-        if not isinstance(raw_issues, list):
-            raise _FileIssue(ISSUE_UNREADABLE)
-        issues: list[DuplicatePageIssue] = []
-        for raw_issue in raw_issues:
-            if not isinstance(raw_issue, list) or len(raw_issue) != 2:
-                raise _FileIssue(ISSUE_UNREADABLE)
-            issues.append(DuplicatePageIssue(target.path, str(raw_issue[0]), str(raw_issue[1])))
-        return _FileScan(
-            pages,
-            int(payload.get("blank_pages", 0)),
-            _dedupe_issues(issues),
-        )
+            raw_issues = payload.get("issues", [])
+            if not isinstance(raw_issues, list):
+                raise ValueError("issues must be a list")
+            issues: list[DuplicatePageIssue] = []
+            for raw_issue in raw_issues:
+                if not isinstance(raw_issue, (list, tuple)) or len(raw_issue) != 2:
+                    raise ValueError("issue must be a pair")
+                kind, detail = raw_issue
+                if not isinstance(kind, str) or not isinstance(detail, str):
+                    raise ValueError("issue fields must be strings")
+                issues.append(DuplicatePageIssue(target.path, kind, detail))
+            blank_pages = payload.get("blank_pages", 0)
+            if isinstance(blank_pages, bool) or not isinstance(blank_pages, int) or blank_pages < 0:
+                raise ValueError("blank_pages must be a non-negative integer")
+        except KeyError, IndexError, TypeError, ValueError, OverflowError:
+            raise _FileIssue(ISSUE_UNREADABLE) from None
+        return _FileScan(pages, blank_pages, _dedupe_issues(issues))
 
     def _scan_cbz(self, target: PageFileTarget, cancel_check: Callable[[], bool]) -> _FileScan:
         limits = self.limits

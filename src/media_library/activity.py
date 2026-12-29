@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -108,6 +109,9 @@ def _coerce_number(value: object, default: int = 0) -> int:
     if isinstance(value, bool):
         return default
     if isinstance(value, (int, float)):
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                return default
         return max(0, int(value))
     if isinstance(value, str):
         try:
@@ -115,6 +119,16 @@ def _coerce_number(value: object, default: int = 0) -> int:
         except ValueError:
             return default
     return default
+
+
+def _finite_timestamp(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        timestamp = float(value)
+    except OverflowError:
+        return None
+    return timestamp if math.isfinite(timestamp) else None
 
 
 def _safe_title_args(value: object) -> dict[str, str | int | float | bool]:
@@ -125,6 +139,8 @@ def _safe_title_args(value: object) -> dict[str, str | int | float | bool]:
         if not isinstance(key, str):
             return {}
         if isinstance(item, (int, float, bool)):
+            if isinstance(item, float) and not math.isfinite(item):
+                return {}
             result[key] = item
         elif isinstance(item, str) and len(item) <= 64 and "/" not in item and "\\" not in item:
             result[key] = item
@@ -150,15 +166,19 @@ class ActivityRecord:
     can_retry: bool = False
 
     def __post_init__(self) -> None:
-        if self.status not in VALID_STATUSES:
+        if not isinstance(self.status, str) or self.status not in VALID_STATUSES:
             self.status = STATUS_FAILED
         self.title_args = _safe_title_args(self.title_args)
         self.done = _coerce_number(self.done)
         self.total = _coerce_number(self.total)
+        started_at = _finite_timestamp(self.started_at)
+        self.started_at = 0.0 if started_at is None else started_at
+        if self.finished_at is not None:
+            self.finished_at = _finite_timestamp(self.finished_at)
         # Progress messages can contain media titles or relative paths; they
         # are deliberately never kept on a record or written to activity.json.
         self.message = ""
-        if not self.error:
+        if not isinstance(self.error, str) or not self.error:
             self.error = ""
         elif self.error.startswith("activity.error."):
             pass
@@ -200,16 +220,17 @@ class ActivityRecord:
             return None
         if not isinstance(title_key, str) or not title_key:
             return None
-        if status not in VALID_STATUSES:
+        if not isinstance(status, str) or status not in VALID_STATUSES:
             return None
-        started_at = payload.get("started_at")
-        finished_at = payload.get("finished_at")
-        if not isinstance(started_at, (int, float)) or isinstance(started_at, bool):
+        started_at = _finite_timestamp(payload.get("started_at"))
+        if started_at is None:
             return None
-        if finished_at is not None and (
-            not isinstance(finished_at, (int, float)) or isinstance(finished_at, bool)
-        ):
-            return None
+        raw_finished_at = payload.get("finished_at")
+        finished_at: float | None = None
+        if raw_finished_at is not None:
+            finished_at = _finite_timestamp(raw_finished_at)
+            if finished_at is None:
+                return None
         title_args = _safe_title_args(payload.get("title_args", {}))
         error = payload.get("error", "")
         if not isinstance(error, str):
@@ -225,8 +246,8 @@ class ActivityRecord:
             done=_coerce_number(payload.get("done", 0)),
             total=_coerce_number(payload.get("total", 0)),
             message="",
-            started_at=float(started_at),
-            finished_at=None if finished_at is None else float(finished_at),
+            started_at=started_at,
+            finished_at=finished_at,
             error=error,
             can_cancel=bool(payload.get("can_cancel", False)),
             can_retry=bool(payload.get("can_retry", False)),
@@ -263,7 +284,12 @@ class ActivityStore:
             self.last_error = "invalid"
             logger.warning("Ignoring invalid activity store root")
             return []
-        if payload.get("schema") != ACTIVITY_SCHEMA_VERSION:
+        schema = payload.get("schema")
+        if (
+            isinstance(schema, bool)
+            or not isinstance(schema, int)
+            or schema != ACTIVITY_SCHEMA_VERSION
+        ):
             self.last_error = "version"
             logger.warning("Ignoring activity store with unsupported schema version")
             return []

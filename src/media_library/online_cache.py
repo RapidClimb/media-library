@@ -101,7 +101,7 @@ class OnlineSearchCache:
                     )
                 )
             return candidates
-        except KeyError, TypeError, ValueError:
+        except KeyError, TypeError, ValueError, OverflowError:
             logger.warning("Ignoring malformed online metadata cache entry %s", cache_key)
             return None
 

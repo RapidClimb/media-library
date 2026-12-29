@@ -292,19 +292,24 @@ def _read_int_choice(
     return value
 
 
+def _finite_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        numeric = float(value)
+    except OverflowError:
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
 def _read_float_range(
     raw: dict, key: str, default: float, low: float, high: float, warning: str
 ) -> float:
-    value = raw.get(key, default)
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(float(value))
-        or not low <= float(value) <= high
-    ):
+    value = _finite_float(raw.get(key, default))
+    if value is None or not low <= value <= high:
         logger.warning("%s", warning)
         return default
-    return float(value)
+    return value
 
 
 def _read_proxy_settings(raw: dict) -> tuple[str, str, str, str]:
@@ -733,12 +738,8 @@ class SettingsStore:
         ):
             raise ValueError(f"Subtitle font size must be between {font_low} and {font_high}")
         outline_low, outline_high = SUBTITLE_OUTLINE_RANGE
-        if (
-            isinstance(settings.subtitle_outline, bool)
-            or not isinstance(settings.subtitle_outline, (int, float))
-            or not math.isfinite(float(settings.subtitle_outline))
-            or not outline_low <= float(settings.subtitle_outline) <= outline_high
-        ):
+        outline = _finite_float(settings.subtitle_outline)
+        if outline is None or not outline_low <= outline <= outline_high:
             raise ValueError(f"Subtitle outline must be between {outline_low} and {outline_high}")
         if settings.replaygain_mode not in REPLAYGAIN_MODES:
             raise ValueError(f"Unsupported replaygain_mode: {settings.replaygain_mode!r}")

@@ -6,6 +6,7 @@ import random
 import time
 from pathlib import Path
 
+from media_library import media_parse
 from media_library.app import bootstrap
 from media_library.duplicate_pages import (
     ISSUE_CORRUPT,
@@ -13,6 +14,7 @@ from media_library.duplicate_pages import (
     ISSUE_ENCRYPTED,
     ISSUE_LIMIT,
     ISSUE_TOO_LARGE,
+    ISSUE_UNREADABLE,
     PAGE_FORMAT_CBZ,
     PAGE_FORMAT_PDF,
     DuplicatePageScanner,
@@ -259,3 +261,46 @@ def test_performance_guard_many_pages_stays_bounded(tmp_path: Path) -> None:
     assert report.scanned_pages == 36
     assert elapsed < 10.0
     assert _snapshot(paths) == before
+
+
+def test_scanner_rejects_malformed_worker_page_payloads(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "malformed.cbz"
+    target.write_bytes(b"placeholder")
+    fingerprint = {
+        "blank": False,
+        "pixel_hash": "0123456789abcdef",
+        "dhash": 1,
+        "mean_rgb": [10, 20, 30],
+        "aspect_ratio": 0.75,
+    }
+    page = {
+        "page_number": 1,
+        "page_label": "1",
+        "width": 300,
+        "height": 400,
+        "fingerprint": fingerprint,
+    }
+    payloads = (
+        {"blank_pages": "0", "pages": []},
+        {
+            "blank_pages": 0,
+            "pages": [{**page, "fingerprint": {**fingerprint, "aspect_ratio": float("nan")}}],
+        },
+        {
+            "blank_pages": 0,
+            "pages": [{**page, "fingerprint": {**fingerprint, "aspect_ratio": 10**400}}],
+        },
+    )
+    for payload in payloads:
+        monkeypatch.setattr(
+            media_parse,
+            "scan_pages_isolated",
+            lambda *_args, _payload=payload, **_kwargs: _payload,
+        )
+        report = DuplicatePageScanner().scan(paths=[target])
+
+        assert report.scanned_files == 1
+        assert report.scanned_pages == 0
+        assert len(report.issues) == 1
+        assert report.issues[0].kind == ISSUE_UNREADABLE
+        assert report.issues[0].detail == ""

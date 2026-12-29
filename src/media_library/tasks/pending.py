@@ -57,15 +57,23 @@ class PendingTaskStore:
             self.last_error = "pending tasks file has an unexpected structure"
             logger.warning("Ignoring pending tasks file with unexpected structure")
             return ()
+        version = raw.get("version")
+        if isinstance(version, bool) or not isinstance(version, int) or version != _VERSION:
+            self.last_error = f"pending tasks file has unsupported version: {version!r}"
+            logger.warning("Ignoring pending tasks file with unsupported version")
+            return ()
         tasks: list[PendingMetadataTask] = []
         problems: list[str] = []
         for index, entry in enumerate(raw.get("metadata_failures", [])):
             try:
                 if not isinstance(entry, dict):
                     raise TypeError("entry is not an object")
+                raw_item_id = entry["item_id"]
+                if isinstance(raw_item_id, bool):
+                    raise TypeError("item_id must be an integer")
                 tasks.append(
                     PendingMetadataTask(
-                        item_id=int(entry["item_id"]),
+                        item_id=int(raw_item_id),
                         rj_code=str(entry["rj_code"]),
                         category=str(entry["category"]),
                         code=str(entry.get("code", "error")),
@@ -73,7 +81,7 @@ class PendingTaskStore:
                         failed_at=str(entry.get("failed_at", "")),
                     )
                 )
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 problems.append(f"entry {index}: {exc}")
         if problems:
             self.last_error = "; ".join(problems)

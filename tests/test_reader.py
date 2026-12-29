@@ -40,6 +40,7 @@ from media_library.reader import (
     load_txt,
     locate_in_book,
     normalize_reading_path,
+    pdf_locator,
     probe_comic_page_sizes,
     read_comic_page,
     save_reading_position,
@@ -729,6 +730,8 @@ def test_reading_positions_validate_locator_and_percent(tmp_path: Path) -> None:
         store.save(book, text_locator(0, 1), float("inf"))
     with pytest.raises(ValueError):
         store.save(book, text_locator(0, 1), True)
+    with pytest.raises(ValueError):
+        store.save(book, text_locator(0, 1), 10**400)
     assert store.get(book) is None
 
 
@@ -1174,3 +1177,21 @@ def test_comic_locator_keeps_paged_shape_and_round_trips_scroll_ratio() -> None:
     assert json.loads(comic_locator(1, 2.5))["scroll_ratio"] == 1.0
     assert json.loads(comic_locator(1, -3))["scroll_ratio"] == 0.0
     assert json.loads(comic_locator(1, float("nan")))["scroll_ratio"] == 0.0
+    assert json.loads(comic_locator(1, float("inf")))["scroll_ratio"] == 0.0
+    assert json.loads(comic_locator(1, 10**400))["scroll_ratio"] == 0.0
+    assert json.loads(pdf_locator(1, float("nan")))["ratio"] == 0.0
+    assert json.loads(pdf_locator(1, 10**400))["ratio"] == 0.0
+
+
+def test_reader_coerce_ratio_clamps_and_rejects_non_finite_values() -> None:
+    from media_library.ui.reader_view_base import coerce_ratio
+
+    assert coerce_ratio(0.25) == 0.25
+    assert coerce_ratio(-1) == 0.0
+    assert coerce_ratio(2) == 1.0
+    assert coerce_ratio(float("nan")) is None
+    assert coerce_ratio(float("inf")) is None
+    assert coerce_ratio(10**400) is None
+    assert coerce_ratio(True) is None
+    assert coerce_ratio("0.5") is None
+    assert coerce_ratio(None) is None

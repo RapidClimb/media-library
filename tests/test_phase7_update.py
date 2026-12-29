@@ -192,6 +192,27 @@ def test_checker_ignores_non_github_asset_and_checksum_urls() -> None:
     assert release.assets[0].sha256 == DIGEST_TWO
 
 
+def test_checker_treats_non_finite_asset_size_as_zero() -> None:
+    def http(method: str, url: str, headers):
+        del method, headers
+        assert url == LATEST_RELEASE_API_URL
+        payload = _payload(
+            assets=[
+                {
+                    "name": "MediaLibrary-Setup-1.17.0.exe",
+                    "size": float("inf"),
+                    "browser_download_url": "https://github.com/RapidClimb/media-library/releases/download/v1.17.0/MediaLibrary-Setup-1.17.0.exe",
+                }
+            ]
+        )
+        return 200, json.dumps(payload).encode("utf-8")
+
+    release = UpdateChecker(current_version="1.16.8", http_request=http).check()
+
+    assert len(release.assets) == 1
+    assert release.assets[0].size_bytes == 0
+
+
 def test_checker_reports_latest_and_handles_errors() -> None:
     def http_latest(method: str, url: str, headers):
         del method, headers

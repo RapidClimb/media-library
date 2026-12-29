@@ -75,7 +75,14 @@ def validate_json_object(path: Path) -> None:
 def validate_playback_volumes(path: Path) -> None:
     """Validate the playback volume store layout; raise ``ValueError`` otherwise."""
     payload = _read_json(path)
-    if not isinstance(payload, dict) or not isinstance(payload.get("volumes"), dict):
+    version = payload.get("version") if isinstance(payload, dict) else None
+    if (
+        not isinstance(payload, dict)
+        or isinstance(version, bool)
+        or not isinstance(version, int)
+        or version != 1
+        or not isinstance(payload.get("volumes"), dict)
+    ):
         raise ValueError("has an unexpected layout")
 
 

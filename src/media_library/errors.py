@@ -15,6 +15,7 @@ unredacted.
 from __future__ import annotations
 
 import errno
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -101,9 +102,7 @@ def _safe_param_value(value: object) -> object:
     if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
-        if value != value or value in (float("inf"), float("-inf")):
-            return str(value)
-        return value
+        return str(value) if not math.isfinite(value) else value
     return sanitize_error_detail(value)
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -101,14 +102,20 @@ def _state_from_payload(payload: object) -> OnboardingState | None:
     completed_at = payload.get("completed_at")
     if not isinstance(completed, bool) or not isinstance(skipped, bool):
         return None
-    if completed_at is not None and (
-        isinstance(completed_at, bool) or not isinstance(completed_at, (int, float))
-    ):
-        return None
+    completed_at_value: float | None = None
+    if completed_at is not None:
+        if isinstance(completed_at, bool) or not isinstance(completed_at, (int, float)):
+            return None
+        try:
+            completed_at_value = float(completed_at)
+        except OverflowError:
+            return None
+        if not math.isfinite(completed_at_value):
+            return None
     return OnboardingState(
         completed=completed,
         skipped=skipped,
-        completed_at=float(completed_at) if completed_at is not None else None,
+        completed_at=completed_at_value,
     )
 
 
