@@ -36,7 +36,14 @@ from ..unavailable import (
     UnavailableSnapshot,
 )
 from .dialog_scaffold import WrappedLabel
-from .features.shell import AppShell, ChromeAction, ChromeModel, chrome_args
+from .features.shell import (
+    AppShell,
+    ChromeAction,
+    ChromeModel,
+    ViewState,
+    chrome_args,
+    view_state_from_chrome,
+)
 from .features.storage.decision_flow import wrapped_item_height
 from .formatting import format_local_time
 from .paint_kit import SPACE_SCALE as S
@@ -78,6 +85,7 @@ class UnavailablePage(QWidget):
         self._group_rows = 0
         self._chrome_error = ""
         self._chrome_shell_factory = chrome_shell_factory
+        self._view_generation = 0
         self._build_ui()
         self.retranslate()
         self.refresh()
@@ -185,6 +193,14 @@ class UnavailablePage(QWidget):
 
     def view_snapshot(self) -> ChromeModel:
         return self._chrome_model
+
+    def view_state(self) -> ViewState:
+        """Return the stable page state contract (U8); widgets stay private."""
+        return view_state_from_chrome(
+            self._chrome_model,
+            generation=self._view_generation,
+            translate=self._t,
+        )
 
     def dispose(self) -> None:
         self._chrome_shell.dispose()
@@ -338,6 +354,7 @@ class UnavailablePage(QWidget):
             available_commands=frozenset({"nav.unavailable"}),
         )
         self._chrome_model = model
+        self._view_generation += 1
         self._chrome_shell.render_model(model)
 
     def _handle_chrome_action(self, action_id: str) -> None:

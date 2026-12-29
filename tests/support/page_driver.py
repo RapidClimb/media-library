@@ -11,6 +11,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from media_library.ui.features.shell.view_state import (
+    CommandSnapshot,
+    QueryState,
+    ViewState,
+    view_state_for_page,
+)
+
 
 class PageDriverError(RuntimeError):
     """Raised when a page does not expose a requested public capability."""
@@ -40,19 +47,31 @@ class PageDriver:
             getattr(page, "view_snapshot", None)
         )
 
-    def _snapshot(self) -> Any:
-        view_state = getattr(self._page, "view_state", None)
-        if callable(view_state):
-            return view_state()
-        return self._page.view_snapshot()  # type: ignore[attr-defined]
+    def _snapshot(self) -> ViewState:
+        try:
+            snapshot = view_state_for_page(self._page)
+        except (TypeError, ValueError) as exc:
+            raise PageDriverError(f"invalid page snapshot: {exc}") from exc
+        if not isinstance(snapshot, ViewState):
+            raise PageDriverError("page snapshot is not a ViewState")
+        return snapshot
 
     @property
-    def snapshot(self) -> Any:
+    def snapshot(self) -> ViewState:
+        """The page's semantic ViewState (never widgets or private fields)."""
         return self._snapshot()
 
     @property
+    def commands(self) -> tuple[CommandSnapshot, ...]:
+        return self._snapshot().commands
+
+    @property
+    def query(self) -> QueryState | None:
+        return self._snapshot().query
+
+    @property
     def surface_id(self) -> str:
-        return str(self._snapshot().surface_id)
+        return self._snapshot().surface_id
 
     @property
     def title_key(self) -> str:
@@ -93,11 +112,7 @@ class PageDriver:
         return tuple(action.action_id for action in actions)
 
     def action(self, action_id: str) -> PageActionView | None:
-        snapshot = self._snapshot()
-        raw = None
-        finder = getattr(snapshot, "action", None)
-        if callable(finder):
-            raw = finder(action_id)
+        raw = self._snapshot().action(action_id)
         if raw is None:
             return None
         text = getattr(raw, "label_text", "") or ""

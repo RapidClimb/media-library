@@ -24,7 +24,7 @@
   - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。`tests/support/page_driver.py` 提供仅测试用的 `PageDriver` / `PageActionView` / `PageDriverError`（U2）：通过公开 `view_snapshot()` / `view_state()` 语义快照、公开 `chrome_shell` 文本 / 按钮接口、公开页面方法与公开信号驱动 / 观察页面，不暴露页面内部控件；已迁移 `test_shell_chrome.py` 的两个 U1 试点页面与新增 `test_page_driver.py`。
   - `ui/features/common/error_presenter.py`：`ErrorPresenter` / `ErrorScope` / `ErrorAction`（U7，唯一错误与状态反馈入口；详见 §4.1 与 DECISIONS §25）。
 - **尚未实现、不要在文档或代码中假设可用的契约**：
-  - 除上述已落地能力外，无；后续 U2 `PageDriver` / U8 `ViewState` 在对应任务完成前不得在文档或代码中假造接口。现有 `theme_manager` 统一入口（`set_active_theme` / `apply_app_style` 兼容适配，缓存失效，Qt `theme_changed` 信号 + 弱引用 `register(component, callback)` 组件通知，`dispose` / 关闭清理自动注销）与 `ErrorPresenter` 已实现，不得再新增旁路实现或半成品注册表。
+  - 除上述已落地能力外，无；U2 `PageDriver` 与 U8 `ViewState` / `CommandSnapshot` / `QueryState` 已实现（`ui/features/shell/view_state.py`），不得再新增并行的状态快照或未登记契约。现有 `theme_manager` 统一入口（`set_active_theme` / `apply_app_style` 兼容适配，缓存失效，Qt `theme_changed` 信号 + 弱引用 `register(component, callback)` 组件通知，`dispose` / 关闭清理自动注销）与 `ErrorPresenter` 已实现，不得再新增旁路实现或半成品注册表。
 
 ## 通用验证环境（PowerShell）
 
@@ -245,11 +245,12 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 **必改文件**
 
 - 新增 / 修改 `tests/` 中对应功能测试；回归修复必须先写失败测试并确认在当前代码上为红，再实现转绿。
-- 涉及分类、命令、主题、设置、数据库、备份或文档索引时同步契约守卫：`tests/test_category_registry.py`、`tests/test_extension_guide.py`、`tests/test_theme_system.py`、`tests/test_design_tokens.py`、`tests/test_theme_manager.py`、`tests/test_ui_stage6_commands.py`、`tests/test_service_contracts.py`、`tests/test_error_contract.py`、`tests/test_ci_alignment.py`、`tests/test_world_invariants.py`、`tests/test_architecture_guard.py`、`tests/test_version.py`（按需）。
+- 涉及分类、命令、主题、设置、状态契约、数据库、备份或文档索引时同步契约守卫：`tests/test_category_registry.py`、`tests/test_extension_guide.py`、`tests/test_theme_system.py`、`tests/test_design_tokens.py`、`tests/test_theme_manager.py`、`tests/test_page_driver.py`、`tests/test_view_state.py`、`tests/test_ui_stage6_commands.py`、`tests/test_service_contracts.py`、`tests/test_error_contract.py`、`tests/test_ci_alignment.py`、`tests/test_world_invariants.py`、`tests/test_architecture_guard.py`、`tests/test_version.py`（按需）。
 - `scripts/check_architecture.py --check` 守卫 UI 直接 SQL / 阻塞 I/O、平铺 UI 模块与功能切片、新增 mixin、私有控件测试引用基线、`MainWindowMixinBase` 的 `Any` 声明以及公共异常 / DTO 约束；基线 `scripts/architecture_baseline.json` 只能下降不能增加，私有引用基线与未来的 U11 共用同一份数据。确需调整基线时用 `--write-baseline` 并审查差异，不要手改 JSON 放宽限制。
 - 三语文件 `src/media_library/locales/{zh_CN,en,ja}.json` 键集合与占位符一致；禁止 `·`（U+00B7）中间点（日文允许 `・`）；日语废弃写法 0 命中且片假名字符占比 ≤20%，遵循 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md)。
 - 无障碍：新交互控件设置可翻译的 `accessibleName` / `toolTip`，键盘可聚焦可达，快捷键与说明从命令注册表 / locale 派生；新增界面需覆盖三语 × 双主题及最小 / 常规尺寸布局审计。
-- 测试驱动（U2）：UI 测试优先通过 `tests/support/page_driver.py::PageDriver(page)` 驱动和观察页面，不新增 `window._xxx` / `dialog._xxx` 私有属性引用（`scripts/check_architecture.py` 私有引用基线只降不升）。Driver 暴露语义状态（`surface_id` / `title_key` / `state_name` / `selection` / `available_commands` / `heading_visible` / `summary_visible`）、动作查询（`action` / `action_ids` / `action_text` / `action_enabled`）、`click(action_id)`（禁用动作返回 `False` 不点击，未知动作抛 `PageDriverError`）、`summary_text()` / `heading_text()` / `shell_visible()`、`connect_signal(公开信号名, callback)`、`open_collection()` / `open_root()` 与 `retranslate()` / `apply_theme()` / `dispose()`；示例已用于 `tests/test_page_driver.py`。需要像素审计时仅用少量布局审计 helper，不在 Driver 暴露内部 widget。
+- 测试驱动（U2 / U8）：UI 测试优先通过 `tests/support/page_driver.py::PageDriver(page)` 驱动和观察页面，不新增 `window._xxx` / `dialog._xxx` 私有属性引用（`scripts/check_architecture.py` 私有引用基线只降不升）。Driver 暴露语义状态（`surface_id` / `title_key` / `state_name` / `selection` / `available_commands` / `heading_visible` / `summary_visible`）、动作查询（`action` / `action_ids` / `action_text` / `action_enabled`）、`click(action_id)`（禁用动作返回 `False` 不点击，未知动作抛 `PageDriverError`）、`summary_text()` / `heading_text()` / `shell_visible()`、`connect_signal(公开信号名, callback)`、`open_collection()` / `open_root()` 与 `retranslate()` / `apply_theme()` / `dispose()`；U8 起 `driver.snapshot` 只返回 `ViewState`（`ui/features/shell/view_state.py`），`driver.commands` 为 `CommandSnapshot` 元组，`driver.query` 为 `QueryState | None`；示例已用于 `tests/test_page_driver.py` 与 `tests/test_view_state.py`。新页面必须实现 `view_state()` 返回 `ViewState`；旧页面保留 `view_snapshot() -> ChromeModel` 兼容并可由 `view_state_from_chrome` / `view_state_for_page` / `legacy_page_view_state` 适配，不要求一次迁移全部旧页面。需要像素审计时仅用少量布局审计 helper，不在 Driver 暴露内部 widget。
+- 页面状态（U8）：`ViewState` / `CommandSnapshot` / `QueryState` 为冻结、可 JSON 序列化、无 Qt 控件依赖的纯数据；`CommandSnapshot` 由 `CommandRegistry.resolve` 经 `snapshot_from_resolution` / `command_snapshots` 生成，不复制命令定义；`QueryState` 的排序与视图模式与 `ui_state` 的 `FILTER_SORTS` / `LAYOUT_VIEW_MODES` 对齐；`ui_state.surface_state_key` / `layout_state_key` 与 `UiState.layout_for_surface` / `with_surface_layout` 按稳定 surface id（兼容 `nav.*` 与旧 `collections` 别名）保存 / 恢复布局，界面状态 schema 仍为 v2。
 - 假扩展只存在于 `tests/`：假分类只通过 `CategoryRegistry.with_spec` 建隔离注册表；假命令只在测试自建 `CommandRegistry` 注册；测试 fake 不进入生产常量、不写真实配置 / 凭据 / 媒体目录。
 
 ```python
@@ -257,6 +258,8 @@ from support.page_driver import PageDriver
 
 driver = PageDriver(page)
 assert driver.surface_id == "unavailable"
+assert driver.snapshot.surface_id == driver.surface_id
+assert all(isinstance(command, CommandSnapshot) for command in driver.commands)
 assert driver.action_text("relocate") == "重新定位…"
 driver.connect_signal("relocateRequested", lambda: calls.append("relocate"))
 assert driver.click("relocate") is True

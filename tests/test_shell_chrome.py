@@ -161,15 +161,18 @@ def test_unavailable_page_renders_through_app_shell_and_keeps_action_signals(
         try:
             driver = PageDriver(page)
             assert isinstance(page.chrome_shell, AppShell)
+            legacy_model = page.view_snapshot()
+            assert isinstance(legacy_model, ChromeModel)
             model = driver.snapshot
             assert driver.surface_id == "unavailable"
             assert driver.title_key == "nav.unavailable"
-            assert model.eyebrow_key == "nav.organize"
+            assert model.title_key == legacy_model.title_key
+            assert legacy_model.eyebrow_key == "nav.organize"
+            assert legacy_model.layout == "inline"
             assert model.layout == "inline"
             assert driver.state_name == "empty"
             assert driver.available_commands == frozenset({"nav.unavailable"})
             assert driver.action_ids() == ("relocate", "roots", "activity")
-            assert page.view_snapshot() is model
             assert driver.summary_text().startswith("暂不可用 0 项")
             assert driver.action_text("relocate") == "重新定位…"
 
@@ -220,20 +223,24 @@ def test_image_page_renders_through_app_shell_lazily_and_maps_actions(
         try:
             driver = PageDriver(page)
             assert isinstance(page.chrome_shell, AppShell)
+            legacy_root = page.view_snapshot()
+            assert isinstance(legacy_root, ChromeModel)
             root_model = driver.snapshot
             assert driver.surface_id == "images"
             assert driver.title_key == "image.page.root_title"
+            assert root_model.title_key == legacy_root.title_key
+            assert legacy_root.layout == "stacked"
             assert root_model.layout == "stacked"
             assert driver.heading_visible is False
             assert driver.heading_text() == "全部图片"
             assert driver.shell_visible() is False
             assert driver.action_text("back") == "返回上级"
-            assert page.view_snapshot() is root_model
 
             driver.open_collection(album.id)
             qapp.processEvents()
             album_model = driver.snapshot
             assert driver.surface_id == "images"
+            assert isinstance(page.view_snapshot(), ChromeModel)
             assert driver.heading_visible is True
             assert "全部图片" in driver.heading_text()
             assert "Trips" in driver.heading_text()

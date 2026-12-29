@@ -37,7 +37,15 @@ from ...paint_kit import SPACE_SCALE as S
 from ...service_contracts import TranslatorText
 from ..common.card_page import LibraryCardsPage
 from ..common.error_presenter import ErrorPresenter
-from ..shell import AppShell, ChromeAction, ChromeModel, chrome_args
+from ..shell import (
+    AppShell,
+    ChromeAction,
+    ChromeModel,
+    QueryState,
+    ViewState,
+    chrome_args,
+    view_state_from_chrome,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +92,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._root_query = ""
         self._chrome_empty = True
         self._chrome_shell_factory = chrome_shell_factory
+        self._view_generation = 0
         self._build_ui()
         if not defer_load:
             self.show_root()
@@ -133,6 +142,20 @@ class ImageBrowserWidget(LibraryCardsPage):
 
     def view_snapshot(self) -> ChromeModel:
         return self._chrome_model
+
+    def view_state(self) -> ViewState:
+        """Return the stable page state contract (U8); widgets stay private."""
+        query = (
+            QueryState(search=self._root_query, view_mode="cards")
+            if not self._album_stack
+            else None
+        )
+        return view_state_from_chrome(
+            self._chrome_model,
+            generation=self._view_generation,
+            query=query,
+            translate=self.tr,
+        )
 
     def apply_theme(self) -> None:
         self._chrome_shell.apply_theme()
@@ -638,6 +661,7 @@ class ImageBrowserWidget(LibraryCardsPage):
             available_commands=frozenset({"nav.images"}),
         )
         self._chrome_model = model
+        self._view_generation += 1
         self._chrome_shell.render_model(model)
 
     def _handle_chrome_action(self, action_id: str) -> None:

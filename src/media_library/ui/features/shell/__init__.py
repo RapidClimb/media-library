@@ -16,6 +16,16 @@ from .surfaces import (
     SurfaceSpec,
     build_surface_registry,
 )
+from .view_state import (
+    CommandSnapshot,
+    QueryState,
+    ViewState,
+    command_snapshots,
+    legacy_page_view_state,
+    snapshot_from_resolution,
+    view_state_for_page,
+    view_state_from_chrome,
+)
 
 __all__ = [
     "ALL_VIEW",
@@ -23,13 +33,21 @@ __all__ = [
     "BOOKMARKS",
     "ChromeAction",
     "ChromeModel",
+    "CommandSnapshot",
     "DEFAULT_SURFACE_REGISTRY",
     "IMAGES_VIEW",
     "MIXED_VIEW",
+    "QueryState",
     "SurfacePageContract",
     "SurfaceRegistry",
     "SurfaceSpec",
     "UNAVAILABLE_VIEW",
+    "ViewState",
     "build_surface_registry",
     "chrome_args",
+    "command_snapshots",
+    "legacy_page_view_state",
+    "snapshot_from_resolution",
+    "view_state_for_page",
+    "view_state_from_chrome",
 ]

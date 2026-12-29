@@ -59,6 +59,7 @@ from .endfield_widgets import ChamferButton as QPushButton
 from .endfield_widgets import ElidedLabel
 from .features.common.decode_runtime import decode_pool
 from .features.common.error_presenter import ErrorPresenter, ErrorScope
+from .features.shell.view_state import ViewState
 from .pdf_reader_view import PdfReaderView
 from .reader_comic_view import (
     ReaderComicViewMixin,
@@ -134,6 +135,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         self._content: BookContent | None = None
         self._error: str | None = None
         self._error_info: ErrorInfo | None = None
+        self._view_generation = 0
         self._message_kind: str | None = None
         self._chapter_index = 0
         self._page_index = 0
@@ -234,6 +236,31 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
     @property
     def error(self) -> str | None:
         return self._error
+
+    def view_state(self) -> ViewState:
+        """Return the parsing UI state pilot for W1 async loading / error (U8)."""
+        if self._message_kind == "error":
+            state = "error"
+        elif self._message_kind == "empty":
+            state = "empty"
+        elif self._is_pdf and not self._pdf_ready:
+            state = "loading"
+        elif self._content is None:
+            state = "loading"
+        else:
+            state = "ready"
+        title = getattr(self, "_title_label", None)
+        title_text = title.text() if title is not None else self._path.stem
+        selection = (self._relative_path or self._path.name,) if self._path.name else ()
+        return ViewState(
+            surface_id="reader",
+            title=title_text,
+            title_key="reader.window_title",
+            state=state,
+            error=self._error or "",
+            selection=selection,
+            generation=self._view_generation,
+        )
 
     @property
     def is_comic(self) -> bool:
@@ -510,6 +537,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
                 self._setup_comic(saved)
             else:
                 self._setup_text(saved)
+            self._view_generation += 1
         except ReaderError as exc:
             self._content = None
             self._show_error(exc)
@@ -546,6 +574,7 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
 
     def _show_message(self, text: str, *, kind: str) -> None:
         self._message_kind = kind
+        self._view_generation += 1
         self._cancel_comic_decode()
         self._comic_overlay_timer.stop()
         self._message_label.setText(text)

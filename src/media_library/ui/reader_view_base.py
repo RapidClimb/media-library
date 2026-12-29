@@ -56,6 +56,7 @@ class ReaderViewMixinBase(_MixinBase):
     MEASURE_KEYS: tuple[str, ...]
     DEFAULT_MEASURE_INDEX: int
     LINE_HEIGHT_PERCENT: int
+    _view_generation: int
     LINE_HEIGHT_PERCENTS: tuple[int, ...]
     LINE_SPACING_KEYS: tuple[str, ...]
     DEFAULT_LINE_SPACING_INDEX: int

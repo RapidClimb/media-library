@@ -11,7 +11,10 @@ Catalog surfaces (all, folder categories, bookmarks, inbox) use the shared
 catalog stack and therefore have no page factory.  Page surfaces (images, mixed,
 unavailable and any future registered page) are created lazily by their factory
 and receive optional lifecycle hooks when the page implements them:
-``refresh(query)``, ``retranslate()``, ``apply_theme()`` and ``dispose()``.
+``refresh(query)``, ``retranslate()``, ``apply_theme()``, ``view_state()`` /
+``view_snapshot()`` and ``dispose()``.  New page surfaces implement
+``view_state()`` returning a U8 ``ViewState``; legacy pages are adapted through
+``view_state_for_page`` / ``legacy_page_view_state``.
 """
 
 from __future__ import annotations
@@ -52,6 +55,8 @@ class SurfacePageContract(Protocol):
     def apply_theme(self) -> None: ...
 
     def view_snapshot(self) -> object: ...
+
+    def view_state(self) -> object: ...
 
     def dispose(self) -> None: ...
 

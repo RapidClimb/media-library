@@ -46,6 +46,37 @@ UI_STATE_COMPACT_COLUMNS = 7
 _MIN_COLUMN_WIDTH = 16
 _MAX_COLUMN_WIDTH = 4096
 
+#: Stable mapping from legacy navigation / command keys to E1/U surface ids.
+#: U series (surface_id) uses the canonical values; legacy ``nav.*`` keys and
+#: the former collections key keep restoring the same layout state.
+SURFACE_STATE_KEY_ALIASES: dict[str, str] = {
+    "nav.all": "all",
+    "nav.games": "games",
+    "nav.anime": "anime",
+    "nav.videos": "videos",
+    "nav.images": "images",
+    "nav.voice": "voice",
+    "nav.bookmarks": "bookmarks",
+    "nav.mixed": "mixed",
+    "nav.collections": "mixed",
+    "nav.inbox": "inbox",
+    "nav.unavailable": "unavailable",
+    "collections": "mixed",
+}
+
+
+def surface_state_key(surface_id: str) -> str:
+    """Return the canonical stable state key for a surface or legacy nav key."""
+    if not isinstance(surface_id, str) or not surface_id:
+        raise ValueError(f"Invalid surface id: {surface_id!r}")
+    return SURFACE_STATE_KEY_ALIASES.get(surface_id, surface_id)
+
+
+def layout_state_key(surface_id: str) -> str | None:
+    """Return the remembered layout key, or ``None`` for non-layout surfaces."""
+    key = surface_state_key(surface_id)
+    return key if key in UI_STATE_LAYOUT_CATEGORIES else None
+
 
 @dataclass(frozen=True, slots=True)
 class WindowState:
@@ -132,6 +163,26 @@ class UiState:
                 if category in UI_STATE_LAYOUT_CATEGORIES
             },
         }
+
+    def layout_for_surface(self, surface_id: str) -> CategoryLayoutState:
+        """Restore layout state by stable surface id / legacy alias."""
+        key = layout_state_key(surface_id)
+        if key is None:
+            return CategoryLayoutState()
+        return self.categories.get(key, CategoryLayoutState())
+
+    def with_surface_layout(self, surface_id: str, layout: CategoryLayoutState) -> UiState:
+        """Return a copy storing layout by surface id; schema stays v2."""
+        key = layout_state_key(surface_id)
+        if key is None:
+            return self
+        categories = dict(self.categories)
+        categories[key] = layout
+        return UiState(
+            window=self.window,
+            detail_panel_collapsed=self.detail_panel_collapsed,
+            categories=categories,
+        )
 
 
 @dataclass(frozen=True, slots=True)
