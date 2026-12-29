@@ -114,3 +114,9 @@ jobs:
           if (-not $json.ok) { throw "Frozen self-check failed: $(Get-Content -LiteralPath $report -Raw)" }
           if (-not $json.frozen) { throw "Frozen self-check did not report frozen=true" }
           Write-Host "Frozen self-check OK: version=$($json.app_version) schema=$($json.checks.schema)"
+      - name: Frozen media worker IPC smoke
+        shell: pwsh
+        run: |
+          $python = (python -c "import sys; print(sys.executable)").Trim()
+          & $python scripts/verify_frozen_worker.py --exe .local\ci-dist\MediaLibrary\MediaLibrary.exe --work-dir .local\ci-worker-verify
+          if ($LASTEXITCODE -ne 0) { throw "Frozen media worker IPC smoke failed with exit code $LASTEXITCODE" }

@@ -338,3 +338,21 @@ def test_w902_thumbnail_and_frozen_entry_contract(tmp_path: Path) -> None:
     finally:
         worker_module.main = original
     assert calls == [None]
+
+
+def test_public_client_rejects_terminal_reparse_path(tmp_path: Path) -> None:
+    from junction_support import create_junction
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "book.txt").write_text("secret text", encoding="utf-8")
+    junction = tmp_path / "junction"
+    create_junction(outside, junction)
+    client = MediaWorkerClient(timeout=10.0)
+    try:
+        with pytest.raises((FileNotFoundError, MediaWorkerError)):
+            client.load_book(junction)
+        with pytest.raises((FileNotFoundError, MediaWorkerError)):
+            client.parse_local_media(junction, "nfo_file")
+    finally:
+        client.close()

@@ -73,6 +73,8 @@ a = Analysis(
         "media_library.media_worker",
         "media_library.media_worker_client",
         "media_library.media_parse",
+        "media_library.worker_lanes",
+        "media_library.worker_pdf",
         *plugin_hiddenimports,
         *pdf_hiddenimports,
     ],

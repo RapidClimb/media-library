@@ -5,27 +5,19 @@ from __future__ import annotations
 import atexit
 import logging
 import os
-import subprocess
 import sys
 import threading
-import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from .image_decode import ImageTooLargeError
-from .media_worker import PROTOCOL_VERSION, deserialize_book
+from .media_worker import deserialize_book
 from .reader_comic import ComicArchiveLimits, ComicProbeResult
 from .reader_models import BookContent, ReaderError
 from .text_sources import SourceTooLarge, SourceUnsupported
-from .worker_protocol import (
-    MAX_CONTROL_HEADER_BYTES,
-    FrameError,
-    binary_length_from_control,
-    encode_packet,
-    max_binary_bytes_for_op,
-    parse_control_header,
-)
+from .worker_lanes import LaneError, WorkerLanePool
+from .worker_pdf import PdfProbeResult, PdfRenderResult
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +37,7 @@ _SAFE_ENV_KEYS = (
     "PYTHONIOENCODING",
     "QT_QPA_PLATFORM",
     "QT_QPA_FONTDIR",
+    "MEDIA_LIBRARY_HOME",
 )
 
 
@@ -111,7 +104,7 @@ def _raise_remote_error(error: object) -> None:
 
 
 class MediaWorkerClient:
-    """One long-lived worker process shared by requests with restart on failure."""
+    """Small pool of long-lived worker processes shared by requests."""
 
     def __init__(
         self,
@@ -119,136 +112,50 @@ class MediaWorkerClient:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         command: list[str] | None = None,
         env: Mapping[str, str] | None = None,
+        pool_size: int = 2,
+        cancel_grace_seconds: float = 3.0,
+        close_budget_seconds: float = 2.0,
     ) -> None:
         self._timeout = max(0.05, float(timeout))
         self._command = list(command) if command is not None else _worker_command()
         self._env = dict(env) if env is not None else _worker_environment()
-        self._lock = threading.Lock()
-        self._process: subprocess.Popen[bytes] | None = None
-        self._next_request_id = 1
+        self._pool = WorkerLanePool(
+            command=self._command,
+            env=self._env,
+            pool_size=pool_size,
+            cancel_grace_seconds=cancel_grace_seconds,
+            close_budget_seconds=close_budget_seconds,
+        )
         self._closed = False
 
     @property
     def running(self) -> bool:
-        process = self._process
-        return process is not None and process.poll() is None
+        return self._pool.running
 
     @property
     def pid(self) -> int | None:
-        process = self._process
-        if process is None or process.poll() is not None:
-            return None
-        return process.pid
+        return self._pool.pid
+
+    @property
+    def pids(self) -> tuple[int, ...]:
+        return self._pool.pids
+
+    @property
+    def pool_size(self) -> int:
+        return self._pool.pool_size
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     def start(self) -> None:
-        with self._lock:
-            self._ensure_started_locked()
-
-    def _ensure_started_locked(self) -> None:
-        if self._closed:
-            raise MediaWorkerError("worker client is closed", code="closed")
-        if self._process is not None and self._process.poll() is None:
-            return
-        self._terminate_locked()
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        last_error: OSError | None = None
-        for attempt in range(2):
-            try:
-                self._process = subprocess.Popen(
-                    self._command,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    env=self._env,
-                    bufsize=0,
-                    creationflags=creationflags,
-                )
-                return
-            except OSError as exc:
-                last_error = exc
-                if attempt == 0:
-                    time.sleep(0.05)
-        raise MediaWorkerError(
-            f"could not start media worker: {last_error}", code="start_failed"
-        ) from last_error
-
-    def _terminate_locked(self) -> None:
-        process = self._process
-        self._process = None
-        if process is None:
-            return
         try:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=1.0)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=1.0)
-        except OSError, subprocess.TimeoutExpired:
-            try:
-                process.kill()
-            except OSError:
-                pass
-        finally:
-            for stream in (process.stdin, process.stdout):
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except OSError:
-                        pass
+            self._pool.start()
+        except LaneError as exc:
+            raise MediaWorkerError(str(exc), code=exc.code) from exc
 
-    def _read_response_locked(
-        self, process: subprocess.Popen[bytes], request_id: int, op: str
-    ) -> tuple[dict[str, Any], bytes]:
-        assert process.stdout is not None
-        deadline = time.monotonic() + self._timeout
-
-        def remaining_timeout(message: str, code: str) -> MediaWorkerError:
-            timed_out = time.monotonic() >= deadline
-            self._terminate_locked()
-            if timed_out:
-                return MediaWorkerError("media worker request timed out", code="timeout")
-            return MediaWorkerError(message, code=code)
-
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise remaining_timeout("media worker request timed out", "timeout")
-        header = _read_exact_with_deadline(process.stdout, 4, remaining)
-        if header is None:
-            raise remaining_timeout("media worker closed the connection", "worker_exited")
-        (length,) = _unpack_length(header)
-        if length <= 0 or length > MAX_CONTROL_HEADER_BYTES:
-            self._terminate_locked()
-            raise MediaWorkerError("invalid worker response frame", code="protocol_error")
-        header_timeout = max(0.05, deadline - time.monotonic())
-        payload = _read_exact_with_deadline(process.stdout, length, header_timeout)
-        if payload is None:
-            raise remaining_timeout("media worker response truncated", "worker_exited")
-        try:
-            response = parse_control_header(payload)
-            binary_length = binary_length_from_control(
-                response, max_binary_bytes=max_binary_bytes_for_op(op)
-            )
-        except FrameError as exc:
-            self._terminate_locked()
-            raise MediaWorkerError("invalid worker response header", code="protocol_error") from exc
-        if not response.get("ok") and binary_length:
-            self._terminate_locked()
-            raise MediaWorkerError("error response has binary payload", code="protocol_error")
-        binary = b""
-        if binary_length:
-            binary_timeout = max(0.05, deadline - time.monotonic())
-            binary = _read_exact_with_deadline(process.stdout, binary_length, binary_timeout) or b""
-            if len(binary) != binary_length:
-                raise remaining_timeout("media worker response truncated", "worker_exited")
-        if response.get("request_id") != request_id:
-            self._terminate_locked()
-            raise MediaWorkerError("worker response id mismatch", code="protocol_error")
-        if response.get("protocol_version") != PROTOCOL_VERSION:
-            self._terminate_locked()
-            raise MediaWorkerError("worker protocol version mismatch", code="protocol_error")
-        return response, binary
+    def cancel(self, request_id: int) -> bool:
+        return self._pool.cancel(int(request_id))
 
     def _request_packet(
         self,
@@ -256,48 +163,33 @@ class MediaWorkerClient:
         params: Mapping[str, Any] | None = None,
         *,
         timeout: float | None = None,
+        on_request_id: Any = None,
     ) -> tuple[Any, bytes]:
-        with self._lock:
-            self._ensure_started_locked()
-            process = self._process
-            assert process is not None
-            assert process.stdin is not None
-            request_id = self._next_request_id
-            self._next_request_id += 1
-            message = {
-                "protocol_version": PROTOCOL_VERSION,
-                "request_id": request_id,
-                "op": op,
-                "params": dict(params or {}),
-            }
-            try:
-                frame = encode_packet(message)
-            except FrameError as exc:
-                self._terminate_locked()
-                raise MediaWorkerError(str(exc), code="protocol_error") from exc
-            previous_timeout = self._timeout
-            if timeout is not None:
-                self._timeout = max(0.05, float(timeout))
-            try:
-                try:
-                    process.stdin.write(frame)
-                    process.stdin.flush()
-                except OSError as exc:
-                    self._terminate_locked()
-                    raise MediaWorkerError(
-                        "media worker pipe closed", code="worker_exited"
-                    ) from exc
-                response, binary = self._read_response_locked(process, request_id, op)
-            finally:
-                self._timeout = previous_timeout
-            if not response.get("ok"):
-                _raise_remote_error(response.get("error"))
-            return response.get("result"), binary
+        effective = self._timeout if timeout is None else max(0.05, float(timeout))
+        try:
+            response, binary = self._pool.request(
+                op,
+                params,
+                timeout=effective,
+                on_request_id=on_request_id,
+            )
+        except LaneError as exc:
+            raise MediaWorkerError(str(exc), code=exc.code) from exc
+        if not response.get("ok"):
+            _raise_remote_error(response.get("error"))
+        return response.get("result"), binary
 
     def request(
-        self, op: str, params: Mapping[str, Any] | None = None, *, timeout: float | None = None
+        self,
+        op: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+        on_request_id: Any = None,
     ) -> Any:
-        result, _binary = self._request_packet(op, params, timeout=timeout)
+        result, _binary = self._request_packet(
+            op, params, timeout=timeout, on_request_id=on_request_id
+        )
         return result
 
     def ping(self, *, timeout: float | None = None) -> bool:
@@ -520,11 +412,42 @@ class MediaWorkerClient:
             raise MediaWorkerError("invalid page scan result", code="protocol_error")
         return result
 
-    def pdf_probe(self, path: Path | str, *, timeout: float | None = None) -> dict[str, Any]:
+    def pdf_probe(self, path: Path | str, *, timeout: float | None = None) -> PdfProbeResult:
         result = self.request("pdf_probe", {"path": _path_arg(path)}, timeout=timeout)
         if not isinstance(result, dict) or not isinstance(result.get("status"), str):
             raise MediaWorkerError("invalid pdf probe result", code="protocol_error")
-        return result
+        status = str(result["status"])
+        error_code = str(result.get("error_code") or "")
+        if status != "ok":
+            raw_count = result.get("page_count")
+            count = (
+                raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
+            )
+            return PdfProbeResult(status=status, page_count=count, error_code=error_code)
+        raw_sizes = result.get("sizes")
+        raw_count = result.get("page_count")
+        if (
+            not isinstance(raw_sizes, list)
+            or not isinstance(raw_count, int)
+            or isinstance(raw_count, bool)
+            or raw_count <= 0
+            or len(raw_sizes) != raw_count
+        ):
+            raise MediaWorkerError("invalid pdf probe sizes", code="protocol_error")
+        sizes: list[tuple[float, float]] = []
+        for raw in raw_sizes:
+            if (
+                not isinstance(raw, list)
+                or len(raw) != 2
+                or not all(
+                    isinstance(value, (int, float)) and not isinstance(value, bool) for value in raw
+                )
+            ):
+                raise MediaWorkerError("invalid pdf probe size entry", code="protocol_error")
+            sizes.append((float(raw[0]), float(raw[1])))
+        return PdfProbeResult(
+            status="ok", page_count=int(raw_count), sizes=tuple(sizes), error_code=""
+        )
 
     def pdf_render_page(
         self,
@@ -534,7 +457,7 @@ class MediaWorkerClient:
         width: int,
         height: int,
         timeout: float | None = None,
-    ) -> tuple[bytes, str] | None:
+    ) -> PdfRenderResult:
         result, binary = self._request_packet(
             "pdf_render_page",
             {
@@ -547,12 +470,21 @@ class MediaWorkerClient:
         )
         if not isinstance(result, dict) or not isinstance(result.get("status"), str):
             raise MediaWorkerError("invalid pdf render result", code="protocol_error")
-        if result["status"] != "ok":
+        status = str(result["status"])
+        error_code = str(result.get("error_code") or "")
+        if status != "ok":
             if binary:
                 raise MediaWorkerError("unexpected pdf render payload", code="protocol_error")
-            return None
-        data, mime, _width, _height = _image_result(result, binary, "pdf_render_page")
-        return data, mime
+            return PdfRenderResult(status=status, error_code=error_code)
+        data, mime, image_width, image_height = _image_result(result, binary, "pdf_render_page")
+        return PdfRenderResult(
+            status="ok",
+            data=data,
+            mime=mime,
+            width=image_width,
+            height=image_height,
+            error_code="",
+        )
 
     def normalize_cover(
         self,
@@ -599,9 +531,8 @@ class MediaWorkerClient:
         return binary
 
     def close(self) -> None:
-        with self._lock:
-            self._closed = True
-            self._terminate_locked()
+        self._closed = True
+        self._pool.close()
 
 
 def _path_arg(path: Path | str) -> str:
@@ -641,64 +572,6 @@ def _limits_payload(limits: ComicArchiveLimits) -> dict[str, int]:
     }
 
 
-def _unpack_length(header: bytes) -> tuple[int]:
-    import struct
-
-    return struct.unpack(">I", header)
-
-
-def _read_exact_with_deadline(stream: Any, size: int, timeout: float) -> bytes | None:
-    """Read exactly size bytes from a pipe without blocking past deadline."""
-    import selectors
-
-    if timeout <= 0:
-        return None
-    if os.name == "nt":
-        # Windows anonymous pipes are not supported by selectors; use a bounded
-        # helper thread so a wedged worker can always be killed by the caller.
-        result: list[bytes | None] = [None]
-
-        def reader() -> None:
-            chunks: list[bytes] = []
-            remaining = size
-            try:
-                while remaining > 0:
-                    chunk = stream.read(remaining)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    remaining -= len(chunk)
-            except OSError:
-                return
-            data = b"".join(chunks)
-            result[0] = data if len(data) == size else None
-
-        thread = threading.Thread(target=reader, daemon=True)
-        thread.start()
-        thread.join(timeout)
-        if thread.is_alive():
-            return None
-        return result[0]
-    selector = selectors.DefaultSelector()
-    try:
-        selector.register(stream, selectors.EVENT_READ)
-        chunks = []
-        remaining = size
-        deadline = time.monotonic() + timeout
-        while remaining > 0:
-            wait = deadline - time.monotonic()
-            if wait <= 0 or not selector.select(wait):
-                return None
-            chunk = os.read(stream.fileno(), remaining)
-            if not chunk:
-                return None
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        return b"".join(chunks)
-    finally:
-        selector.close()
-
-
 _default_client: MediaWorkerClient | None = None
 _default_lock = threading.Lock()
 
@@ -706,7 +579,7 @@ _default_lock = threading.Lock()
 def default_worker_client() -> MediaWorkerClient:
     global _default_client
     with _default_lock:
-        if _default_client is None or _default_client._closed:
+        if _default_client is None or _default_client.closed:
             _default_client = MediaWorkerClient()
         return _default_client
 

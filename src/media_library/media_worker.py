@@ -68,6 +68,7 @@ ALLOWED_OPS = frozenset(
         "normalize_cover",
         "bookmark_icon",
         "read_lrc",
+        "cancel",
     }
 )
 
@@ -310,97 +311,11 @@ def _decode_comic_page_result(
     )
 
 
-def _pdf_issue(path: Path) -> str | None:
-    from .duplicate_pages import (
-        ISSUE_ENCRYPTED,
-        ISSUE_UNREADABLE,
-        _FileIssue,
-        _pdf_contains_encrypt_marker,
-    )
-
-    try:
-        if _pdf_contains_encrypt_marker(path):
-            return ISSUE_ENCRYPTED
-    except _FileIssue as issue:
-        return issue.kind
-    except OSError:
-        return ISSUE_UNREADABLE
-    return None
-
-
-def _pdf_probe(path: Path) -> dict[str, Any]:
-    issue = _pdf_issue(path)
-    if issue == "encrypted":
-        return {"status": "encrypted"}
-    if issue is not None:
-        return {"status": "unreadable"}
-    try:
-        _ensure_offscreen_qt_app()
-        from PySide6.QtPdf import QPdfDocument
-    except Exception:
-        return {"status": "unavailable"}
-    document = QPdfDocument()
-    try:
-        error = document.load(str(path))
-        if document.status() != QPdfDocument.Status.Ready or error != QPdfDocument.Error.None_:
-            return {"status": "corrupt"}
-        count = int(document.pageCount())
-        if count <= 0:
-            return {"status": "empty"}
-        sizes: list[list[float]] = []
-        for index in range(count):
-            size = document.pagePointSize(index)
-            sizes.append([float(size.width()), float(size.height())])
-        return {"status": "ok", "page_count": count, "sizes": sizes}
-    finally:
-        document.close()
-
-
-def _pdf_render_page(
-    path: Path, page: int, width: int, height: int
-) -> dict[str, Any] | BinaryResult:
-    try:
-        _ensure_offscreen_qt_app()
-        from PySide6.QtCore import QSize
-        from PySide6.QtGui import QImage
-        from PySide6.QtPdf import QPdfDocument
-    except Exception:
-        return {"status": "unavailable"}
-    try:
-        if not path.is_file():
-            return {"status": "unreadable"}
-    except OSError:
-        return {"status": "unreadable"}
-    document = QPdfDocument()
-    try:
-        error = document.load(str(path))
-        if document.status() != QPdfDocument.Status.Ready or error != QPdfDocument.Error.None_:
-            return {"status": "corrupt"}
-        if page < 0 or page >= int(document.pageCount()):
-            return {"status": "invalid_page"}
-        image = document.render(page, QSize(width, height))
-        if image.isNull() or image.width() <= 0 or image.height() <= 0:
-            return {"status": "unreadable"}
-        rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
-        image_width, image_height = rgba.width(), rgba.height()
-        stride = rgba.bytesPerLine()
-        raw = bytes(rgba.constBits())
-        from PIL import Image as PILImage
-
-        rgba_image = PILImage.frombytes(
-            "RGBA", (image_width, image_height), raw, "raw", "RGBA", stride, 1
-        )
-        rgb = PILImage.new("RGB", (image_width, image_height), (255, 255, 255))
-        rgb.paste(rgba_image.convert("RGB"), mask=rgba_image.getchannel("A"))
-        encoded = _encode_image_payload(rgb.convert("RGBA"))
-        return BinaryResult({"status": "ok", **encoded.result}, encoded.binary)
-    finally:
-        document.close()
-
-
 def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryResult:
     if op == "ping":
-        return {"pong": True}
+        return {"pong": True, "protocol_version": PROTOCOL_VERSION}
+    if op == "cancel":
+        return {"cancelled": True}
     if op == "load_book":
         return serialize_book(load_book(_path_param(params)))
     if op == "extract_source":
@@ -585,15 +500,20 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryRe
                 return {"file_issue": "unavailable"}
         return scan_page_file_payload(path, page_format, limits)
     if op == "pdf_probe":
-        return _pdf_probe(_path_param(params))
+        from .worker_pdf import probe_pdf
+
+        return probe_pdf(_path_param(params))
     if op == "pdf_render_page":
+        from .worker_pdf import render_pdf_page
+
         path = _path_param(params)
         page = _int_param(params, "page", 0, 0, 200_000)
         width = _int_param(params, "width", 64, 8, 4096)
         height = _int_param(params, "height", 64, 8, 4096)
-        if width * height > 12_000_000:
-            raise ValueError("pdf render area exceeds limit")
-        return _pdf_render_page(path, page, width, height)
+        pdf_result, binary = render_pdf_page(path, page, width, height)
+        if binary:
+            return BinaryResult(pdf_result, binary)
+        return pdf_result
     if op == "normalize_cover":
         import io
 

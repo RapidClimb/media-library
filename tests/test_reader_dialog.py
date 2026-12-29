@@ -53,6 +53,46 @@ def _write_pdf(path: Path, pages: int = 3) -> Path:
     return path
 
 
+def _write_encrypted_pdf(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [5 0 R] /Count 1 >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length 0 >>\nstream\n\nendstream",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>"
+        ),
+        b"<< /Filter /Standard /V 1 /R 2 /Length 40 /O <"
+        + b"00" * 32
+        + b"> /U <"
+        + b"00" * 32
+        + b"> /P -44 >>",
+    ]
+    out = BytesIO()
+    out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(out.tell())
+        out.write(f"{number} 0 obj\n".encode())
+        out.write(body)
+        out.write(b"\nendobj\n")
+    xref = out.tell()
+    out.write(f"xref\n0 {len(objects) + 1}\n".encode())
+    out.write(b"0000000000 65535 f \n")
+    for offset in offsets:
+        out.write(f"{offset:010d} 00000 n \n".encode())
+    out.write(
+        (
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R /Encrypt 6 0 R >>\n"
+            f"startxref\n{xref}\n%%EOF\n"
+        ).encode()
+    )
+    path.write_bytes(out.getvalue())
+    return path
+
+
 def _wait_pdf_ready(dialog: ReaderDialog, qapp, *, timeout: float = 5.0) -> None:
     import time
 
@@ -167,14 +207,12 @@ def test_pdf_dialog_corrupt_and_encrypted_error_states(qapp, tmp_path: Path) -> 
     finally:
         _dispose(dialog, qapp)
 
-    valid = _write_pdf(tmp_path / "encrypted-sim.pdf", pages=2)
-    dialog = _show(ReaderDialog(context, valid), qapp)
+    encrypted = _write_encrypted_pdf(tmp_path / "encrypted.pdf")
+    dialog = _show(ReaderDialog(context, encrypted), qapp)
     _wait_pdf_ready(dialog, qapp)
     try:
         pdf_view = dialog._pdf_view
         assert pdf_view is not None
-        pdf_view._on_password_required()
-        qapp.processEvents()
         assert dialog._message_kind == "error"
         assert "已加密" in dialog._message_label.text()
         assert pdf_view.error_text == "PDF 已加密，无法打开"

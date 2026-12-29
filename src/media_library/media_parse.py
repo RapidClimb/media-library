@@ -126,7 +126,7 @@ def read_lrc_isolated(
     return default_worker_client().read_lrc(path, timeout=timeout)
 
 
-def probe_pdf_isolated(path: Path | str, *, timeout: float | None = None) -> dict[str, object]:
+def probe_pdf_isolated(path: Path | str, *, timeout: float | None = None):
     return default_worker_client().pdf_probe(path, timeout=timeout)
 
 
@@ -137,11 +137,10 @@ def render_pdf_page_isolated(
     width: int,
     height: int,
     timeout: float | None = None,
-) -> bytes | None:
-    result = default_worker_client().pdf_render_page(
+):
+    return default_worker_client().pdf_render_page(
         path, page, width=width, height=height, timeout=timeout
     )
-    return None if result is None else result[0]
 
 
 def normalize_cover_isolated(

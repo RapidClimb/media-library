@@ -54,6 +54,9 @@ def test_build_spec_ships_and_embeds_catgirl_icon() -> None:
     assert 'catgirl_icon_rounded_dark.ico"), "media_library/assets/branding"' in spec
     assert 'catgirl_icon_transparent.png"), "media_library/assets/branding"' in spec
     assert "icon=str(branding_icon)" in spec
+    assert "media_library.worker_lanes" in spec
+    assert "media_library.worker_pdf" in spec
+    assert (PROJECT_ROOT / "scripts" / "verify_frozen_worker.py").is_file()
     branding = PROJECT_ROOT / "src" / "media_library" / "assets" / "branding"
     assert (branding / "catgirl_icon_rounded_dark.ico").stat().st_size > 50_000
     assert (branding / "catgirl_icon_transparent.png").stat().st_size > 500_000
