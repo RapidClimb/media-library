@@ -594,7 +594,7 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryRe
     if op == "normalize_cover":
         import io
 
-        from PIL import Image
+        from PIL import Image, ImageOps
 
         from .image_decode import open_image_bounded
         from .image_plugins import register_image_plugins
@@ -608,6 +608,7 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryRe
             image.load()
             if image.width <= 0 or image.height <= 0:
                 raise ValueError("image has invalid dimensions")
+            ImageOps.exif_transpose(image, in_place=True)
             converted = image.convert("RGB")
             converted.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
             buffer = io.BytesIO()
@@ -619,7 +620,7 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryRe
     if op == "bookmark_icon":
         import io
 
-        from PIL import Image
+        from PIL import Image, ImageOps
 
         from .image_decode import open_image_bounded
         from .image_plugins import register_image_plugins
@@ -631,6 +632,7 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryRe
         with open_image_bounded(path, max_pixels=max_pixels) as image:
             image.verify()
         with open_image_bounded(path, max_pixels=max_pixels) as source_image:
+            ImageOps.exif_transpose(source_image, in_place=True)
             converted = source_image.convert("RGBA")
             converted.thumbnail((size, size), Image.Resampling.LANCZOS)
             buffer = io.BytesIO()

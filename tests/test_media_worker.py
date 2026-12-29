@@ -304,6 +304,53 @@ def test_w1_image_and_local_document_ops_roundtrip(tmp_path: Path) -> None:
     assert parsed_nfo is not None and parsed_nfo[0] == "nfo"
 
 
+def test_worker_image_transforms_apply_exif_orientation(tmp_path: Path) -> None:
+    from PIL import Image
+
+    source = tmp_path / "rotated.jpg"
+    base = Image.new("RGB", (40, 20), (230, 20, 20))
+    for x in range(20, 40):
+        for y in range(20):
+            base.putpixel((x, y), (20, 20, 230))
+    # Orientation: 3 = 180 degrees, 6 = 90 CW, 8 = 90 CCW.
+    cases = {
+        3: ((40, 20), (5, 5), (35, 5)),
+        6: ((20, 40), (5, 5), (15, 35)),
+        8: ((20, 40), (5, 5), (15, 35)),
+    }
+    red = (230, 20, 20)
+    blue = (20, 20, 230)
+    colors = {
+        3: (blue, red),
+        6: (red, blue),
+        8: (blue, red),
+    }
+    client = MediaWorkerClient(timeout=10.0)
+    try:
+        for orientation, (expected_size, first_point, second_point) in cases.items():
+            exif = Image.Exif()
+            exif[274] = orientation
+            base.save(source, "JPEG", quality=95, exif=exif)
+            first_expected, second_expected = colors[orientation]
+            for data in (
+                client.normalize_cover(source, max_side=64, quality=95, max_pixels=48_000_000),
+                client.bookmark_icon(source, size=64, max_pixels=48_000_000),
+            ):
+                with Image.open(io.BytesIO(data)) as result:
+                    assert result.size == expected_size
+                    rgb = result.convert("RGB")
+                    first = rgb.getpixel(first_point)
+                    second = rgb.getpixel(second_point)
+                    for actual, expected in (
+                        (first, first_expected),
+                        (second, second_expected),
+                    ):
+                        assert (actual[0] > 180) == (expected[0] > 180), (orientation, actual)
+                        assert (actual[2] > 180) == (expected[2] > 180), (orientation, actual)
+    finally:
+        client.close()
+
+
 def test_w902_thumbnail_and_frozen_entry_contract(tmp_path: Path) -> None:
     from PIL import Image
 
