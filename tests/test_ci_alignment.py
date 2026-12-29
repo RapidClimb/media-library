@@ -29,6 +29,23 @@ def test_dev_dependencies_pin_the_documented_checks() -> None:
     assert payload["tool"]["mypy"]["python_version"] == "3.14"
     assert any(entry.startswith("mypy==") for entry in dev)
     assert any(entry.startswith("coverage==") for entry in dev)
+    assert "pytest==9.2.0" in dev
+    assert "ruff==0.17.8" in dev
+
+
+def test_ci_fonts_are_pinned_to_commit_and_verified_by_sha256() -> None:
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "raw.githubusercontent.com/google/fonts/main/" not in workflow
+    step_name = "- name: Install open-source CJK fonts for layout audits"
+    start = workflow.index(step_name)
+    end = workflow.index("- name:", start + len(step_name))
+    block = workflow[start:end]
+    assert "2894aab31764f10f29c421bdfd2340d3b382d384" in block
+    assert "NotoSansSC%5Bwght%5D.ttf" in block
+    assert "NotoSansJP%5Bwght%5D.ttf" in block
+    assert "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da" in block
+    assert "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f" in block
+    assert "Get-FileHash" in block and "SHA256" in block
 
 
 def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:

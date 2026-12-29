@@ -29,15 +29,24 @@ jobs:
         run: |
           $fontDir = Join-Path $env:GITHUB_WORKSPACE '.local\ci-fonts'
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+          $fontRef = '2894aab31764f10f29c421bdfd2340d3b382d384'
           $fonts = @{
-            'NotoSansSC-VF.ttf' = 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'
-            'NotoSansJP-VF.ttf' = 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf'
+            'NotoSansSC-VF.ttf' = "https://raw.githubusercontent.com/google/fonts/$fontRef/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf"
+            'NotoSansJP-VF.ttf' = "https://raw.githubusercontent.com/google/fonts/$fontRef/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
+          }
+          $fontHashes = @{
+            'NotoSansSC-VF.ttf' = 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da'
+            'NotoSansJP-VF.ttf' = 'c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f'
           }
           foreach ($entry in $fonts.GetEnumerator()) {
             $target = Join-Path $fontDir $entry.Key
             curl.exe -sS -L --fail --retry 3 --retry-delay 2 --max-time 120 -o $target $entry.Value
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $target) -or (Get-Item -LiteralPath $target).Length -lt 1000000) {
               throw "Failed to download layout-test font $($entry.Key)"
+            }
+            $actualHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $fontHashes[$entry.Key]) {
+              throw "Layout-test font SHA-256 mismatch for $($entry.Key): $actualHash"
             }
             Write-Host "Added $($entry.Key) ($((Get-Item -LiteralPath $target).Length) bytes)"
           }
