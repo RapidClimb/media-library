@@ -332,6 +332,24 @@ def test_pdf_view_cache_snapshot_stays_bounded(qapp, tmp_path: Path, monkeypatch
         qapp.processEvents()
 
 
+def test_pdf_probe_caches_non_encrypted_issue_classification(qapp, tmp_path: Path) -> None:
+    clear_pdf_cache()
+    try:
+        directory = tmp_path / "not-a-file"
+        directory.mkdir()
+        first = probe_pdf(directory)
+        second = probe_pdf(directory)
+        assert first == {"status": "error", "error_code": "unreadable"}
+        assert second == first
+        missing = tmp_path / "missing.pdf"
+        first_missing = probe_pdf(missing)
+        second_missing = probe_pdf(missing)
+        assert first_missing == {"status": "error", "error_code": "not_found"}
+        assert second_missing == first_missing
+    finally:
+        clear_pdf_cache()
+
+
 def test_worker_pdf_pages_cover_in_process_handlers(qapp, tmp_path: Path) -> None:
     pdf = _write_pdf(tmp_path / "handlers.pdf", pages=2)
     png = tmp_path / "image.png"

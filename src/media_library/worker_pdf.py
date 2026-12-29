@@ -94,7 +94,7 @@ def _pdf_issue(path: Path) -> str | None:
 class _PdfCache:
     def __init__(self) -> None:
         self._entries: OrderedDict[tuple[str, int, int], Any] = OrderedDict()
-        self._encryption_keys: OrderedDict[tuple[str, int, int], bool] = OrderedDict()
+        self._encryption_keys: OrderedDict[tuple[str, int, int], str | None] = OrderedDict()
         self.hits = 0
         self.misses = 0
         self.evictions = 0
@@ -122,12 +122,11 @@ class _PdfCache:
             pass
 
     def _is_encrypted(self, path: Path, key: tuple[str, int, int]) -> str | None:
-        cached = self._encryption_keys.get(key)
-        if cached is not None:
+        if key in self._encryption_keys:
             self._encryption_keys.move_to_end(key)
-            return "encrypted" if cached else None
+            return self._encryption_keys[key]
         issue = _pdf_issue(path)
-        self._encryption_keys[key] = issue == "encrypted"
+        self._encryption_keys[key] = issue
         while len(self._encryption_keys) > MAX_ENCRYPTION_KEYS:
             self._encryption_keys.popitem(last=False)
         return issue
