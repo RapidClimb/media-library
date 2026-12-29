@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QLabel,
@@ -47,6 +48,8 @@ class SettingsDialog(
     CenteredDialog,
 ):
     """Settings page opened from the main window's top-right button."""
+
+    metadataImported = Signal(object)
 
     _language_title: QLabel
     _language_hint: QLabel

@@ -324,6 +324,102 @@ def controller_layer_violations(ui_dir: Path) -> list[str]:
     return violations
 
 
+def _feature_manifest(features_dir: Path) -> dict[str, tuple[str, ...]] | None:
+    """Read the literal FEATURE_SLICES manifest from features/__init__.py."""
+    init = features_dir / "__init__.py"
+    if not init.is_file():
+        return None
+    try:
+        tree = _parse_tree(init)
+    except OSError, SyntaxError:
+        return None
+    for node in tree.body:
+        target: ast.expr | None = None
+        value: ast.expr | None = None
+        if isinstance(node, ast.AnnAssign):
+            target, value = node.target, node.value
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        if isinstance(target, ast.Name) and target.id == "FEATURE_SLICES" and value is not None:
+            try:
+                raw = ast.literal_eval(value)
+            except ValueError, SyntaxError:
+                return None
+            if not isinstance(raw, dict):
+                return None
+            manifest: dict[str, tuple[str, ...]] = {}
+            for name, entries in raw.items():
+                if not isinstance(name, str) or not isinstance(entries, (list, tuple)):
+                    return None
+                if not all(isinstance(entry, str) for entry in entries):
+                    return None
+                manifest[name] = tuple(entries)
+            return manifest
+    return None
+
+
+def feature_slice_violations(ui_dir: Path) -> list[str]:
+    """Enforce the U9 feature-slice manifest, entry points and import direction."""
+    violations: list[str] = []
+    features_dir = ui_dir / "features"
+    if not features_dir.is_dir():
+        return violations
+    manifest = _feature_manifest(features_dir)
+    if manifest is None:
+        violations.append("ui/features is missing a literal FEATURE_SLICES manifest")
+        return violations
+    actual = {
+        child.name
+        for child in features_dir.iterdir()
+        if child.is_dir() and child.name != "__pycache__" and not child.name.startswith(".")
+    }
+    for name in sorted(actual - set(manifest)):
+        violations.append(f"unregistered UI feature slice: ui/features/{name}")
+    for name in sorted(set(manifest) - actual):
+        violations.append(f"registered UI feature slice is missing: ui/features/{name}")
+    for name, entries in sorted(manifest.items()):
+        slice_dir = features_dir / name
+        if not slice_dir.is_dir():
+            continue
+        init = slice_dir / "__init__.py"
+        if not init.is_file():
+            violations.append(f"feature slice ui/features/{name} is missing __init__.py")
+            continue
+        try:
+            tree = _parse_tree(init)
+        except (OSError, SyntaxError) as exc:
+            violations.append(f"ui/features/{name}/__init__.py: could not parse: {exc}")
+            continue
+        if not ast.get_docstring(tree):
+            violations.append(f"feature slice ui/features/{name} needs a package docstring")
+        for entry in entries:
+            if not (slice_dir / f"{entry}.py").is_file():
+                violations.append(
+                    f"registered feature entry ui/features/{name}/{entry}.py is missing"
+                )
+        for path in sorted(slice_dir.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(features_dir).as_posix()
+            try:
+                file_tree = _parse_tree(path)
+            except (OSError, SyntaxError) as exc:
+                violations.append(f"ui/features/{rel}: could not parse: {exc}")
+                continue
+            for node in ast.walk(file_tree):
+                modules: list[str] = []
+                if isinstance(node, ast.ImportFrom):
+                    modules.append(node.module or "")
+                elif isinstance(node, ast.Import):
+                    modules.extend(alias.name for alias in node.names)
+                for module in modules:
+                    if "main_window" in module:
+                        violations.append(
+                            f"ui/features/{rel} must not import main-window internals: {module}"
+                        )
+    return violations
+
+
 def rendering_layer_violations(ui_dir: Path) -> list[str]:
     """Rendering helpers may use Qt geometry/fonts only: no widgets or services."""
     violations: list[str] = []
@@ -564,6 +660,7 @@ def check_architecture(
         )
     )
     violations.extend(controller_layer_violations(ui_dir))
+    violations.extend(feature_slice_violations(ui_dir))
     violations.extend(rendering_layer_violations(ui_dir))
     violations.extend(contract_violations(src_dir))
     violations.extend(category_violations(root))

@@ -324,3 +324,11 @@ git add <变更文件>
 - 需要新增公开能力时，在控件 / 页面上提供语义明确的方法或属性（例如 `ImageBrowserWidget.card_keys` / `card_titles` / `activate_card`、`ImageViewerDialog.current_name_text`），并在迁移后保持同样的业务断言，不得删除断言、跳过测试或降低覆盖。
 - 私有引用计数由 `scripts/check_architecture.py::private_reference_violations` 从 `scripts/architecture_baseline.json` 逐文件守卫，只降不增：迁移后运行 `scripts/check_architecture.py --write-baseline` 下调基线并提交；少数像素 / 布局审计直接访问控件时须在测试内注明原因。
 - 试点迁移见 `tests/test_image_ui.py`（从 10 处私有引用降为 0，改走公开卡片契约与查看器公开名称）。
+
+
+## 10. UI 功能切片组织（U9）
+
+- 新 UI 功能一律放入 `src/media_library/ui/features/<feature>/`，切片内约定：页面 / 对话框 view、纯 Python viewmodel/state、命令 / 描述符、局部 helper、feature 专属测试分别归位；禁止再向平铺 `ui/` 顶层新增页面或对话框（`ui_layout_violations` 以平铺清单基线只减不增守卫）。
+- 每个切片必须有带说明的 `__init__.py`，对外只经稳定入口暴露页面 / surface / command 注册入口；在 `ui/features/__init__.py` 的字面量 `FEATURE_SLICES` 清单登记切片名与入口模块（如 `"demo": ("page",)`），不要只建目录不登记。
+- 依赖方向：切片可依赖 `ui/features/common` 与 `ui/features/shell` 的公开契约，不得导入 `main_window*` 私有实现；`check_architecture.py::feature_slice_violations` 校验清单一致性、入口文件存在、`__init__.py` 文档字符串与非法导入。
+- 现有 `common` / `images` / `mixed` / `shell` / `storage` / `theme` 切片保持并作为示例；旧平铺功能按“触碰即迁”逐步迁入，单次只迁一个功能，保留旧 imports / 测试兼容。测试示例见 `tests/test_feature_slices.py` 的临时 fake feature（只存在测试，不为示例写生产空壳）。

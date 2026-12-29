@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..backup import MetadataImportResult
 from ..bookmarks import Bookmark
 from ..categories import category_label_key
 from ..errors import ErrorInfo
@@ -519,8 +520,24 @@ class MainWindow(
             self._position_selection_bar()
         return super().eventFilter(watched, event)
 
+    def apply_metadata_import_result(self, result: object) -> bool:
+        """Refresh the host after metadata import; zero work when nothing changed."""
+        if not isinstance(result, MetadataImportResult) or not result.changed_item_ids:
+            return False
+        current = self._current_item
+        current_id = current.id if current is not None else None
+        self._reload_items(preserve_selection=True)
+        if current_id is not None:
+            refreshed = self._context.library.get_items_by_ids([current_id]).get(current_id)
+            if refreshed is not None:
+                self._selection_ctl.set_current_item(refreshed)
+                self._populate_detail(refreshed)
+        self._refresh_catalog_stats()
+        return True
+
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self._context, self)
+        dialog.metadataImported.connect(self.apply_metadata_import_result)
         exec_and_release(dialog)
 
     def _show_settings_error(self) -> None:

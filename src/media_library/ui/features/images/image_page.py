@@ -767,8 +767,8 @@ class ImageBrowserWidget(LibraryCardsPage):
                 allowed_item_ids=candidates,
                 description_override=description,
             )
-            exec_and_release(picker)
-            selected = picker.selected_item_ids()
+            accepted = exec_and_release(picker) == QDialog.DialogCode.Accepted
+            selected = picker.selected_item_ids() if accepted else []
             if not selected:
                 return
             added = self._context.collections.add_items(collection_id, selected)

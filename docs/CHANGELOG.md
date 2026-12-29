@@ -73,3 +73,5 @@
 - **v1.0.0（2026-12-15）**：阶段 1–10 完成——馆藏扫描、内嵌播放、游戏计时、元数据、标签、书签、整理移动、书签 / 备份、打包与自检。
 
 旧版本的逐项记录、完整测试数字和当时证据路径不再复制到本页；需要时查 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)、[ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md) 或 git 历史。
+
+- 功能切片与交互修复（2026-12-29，1.17.3 开发线，**尚未发布**：U9）：新增 `ui/features/__init__.py` 字面量 `FEATURE_SLICES` 清单声明各功能切片及公开入口模块，`scripts/check_architecture.py::feature_slice_violations` 校验切片清单一致、入口文件存在、包文档字符串及禁止切片导入 `main_window*` 私有实现；`docs/architecture/EXTENDING.md` §10 写入切片约定与 fake feature 示例（`tests/test_feature_slices.py` 3 项）。F-07：图片页与混合合集管理器的集合条目选择器仅在 `Accepted` 时读取 `selected_item_ids`，取消不再误写入；F-14：`SettingsDialog.metadataImported(result)` 在元数据导入成功后通知宿住，`MainWindow.apply_metadata_import_result()` 仅在 `changed_item_ids` 非空时刷新列表、当前详情与统计，无变更不触发刷新。新增 `tests/test_picker_metadata_refresh.py` 4 项；不改变数据库 / 设置 / 界面状态 schema、三语键（各 2,397）或源码版本。

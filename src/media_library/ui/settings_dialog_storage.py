@@ -32,6 +32,7 @@ class SettingsStorageMixin(QDialog):
         _storage_status_label: Any
         _sync_controls: Any
         _t: Any
+        metadataImported: Any
 
     # ------------------------------------------------------------------ task boundary
     def _ensure_storage_scope(self) -> TaskScope:
@@ -339,6 +340,7 @@ class SettingsStorageMixin(QDialog):
                         conflicts=result.skipped_conflicts,
                     )
                 )
+                self.metadataImported.emit(result)
 
             self._submit_storage_task(
                 key="settings.storage.import_metadata.apply",
