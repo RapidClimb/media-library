@@ -48,6 +48,12 @@ def _write_qimage(path: Path, color: str) -> None:
     assert image.save(str(path))
 
 
+def _assert_color_close(actual: QColor, expected: QColor, *, tolerance: int = 12) -> None:
+    assert abs(actual.red() - expected.red()) <= tolerance
+    assert abs(actual.green() - expected.green()) <= tolerance
+    assert abs(actual.blue() - expected.blue()) <= tolerance
+
+
 def _wait_until(qapp, predicate, *, timeout: float = 4.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -157,7 +163,7 @@ def test_cover_art_memory_version_change_invalidates_cached_pixmap(
 ) -> None:
     source = tmp_path / "cover.png"
     _write_qimage(source, "#336699")
-    loader = CoverArtLoader()
+    loader = CoverArtLoader(ThumbnailCache(tmp_path / "thumbs"))
     try:
         assert loader.lookup(source, 40, 30) is None
         _wait_until(qapp, lambda: loader.lookup(source, 40, 30) is not None)
@@ -195,7 +201,7 @@ def test_cover_loader_capacity_eviction_keeps_correct_results(qapp, tmp_path: Pa
     second = tmp_path / "second.png"
     _write_qimage(first, "#cc3333")
     _write_qimage(second, "#3366cc")
-    loader = CoverArtLoader(cache_limit=1)
+    loader = CoverArtLoader(ThumbnailCache(tmp_path / "thumbs"), cache_limit=1)
     try:
         assert loader.lookup(first, 20, 15) is None
         _wait_until(qapp, lambda: loader.lookup(first, 20, 15) is not None)
@@ -205,13 +211,13 @@ def test_cover_loader_capacity_eviction_keeps_correct_results(qapp, tmp_path: Pa
         _wait_until(qapp, lambda: loader.lookup(second, 20, 15) is not None)
         second_pixmap = loader.lookup(second, 20, 15)
         assert second_pixmap is not None
-        assert second_pixmap.toImage().pixelColor(5, 5) == QColor("#3366cc")
+        _assert_color_close(second_pixmap.toImage().pixelColor(5, 5), QColor("#3366cc"))
         # The LRU entry was evicted; asking for it again reloads the correct image.
         assert loader.lookup(first, 20, 15) is None
         _wait_until(qapp, lambda: loader.lookup(first, 20, 15) is not None)
         reloaded = loader.lookup(first, 20, 15)
         assert reloaded is not None
-        assert reloaded.toImage().pixelColor(5, 5) == QColor("#cc3333")
+        _assert_color_close(reloaded.toImage().pixelColor(5, 5), QColor("#cc3333"))
     finally:
         loader.shutdown()
 

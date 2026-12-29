@@ -60,7 +60,10 @@ def test_icon_button_pressed_state_wins_over_hover(qapp) -> None:
     host.show()
     qapp.processEvents()
     try:
-        QTest.mouseMove(button, QPoint(21, 21))
+        # Offscreen QTest mouse moves can lose hover when another top-level
+        # window is still active after earlier UI tests; set the same Qt hover
+        # attribute directly so this paint-precedence check stays deterministic.
+        button.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, True)
         qapp.processEvents()
         QTest.mousePress(button, Qt.MouseButton.LeftButton, pos=QPoint(21, 21))
         qapp.processEvents()

@@ -8,7 +8,7 @@
 
 ## 0. 当前基线
 
-- 数据库 schema **v26**、设置 schema **v13**、界面状态 schema **v2**、三语 locale 各 **2,397 keys**、完整备份格式 **v2**（兼容读取 v1）。
+- 数据库 schema **v26**、设置 schema **v13**、界面状态 schema **v2**、三语 locale 各 **2,401 keys**、完整备份格式 **v2**（兼容读取 v1）。
 - 数据库 v26 由阶段 1 的 D1 一次性建立；后续新增结构必须使用新的递增迁移，禁止再次发出 v26 迁移。
 - 三语文件：`src/media_library/locales/zh_CN.json`、`en.json`、`ja.json`；键集合与占位符必须完全一致。
 - 当前可用的源码级契约：

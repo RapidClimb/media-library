@@ -128,7 +128,7 @@ class _PdfPageSlot(QWidget):
         self.error_panel = QWidget(self)
         error_layout = QVBoxLayout(self.error_panel)
         error_layout.setContentsMargins(16, 16, 16, 16)
-        error_layout.setSpacing(10)
+        error_layout.setSpacing(_SPACING)
         error_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.error_label = QLabel(tr("reader.pdf.page_error"), self.error_panel)
         self.error_label.setObjectName("readerMessage")
