@@ -310,3 +310,17 @@ git add <变更文件>
 - `scripts\repo_metrics.py --write` 自动更新 `docs/STATUS.md` 的计数块；不要手改文件计数。
 - 任何门禁失败、已确认功能异常、未解决高风险或规格冲突都必须停下报告，不绕过门禁或降级方案。
 - 本指南本身由 `tests/test_extension_guide.py` 守卫：文档索引与相对链接、当前数据库 / 设置 / 界面状态 schema、locale key 数量、完整备份版本、分类能力与三语 key 都必须保持同步；`tests/test_architecture_guard.py` 与 `scripts/check_architecture.py --check` 守卫本指南所列的当前边界与基线只降不升。
+
+
+## 8. 卡片与列表绘制层（U6）
+
+- 纯几何、文本省略（`elide_text`）、网格卡片 / 全屏卡片 / 列表行布局、徽标与状态胶囊矩形、选中 / 焦点边框样式集中在 `ui/rendering/`，返回 dataclass 与 `QRectF`，只依赖 `PySide6.QtCore` / `PySide6.QtGui`。
+- Delegate / Widget 保留为壳：读取模型与状态、调用 `ui/rendering` 计算几何并绘制；不得在 `ui/rendering` 中导入 `QtWidgets`、业务服务、数据库或 `main_window*`（`check_architecture.py::rendering_layer_violations` 守卫）。
+- 新增卡片视觉或徽标时，先扩展 `ui/rendering` 的纯函数 / 数据类并补 `tests/test_renderer_layer.py` 的几何与省略测试，再由对应 Delegate / Widget 调用；保持三语 × 浅 / 深主题 × 100/125/150% 审计与大文件不直接拼装重复绘制逻辑。
+
+## 9. UI 测试去私有依赖（U11）
+
+- 测试优先通过 `tests/support/page_driver.py` 的 `PageDriver`、`ViewState` / `CommandSnapshot` 公开快照、公开命令 / 动作 id、`accessibleName` 与 `objectName` 边界断言业务语义；不再用 `window._xxx` / `dialog._xxx` / `page._xxx` 作为默认接口。
+- 需要新增公开能力时，在控件 / 页面上提供语义明确的方法或属性（例如 `ImageBrowserWidget.card_keys` / `card_titles` / `activate_card`、`ImageViewerDialog.current_name_text`），并在迁移后保持同样的业务断言，不得删除断言、跳过测试或降低覆盖。
+- 私有引用计数由 `scripts/check_architecture.py::private_reference_violations` 从 `scripts/architecture_baseline.json` 逐文件守卫，只降不增：迁移后运行 `scripts/check_architecture.py --write-baseline` 下调基线并提交；少数像素 / 布局审计直接访问控件时须在测试内注明原因。
+- 试点迁移见 `tests/test_image_ui.py`（从 10 处私有引用降为 0，改走公开卡片契约与查看器公开名称）。

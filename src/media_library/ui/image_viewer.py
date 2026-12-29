@@ -468,6 +468,10 @@ class ImageViewerDialog(CenteredDialog):
         for widget in self._overlays:
             widget.raise_()
 
+    def current_name_text(self) -> str:
+        """Public visible name of the image currently shown in the viewer."""
+        return self._name_label.text()
+
     def _update_name_label(self) -> None:
         if not hasattr(self, "_name_label"):
             return

@@ -241,7 +241,6 @@
     "test_image_compare.py": 38,
     "test_image_compare_ui.py": 6,
     "test_image_limits.py": 3,
-    "test_image_ui.py": 10,
     "test_image_viewer.py": 220,
     "test_import_drop.py": 21,
     "test_import_preview.py": 2,
@@ -315,5 +314,5 @@
     "ui_layout_audit.py": 3,
     "ui_reader_audit_scenes.py": 40
   },
-  "private_reference_total": 6398
+  "private_reference_total": 6388
 }

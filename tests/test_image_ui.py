@@ -45,30 +45,30 @@ def test_image_root_cards_album_layers_and_viewer_scope(qapp, tmp_path: Path, mo
     monkeypatch.setattr(ImageViewerDialog, "exec", fake_exec)
     try:
         # Root: uncollected image file + the collection card representing its folder.
-        root_ids = list(widget._grid_row_keys)
+        root_ids = list(widget.card_keys)
         assert any(key.startswith("item:") for key in root_ids)
         assert f"collection:{album.id}" in root_ids
 
-        widget._activate_card(f"collection:{album.id}")
+        widget.activate_card(f"collection:{album.id}")
         assert widget.current_album is not None
         assert widget.current_album.title == "旅行合集"
         assert widget.add_button.isVisible() is True
-        assert widget._grid_row_keys == [
-            next(key for key in widget._grid_row_keys if key.startswith("folder:"))
-        ]
+        assert widget.card_keys == (
+            next(key for key in widget.card_keys if key.startswith("folder:")),
+        )
 
         # Enter the folder: only its direct images are in the viewer loop.
-        folder_key = next(iter(widget._grid_row_keys))
-        widget._activate_card(folder_key)
+        folder_key = next(iter(widget.card_keys))
+        widget.activate_card(folder_key)
         assert [image.name for image in widget.current_album.images] == [
             "2.jpg",
             "10.jpg",
         ]
-        widget._activate_card("image:" + widget.current_album.images[1].path)
+        widget.activate_card("image:" + widget.current_album.images[1].path)
         assert len(seen) == 1
         assert seen[0].image_count == 2
         assert seen[0].current_index == 1
-        assert seen[0]._name_label.text() == "10.jpg"
+        assert seen[0].current_name_text() == "10.jpg"
 
         widget.go_back()
         assert widget.current_album.title == "旅行合集"
@@ -92,8 +92,8 @@ def test_image_root_filters_by_search_and_hidden_count(qapp, tmp_path: Path) -> 
         widget.refresh("")
         assert widget.hidden_button.isVisible() is True
         assert "1" in widget.hidden_button.text()
-        assert "solo" not in {item.title for item in widget._grid_model.items()}
-        assert f"collection:{album.id}" in widget._grid_row_keys
+        assert "solo" not in set(widget.card_titles)
+        assert f"collection:{album.id}" in widget.card_keys
     finally:
         widget.close()
         widget.deleteLater()
