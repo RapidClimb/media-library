@@ -11,6 +11,13 @@ from PySide6.QtGui import QColor, QImage
 from media_library.ui.cover_loader import CoverArtLoader
 
 
+class PassThroughThumbnails:
+    """Test provider: the fixture source is already a tiny safe thumbnail."""
+
+    def get_or_create(self, path):
+        return Path(path)
+
+
 def _wait_until(qapp, predicate, *, timeout: float = 4.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -32,6 +39,7 @@ def test_lookup_returns_immediately_and_loads_scaled_artwork_async(qapp, tmp_pat
     source = tmp_path / "cover.png"
     _write_image(source, "#336699")
     loader = CoverArtLoader()
+    loader.thumbnails = PassThroughThumbnails()  # type: ignore[assignment]
     target = QSize(40, 30)
     assert loader.lookup(source, target.width(), target.height()) is None
     _wait_until(
@@ -52,6 +60,7 @@ def test_revalidation_refreshes_changed_source_without_blocking_lookup(
     source = tmp_path / "cover.png"
     _write_image(source, "#cc3333")
     loader = CoverArtLoader(revalidate_seconds=0.01)
+    loader.thumbnails = PassThroughThumbnails()  # type: ignore[assignment]
     assert loader.lookup(source, 40, 30) is None
     _wait_until(qapp, lambda: loader.lookup(source, 40, 30) is not None)
     original = loader.lookup(source, 40, 30)
@@ -100,6 +109,7 @@ def test_lookup_scales_decode_by_device_pixel_ratio(qapp, tmp_path: Path) -> Non
     source = tmp_path / "cover.png"
     _write_image(source, "#336699")
     loader = CoverArtLoader()
+    loader.thumbnails = PassThroughThumbnails()  # type: ignore[assignment]
     assert loader.lookup(source, 40, 30, device_pixel_ratio=2.0) is None
     _wait_until(
         qapp,
@@ -118,6 +128,7 @@ def test_invalidate_one_source_keeps_other_cached_art_and_requests(qapp, tmp_pat
     _write_image(first, "#cc3333")
     _write_image(second, "#3366cc")
     loader = CoverArtLoader()
+    loader.thumbnails = PassThroughThumbnails()  # type: ignore[assignment]
     assert loader.lookup(first, 40, 30) is None
     assert loader.lookup(second, 40, 30) is None
     _wait_until(

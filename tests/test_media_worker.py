@@ -46,10 +46,17 @@ def test_w902_protocol_frames_validate_version_ops_and_limits() -> None:
     )
     assert bad_version["ok"] is False
     assert bad_version["error"]["code"] == "unsupported_version"
-    unknown = process_frame({"protocol_version": 1, "request_id": 2, "op": "eval", "params": {}})
+    unknown = process_frame(
+        {"protocol_version": PROTOCOL_VERSION, "request_id": 2, "op": "eval", "params": {}}
+    )
     assert unknown["ok"] is False
     assert unknown["error"]["code"] == "unknown_op"
-    invalid_id = process_frame({"protocol_version": 1, "request_id": True, "op": "ping"})
+    legacy = process_frame({"protocol_version": 1, "request_id": 3, "op": "ping", "params": {}})
+    assert legacy["ok"] is False
+    assert legacy["error"]["code"] == "unsupported_version"
+    invalid_id = process_frame(
+        {"protocol_version": PROTOCOL_VERSION, "request_id": True, "op": "ping"}
+    )
     assert invalid_id["error"]["code"] == "invalid_request"
 
 
@@ -152,8 +159,12 @@ def test_w902_start_failure_is_bounded_and_worker_error_is_typed() -> None:
 
 def test_w902_serve_returns_frames_for_valid_and_invalid_input() -> None:
     requests = io.BytesIO(
-        encode_frame({"protocol_version": 1, "request_id": 1, "op": "ping", "params": {}})
-        + encode_frame({"protocol_version": 1, "request_id": 2, "op": "unknown", "params": {}})
+        encode_frame(
+            {"protocol_version": PROTOCOL_VERSION, "request_id": 1, "op": "ping", "params": {}}
+        )
+        + encode_frame(
+            {"protocol_version": PROTOCOL_VERSION, "request_id": 2, "op": "unknown", "params": {}}
+        )
     )
     output = io.BytesIO()
     assert serve(requests, output) == 0
@@ -210,7 +221,7 @@ def test_w1_worker_rejects_reparse_paths(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(filesystem_module.os, "lstat", fake_lstat)
     response = process_frame(
         {
-            "protocol_version": 1,
+            "protocol_version": PROTOCOL_VERSION,
             "request_id": 1,
             "op": "parse_local_media",
             "params": {"path": str(nfo), "kind": "nfo_file"},

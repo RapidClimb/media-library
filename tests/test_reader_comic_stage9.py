@@ -438,6 +438,12 @@ def test_webtoon_resize_refreshes_cached_images_to_target_size(qapp, tmp_path, m
 
         _wait_webtoon_condition(dialog, qapp, fit_height_ready, label="height-fit images loaded")
         _assert_webtoon_cache_invariants(dialog)
+        _wait_webtoon_condition(
+            dialog,
+            qapp,
+            lambda: dialog.webtoon_pending_count() == 0,
+            label="prefetch decodes settled",
+        )
 
         c0 = completions
         _pump(qapp, 0.5)

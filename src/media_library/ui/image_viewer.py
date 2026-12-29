@@ -70,14 +70,14 @@ def _qimage_from_worker_payload(data: bytes) -> QImage:
 
 
 def load_qimage(path: Path) -> QImage:
-    """Decode an image in the W1 worker (EXIF orientation handled) into a QImage."""
+    """Decode an image losslessly in the W1 worker (EXIF + alpha preserved)."""
     from ..media_parse import decode_image_isolated
 
     return _qimage_from_worker_payload(decode_image_isolated(path, max_side=0))
 
 
 def load_qimage_preview(path: Path, max_side: int = 1600) -> QImage:
-    """Decode a fast bounded preview for very large images in the W1 worker."""
+    """Decode a bounded lossless preview in the W1 worker (alpha preserved)."""
     from ..media_parse import decode_image_isolated
 
     return _qimage_from_worker_payload(decode_image_isolated(path, max_side=max_side))

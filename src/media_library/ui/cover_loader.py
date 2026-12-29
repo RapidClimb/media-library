@@ -96,6 +96,27 @@ def _fit_image(image: QImage, width: int, height: int, fit: str) -> QImage | Non
     raise ValueError(f"Unknown cover fit mode: {fit!r}")
 
 
+_TRUSTED_ICON_MAX_BYTES = 4 * 1024 * 1024
+
+
+def _is_trusted_icon_source(source: Path) -> bool:
+    """True only for bundled brand assets or app-normalised bookmark icons."""
+    from .branding import BRANDING_DIR
+
+    try:
+        candidate = source.resolve()
+        if candidate.parent == BRANDING_DIR.resolve():
+            if candidate.suffix.lower() not in {".png", ".ico"}:
+                return False
+        elif candidate.parent.name == "bookmark_icons" and candidate.suffix.lower() == ".png":
+            pass
+        else:
+            return False
+        return candidate.stat().st_size <= _TRUSTED_ICON_MAX_BYTES
+    except OSError:
+        return False
+
+
 def decode_cover_art(
     source: Path,
     width: int,
@@ -105,18 +126,27 @@ def decode_cover_art(
     use_thumbnail: bool,
     thumbnails: ThumbnailCache | None,
 ) -> QImage | None:
-    """Decode and resize one cover/icon; safe to call from a worker thread."""
-    decode_path = source
-    if use_thumbnail and thumbnails is not None:
+    """Decode and resize one cover/icon; safe to call from a worker thread.
+
+    Collection covers always decode the bounded thumbnail produced by the
+    worker; a missing/failed thumbnail never falls back to Qt decoding the
+    original media.  ``use_thumbnail=False`` is reserved for small trusted
+    bundled/bookmark icons.
+    """
+    if use_thumbnail:
+        if thumbnails is None:
+            return None
         try:
             thumbnail = thumbnails.get_or_create(source)
         except Exception:
             logger.debug("Could not prepare cover thumbnail for %s", source, exc_info=True)
-            thumbnail = None
-        if thumbnail is not None:
-            decode_path = Path(thumbnail)
-    image = QImage(str(decode_path))
-    if image.isNull() and decode_path != source:
+            return None
+        if thumbnail is None:
+            return None
+        image = QImage(str(Path(thumbnail)))
+    else:
+        if not _is_trusted_icon_source(source):
+            return None
         image = QImage(str(source))
     if image.isNull():
         return None

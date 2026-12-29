@@ -9,9 +9,8 @@ it is *not* an OS permission sandbox.
 
 from __future__ import annotations
 
-import json
-import struct
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -33,13 +32,24 @@ from .text_sources import (
     SourceUnsupported,
     extract_source,
 )
+from .worker_protocol import (
+    MAX_COMIC_PAGE_OUTPUT_BYTES,
+    MAX_CONTROL_HEADER_BYTES,
+    MAX_IMAGE_OUTPUT_BYTES,
+    MAX_SMALL_IMAGE_OUTPUT_BYTES,
+    MAX_TEXT_OUTPUT_BYTES,
+    MAX_THUMBNAIL_OUTPUT_BYTES,
+    MAX_TXT_RESULT_BYTES,
+    PROTOCOL_VERSION,
+    FrameError,
+    decode_packet,
+    encode_packet,
+    max_binary_bytes_for_op,
+)
 
-PROTOCOL_VERSION = 1
-MAX_REQUEST_FRAME_BYTES = 1 * 1024 * 1024
-MAX_RESPONSE_FRAME_BYTES = 16 * 1024 * 1024
+MAX_REQUEST_FRAME_BYTES = MAX_CONTROL_HEADER_BYTES
+MAX_RESPONSE_FRAME_BYTES = MAX_CONTROL_HEADER_BYTES
 MAX_PATH_CHARS = 4096
-# Leave headroom for base64 (4/3) and JSON framing inside the 16 MiB response frame.
-_IMAGE_PAYLOAD_BYTES = 9 * 1024 * 1024
 _QT_APP: Any = None
 ALLOWED_OPS = frozenset(
     {
@@ -62,38 +72,23 @@ ALLOWED_OPS = frozenset(
 )
 
 
-class FrameError(ValueError):
-    """Malformed or oversized protocol frame."""
+@dataclass(frozen=True, slots=True)
+class BinaryResult:
+    """Operation result split into JSON metadata and a raw binary tail."""
+
+    result: dict[str, Any]
+    binary: bytes = b""
 
 
 def encode_frame(message: dict[str, Any]) -> bytes:
-    payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(payload) > MAX_RESPONSE_FRAME_BYTES:
-        raise FrameError("response frame exceeds protocol limit")
-    return struct.pack(">I", len(payload)) + payload
+    return encode_packet(message)
 
 
 def decode_frame(
     stream: BinaryIO, *, max_bytes: int = MAX_REQUEST_FRAME_BYTES
 ) -> dict[str, Any] | None:
-    header = stream.read(4)
-    if not header:
-        return None
-    if len(header) != 4:
-        raise FrameError("truncated frame header")
-    (length,) = struct.unpack(">I", header)
-    if length <= 0 or length > max_bytes:
-        raise FrameError("invalid frame length")
-    payload = stream.read(length)
-    if len(payload) != length:
-        raise FrameError("truncated frame payload")
-    try:
-        message = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise FrameError("frame is not valid UTF-8 JSON") from exc
-    if not isinstance(message, dict):
-        raise FrameError("frame message must be an object")
-    return message
+    packet = decode_packet(stream, max_control_bytes=max_bytes, max_binary_bytes=0)
+    return None if packet is None else packet[0]
 
 
 def _path_param(params: dict[str, Any], key: str = "path") -> Path:
@@ -117,23 +112,34 @@ def _int_param(params: dict[str, Any], key: str, default: int, minimum: int, max
     return value
 
 
-def serialize_book(content: BookContent) -> dict[str, Any]:
-    return {
+def serialize_book(content: BookContent) -> BinaryResult:
+    chapters: list[dict[str, Any]] = []
+    chunks: list[bytes] = []
+    total = 0
+    for chapter in content.chapters:
+        encoded = chapter.text.encode("utf-8")
+        total += len(encoded)
+        if total > MAX_TXT_RESULT_BYTES:
+            raise ReaderError("文本结果超过了安全传输上限")
+        chapters.append({"title": chapter.title, "text_length": len(encoded)})
+        chunks.append(encoded)
+    result = {
         "path": str(content.path),
         "kind": content.kind,
         "title": content.title,
-        "chapters": [
-            {"title": chapter.title, "text": chapter.text} for chapter in content.chapters
-        ],
+        "chapters": chapters,
         "pages": list(content.pages),
         "toc": [
             {"title": entry.title, "chapter": entry.chapter, "level": entry.level}
             for entry in content.toc
         ],
     }
+    return BinaryResult(result, b"".join(chunks))
 
 
-def deserialize_book(data: dict[str, Any], *, fallback_path: Path) -> BookContent:
+def deserialize_book(
+    data: dict[str, Any], binary: bytes = b"", *, fallback_path: Path
+) -> BookContent:
     if not isinstance(data, dict):
         raise ValueError("book result must be an object")
     path_value = data.get("path")
@@ -151,11 +157,25 @@ def deserialize_book(data: dict[str, Any], *, fallback_path: Path) -> BookConten
         or not isinstance(toc_raw, list)
     ):
         raise ValueError("book collections are invalid")
-    chapters = tuple(
-        BookChapter(title=str(item["title"]), text=str(item["text"]))
-        for item in chapters_raw
-        if isinstance(item, dict) and "title" in item and "text" in item
-    )
+    chapters: list[BookChapter] = []
+    offset = 0
+    for item in chapters_raw:
+        if not isinstance(item, dict) or "title" not in item:
+            raise ValueError("book chapter entry is invalid")
+        length = item.get("text_length")
+        if isinstance(length, bool) or not isinstance(length, int) or length < 0:
+            raise ValueError("book chapter length is invalid")
+        end = offset + length
+        if end > len(binary):
+            raise ValueError("book text payload is truncated")
+        try:
+            text = binary[offset:end].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("book text payload is not valid UTF-8") from exc
+        chapters.append(BookChapter(title=str(item["title"]), text=text))
+        offset = end
+    if offset != len(binary):
+        raise ValueError("book text payload length mismatch")
     toc = tuple(
         TocEntry(
             title=str(item["title"]), chapter=int(item["chapter"]), level=int(item.get("level", 0))
@@ -167,7 +187,7 @@ def deserialize_book(data: dict[str, Any], *, fallback_path: Path) -> BookConten
         path=path,
         kind=kind,
         title=title,
-        chapters=chapters,
+        chapters=tuple(chapters),
         pages=tuple(str(page) for page in pages_raw),
         toc=toc,
     )
@@ -239,37 +259,55 @@ def _ensure_offscreen_qt_app() -> None:
     _QT_APP = app
 
 
-def _encode_image_payload(image: Any) -> dict[str, Any]:
-    """Encode a Pillow image as lossless PNG, falling back to bounded JPEG."""
-    import base64
+def _encode_image_payload(image: Any) -> BinaryResult:
+    """Encode a decoded Pillow image as lossless PNG preserving alpha."""
     import io
-
-    from PIL import Image
 
     rgba = image.convert("RGBA")
     width, height = rgba.size
     buffer = io.BytesIO()
     rgba.save(buffer, "PNG", compress_level=1)
     data = buffer.getvalue()
-    mime = "png"
-    if len(data) > _IMAGE_PAYLOAD_BYTES:
-        rgb = Image.new("RGB", (width, height), (255, 255, 255))
-        rgb.paste(rgba.convert("RGB"), mask=rgba.getchannel("A"))
-        for quality in (92, 82):
-            buffer = io.BytesIO()
-            rgb.save(buffer, "JPEG", quality=quality, subsampling=0)
-            data = buffer.getvalue()
-            mime = "jpeg"
-            if len(data) <= _IMAGE_PAYLOAD_BYTES:
-                break
-        if len(data) > _IMAGE_PAYLOAD_BYTES:
-            raise ValueError("image payload exceeds response limit")
-    return {
-        "data": base64.b64encode(data).decode("ascii"),
-        "mime": mime,
-        "width": int(width),
-        "height": int(height),
-    }
+    if len(data) > MAX_IMAGE_OUTPUT_BYTES:
+        raise ReaderError("图片解码结果超过安全上限")
+    return BinaryResult(
+        {"mime": "png", "width": int(width), "height": int(height)},
+        data,
+    )
+
+
+def _decode_comic_page_result(
+    path: Path, page: str, limits: ComicArchiveLimits | None, max_pixels: int
+) -> BinaryResult:
+    """Decode one archive page safely in the worker; return lossless PNG bytes."""
+    import io
+
+    from PIL import ImageOps
+
+    from .image_decode import open_image_bounded
+    from .image_plugins import register_image_plugins
+
+    raw = read_comic_page(path, page, limits=limits)
+    try:
+        register_image_plugins()
+        with open_image_bounded(io.BytesIO(raw), max_pixels=max_pixels) as source_image:
+            image = ImageOps.exif_transpose(source_image)
+            image.load()
+            rgba = image.convert("RGBA")
+    except ImageTooLargeError:
+        raise
+    except Exception as exc:
+        raise ReaderError("漫画页面图像数据损坏或格式不受支持") from exc
+    width, height = rgba.size
+    buffer = io.BytesIO()
+    rgba.save(buffer, "PNG", compress_level=1)
+    output = buffer.getvalue()
+    if len(output) > MAX_COMIC_PAGE_OUTPUT_BYTES:
+        raise ReaderError("漫画页面解码结果超过安全上限")
+    return BinaryResult(
+        {"mime": "png", "width": int(width), "height": int(height)},
+        output,
+    )
 
 
 def _pdf_issue(path: Path) -> str | None:
@@ -318,7 +356,9 @@ def _pdf_probe(path: Path) -> dict[str, Any]:
         document.close()
 
 
-def _pdf_render_page(path: Path, page: int, width: int, height: int) -> dict[str, Any]:
+def _pdf_render_page(
+    path: Path, page: int, width: int, height: int
+) -> dict[str, Any] | BinaryResult:
     try:
         _ensure_offscreen_qt_app()
         from PySide6.QtCore import QSize
@@ -352,14 +392,13 @@ def _pdf_render_page(path: Path, page: int, width: int, height: int) -> dict[str
         )
         rgb = PILImage.new("RGB", (image_width, image_height), (255, 255, 255))
         rgb.paste(rgba_image.convert("RGB"), mask=rgba_image.getchannel("A"))
-        payload = _encode_image_payload(rgb.convert("RGBA"))
-        payload["status"] = "ok"
-        return payload
+        encoded = _encode_image_payload(rgb.convert("RGBA"))
+        return BinaryResult({"status": "ok", **encoded.result}, encoded.binary)
     finally:
         document.close()
 
 
-def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any]:
+def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any] | BinaryResult:
     if op == "ping":
         return {"pong": True}
     if op == "load_book":
@@ -373,20 +412,20 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(relative_path, str) or len(relative_path) > 1024:
             raise ValueError("invalid relative_path")
         max_bytes = _int_param(params, "max_bytes", MAX_TEXT_FILE_BYTES, 1, MAX_TEXT_FILE_BYTES)
-        return {
-            "text": extract_source(path, kind, relative_path=relative_path, max_bytes=max_bytes)
-        }
+        text = extract_source(path, kind, relative_path=relative_path, max_bytes=max_bytes)
+        encoded = text.encode("utf-8")
+        if len(encoded) > MAX_TEXT_OUTPUT_BYTES:
+            raise ReaderError("文本结果超过了安全传输上限")
+        return BinaryResult({"text_length": len(encoded)}, encoded)
     if op == "read_comic_page":
         path = _path_param(params)
         page = params.get("page")
         if not isinstance(page, str) or not page or len(page) > 1024:
             raise ValueError("invalid comic page")
-        data = read_comic_page(path, page, limits=_comic_limits(params))
-        import base64
-
-        return {"data": base64.b64encode(data).decode("ascii")}
+        return _decode_comic_page_result(
+            path, page, _comic_limits(params), _max_pixels_param(params)
+        )
     if op == "render_thumbnail":
-        import base64
         import io
 
         from PIL import Image, ImageOps
@@ -404,9 +443,9 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any]:
             buffer = io.BytesIO()
             image.save(buffer, "JPEG", quality=84, optimize=True)
         data = buffer.getvalue()
-        if len(data) > 4 * 1024 * 1024:
+        if len(data) > MAX_THUMBNAIL_OUTPUT_BYTES:
             raise ValueError("thumbnail output exceeds size limit")
-        return {"data": base64.b64encode(data).decode("ascii")}
+        return BinaryResult({"mime": "jpeg"}, data)
     if op == "parse_local_media":
         from .metadata.local_sources import (
             MAX_LRC_BYTES,
@@ -556,7 +595,6 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("pdf render area exceeds limit")
         return _pdf_render_page(path, page, width, height)
     if op == "normalize_cover":
-        import base64
         import io
 
         from PIL import Image
@@ -578,11 +616,10 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any]:
             buffer = io.BytesIO()
             converted.save(buffer, "JPEG", quality=quality)
         data = buffer.getvalue()
-        if len(data) > 2 * 1024 * 1024:
+        if len(data) > MAX_SMALL_IMAGE_OUTPUT_BYTES:
             raise ValueError("cover output exceeds response limit")
-        return {"data": base64.b64encode(data).decode("ascii")}
+        return BinaryResult({"mime": "jpeg"}, data)
     if op == "bookmark_icon":
-        import base64
         import io
 
         from PIL import Image
@@ -602,9 +639,9 @@ def handle_request(op: str, params: dict[str, Any]) -> dict[str, Any]:
             buffer = io.BytesIO()
             converted.save(buffer, "PNG")
         data = buffer.getvalue()
-        if len(data) > 2 * 1024 * 1024:
+        if len(data) > MAX_SMALL_IMAGE_OUTPUT_BYTES:
             raise ValueError("icon output exceeds response limit")
-        return {"data": base64.b64encode(data).decode("ascii")}
+        return BinaryResult({"mime": "png"}, data)
     raise LookupError(f"unknown op: {op}")
 
 
@@ -631,55 +668,61 @@ def _error_payload(exc: BaseException) -> dict[str, Any]:
     return payload
 
 
-def process_frame(message: dict[str, Any]) -> dict[str, Any]:
-    request_id = message.get("request_id")
-    if isinstance(request_id, bool) or not isinstance(request_id, int) or request_id < 0:
-        return {
-            "request_id": None,
+def _error_response(
+    request_id: int | None, code: str, kind: str, detail: str
+) -> tuple[dict[str, Any], bytes]:
+    return (
+        {
+            "request_id": request_id,
             "protocol_version": PROTOCOL_VERSION,
             "ok": False,
-            "error": {
-                "code": "invalid_request",
-                "kind": "ValueError",
-                "detail": "invalid request_id",
-            },
-        }
+            "error": {"code": code, "kind": kind, "detail": detail},
+        },
+        b"",
+    )
+
+
+def process_request(message: dict[str, Any]) -> tuple[dict[str, Any], bytes]:
+    request_id = message.get("request_id")
+    if isinstance(request_id, bool) or not isinstance(request_id, int) or request_id < 0:
+        return _error_response(None, "invalid_request", "ValueError", "invalid request_id")
+    if message.get("protocol_version") != PROTOCOL_VERSION:
+        return _error_response(
+            request_id, "unsupported_version", "ValueError", "unsupported protocol version"
+        )
+    op = message.get("op")
+    params = message.get("params", {})
+    if not isinstance(op, str) or not isinstance(params, dict):
+        return _error_response(
+            request_id, "invalid_request", "ValueError", "op and params are required"
+        )
+    if op not in ALLOWED_OPS:
+        return _error_response(request_id, "unknown_op", "LookupError", "unknown operation")
     response: dict[str, Any] = {
         "request_id": request_id,
         "protocol_version": PROTOCOL_VERSION,
         "ok": False,
     }
-    if message.get("protocol_version") != PROTOCOL_VERSION:
-        response["error"] = {
-            "code": "unsupported_version",
-            "kind": "ValueError",
-            "detail": "unsupported protocol version",
-        }
-        return response
-    op = message.get("op")
-    params = message.get("params", {})
-    if not isinstance(op, str) or not isinstance(params, dict):
-        response["error"] = {
-            "code": "invalid_request",
-            "kind": "ValueError",
-            "detail": "op and params are required",
-        }
-        return response
-    if op not in ALLOWED_OPS:
-        response["error"] = {
-            "code": "unknown_op",
-            "kind": "LookupError",
-            "detail": "unknown operation",
-        }
-        return response
     try:
-        result = handle_request(op, params)
+        raw = handle_request(op, params)
     except Exception as exc:  # error boundary: return typed failure, never crash
         response["error"] = _error_payload(exc)
-        return response
+        return response, b""
+    if isinstance(raw, BinaryResult):
+        result, binary = raw.result, raw.binary
+        if len(binary) > max_binary_bytes_for_op(op):
+            response["error"] = _error_payload(ReaderError("结果超过安全传输上限"))
+            return response, b""
+    else:
+        result, binary = raw, b""
     response["ok"] = True
     response["result"] = result
-    return response
+    response["binary_length"] = len(binary)
+    return response, binary
+
+
+def process_frame(message: dict[str, Any]) -> dict[str, Any]:
+    return process_request(message)[0]
 
 
 def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
@@ -687,11 +730,15 @@ def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
     output_stream = stdout if stdout is not None else sys.stdout.buffer
     while True:
         try:
-            message = decode_frame(input_stream)
+            packet = decode_packet(
+                input_stream,
+                max_control_bytes=MAX_CONTROL_HEADER_BYTES,
+                max_binary_bytes=0,
+            )
         except FrameError:
             try:
                 output_stream.write(
-                    encode_frame(
+                    encode_packet(
                         {
                             "request_id": None,
                             "protocol_version": PROTOCOL_VERSION,
@@ -708,23 +755,20 @@ def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
             except OSError, FrameError:
                 pass
             return 2
-        if message is None:
+        if packet is None:
             return 0
-        response = process_frame(message)
+        message, _request_binary = packet
+        response, binary = process_request(message)
         try:
-            frame = encode_frame(response)
+            frame = encode_packet(response, binary)
         except FrameError:
-            response = {
-                "request_id": response.get("request_id"),
-                "protocol_version": PROTOCOL_VERSION,
-                "ok": False,
-                "error": {
-                    "code": "response_too_large",
-                    "kind": "ValueError",
-                    "detail": "response exceeds frame limit",
-                },
-            }
-            frame = encode_frame(response)
+            response, binary = _error_response(
+                response.get("request_id"),
+                "response_too_large",
+                "ValueError",
+                "response exceeds frame limit",
+            )
+            frame = encode_packet(response, binary)
         try:
             output_stream.write(frame)
             output_stream.flush()

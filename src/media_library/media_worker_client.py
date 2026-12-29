@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import atexit
-import base64
 import logging
 import os
 import subprocess
@@ -15,17 +14,18 @@ from pathlib import Path
 from typing import Any
 
 from .image_decode import ImageTooLargeError
-from .media_worker import (
-    MAX_REQUEST_FRAME_BYTES,
-    MAX_RESPONSE_FRAME_BYTES,
-    PROTOCOL_VERSION,
-    FrameError,
-    deserialize_book,
-    encode_frame,
-)
+from .media_worker import PROTOCOL_VERSION, deserialize_book
 from .reader_comic import ComicArchiveLimits, ComicProbeResult
 from .reader_models import BookContent, ReaderError
 from .text_sources import SourceTooLarge, SourceUnsupported
+from .worker_protocol import (
+    MAX_CONTROL_HEADER_BYTES,
+    FrameError,
+    binary_length_from_control,
+    encode_packet,
+    max_binary_bytes_for_op,
+    parse_control_header,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -199,57 +199,64 @@ class MediaWorkerClient:
                         pass
 
     def _read_response_locked(
-        self, process: subprocess.Popen[bytes], request_id: int
-    ) -> dict[str, Any]:
+        self, process: subprocess.Popen[bytes], request_id: int, op: str
+    ) -> tuple[dict[str, Any], bytes]:
         assert process.stdout is not None
         deadline = time.monotonic() + self._timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self._terminate_locked()
-                raise MediaWorkerError("media worker request timed out", code="timeout")
-            completed = _read_exact_with_deadline(process.stdout, 4, remaining)
-            if completed is None:
-                timed_out = time.monotonic() >= deadline
-                self._terminate_locked()
-                if timed_out:
-                    raise MediaWorkerError("media worker request timed out", code="timeout")
-                raise MediaWorkerError("media worker closed the connection", code="worker_exited")
-            (length,) = _unpack_length(completed)
-            if length <= 0 or length > MAX_RESPONSE_FRAME_BYTES:
-                self._terminate_locked()
-                raise MediaWorkerError("invalid worker response frame", code="protocol_error")
-            payload_timeout = max(0.05, deadline - time.monotonic())
-            payload = _read_exact_with_deadline(process.stdout, length, payload_timeout)
-            if payload is None:
-                timed_out = time.monotonic() >= deadline
-                self._terminate_locked()
-                if timed_out:
-                    raise MediaWorkerError("media worker request timed out", code="timeout")
-                raise MediaWorkerError("media worker response truncated", code="worker_exited")
-            try:
-                import json
 
-                response = json.loads(payload.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError) as exc:
-                self._terminate_locked()
-                raise MediaWorkerError(
-                    "invalid worker response JSON", code="protocol_error"
-                ) from exc
-            if not isinstance(response, dict):
-                self._terminate_locked()
-                raise MediaWorkerError("worker response must be an object", code="protocol_error")
-            if response.get("request_id") != request_id:
-                self._terminate_locked()
-                raise MediaWorkerError("worker response id mismatch", code="protocol_error")
-            if response.get("protocol_version") != PROTOCOL_VERSION:
-                self._terminate_locked()
-                raise MediaWorkerError("worker protocol version mismatch", code="protocol_error")
-            return response
+        def remaining_timeout(message: str, code: str) -> MediaWorkerError:
+            timed_out = time.monotonic() >= deadline
+            self._terminate_locked()
+            if timed_out:
+                return MediaWorkerError("media worker request timed out", code="timeout")
+            return MediaWorkerError(message, code=code)
 
-    def request(
-        self, op: str, params: Mapping[str, Any] | None = None, *, timeout: float | None = None
-    ) -> Any:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise remaining_timeout("media worker request timed out", "timeout")
+        header = _read_exact_with_deadline(process.stdout, 4, remaining)
+        if header is None:
+            raise remaining_timeout("media worker closed the connection", "worker_exited")
+        (length,) = _unpack_length(header)
+        if length <= 0 or length > MAX_CONTROL_HEADER_BYTES:
+            self._terminate_locked()
+            raise MediaWorkerError("invalid worker response frame", code="protocol_error")
+        header_timeout = max(0.05, deadline - time.monotonic())
+        payload = _read_exact_with_deadline(process.stdout, length, header_timeout)
+        if payload is None:
+            raise remaining_timeout("media worker response truncated", "worker_exited")
+        try:
+            response = parse_control_header(payload)
+            binary_length = binary_length_from_control(
+                response, max_binary_bytes=max_binary_bytes_for_op(op)
+            )
+        except FrameError as exc:
+            self._terminate_locked()
+            raise MediaWorkerError("invalid worker response header", code="protocol_error") from exc
+        if not response.get("ok") and binary_length:
+            self._terminate_locked()
+            raise MediaWorkerError("error response has binary payload", code="protocol_error")
+        binary = b""
+        if binary_length:
+            binary_timeout = max(0.05, deadline - time.monotonic())
+            binary = _read_exact_with_deadline(process.stdout, binary_length, binary_timeout) or b""
+            if len(binary) != binary_length:
+                raise remaining_timeout("media worker response truncated", "worker_exited")
+        if response.get("request_id") != request_id:
+            self._terminate_locked()
+            raise MediaWorkerError("worker response id mismatch", code="protocol_error")
+        if response.get("protocol_version") != PROTOCOL_VERSION:
+            self._terminate_locked()
+            raise MediaWorkerError("worker protocol version mismatch", code="protocol_error")
+        return response, binary
+
+    def _request_packet(
+        self,
+        op: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> tuple[Any, bytes]:
         with self._lock:
             self._ensure_started_locked()
             process = self._process
@@ -264,12 +271,10 @@ class MediaWorkerClient:
                 "params": dict(params or {}),
             }
             try:
-                frame = encode_frame(message)
+                frame = encode_packet(message)
             except FrameError as exc:
                 self._terminate_locked()
                 raise MediaWorkerError(str(exc), code="protocol_error") from exc
-            if len(frame) - 4 > MAX_REQUEST_FRAME_BYTES:
-                raise MediaWorkerError("request frame too large", code="protocol_error")
             previous_timeout = self._timeout
             if timeout is not None:
                 self._timeout = max(0.05, float(timeout))
@@ -282,12 +287,18 @@ class MediaWorkerClient:
                     raise MediaWorkerError(
                         "media worker pipe closed", code="worker_exited"
                     ) from exc
-                response = self._read_response_locked(process, request_id)
+                response, binary = self._read_response_locked(process, request_id, op)
             finally:
                 self._timeout = previous_timeout
             if not response.get("ok"):
                 _raise_remote_error(response.get("error"))
-            return response.get("result")
+            return response.get("result"), binary
+
+    def request(
+        self, op: str, params: Mapping[str, Any] | None = None, *, timeout: float | None = None
+    ) -> Any:
+        result, _binary = self._request_packet(op, params, timeout=timeout)
+        return result
 
     def ping(self, *, timeout: float | None = None) -> bool:
         result = self.request("ping", timeout=timeout)
@@ -295,10 +306,15 @@ class MediaWorkerClient:
 
     def load_book(self, path: Path | str, *, timeout: float | None = None) -> BookContent:
         target = Path(path)
-        result = self.request("load_book", {"path": str(target.resolve())}, timeout=timeout)
+        result, binary = self._request_packet(
+            "load_book", {"path": _path_arg(path)}, timeout=timeout
+        )
         if not isinstance(result, dict):
             raise MediaWorkerError("invalid book result", code="protocol_error")
-        return deserialize_book(result, fallback_path=target)
+        try:
+            return deserialize_book(result, binary, fallback_path=target)
+        except ValueError as exc:
+            raise MediaWorkerError(str(exc), code="protocol_error") from exc
 
     def extract_source(
         self,
@@ -310,16 +326,19 @@ class MediaWorkerClient:
         timeout: float | None = None,
     ) -> str:
         params: dict[str, Any] = {
-            "path": str(Path(path).resolve()),
+            "path": _path_arg(path),
             "kind": kind,
             "relative_path": relative_path,
         }
         if max_bytes is not None:
             params["max_bytes"] = int(max_bytes)
-        result = self.request("extract_source", params, timeout=timeout)
-        if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+        result, binary = self._request_packet("extract_source", params, timeout=timeout)
+        if not isinstance(result, dict) or result.get("text_length") != len(binary):
             raise MediaWorkerError("invalid text result", code="protocol_error")
-        return str(result["text"])
+        try:
+            return binary.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise MediaWorkerError("invalid text payload", code="protocol_error") from exc
 
     def read_comic_page(
         self,
@@ -329,16 +348,14 @@ class MediaWorkerClient:
         limits: ComicArchiveLimits | None = None,
         timeout: float | None = None,
     ) -> bytes:
-        params: dict[str, Any] = {"path": str(Path(path).resolve()), "page": page}
+        params: dict[str, Any] = {"path": _path_arg(path), "page": page}
         if limits is not None:
             params["limits"] = _limits_payload(limits)
-        result = self.request("read_comic_page", params, timeout=timeout)
-        if not isinstance(result, dict) or not isinstance(result.get("data"), str):
-            raise MediaWorkerError("invalid comic page result", code="protocol_error")
-        try:
-            return base64.b64decode(result["data"], validate=True)
-        except ValueError as exc:
-            raise MediaWorkerError("invalid comic page payload", code="protocol_error") from exc
+        result, binary = self._request_packet("read_comic_page", params, timeout=timeout)
+        data, mime, _width, _height = _image_result(result, binary, "read_comic_page")
+        if mime != "png":
+            raise MediaWorkerError("invalid comic page mime", code="protocol_error")
+        return data
 
     def probe_comic_pages(
         self,
@@ -348,7 +365,7 @@ class MediaWorkerClient:
         limits: ComicArchiveLimits | None = None,
         timeout: float | None = None,
     ) -> ComicProbeResult:
-        params: dict[str, Any] = {"path": str(Path(path).resolve()), "pages": list(pages)}
+        params: dict[str, Any] = {"path": _path_arg(path), "pages": list(pages)}
         if limits is not None:
             params["limits"] = _limits_payload(limits)
         result = self.request("probe_comic_pages", params, timeout=timeout)
@@ -383,31 +400,25 @@ class MediaWorkerClient:
         max_height: int = 270,
         timeout: float | None = None,
     ) -> bytes:
-        result = self.request(
+        result, binary = self._request_packet(
             "render_thumbnail",
             {
-                "path": str(Path(path).resolve()),
+                "path": _path_arg(path),
                 "max_width": int(max_width),
                 "max_height": int(max_height),
             },
             timeout=timeout,
         )
-        if not isinstance(result, dict) or not isinstance(result.get("data"), str):
+        if not isinstance(result, dict) or result.get("mime") != "jpeg" or not binary:
             raise MediaWorkerError("invalid thumbnail result", code="protocol_error")
-        try:
-            data = base64.b64decode(result["data"], validate=True)
-        except ValueError as exc:
-            raise MediaWorkerError("invalid thumbnail payload", code="protocol_error") from exc
-        if len(data) > 4 * 1024 * 1024:
-            raise MediaWorkerError("thumbnail payload too large", code="protocol_error")
-        return data
+        return binary
 
     def parse_local_media(
         self, path: Path | str, kind: str, *, timeout: float | None = None
     ) -> dict[str, Any] | None:
         result = self.request(
             "parse_local_media",
-            {"path": str(Path(path).resolve()), "kind": kind},
+            {"path": _path_arg(path), "kind": kind},
             timeout=timeout,
         )
         if not isinstance(result, dict):
@@ -427,7 +438,7 @@ class MediaWorkerClient:
     def read_lrc(
         self, path: Path | str, *, timeout: float | None = None
     ) -> list[tuple[float, str]]:
-        result = self.request("read_lrc", {"path": str(Path(path).resolve())}, timeout=timeout)
+        result = self.request("read_lrc", {"path": _path_arg(path)}, timeout=timeout)
         if not isinstance(result, dict) or not isinstance(result.get("lines"), list):
             raise MediaWorkerError("invalid lyrics result", code="protocol_error")
         raw_lines = result["lines"]
@@ -454,16 +465,16 @@ class MediaWorkerClient:
         max_pixels: int = 48_000_000,
         timeout: float | None = None,
     ) -> tuple[bytes, str]:
-        result = self.request(
+        result, binary = self._request_packet(
             "decode_image",
             {
-                "path": str(Path(path).resolve()),
+                "path": _path_arg(path),
                 "max_side": int(max_side),
                 "max_pixels": int(max_pixels),
             },
             timeout=timeout,
         )
-        data, mime, _width, _height = _image_result(result, "decode_image")
+        data, mime, _width, _height = _image_result(result, binary, "decode_image")
         return data, mime
 
     def image_dhash(
@@ -475,7 +486,7 @@ class MediaWorkerClient:
     ) -> tuple[int, tuple[int, int]]:
         result = self.request(
             "image_dhash",
-            {"path": str(Path(path).resolve()), "max_pixels": int(max_pixels)},
+            {"path": _path_arg(path), "max_pixels": int(max_pixels)},
             timeout=timeout,
         )
         if (
@@ -499,7 +510,7 @@ class MediaWorkerClient:
         result = self.request(
             "scan_pages",
             {
-                "path": str(Path(path).resolve()),
+                "path": _path_arg(path),
                 "format": page_format,
                 "limits": dict(limits),
             },
@@ -510,7 +521,7 @@ class MediaWorkerClient:
         return result
 
     def pdf_probe(self, path: Path | str, *, timeout: float | None = None) -> dict[str, Any]:
-        result = self.request("pdf_probe", {"path": str(Path(path).resolve())}, timeout=timeout)
+        result = self.request("pdf_probe", {"path": _path_arg(path)}, timeout=timeout)
         if not isinstance(result, dict) or not isinstance(result.get("status"), str):
             raise MediaWorkerError("invalid pdf probe result", code="protocol_error")
         return result
@@ -524,10 +535,10 @@ class MediaWorkerClient:
         height: int,
         timeout: float | None = None,
     ) -> tuple[bytes, str] | None:
-        result = self.request(
+        result, binary = self._request_packet(
             "pdf_render_page",
             {
-                "path": str(Path(path).resolve()),
+                "path": _path_arg(path),
                 "page": int(page),
                 "width": int(width),
                 "height": int(height),
@@ -537,8 +548,10 @@ class MediaWorkerClient:
         if not isinstance(result, dict) or not isinstance(result.get("status"), str):
             raise MediaWorkerError("invalid pdf render result", code="protocol_error")
         if result["status"] != "ok":
+            if binary:
+                raise MediaWorkerError("unexpected pdf render payload", code="protocol_error")
             return None
-        data, mime, _width, _height = _image_result(result, "pdf_render_page")
+        data, mime, _width, _height = _image_result(result, binary, "pdf_render_page")
         return data, mime
 
     def normalize_cover(
@@ -550,22 +563,19 @@ class MediaWorkerClient:
         max_pixels: int = 48_000_000,
         timeout: float | None = None,
     ) -> bytes:
-        result = self.request(
+        result, binary = self._request_packet(
             "normalize_cover",
             {
-                "path": str(Path(path).resolve()),
+                "path": _path_arg(path),
                 "max_side": int(max_side),
                 "quality": int(quality),
                 "max_pixels": int(max_pixels),
             },
             timeout=timeout,
         )
-        if not isinstance(result, dict) or not isinstance(result.get("data"), str):
+        if not isinstance(result, dict) or result.get("mime") != "jpeg" or not binary:
             raise MediaWorkerError("invalid cover result", code="protocol_error")
-        try:
-            return base64.b64decode(result["data"], validate=True)
-        except ValueError as exc:
-            raise MediaWorkerError("invalid cover payload", code="protocol_error") from exc
+        return binary
 
     def bookmark_icon(
         self,
@@ -575,21 +585,18 @@ class MediaWorkerClient:
         max_pixels: int = 48_000_000,
         timeout: float | None = None,
     ) -> bytes:
-        result = self.request(
+        result, binary = self._request_packet(
             "bookmark_icon",
             {
-                "path": str(Path(path).resolve()),
+                "path": _path_arg(path),
                 "size": int(size),
                 "max_pixels": int(max_pixels),
             },
             timeout=timeout,
         )
-        if not isinstance(result, dict) or not isinstance(result.get("data"), str):
+        if not isinstance(result, dict) or result.get("mime") != "png" or not binary:
             raise MediaWorkerError("invalid icon result", code="protocol_error")
-        try:
-            return base64.b64decode(result["data"], validate=True)
-        except ValueError as exc:
-            raise MediaWorkerError("invalid icon payload", code="protocol_error") from exc
+        return binary
 
     def close(self) -> None:
         with self._lock:
@@ -597,22 +604,29 @@ class MediaWorkerClient:
             self._terminate_locked()
 
 
-def _image_result(result: object, op: str) -> tuple[bytes, str, int, int]:
+def _path_arg(path: Path | str) -> str:
+    """Return an absolute path without resolving links/junctions.
+
+    The worker rejects terminal reparse points with lstat; resolving here would
+    turn a terminal symlink into the regular target file before that check.
+    """
+    return os.path.abspath(os.fspath(path))
+
+
+def _image_result(result: object, binary: bytes, op: str) -> tuple[bytes, str, int, int]:
     if (
         not isinstance(result, dict)
-        or not isinstance(result.get("data"), str)
         or result.get("mime") not in ("png", "jpeg")
         or not isinstance(result.get("width"), int)
+        or isinstance(result.get("width"), bool)
         or not isinstance(result.get("height"), int)
+        or isinstance(result.get("height"), bool)
+        or result["width"] <= 0
+        or result["height"] <= 0
+        or not binary
     ):
         raise MediaWorkerError(f"invalid {op} result", code="protocol_error")
-    try:
-        data = base64.b64decode(result["data"], validate=True)
-    except ValueError as exc:
-        raise MediaWorkerError(f"invalid {op} payload", code="protocol_error") from exc
-    if not data or len(data) > MAX_RESPONSE_FRAME_BYTES:
-        raise MediaWorkerError(f"invalid {op} payload size", code="protocol_error")
-    return data, str(result["mime"]), int(result["width"]), int(result["height"])
+    return binary, str(result["mime"]), int(result["width"]), int(result["height"])
 
 
 def _limits_payload(limits: ComicArchiveLimits) -> dict[str, int]:

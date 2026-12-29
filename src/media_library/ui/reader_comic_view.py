@@ -56,8 +56,11 @@ from .reader_view_base import coerce_index
 logger = logging.getLogger(__name__)
 
 
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
 def read_comic_page(path: Path, name: str) -> bytes:
-    """Read one comic page in the W1 worker (kept as a test patch seam)."""
+    """Return the worker-sanitised lossless PNG page (kept as a test patch seam)."""
     from ..media_parse import read_comic_page_isolated
 
     return read_comic_page_isolated(path, name)
@@ -212,6 +215,10 @@ class _ComicDecodeTask(QRunnable):
                     data = read_comic_page(self._path, name)
                     if self._token.cancelled:
                         return
+                    # Only Qt-decode the clean PNG re-encoded by the isolated
+                    # worker; raw archive member bytes never reach QImage.
+                    if not data.startswith(_PNG_SIGNATURE):
+                        raise ReaderError(f"invalid comic page payload for {name}")
                     page = QImage.fromData(data)
                     if page.isNull():
                         raise ReaderError(f"invalid image data for {name}")
