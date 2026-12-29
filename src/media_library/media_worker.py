@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .errors import to_app_error
+from .filesystem import regular_file_stat
 from .image_decode import ImageTooLargeError
 from .reader import load_book
 from .reader_comic import ComicArchiveLimits, probe_comic_page_sizes_bounded, read_comic_page
@@ -102,8 +103,8 @@ def _path_param(params: dict[str, Any], key: str = "path") -> Path:
     path = Path(value)
     if not path.is_absolute():
         raise ValueError("path must be absolute")
-    if not path.exists() or not path.is_file():
-        raise FileNotFoundError("media path does not exist")
+    if regular_file_stat(path) is None:
+        raise FileNotFoundError("media path does not exist or is not a regular file")
     return path
 
 

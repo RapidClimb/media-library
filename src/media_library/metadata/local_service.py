@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..database import Database
-from ..filesystem import entry_stat
+from ..filesystem import entry_stat, regular_file_stat
 from ..path_identity import natural_key
 from ..paths import AppPaths
 from ..settings import AppSettings
@@ -35,10 +35,12 @@ logger = logging.getLogger(__name__)
 SOURCE_ORDER: tuple[str, ...] = ("nfo", "comicinfo", "epub_opf", "audio_tags", "lrc", "regex")
 
 
-def _isolated_local_candidate(path: Path, kind: str) -> LocalMetadataCandidate | None:
+def isolated_local_candidate(path: Path, kind: str) -> LocalMetadataCandidate | None:
     from ..media_parse import parse_local_media_isolated
     from ..media_worker_client import MediaWorkerError
 
+    if regular_file_stat(path) is None:
+        return None
     try:
         payload = parse_local_media_isolated(path, kind)
     except MediaWorkerError, OSError, ValueError:
@@ -194,7 +196,7 @@ class LocalMetadataService:
             root_files=root_files,
         )
         if nfo_name:
-            candidate = _isolated_local_candidate(parent_path / nfo_name, "nfo_file")
+            candidate = isolated_local_candidate(parent_path / nfo_name, "nfo_file")
             if candidate is not None:
                 candidates.append(candidate)
 
@@ -202,23 +204,23 @@ class LocalMetadataService:
         if is_folder:
             comic_name = root_map.get("comicinfo.xml")
             if comic_name:
-                candidate = _isolated_local_candidate(item_path / comic_name, "comicinfo_file")
+                candidate = isolated_local_candidate(item_path / comic_name, "comicinfo_file")
                 if candidate is not None:
                     candidates.append(candidate)
         elif _extension(item.name) in {"cbz", "zip"}:
-            candidate = _isolated_local_candidate(item_path, "comic_archive")
+            candidate = isolated_local_candidate(item_path, "comic_archive")
             if candidate is not None:
                 candidates.append(candidate)
 
         # 3. EPUB OPF metadata
         if not is_folder and _extension(item.name) == "epub":
-            candidate = _isolated_local_candidate(item_path, "epub_file")
+            candidate = isolated_local_candidate(item_path, "epub_file")
             if candidate is not None:
                 candidates.append(candidate)
         elif is_folder:
             epubs = [name for name in root_files if _extension(name) == "epub"]
             if epubs:
-                candidate = _isolated_local_candidate(item_path / epubs[0], "epub_file")
+                candidate = isolated_local_candidate(item_path / epubs[0], "epub_file")
                 if candidate is not None:
                     candidates.append(candidate)
 
@@ -231,7 +233,7 @@ class LocalMetadataService:
             audio_lookup_name = item.name
         if audio_lookup_name:
             audio_path = item_path / audio_lookup_name if is_folder else item_path
-            audio_candidate = _isolated_local_candidate(audio_path, "audio_file")
+            audio_candidate = isolated_local_candidate(audio_path, "audio_file")
             if audio_candidate is not None:
                 candidates.append(audio_candidate)
 
@@ -248,7 +250,7 @@ class LocalMetadataService:
             lrc_name = root_map.get(f"{stem}.lrc".casefold())
             lrc_path = parent_path / lrc_name if lrc_name else None
         if lrc_path is not None and lrc_name is not None:
-            lrc_candidate = _isolated_local_candidate(lrc_path, "lrc_file")
+            lrc_candidate = isolated_local_candidate(lrc_path, "lrc_file")
             if lrc_candidate is not None:
                 candidates.append(lrc_candidate)
 

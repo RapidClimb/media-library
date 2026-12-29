@@ -312,7 +312,8 @@ def test_local_metadata_reads_and_covers_reject_reparse_paths(tmp_path: Path, mo
         return real_lstat(path, *args, **kwargs)
 
     monkeypatch.setattr(filesystem_module.os, "lstat", fake_lstat)
-    assert local_service_module.LocalMetadataService._read_limited(secret, 1024) is None
+    assert local_service_module.isolated_local_candidate(secret, "nfo_file") is None
+    assert local_service_module.isolated_local_candidate(secret, "lrc_file") is None
     assert discover_local_cover(clip, is_folder=False, category="videos") is None
 
     outside = tmp_path / "outside_cover"

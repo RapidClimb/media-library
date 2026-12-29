@@ -184,6 +184,42 @@ def test_w902_reader_error_keeps_public_exception_type(tmp_path: Path) -> None:
         client.close()
 
 
+def test_w1_worker_rejects_reparse_paths(tmp_path: Path, monkeypatch) -> None:
+    import stat
+    from types import SimpleNamespace
+
+    from media_library import filesystem as filesystem_module
+
+    nfo = tmp_path / "secret.nfo"
+    nfo.write_text("<movie><title>Secret</title></movie>", encoding="utf-8")
+    real_lstat = os.lstat
+    real = real_lstat(nfo)
+    fake_info = SimpleNamespace(
+        st_mode=stat.S_IFREG | 0o666,
+        st_size=real.st_size,
+        st_mtime_ns=real.st_mtime_ns,
+        st_file_attributes=0x400,
+        st_reparse_tag=0xA000000C,
+    )
+
+    def fake_lstat(path, *args, **kwargs):
+        if Path(path) == nfo:
+            return fake_info
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(filesystem_module.os, "lstat", fake_lstat)
+    response = process_frame(
+        {
+            "protocol_version": 1,
+            "request_id": 1,
+            "op": "parse_local_media",
+            "params": {"path": str(nfo), "kind": "nfo_file"},
+        }
+    )
+    assert response["ok"] is False
+    assert response["error"]["kind"] == "FileNotFoundError"
+
+
 def test_w1_image_and_local_document_ops_roundtrip(tmp_path: Path) -> None:
     from PIL import Image
 
