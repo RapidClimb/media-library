@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from media_library.app import bootstrap
-from media_library.backup import BackupError, BackupService
-from media_library.user_data import user_data_spec
+from media_library.backup import FULL_BACKUP_VERSION, BackupError, BackupService
+from media_library.user_data import BackupInclusion, full_backup_specs, user_data_spec
 
 
 def _write(path: Path, data: bytes | str = b"x") -> None:
@@ -650,3 +650,199 @@ def test_restore_rollback_paths_fit_windows_max_path(tmp_path: Path) -> None:
     result = target.backup_service.restore_database(source_db)
     assert result.restored_from == source_db.resolve()
     assert result.safety_backup.is_file()
+
+
+def _write_recovery_marker(service: BackupService, rollback_root: Path, **overrides: Any) -> Path:
+    marker_path = service.active_restore_marker_path
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {
+        "version": 1,
+        "kind": "full-restore",
+        "operation_key": "full-restore:unit",
+        "rollback_root": str(rollback_root.resolve()),
+        "safety_backup": str((service.backups_dir / "safety.mlfull.zip").resolve()),
+        "status": "ready",
+    }
+    payload.update(overrides)
+    marker_path.write_text(json.dumps(payload), encoding="utf-8")
+    return marker_path
+
+
+def _valid_manifest_payload() -> dict[str, Any]:
+    file_spec = next(
+        spec
+        for spec in full_backup_specs(FULL_BACKUP_VERSION)
+        if spec.id != "library" and spec.backup_inclusion is BackupInclusion.FILE
+    )
+    dir_spec = next(
+        spec
+        for spec in full_backup_specs(FULL_BACKUP_VERSION)
+        if spec.backup_inclusion is BackupInclusion.DIRECTORY
+    )
+    return {
+        "version": 1,
+        "backup_format_version": FULL_BACKUP_VERSION,
+        "resources": {
+            file_spec.id: {
+                "type": "file",
+                "relative_path": file_spec.relative_path,
+                "existed": True,
+                "sha256": "a" * 64,
+                "size": 4,
+            },
+            dir_spec.id: {
+                "type": "directory",
+                "relative_path": dir_spec.relative_path,
+                "existed": True,
+                "files": {"cover.png": ["b" * 64, 12]},
+            },
+        },
+    }
+
+
+def _make_rollback_skeleton(service: BackupService, name: str = "rollback-manual") -> Path:
+    root = service.restore_rollback_dir / name
+    _write(root / "library.db", b"stub-db")
+    (root / "state.json").write_text(json.dumps(_valid_manifest_payload()), encoding="utf-8")
+    return root
+
+
+def _recover_target(tmp_path: Path, name: str) -> Any:
+    return _world(
+        tmp_path,
+        name,
+        folder="旧作品",
+        language="zh_CN",
+        theme="default",
+        volume=12,
+        cover_name="old-cover.png",
+        cover_bytes=b"old-cover",
+        icon_name="old-icon.png",
+        icon_bytes=b"old-icon",
+    )
+
+
+def test_recover_cleans_orphans_and_rejects_bad_markers(tmp_path: Path) -> None:
+    target = _recover_target(tmp_path, "recover-markers")
+    service = target.backup_service
+    store = service.restore_rollback_dir
+    orphan = store / "rollback-orphan"
+    _write(orphan / "leftover.bin")
+    keep = store / "user-notes"
+    keep.mkdir(parents=True)
+
+    assert service.recover_interrupted_restore() is False
+    assert not orphan.exists()
+    assert keep.is_dir()
+
+    bad_payloads: list[Any] = [
+        "{not-json",
+        {"version": 2},
+        {"version": 1, "kind": "bad-kind"},
+        {
+            "version": 1,
+            "kind": "full-restore",
+            "operation_key": "",
+            "safety_backup": "x",
+            "rollback_root": "y",
+        },
+        {
+            "version": 1,
+            "kind": "full-restore",
+            "operation_key": "k",
+            "safety_backup": "x",
+            "rollback_root": "y",
+            "status": "rollback-failed",
+        },
+    ]
+    for idx, payload in enumerate(bad_payloads):
+        marker = service.active_restore_marker_path
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(
+            payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8"
+        )
+        with pytest.raises(BackupError):
+            service.recover_interrupted_restore()
+        assert marker.is_file(), f"case {idx} marker must remain for diagnosis"
+        marker.unlink()
+
+
+def test_recover_rejects_outside_store_root_and_rollback_failed_reentry(tmp_path: Path) -> None:
+    target = _recover_target(tmp_path, "recover-outside")
+    service = target.backup_service
+    outside = tmp_path / "outside-rollback"
+    _write(outside / "library.db", b"stub")
+    marker = _write_recovery_marker(service, outside)
+    with pytest.raises(BackupError, match="outside"):
+        service.recover_interrupted_restore()
+    marked = json.loads(marker.read_text(encoding="utf-8"))
+    assert marked["status"] == "rollback-failed"
+    with pytest.raises(BackupError, match="already failed"):
+        service.recover_interrupted_restore()
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "bad_json",
+        "bad_version",
+        "bool_format_version",
+        "resources_not_dict",
+        "missing_db",
+        "unknown_spec",
+        "wrong_relative_path",
+        "existed_not_bool",
+        "missing_sha",
+        "file_type_mismatch",
+        "dir_files_not_dict",
+        "bad_dir_entry_name",
+        "bad_dir_entry_value",
+        "bad_dir_size_bool",
+    ],
+)
+def test_recover_rejects_malformed_rollback_manifests(tmp_path: Path, mutation: str) -> None:
+    target = _recover_target(tmp_path, f"recover-manifest-{mutation}")
+    service = target.backup_service
+    root = _make_rollback_skeleton(service)
+    payload = _valid_manifest_payload()
+
+    if mutation == "bad_json":
+        (root / "state.json").write_text("{broken", encoding="utf-8")
+    else:
+        entries = list(payload["resources"].values())
+        first_file = next(e for e in entries if e["type"] == "file")
+        first_dir = next(e for e in entries if e["type"] == "directory")
+        if mutation == "bad_version":
+            payload["version"] = 99
+        elif mutation == "bool_format_version":
+            payload["backup_format_version"] = True
+        elif mutation == "resources_not_dict":
+            payload["resources"] = []
+        elif mutation == "missing_db":
+            (root / "library.db").unlink()
+        elif mutation == "unknown_spec":
+            payload["resources"]["not-a-real-spec"] = dict(first_file)
+        elif mutation == "wrong_relative_path":
+            first_file["relative_path"] = "other.json"
+        elif mutation == "existed_not_bool":
+            first_file["existed"] = "yes"
+        elif mutation == "missing_sha":
+            first_file["sha256"] = ""
+        elif mutation == "file_type_mismatch":
+            first_file["type"] = "directory"
+            first_file["files"] = {}
+        elif mutation == "dir_files_not_dict":
+            first_dir["files"] = []
+        elif mutation == "bad_dir_entry_name":
+            first_dir["files"] = {"../escape.png": ["c" * 64, 3]}
+        elif mutation == "bad_dir_entry_value":
+            first_dir["files"] = {"ok.png": ["not-a-list"]}
+        elif mutation == "bad_dir_size_bool":
+            first_dir["files"] = {"ok.png": ["c" * 64, True]}
+        (root / "state.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    marker = _write_recovery_marker(service, root)
+    with pytest.raises(BackupError):
+        service.recover_interrupted_restore()
+    marked = json.loads(marker.read_text(encoding="utf-8"))
+    assert marked["status"] == "rollback-failed"
