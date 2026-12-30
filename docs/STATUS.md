@@ -7,7 +7,7 @@
 | 项目 | 值 |
 |---|---|
 | 源码版本 | **1.17.3**（2026-12-30 本地候选） |
-| 状态 | V2 版本文档与 V3 冻结构建 / 隔离验证在本地执行；**未 push、未打 v1.17.3 tag、未创建 GitHub Release** |
+| 状态 | V2 版本文档与 V3 冻结构建 / 隔离验证已完成（本地；构建源码 `b342f52`；哈希回填提交仅更新文档与外部清单）；**未 push、未打 v1.17.3 tag、未创建 GitHub Release** |
 | 公开最新版本 | 仍为 **v1.17.2**（见下方「公开正式发布」） |
 | 平台 / 签名 | Windows 10 / 11 x64；每用户安装；无自动更新；**未签名**（`NotSigned`） |
 | 数据库 / 设置 / 界面状态 schema | **v26 / v13 / v2** |
@@ -16,7 +16,15 @@
 | 发布说明 | [releases/v1.17.3.md](releases/v1.17.3.md) |
 | 构建与验证记录 | [PACKAGING.md](guides/PACKAGING.md) §6；产物目录 `.local/v1.17.3/final-dist-release/` |
 
-1.17.3 候选的本地全量门禁：4 分片 **2241 executed / 2237 passed / 4 skipped / 0 failed**（`-W error`，约 295 秒），含分支覆盖率 **86.2880%**，13 个关键服务覆盖率趋势通过；Ruff check / format、mypy（301 个源码文件）、架构守卫、发布元数据、仓库指标与仓库卫生通过。验证对象为提交级工作树，最终冻结产物自检与隔离安装验证在 V3 构建记录中补充。
+1.17.3 候选的本地全量门禁（构建源码 `b342f52`，2026-12-30）：4 分片 **2241 executed / 2237 passed / 4 skipped / 0 failed**（`-W error`，250.4 秒），含分支覆盖率 **86.2698%**，13 个关键服务覆盖率趋势通过；Ruff check / format、mypy（301 个源码文件）、架构守卫、发布元数据、仓库指标与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC 与隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）通过，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
+
+本地候选冻结产物（2026-12-30，未发布，仅本地验证）：
+
+| 文件 | 大小（字节） | SHA-256 |
+|---|---:|---|
+| `MediaLibrary-Setup-1.17.3.exe` | 96,251,710 | `027e732f01a971e7bab5c7fd84517b80ab7f63c1e099212a23766333d9660d8c` |
+| `MediaLibrary-1.17.3-portable.zip` | 136,424,592 | `cda8e50b67a7ef8ddf516a74e455c78a11c1c40a7a2445b9a0f87dc86a34c633` |
+| `SHA256SUMS.txt` | 195 | `57824367fcd15cd525162355825283c3e5aec94d7112ea97b437934ae95ad581` |
 
 ## 公开正式发布（仍是 1.17.2）
 

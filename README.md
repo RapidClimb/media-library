@@ -19,7 +19,7 @@
 
 [English README](README.en.md) · [功能](#功能) · [下载](#下载与安装) · [快速开始](#快速开始) · [项目文档](#项目文档) · [参与与反馈](#参与与反馈) · [已知限制](#已知限制)
 
-> **版本说明**：当前候选版本为 **1.17.3**（2026-12-30 本地构建，尚未公开发布）；公开最新正式版仍为 **1.17.2**（2026-12-26 发布）。1.17.3 安装包与便携包在本地验证后提供测试，尚未在 GitHub Release 发布；公开下载请使用 [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest) 中的 v1.17.2 并用 `SHA256SUMS.txt` 核对。
+> **版本说明**：当前候选版本为 **1.17.3**（2026-12-30 本地构建，尚未公开发布）；公开最新正式版仍为 **1.17.2**（2026-12-26 发布）。1.17.3 安装包与便携包已在本地完成冻结验证（`INSTALL VERIFY: PASS`），尚未在 GitHub Release 发布；公开下载请使用 [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest) 中的 v1.17.2 并用 `SHA256SUMS.txt` 核对。
 
 Media Library 不会要求你改名、搬移或导入文件。它直接为已有目录建立索引，把散落在不同硬盘里的收藏汇入同一个界面：能找、能看、能听、能读，也能在确认之后安全整理。无需账号、无遥测；除你主动发起的在线元数据查询和手动检查更新外，可完全离线使用。
 

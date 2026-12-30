@@ -8,7 +8,7 @@
 - 基线：数据库 schema **v26**、设置 schema **v13**、界面状态 schema **v2**、三语各 **2,401 keys**；文件 / 测试计数见 [STATUS.md](STATUS.md) 的自动生成指标。
 - 运行 / 工程基线：Python 最低 **3.14**（当前 CI 只验证 3.14；3.15 尚无 CI 证据）；PySide6 6.12.1；mypy 2.5.0；libmpv 1.0.8（固定哈希见 [THIRD_PARTY.md](reference/THIRD_PARTY.md)）。CI 只有 `Test (Windows, Python 3.14)` 与 `Package and frozen self-check (Windows, Python 3.14)` 两个 job，`main` 两项必需检查对应这两个 job。
 - 发布与证据：当前发布状态以 [STATUS.md](STATUS.md) 为准；发布流程、冻结字节与安装验证见 [PACKAGING.md](guides/PACKAGING.md)；历史发布说明在 [releases/](releases/)。
-- 当前工作：1.17.3 稳定性与架构加固开发线已完成阶段 0～4B、批次 P/A/B/C/C4b、V1 收口、批次 D1–D6、静态全扫复验、审阅修复与 V2 版本文档；V3 冻结构建与隔离验证按 [PACKAGING.md](guides/PACKAGING.md) 执行并保留本地证据。剩余 V4 为远端 CI、annotated tag 与发布（需单独授权），当前未 push / tag / Release。
+- 当前工作：1.17.3 稳定性与架构加固开发线已完成阶段 0～4B、批次 P/A/B/C/C4b、V1 收口、批次 D1–D6、静态全扫复验、审阅修复与 V2 版本文档；V3 冻结构建与隔离验证已完成（本地，构建源码 `b342f52`），记录见 [PACKAGING.md](guides/PACKAGING.md) §6。剩余 V4 为远端 CI、annotated tag 与发布（需单独授权），当前未 push / tag / Release。
 
 ## 版本里程碑
 

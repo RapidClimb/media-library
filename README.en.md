@@ -19,7 +19,7 @@
 
 [中文 README](README.md) · [Features](#features) · [Install](#install) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing and feedback](#contributing-and-feedback) · [Known limitations](#known-limitations)
 
-> **Version note:** **1.17.3** is the current local candidate (built 2026-12-30; not publicly released yet). **1.17.2** (published 2026-12-26) remains the latest public release. The 1.17.3 installer and portable package are tested locally before being offered for testing; public downloads from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest) are still v1.17.2 and should be verified against `SHA256SUMS.txt`.
+> **Version note:** **1.17.3** is the current local candidate (built 2026-12-30; not publicly released yet). **1.17.2** (published 2026-12-26) remains the latest public release. The 1.17.3 installer and portable package have passed local frozen verification; public downloads from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest) are still v1.17.2 and should be verified against `SHA256SUMS.txt`.
 
 Media Library never asks you to rename, move, or import files. It indexes your existing folders in place and brings collections scattered across drives into one place: searchable, playable, readable, and safe to tidy up. No account and no telemetry. Apart from online metadata lookups and update checks that you start yourself, it works fully offline.
 

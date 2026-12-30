@@ -122,10 +122,11 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 
 ### v1.17.3 本地候选（2026-12-30，未公开发布，未签名）
 
-- **状态**：源码版本 **1.17.3**；V2 版本文档与 V3 冻结构建 / 隔离验证在本地执行，未 push、未打 v1.17.3 tag、未创建 GitHub Release；公开最新版本仍为 v1.17.2。
+- **状态**：源码版本 **1.17.3**；V2 版本文档与 V3 冻结构建 / 隔离验证已完成（本地，构建源码提交 `b342f52`；哈希回填提交仅更新发布说明、STATUS 与 winget / Scoop 清单，不改冻结输入），未 push、未打 v1.17.3 tag、未创建 GitHub Release；公开最新版本仍为 v1.17.2。
 - **构建环境**：官方 Python 3.14.11 独立环境 `.local/v1.17.2/release-env`（`include-system-site-packages=false`）、PySide6 6.12.1、PyInstaller 6.22.3、固定哈希的 libmpv 1.0.8 与 Inno Setup；产物目录 `.local/v1.17.3/final-dist-release/`。
 - **分发范围**：安装器 `MediaLibrary-Setup-1.17.3.exe`、便携包 `MediaLibrary-1.17.3-portable.zip` 与 `SHA256SUMS.txt`；安装器与 `MediaLibrary.exe` 均未签名，仅用于本地测试，不代表已公开发布。
-- **构建后验证**：本节的产物大小、SHA-256、自检 / worker / 隔离安装验证记录在 V3 完成后补充；最终资产必须与 `.local/v1.17.3/final-dist-release/SHA256SUMS.txt` 回读一致。
+- **构建后验证**：构建 exit 0（132.44 秒，源码提交 `b342f52`；`.local/v1.17.3/evidence/v3/build.log`）。安装器 `installer/MediaLibrary-Setup-1.17.3.exe` **96,251,710 B** / `027e732f01a971e7bab5c7fd84517b80ab7f63c1e099212a23766333d9660d8c`；便携包 `MediaLibrary-1.17.3-portable.zip` **136,424,592 B** / `cda8e50b67a7ef8ddf516a74e455c78a11c1c40a7a2445b9a0f87dc86a34c633`（260 项：256 文件 + 4 目录，含 `app/MediaLibrary.exe`、`app/libmpv/libmpv-2.dll` 与 `README-PORTABLE.txt`）；`SHA256SUMS.txt` **195 B** / `57824367fcd15cd525162355825283c3e5aec94d7112ea97b437934ae95ad581`（两行标准格式，回读与资产逐一一致）；安装器与 `MediaLibrary.exe` 均为 `NotSigned`。
+- **冻结 / 隔离验证**：冻结 `--self-check`（隔离临时 `MEDIA_LIBRARY_HOME`）`ok=true`、`frozen=true`、`app_version=1.17.3`、schema 26、settings 13、2,401 keys、libmpv / AVIF / HEIF / PDF / 数据库完整性正常（`.local/v1.17.3/evidence/v3/frozen-selfcheck.json`）；`scripts/verify_frozen_worker.py --exe` 通过（ping、图片解码、TXT、PDF 探测 / 渲染、漫画页、NFO / LRC、clean close；`frozen-worker-verify.log`）；隔离安装 / 升级 / 卸载验证使用唯一 AppId 变体 `Media Library 1173 Release Verify`（`.local/v1.17.3/final-verify-variant/`），测试根 `.local/v1.17.3/install-verify-release/`，日志 `.local/v1.17.3/evidence/v3/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装 → 冻结自检 → 同根重装 / 升级 → 静默卸载，`data` 与分类目录保留；脚本校验 app_version 1.17.3、schema 26、PDF 与 2,401 keys）；`winget validate` 通过。源码全量 4 分片 **2241 executed / 2237 passed / 4 skipped / 0 failed**（250.4 秒，含分支覆盖率 86.2698%），快速门禁全过（见 `docs/STATUS.md`）。最终资产必须与 `.local/v1.17.3/final-dist-release/SHA256SUMS.txt` 回读一致。
 
 ### v1.17.2 正式发布（2026-12-26，已发布，未签名）
 
