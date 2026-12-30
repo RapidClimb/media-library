@@ -639,14 +639,17 @@ def test_restore_rollback_paths_fit_windows_max_path(tmp_path: Path) -> None:
         + len(str(threading.get_ident()))
         + 4
     )
-    pad = 268 - (len(store_str) + suffix_len)
-    assert pad > 0
-
-    deep_base = tmp_path / ("x" * pad)
+    pad = max(0, 268 - (len(store_str) + suffix_len))
+    deep_base = tmp_path / ("x" * pad) if pad else tmp_path
     target, _unused = _database_pair(deep_base)
     rollback_store = target.backup_service.restore_rollback_dir
     expected_manifest_tmp = len(str(rollback_store)) + suffix_len
-    assert 262 <= expected_manifest_tmp <= 272, expected_manifest_tmp
+    # Deep pytest temp roots already sit in the pre-fix collision zone; shorter
+    # roots are padded up to it so the restore always runs near Windows MAX_PATH.
+    if pad:
+        assert 262 <= expected_manifest_tmp <= 272, expected_manifest_tmp
+    else:
+        assert expected_manifest_tmp >= 262, expected_manifest_tmp
 
     result = target.backup_service.restore_database(source_db)
     assert result.restored_from == source_db.resolve()
@@ -1049,3 +1052,11 @@ def test_concurrent_restore_rejected_while_another_instance_holds_lock(tmp_path:
 
     target.backup_service.restore_database(source_db)
     assert _snapshot(target)["items"] != before["items"]
+
+
+def test_unopenable_restore_lock_is_reported_as_backup_error(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    (home / "data" / ".restore.lock").mkdir(parents=True)
+
+    with pytest.raises(BackupError, match="restore lock"):
+        bootstrap(home, console_log=False)

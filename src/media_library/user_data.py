@@ -374,6 +374,17 @@ USER_DATA_SPECS: tuple[UserDataSpec, ...] = (
         sensitivity=Sensitivity.REDACTED,
         cleanup_owner="backup-service",
     ),
+    UserDataSpec(
+        id="restore-lock",
+        relative_path=".restore.lock",
+        kind=UserDataKind.FILE,
+        is_user_asset=False,
+        backup_inclusion=BackupInclusion.EXCLUDED,
+        restore_policy=RestorePolicy.IGNORE,
+        optional=True,
+        sensitivity=Sensitivity.NORMAL,
+        cleanup_owner="backup-service",
+    ),
 )
 
 validate_user_data_specs(USER_DATA_SPECS)

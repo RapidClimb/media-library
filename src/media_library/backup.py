@@ -1333,8 +1333,18 @@ class BackupService:
         fd: int | None = None
         locked = False
         try:
-            self.backups_dir.mkdir(parents=True, exist_ok=True)
-            fd = os.open(str(self.backups_dir / _RESTORE_LOCK_NAME), os.O_CREAT | os.O_RDWR, 0o600)
+            # Keep the lock next to the catalog rather than inside backups/: a
+            # fresh home must not grow a backups directory before any backup is
+            # requested, and an unwritable backups path must not block startup.
+            try:
+                self.paths.data_dir.mkdir(parents=True, exist_ok=True)
+                fd = os.open(
+                    str(self.paths.data_dir / _RESTORE_LOCK_NAME), os.O_CREAT | os.O_RDWR, 0o600
+                )
+            except OSError as exc:
+                raise BackupError(
+                    f"Could not open the restore lock; refusing to start or restore. {exc}"
+                ) from exc
             while True:
                 os.lseek(fd, 0, os.SEEK_SET)
                 try:
