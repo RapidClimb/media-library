@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import sqlite3
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -636,15 +637,7 @@ class OperationJournal:
                 return "none"
             return "failed"
         if op.kind in ("metadata-export", "portable-export"):
-            try:
-                self.mark_needs_attention(
-                    op.id,
-                    "The metadata export did not finish; check the chosen destination "
-                    "and retry explicitly.",
-                )
-            except OperationJournalError:
-                return "none"
-            return "attention"
+            return self._reconcile_export(op)
         if op.kind == "full-restore":
             try:
                 self.mark_needs_attention(
@@ -658,6 +651,51 @@ class OperationJournal:
         try:
             self.mark_needs_attention(
                 op.id, "Unrecognized unfinished operation; manual review is required."
+            )
+        except OperationJournalError:
+            return "none"
+        return "attention"
+
+    def _reconcile_export(self, op: Operation) -> str:
+        destination_text = str(op.payload.get("destination_path") or "").strip()
+        if not destination_text:
+            try:
+                self.mark_needs_attention(
+                    op.id,
+                    "The export journal entry lacks a destination path; "
+                    "inspect the export destination manually.",
+                )
+            except OperationJournalError:
+                return "none"
+            return "attention"
+        destination = Path(destination_text)
+        try:
+            exists = os.path.lexists(destination)
+        except OSError:
+            exists = True
+        if not exists:
+            try:
+                self.mark_failed(
+                    op.id,
+                    "The export did not reach atomic commit and its destination "
+                    "was not written; safe to retry.",
+                    retryable=True,
+                )
+            except OperationJournalError:
+                return "none"
+            return "failed"
+        archive = bool(op.payload.get("archive"))
+        if _export_destination_complete(op.kind, destination, archive=archive):
+            try:
+                self.mark_done(op.id)
+            except OperationJournalError:
+                return "none"
+            return "done"
+        try:
+            self.mark_needs_attention(
+                op.id,
+                "The export destination exists but failed integrity verification; "
+                "inspect or remove the incomplete output before retrying.",
             )
         except OperationJournalError:
             return "none"
@@ -801,3 +839,96 @@ class OperationJournal:
         if history_id is None:  # pragma: no cover - SQLite always assigns rowids here
             raise OperationJournalError("Could not allocate a move history id.")
         return int(history_id)
+
+
+_EXPORT_JSON_LIMIT = 64 * 1024 * 1024
+_EXPORT_MANIFEST_LIMIT = 16 * 1024 * 1024
+
+
+def _read_bounded_json(path: Path, max_bytes: int) -> dict[str, Any] | None:
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        size = path.stat().st_size
+        if size <= 0 or size > max_bytes:
+            return None
+        value: Any = json.loads(path.read_bytes().decode("utf-8"))
+    except OSError, ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _sidecar_sizes(manifest: dict[str, Any]) -> dict[str, int] | None:
+    if manifest.get("format") != "media-library-portable-metadata" or manifest.get("version") != 1:
+        return None
+    items = manifest.get("items")
+    if not isinstance(items, list):
+        return None
+    sizes: dict[str, int] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        rel = item.get("sidecar")
+        size = item.get("size")
+        if (
+            not isinstance(rel, str)
+            or not rel
+            or "\\" in rel
+            or rel.startswith("/")
+            or ".." in rel.split("/")
+            or "" in rel.split("/")
+            or isinstance(size, bool)
+            or not isinstance(size, int)
+            or size < 0
+        ):
+            return None
+        sizes[rel] = size
+    return sizes
+
+
+def _export_destination_complete(kind: str, destination: Path, *, archive: bool) -> bool:
+    try:
+        if kind == "metadata-export":
+            payload = _read_bounded_json(destination, _EXPORT_JSON_LIMIT)
+            return bool(
+                payload is not None
+                and payload.get("format") == "media-library-metadata"
+                and payload.get("version") == 2
+                and isinstance(payload.get("tables"), dict)
+            )
+        if destination.is_symlink():
+            return False
+        if archive:
+            if not destination.is_file() or destination.stat().st_size <= 0:
+                return False
+            with zipfile.ZipFile(destination, "r") as package:
+                manifest_info = package.getinfo("manifest.json")
+                if manifest_info.file_size <= 0 or manifest_info.file_size > _EXPORT_MANIFEST_LIMIT:
+                    return False
+                manifest_value: Any = json.loads(package.read(manifest_info).decode("utf-8"))
+                if not isinstance(manifest_value, dict):
+                    return False
+                sizes = _sidecar_sizes(manifest_value)
+                if sizes is None:
+                    return False
+                stored = {info.filename: info.file_size for info in package.infolist()}
+                return all(stored.get(rel) == size for rel, size in sizes.items())
+        manifest_value = _read_bounded_json(destination / "manifest.json", _EXPORT_MANIFEST_LIMIT)
+        if manifest_value is None:
+            return False
+        sizes = _sidecar_sizes(manifest_value)
+        if sizes is None:
+            return False
+        base = destination.resolve()
+        for rel, size in sizes.items():
+            candidate = destination / rel
+            if (
+                candidate.is_symlink()
+                or not candidate.resolve().is_relative_to(base)
+                or not candidate.is_file()
+                or candidate.stat().st_size != size
+            ):
+                return False
+        return True
+    except OSError, ValueError, KeyError, NotImplementedError, zipfile.BadZipFile:
+        return False

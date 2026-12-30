@@ -640,3 +640,229 @@ def test_startup_reconciles_and_maintenance_dialog_shows_needs_attention(
         dialog.close()
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def _force_active_state(context, op_id: int, state: str) -> None:
+    connection = context.database.connect()
+    try:
+        connection.execute("UPDATE operations SET state = ? WHERE id = ?", (state, op_id))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_metadata_export_reconcile_verifies_atomic_destination(tmp_path: Path) -> None:
+    context = _context(tmp_path, "export-reconcile")
+    journal = _journal(context)
+
+    completed = context.backup_service.export_metadata(tmp_path / "complete.json")
+    done_op = journal.list_operations(kind="metadata-export")[0]
+    assert Path(completed) == Path(str(done_op.payload["destination_path"]))
+    _force_active_state(context, done_op.id, "prepared")
+    report = journal.reconcile()
+    assert done_op.id in report.finalized and journal.get(done_op.id).state == "done"
+    assert not journal.reconcile().changed
+
+    missing_target = tmp_path / "missing.json"
+    missing_op = journal.begin(
+        "metadata-export",
+        "export-missing",
+        {"format": "metadata-json", "version": 2, "destination_path": str(missing_target)},
+    )
+    journal.mark_prepared(missing_op)
+
+    corrupt_target = tmp_path / "corrupt.json"
+    _write(corrupt_target, "{broken")
+    corrupt_op = journal.begin(
+        "metadata-export",
+        "export-corrupt",
+        {"format": "metadata-json", "version": 2, "destination_path": str(corrupt_target)},
+    )
+    journal.mark_prepared(corrupt_op)
+
+    legacy_op = journal.begin("metadata-export", "export-legacy", {"version": 2})
+
+    report = journal.reconcile()
+    assert missing_op in report.failed and corrupt_op in report.attention
+    assert legacy_op in report.attention
+    assert journal.get(missing_op).state == "failed"
+    assert journal.get(missing_op).retryable is True
+    assert not missing_target.exists()
+    assert journal.get(corrupt_op).state == "needs_attention"
+    assert journal.get(legacy_op).state == "needs_attention"
+
+
+def test_portable_export_reconcile_verifies_atomic_destination(tmp_path: Path) -> None:
+    context, _home, _media = _world(tmp_path, "portable-reconcile")
+    journal = _journal(context)
+
+    zip_result = context.backup_service.export_portable_metadata(
+        tmp_path / "portable.zip", archive=True
+    )
+    zip_op = journal.list_operations(kind="portable-export")[0]
+    assert Path(str(zip_op.payload["destination_path"])) == zip_result.package
+    _force_active_state(context, zip_op.id, "applied")
+
+    dir_result = context.backup_service.export_portable_metadata(
+        tmp_path / "portable-dir", archive=False
+    )
+    dir_ops = [op for op in journal.list_operations(kind="portable-export") if op.id != zip_op.id]
+    dir_op = dir_ops[0]
+    assert Path(str(dir_op.payload["destination_path"])) == dir_result.package
+    _force_active_state(context, dir_op.id, "intent")
+
+    report = journal.reconcile()
+    assert {zip_op.id, dir_op.id} <= set(report.finalized)
+    assert journal.get(zip_op.id).state == "done"
+    assert journal.get(dir_op.id).state == "done"
+
+    missing_zip = tmp_path / "missing.zip"
+    missing_zip_op = journal.begin(
+        "portable-export",
+        "portable-missing-zip",
+        {
+            "format": "portable-metadata",
+            "archive": True,
+            "destination_path": str(missing_zip),
+        },
+    )
+    bad_zip_target = tmp_path / "bad.zip"
+    _write(bad_zip_target, b"not a zip archive")
+    bad_zip_op = journal.begin(
+        "portable-export",
+        "portable-bad-zip",
+        {
+            "format": "portable-metadata",
+            "archive": True,
+            "destination_path": str(bad_zip_target),
+        },
+    )
+    partial_dir = tmp_path / "partial-dir"
+    _write(partial_dir / "manifest.json", '{"format": "wrong"}')
+    partial_dir_op = journal.begin(
+        "portable-export",
+        "portable-partial-dir",
+        {
+            "format": "portable-metadata",
+            "archive": False,
+            "destination_path": str(partial_dir),
+        },
+    )
+
+    report = journal.reconcile()
+    assert missing_zip_op in report.failed
+    assert bad_zip_op in report.attention and partial_dir_op in report.attention
+    assert journal.get(missing_zip_op).retryable is True
+    assert journal.get(bad_zip_op).state == "needs_attention"
+    assert journal.get(partial_dir_op).state == "needs_attention"
+
+    # A directory with a valid manifest but a missing sidecar must not auto-finalize.
+    missing_sidecar_dir = tmp_path / "missing-sidecar-dir"
+    source_dir = dir_result.package
+    _write(missing_sidecar_dir / "manifest.json", (source_dir / "manifest.json").read_bytes())
+    manifest = json.loads((missing_sidecar_dir / "manifest.json").read_text(encoding="utf-8"))
+    items = manifest["items"]
+    assert items, "expected at least one exported sidecar"
+    sidecar_op = journal.begin(
+        "portable-export",
+        "portable-missing-sidecar",
+        {
+            "format": "portable-metadata",
+            "archive": False,
+            "destination_path": str(missing_sidecar_dir),
+        },
+    )
+    report = journal.reconcile()
+    assert sidecar_op in report.attention
+    assert journal.get(sidecar_op).state == "needs_attention"
+
+
+def test_export_reconcile_rejects_malformed_targets(tmp_path: Path) -> None:
+    context = _context(tmp_path, "export-malformed")
+    journal = _journal(context)
+    candidates: list[tuple[str, dict[str, object], Path]] = []
+
+    dir_target = tmp_path / "export-is-dir"
+    dir_target.mkdir()
+    candidates.append(
+        (
+            "metadata-export",
+            {"destination_path": str(dir_target)},
+            dir_target,
+        )
+    )
+
+    empty_target = tmp_path / "empty.json"
+    _write(empty_target, b"")
+    candidates.append(("metadata-export", {"destination_path": str(empty_target)}, empty_target))
+
+    non_table_json = tmp_path / "not-tables.json"
+    _write(non_table_json, '{"format": "media-library-metadata", "version": 2, "tables": []}')
+    candidates.append(
+        ("metadata-export", {"destination_path": str(non_table_json)}, non_table_json)
+    )
+
+    bad_manifests = [
+        "{broken-json",
+        json.dumps({"format": "wrong", "version": 1, "items": []}),
+        json.dumps({"format": "media-library-portable-metadata", "version": 1, "items": {}}),
+        json.dumps({"format": "media-library-portable-metadata", "version": 1, "items": [1]}),
+        json.dumps(
+            {
+                "format": "media-library-portable-metadata",
+                "version": 1,
+                "items": [{"sidecar": "../escape.xmp", "size": 1}],
+            }
+        ),
+        json.dumps(
+            {
+                "format": "media-library-portable-metadata",
+                "version": 1,
+                "items": [{"sidecar": "a.xmp", "size": True}],
+            }
+        ),
+    ]
+    bad_dirs: list[Path] = []
+    for index, text in enumerate(bad_manifests):
+        folder = tmp_path / f"bad-manifest-{index}"
+        _write(folder / "manifest.json", text)
+        bad_dirs.append(folder)
+        candidates.append(
+            (
+                "portable-export",
+                {"archive": False, "destination_path": str(folder)},
+                folder,
+            )
+        )
+
+    # Valid sidecar exists but with the wrong byte size on disk.
+    size_dir = tmp_path / "wrong-sidecar-size"
+    _write(size_dir / "sub" / "a.xmp", b"12345")
+    _write(
+        size_dir / "manifest.json",
+        json.dumps(
+            {
+                "format": "media-library-portable-metadata",
+                "version": 1,
+                "items": [{"sidecar": "sub/a.xmp", "size": 3}],
+            }
+        ),
+    )
+    candidates.append(
+        ("portable-export", {"archive": False, "destination_path": str(size_dir)}, size_dir)
+    )
+
+    op_ids: list[int] = []
+    for index, (kind, extra, _target) in enumerate(candidates):
+        payload: dict[str, object] = {
+            "format": "metadata-json" if kind == "metadata-export" else "portable-metadata",
+            **extra,
+        }
+        op_id = journal.begin(kind, f"malformed-export-{index}", payload)
+        journal.mark_prepared(op_id)
+        op_ids.append(op_id)
+
+    report = journal.reconcile()
+    assert set(op_ids) <= set(report.attention)
+    for op_id in op_ids:
+        assert journal.get(op_id).state == "needs_attention"

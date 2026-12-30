@@ -662,7 +662,11 @@ class BackupService:
         op_id = self.journal.begin(
             "metadata-export",
             op_key,
-            {"format": "metadata-json", "version": 2},
+            {
+                "format": "metadata-json",
+                "version": 2,
+                "destination_path": str(destination),
+            },
         )
         self.journal.mark_prepared(op_id)
         try:
@@ -725,7 +729,11 @@ class BackupService:
         op_id = self.journal.begin(
             "portable-export",
             op_key,
-            {"format": "portable-metadata", "archive": bool(archive)},
+            {
+                "format": "portable-metadata",
+                "archive": bool(archive),
+                "destination_path": str(destination),
+            },
         )
         self.journal.mark_prepared(op_id)
         try:
