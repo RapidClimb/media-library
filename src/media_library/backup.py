@@ -231,6 +231,71 @@ class _RestoreRollbackState:
     resources: dict[str, _RollbackFile | _RollbackDirectory]
 
 
+def _quote_identifier(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _update_digest_value(hasher: Any, value: object) -> None:
+    if value is None:
+        tag, data = b"n", b""
+    elif isinstance(value, int):
+        tag, data = b"i", str(value).encode("ascii")
+    elif isinstance(value, float):
+        tag, data = b"f", repr(value).encode("ascii")
+    elif isinstance(value, str):
+        tag, data = b"s", value.encode("utf-8")
+    elif isinstance(value, bytes):
+        tag, data = b"b", value
+    else:  # pragma: no cover - SQLite only returns the types above
+        tag, data = b"o", repr(value).encode("utf-8")
+    hasher.update(tag + len(data).to_bytes(8, "big") + data)
+
+
+def _connection_logical_digest(connection: sqlite3.Connection) -> str:
+    outer = hashlib.sha256()
+    tables = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+    ]
+    for table in tables:
+        quoted_table = _quote_identifier(table)
+        sql_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone()
+        table_sql = str(sql_row[0] or "") if sql_row else ""
+        if "WITHOUT ROWID" in table_sql.upper():
+            pk_cols = [
+                (int(row[0]), str(row[1]))
+                for row in connection.execute(f"PRAGMA table_info({quoted_table})").fetchall()
+                if int(row[5]) > 0
+            ]
+            pk_cols.sort(key=lambda item: item[0])
+            order_sql = ", ".join(_quote_identifier(name) for _pk, name in pk_cols)
+        else:
+            order_sql = "rowid"
+        query = f"SELECT * FROM {quoted_table} ORDER BY {order_sql}"
+        cursor = connection.execute(query)
+        table_hasher = hashlib.sha256()
+        row_count = 0
+        while True:
+            batch = cursor.fetchmany(1000)
+            if not batch:
+                break
+            for row in batch:
+                row_hasher = hashlib.sha256()
+                for value in row:
+                    _update_digest_value(row_hasher, value)
+                table_hasher.update(row_hasher.digest())
+                row_count += 1
+        cursor.close()
+        _update_digest_value(outer, table)
+        outer.update(table_hasher.digest() + row_count.to_bytes(8, "big"))
+    return outer.hexdigest()
+
+
 def _copy_snapshot_file(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
@@ -1203,7 +1268,19 @@ class BackupService:
         try:
             live = Path(self.database.path)
             self._validate_database(live)
-            return self._schema_version(live) == self._schema_version(snapshot)
+            if self._schema_version(live) != self._schema_version(snapshot):
+                return False
+            live_connection = self.database.connect()
+            try:
+                live_digest = _connection_logical_digest(live_connection)
+            finally:
+                live_connection.close()
+            snapshot_connection = sqlite3.connect(str(snapshot))
+            try:
+                snapshot_digest = _connection_logical_digest(snapshot_connection)
+            finally:
+                snapshot_connection.close()
+            return live_digest == snapshot_digest
         except Exception:
             return False
 

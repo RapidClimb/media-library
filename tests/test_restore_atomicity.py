@@ -337,3 +337,43 @@ def test_rollback_snapshots_use_persistent_store_and_clean_up(
     rollback_persistent = rollback_target.backup_service.backups_dir / "restore-rollback"
     assert not rollback_persistent.exists() or not list(rollback_persistent.iterdir())
     assert _snapshot(rollback_target) == before
+
+
+@pytest.mark.parametrize("tamper", ["update", "delete"])
+def test_rollback_database_verification_detects_logical_row_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tamper: str
+) -> None:
+    target, package = _fault_target(tmp_path)
+    before = _snapshot(target)
+    assert before["items"], "expected pre-restore library items"
+    _fail_copy_for(monkeypatch, "config.json")
+    real_restore_db = inspect.getattr_static(BackupService, "_restore_database_old")
+
+    def restore_then_tamper(self: Any, snapshot: Path) -> None:
+        real_restore_db(self, snapshot)
+        connection = self.database.connect()
+        try:
+            if tamper == "update":
+                connection.execute(
+                    "UPDATE library_items SET name = name || '-tampered' "
+                    "WHERE rowid = (SELECT min(rowid) FROM library_items)"
+                )
+            else:
+                connection.execute(
+                    "DELETE FROM library_items WHERE rowid = (SELECT min(rowid) FROM library_items)"
+                )
+            connection.commit()
+        finally:
+            connection.close()
+
+    monkeypatch.setattr(BackupService, "_restore_database_old", restore_then_tamper)
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_full_backup(package)
+    assert (
+        "rollback failed" in str(excinfo.value).lower()
+        or "manual recovery" in str(excinfo.value).lower()
+    )
+    operations = target.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "needs_attention"
+    assert _snapshot(target)["items"] != before["items"]
