@@ -4,13 +4,17 @@
 >
 > 本页只保留未发布维护、当前版本与最近两个版本的摘要；逐项实现记录与历史验证日志在 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。
 
-## 未发布（发布后维护）
+## v1.17.3（2026-12-30，本地候选，尚未公开，未签名）
+
+### v1.17.3 维护与安全加固
+
+本版本聚焦数据可靠性、安全边界、后台任务生命周期与架构稳定；完整说明见 [releases/v1.17.3.md](releases/v1.17.3.md)。
 
 - 数据安全与供应链收敛（2026-12-30，本地提交未 push）：完整恢复与单库恢复接入持久回滚快照 `backups/restore-rollback/` 与外部原子标记 `active-restore.json`，启动时自动回滚进程中断现场并支持全表逻辑内容摘要核验；单库恢复接入 Journal，`metadata-export` / `portable-export` 在 Journal 对账中校验目标完整性；4 项对话框后台任务（元数据搜索 / 批量、更新检查、导入预览提交）迁移至 `TaskScope`，遗留裸 daemon 线程清零；凭据管理器写入失败时立即原子重写配置剥离代理 userinfo 与 TMDB 明文 key；GitHub Actions 全部固定到 40 位 commit SHA（保留 `# v7` 注释供 Dependabot 跟踪）。关闭 R-01、R-03～R-06、R-13、R-15、R-16，`accepted` 仅余 R-02、R-11；单轮 4 分片全量 **2216 executed / 2212 passed / 4 skipped**、总体含分支覆盖率 **86.3627%**、quick UI 与原生 2061 layouts 0 finding 通过（提交 `c325643`，证据 `.local/v1.17.3/evidence/accepted-batch-final/`）。
 
 - 静态审计恢复加固与精简（2026-12-30，本地提交 `268a88b` / `48a7b41` / `506d671`，未 push）：修复已提交（`done`）恢复在清理标记前进程硬杀时重启误回滚并改写 Journal 状态的缺陷（标记推进 `applied` 并兼容 Journal `done` 判定做幂等收尾）；恢复与启动恢复入口加跨进程恢复互斥锁，防止多实例并发互删回滚快照或交叉回滚；清理更新检查遗留未使用信号桥与零引用常量，回滚 / 任务失败日志改记完整异常堆栈。按定向测试与快速门禁验证通过。
 
-- 审阅与整理修复（2026-12-30，工作树未提交）：凭据读取失败或配置回退后的普通设置保存不再误删 TMDB Key / 代理凭据，只有网络与在线来源页面的明确清除才删除；网络页重新填写同一已存账号而密码留空时复用已存密码，凭据库仍不可读时拒绝用空密码覆盖，修改已存账号但未填密码也拒绝覆盖；完整备份快照剥离历史明文 `tmdb_api_key` 并丢弃畸形代理 URL userinfo；恢复 marker 改存相对目录名并新增 `rolled-back` 终止态，回滚成功先持久化终态，marker 写入 / 清理失败时由 Journal `rollback` 记录或 `apply-complete` 资源提供幂等判定，重启不再误回滚已完成恢复或再次回滚；备份、恢复、迁移前备份与启动恢复统一取跨进程互斥锁，GUI 增加单实例锁，恢复前进入应用级维护模式，恢复成功后保持维护并自动关闭设置对话框与主窗口；设置页存储任务运行期间阻止关闭对话框，回滚失败保持维护模式，维护期间拒绝后续恢复与存储写任务；全库扫描接入协作取消，PDF 排队旧任务跳过，主窗口关闭收尾目录查询管理器；播放音量、活动记录与界面布局 JSON 在损坏 / 不可读后首次保存前先保留 `.corrupt-*` 备份再原子写入；主窗口在 `TaskCenter.shutdown()` 未于等待窗口内停止时忽略关闭并延迟重试，不再销毁窗口后继续写库；清理项目内 8 项可再生缓存，修正测试替身 / 关闭语义适配并固定 Webtoon 场景审计加载等待。验证（工作树，未提交，2026-12-30）：Ruff check / format 574 files、mypy 301 source files、architecture、`check_release.py` 1.17.2、repo_metrics 301 / 169 / 208、hygiene 615、pip check、`coverage_trend.py` 通过；4 分片全量 **2241 executed / 2237 passed / 4 skipped / 0 failed**，含分支覆盖率 **86.2880%**。
+- 审阅与整理修复（2026-12-30，本地提交 `0efdfaf`，未 push）：凭据读取失败或配置回退后的普通设置保存不再误删 TMDB Key / 代理凭据，只有网络与在线来源页面的明确清除才删除；网络页重新填写同一已存账号而密码留空时复用已存密码，凭据库仍不可读时拒绝用空密码覆盖，修改已存账号但未填密码也拒绝覆盖；完整备份快照剥离历史明文 `tmdb_api_key` 并丢弃畸形代理 URL userinfo；恢复 marker 改存相对目录名并新增 `rolled-back` 终止态，回滚成功先持久化终态，marker 写入 / 清理失败时由 Journal `rollback` 记录或 `apply-complete` 资源提供幂等判定，重启不再误回滚已完成恢复或再次回滚；备份、恢复、迁移前备份与启动恢复统一取跨进程互斥锁，GUI 增加单实例锁，恢复前进入应用级维护模式，恢复成功后保持维护并自动关闭设置对话框与主窗口；设置页存储任务运行期间阻止关闭对话框，回滚失败保持维护模式，维护期间拒绝后续恢复与存储写任务；全库扫描接入协作取消，PDF 排队旧任务跳过，主窗口关闭收尾目录查询管理器；播放音量、活动记录与界面布局 JSON 在损坏 / 不可读后首次保存前先保留 `.corrupt-*` 备份再原子写入；主窗口在 `TaskCenter.shutdown()` 未于等待窗口内停止时忽略关闭并延迟重试，不再销毁窗口后继续写库；清理项目内 8 项可再生缓存，修正测试替身 / 关闭语义适配并固定 Webtoon 场景审计加载等待。验证（2026-12-30）：Ruff check / format 574 files、mypy 301 source files、architecture、repo_metrics 301 / 169 / 208、hygiene 615、pip check、`coverage_trend.py` 通过；4 分片全量 **2241 executed / 2237 passed / 4 skipped / 0 failed**，含分支覆盖率 **86.2880%**。
 
 - 审阅修复（2026-12-30）：worker lane 的 stdin 关闭统一经 `_write_lock` 与帧写入互斥，写管道同时捕获 `OSError` / `ValueError` 并清理 `_pending`、按 `worker_exited` 归一为 `LaneError`，`on_request_id` 移到请求帧写出之后且在写锁外调用（避免取消通知先于请求帧或回调重入死锁）；CI 两个 Noto 字体固定到 `google/fonts` 提交 `2894aab31764f10f29c421bdfd2340d3b382d384` 并强制校验 SHA-256；`dev` 依赖固定 `pytest==9.2.0`、`ruff==0.17.8`；修正 `STATUS.md` 对 v25/v26 的描述并把 `STATUS.md` 数据库 / 设置 schema 行纳入 RV-37 `check_release.py` 当前事实门禁。
 

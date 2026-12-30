@@ -19,7 +19,7 @@
 
 [中文 README](README.md) · [Features](#features) · [Install](#install) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing and feedback](#contributing-and-feedback) · [Known limitations](#known-limitations)
 
-> **Version note:** **1.17.2** is the current public release (published 2026-12-26). Download the Windows 10/11 x64 installer or portable package from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest), and verify it against `SHA256SUMS.txt`.
+> **Version note:** **1.17.3** is the current local candidate (built 2026-12-30; not publicly released yet). **1.17.2** (published 2026-12-26) remains the latest public release. The 1.17.3 installer and portable package are tested locally before being offered for testing; public downloads from [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest) are still v1.17.2 and should be verified against `SHA256SUMS.txt`.
 
 Media Library never asks you to rename, move, or import files. It indexes your existing folders in place and brings collections scattered across drives into one place: searchable, playable, readable, and safe to tidy up. No account and no telemetry. Apart from online metadata lookups and update checks that you start yourself, it works fully offline.
 
@@ -38,6 +38,7 @@ Media Library never asks you to rename, move, or import files. It indexes your e
 - **Metadata when you want it** — read NFO / ComicInfo / EPUB / audio tags and sidecar covers, and define editable filename regex derivation rules. Online sources include Steam, Bangumi, VNDB, optional TMDB, and manual DLsite lookup through a public read-only API.
 - **Tidy up safely** — preview imports, set ignore rules per folder, check library health, relocate roots, recover moved items by content fingerprint, and undo moves. Read-only disk usage, duplicate-file search, and similar-image grouping.
 - **Backups and self-checks** — database backup / restore, readable metadata JSON export, `--self-check`, and redacted diagnostics bundles. TMDB credentials stay in Windows Credential Manager.
+- **What changed in 1.17.3** — data reliability, security, and lifecycle hardening: serialized restore / backup with persistent rollback states, proxy credentials moved to Credential Manager, legacy plaintext secrets stripped, isolated parsing workers with resource budgets, automatic restart after restore, corrupt-state backups, close waiting for background jobs, scan cancellation, and crash / concurrency regressions.
 - **New in 1.17.2** — comic reading modes with per-item and per-series memory, ordered reading and watch queues, smart collections, include/exclude tag filtering and drag-to-tag, search preview, multi-image comparison, portable metadata export, game completion states and a full-screen game browser, a first-run wizard, an unavailable-items buffer, and duplicate-page detection.
 
 ## Install
@@ -85,7 +86,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [Project map](docs/reference/PROJECT_MAP.md) · [Benchmarks](docs/reference/BENCHMARK.md) · [Third-party components](docs/reference/THIRD_PARTY.md)
 - [Metadata guide](docs/guides/METADATA.md) · [Packaging and self-checks](docs/guides/PACKAGING.md) · [Code-signing assessment](docs/guides/CODE_SIGNING.md)
 - [Contributing guide](CONTRIBUTING.md) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Japanese UI terminology](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)
-- [v1.17.2 release notes](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
+- [v1.17.3 release notes](docs/releases/v1.17.3.md) · [v1.17.2](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
 - [History archive](docs/history/) (redacted historical documents and pre-compression snapshots)
 
 ## Contributing and feedback

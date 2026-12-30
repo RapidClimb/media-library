@@ -1,6 +1,6 @@
 # 打包、安装、自检与发布
 
-本文是 Windows 发行版的当前操作说明（当前正式发布 **v1.17.2，2026-12-26，已发布，未签名**；上一正式发布 v1.17.1，再早 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
+本文是 Windows 发行版的当前操作说明（当前候选 **v1.17.3，2026-12-30 本地构建，未公开发布，未签名**；公开正式发布仍为 **v1.17.2，2026-12-26**；上一正式发布 v1.17.1，再早 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
 
 ## 1. 安装布局
 
@@ -40,7 +40,7 @@
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
-  -DistDir .local\v1.17.2\final-dist-release `
+  -DistDir .local\v1.17.3\final-dist-release `
   -Python .local\v1.17.2\release-env\Scripts\python.exe `
   -InnoCompiler "$env:LOCALAPPDATA\Programs\Inno\ISCC.exe"
 ```
@@ -119,6 +119,13 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 5. v1.17.2 发布验证再次使用新的唯一 AppId（`Media Library 1172 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.2/final-verify-variant/`，安装器由该目录的 `.iss` 基于最终 `final-dist-release/MediaLibrary` 编译；测试根 `.local/v1.17.2/install-verify-release/`，日志 `.local/v1.17.2/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装、冻结自检、同根重装 / 升级与静默卸载，`data` 与分类目录保留；脚本同时校验 app_version 1.17.2、schema 25、PDF 与 2,371 keys）。
 
 ## 6. 当前发布（v1.17.2，2026-12-26，已发布，未签名）
+
+### v1.17.3 本地候选（2026-12-30，未公开发布，未签名）
+
+- **状态**：源码版本 **1.17.3**；V2 版本文档与 V3 冻结构建 / 隔离验证在本地执行，未 push、未打 v1.17.3 tag、未创建 GitHub Release；公开最新版本仍为 v1.17.2。
+- **构建环境**：官方 Python 3.14.11 独立环境 `.local/v1.17.2/release-env`（`include-system-site-packages=false`）、PySide6 6.12.1、PyInstaller 6.22.3、固定哈希的 libmpv 1.0.8 与 Inno Setup；产物目录 `.local/v1.17.3/final-dist-release/`。
+- **分发范围**：安装器 `MediaLibrary-Setup-1.17.3.exe`、便携包 `MediaLibrary-1.17.3-portable.zip` 与 `SHA256SUMS.txt`；安装器与 `MediaLibrary.exe` 均未签名，仅用于本地测试，不代表已公开发布。
+- **构建后验证**：本节的产物大小、SHA-256、自检 / worker / 隔离安装验证记录在 V3 完成后补充；最终资产必须与 `.local/v1.17.3/final-dist-release/SHA256SUMS.txt` 回读一致。
 
 ### v1.17.2 正式发布（2026-12-26，已发布，未签名）
 
