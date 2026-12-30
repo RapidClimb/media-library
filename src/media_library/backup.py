@@ -1386,7 +1386,7 @@ class BackupService:
         safety_text = marker.get("safety_backup")
         rollback_text = marker.get("rollback_root")
         if (
-            kind != "full-restore"
+            kind not in ("full-restore", "database-restore")
             or not isinstance(operation_key, str)
             or not operation_key
             or not isinstance(safety_text, str)
@@ -1422,6 +1422,7 @@ class BackupService:
                     "The restore was interrupted before completion (process exit or crash); "
                     "startup recovery restored the pre-restore snapshot"
                 ),
+                kind=kind,
             )
         except Exception as exc:
             ok = False
@@ -1575,6 +1576,7 @@ class BackupService:
         operation_payload: dict[str, Any] | None,
         safety: Path,
         failure_message: str,
+        kind: str = "full-restore",
     ) -> tuple[bool, str]:
         ordered: list[str] = []
         for resource in touched:
@@ -1642,7 +1644,7 @@ class BackupService:
             op_id = (
                 current.id
                 if current is not None
-                else journal.begin("full-restore", operation_key, operation_payload or {})
+                else journal.begin(kind, operation_key, operation_payload or {})
             )
             if ok:
                 for resource in ordered:
@@ -2162,32 +2164,144 @@ class BackupService:
             changed_item_ids=plan.changed_item_ids,
         )
 
+    def _capture_database_rollback(self, rollback_root: Path) -> _RestoreRollbackState:
+        rollback_root.mkdir(parents=True, exist_ok=False)
+        database_snapshot = rollback_root / "library.db"
+        connection = self.database.connect()
+        try:
+            self._write_verified_snapshot(connection, database_snapshot)
+        finally:
+            connection.close()
+        self._schema_version(database_snapshot)
+        state = _RestoreRollbackState(
+            database_snapshot=database_snapshot,
+            resources={},
+        )
+        self._write_rollback_manifest(rollback_root, state, FULL_BACKUP_VERSION)
+        return state
+
+    def _apply_database_restore(
+        self,
+        source_path: Path,
+        *,
+        journal: OperationJournal,
+        operation_key: str,
+        operation_payload: dict[str, Any],
+    ) -> None:
+        source_connection = sqlite3.connect(str(source_path))
+        try:
+            destination = self.database.connect()
+            try:
+                source_connection.backup(destination)
+                apply_migrations(destination, MIGRATIONS)
+                restored_op_id = journal.begin(
+                    "database-restore",
+                    operation_key,
+                    operation_payload,
+                    connection=destination,
+                )
+                journal.mark_prepared(restored_op_id, connection=destination)
+                journal.mark_applied(
+                    restored_op_id,
+                    "database",
+                    detail="database",
+                    connection=destination,
+                )
+                destination.commit()
+            finally:
+                destination.close()
+        finally:
+            source_connection.close()
+
     def restore_database(self, source: Path) -> RestoreResult:
-        """Validate ``source``, make a safety snapshot, then restore it into the live DB."""
+        """Validate ``source``, journal the intent, snapshot and restore into the live DB."""
         source_path = Path(source).expanduser().resolve()
         if not source_path.is_file():
             raise BackupError(f"Backup file does not exist: {source_path}")
         self._validate_database(source_path)
         self.backups_dir.mkdir(parents=True, exist_ok=True)
-        safety = self.backup_database(
-            _unique_path(self.backups_dir, f"library-pre-restore-{_timestamp()}", ".db")
-        )
         try:
-            source_connection = sqlite3.connect(str(source_path))
-            try:
-                destination = self.database.connect()
-                try:
-                    source_connection.backup(destination)
-                    apply_migrations(destination, MIGRATIONS)
-                finally:
-                    destination.close()
-            finally:
-                source_connection.close()
-        except Exception as exc:
-            logger.exception("Database restore failed; safety backup: %s", safety)
+            safety = self.backup_database(
+                _unique_path(self.backups_dir, f"library-pre-restore-{_timestamp()}", ".db")
+            )
+        except BackupError as exc:
             raise BackupError(
-                f"Could not restore database. Safety backup: {safety}. Error: {exc}"
+                f"Could not create a safety backup; nothing was restored. {exc}"
             ) from exc
+
+        op_key = f"database-restore:{uuid.uuid4()}"
+        op_payload = {
+            "source_name": source_path.name,
+            "safety_backup_name": safety.name,
+        }
+        try:
+            op_id = self.journal.begin("database-restore", op_key, op_payload)
+            self.journal.mark_prepared(op_id)
+        except Exception as exc:
+            raise BackupError(
+                f"Could not record the restore operation; nothing was restored. {exc}"
+            ) from exc
+
+        persistent_store = self.restore_rollback_dir
+        rollback_root = persistent_store / f"rollback-{uuid.uuid4().hex}"
+        try:
+            try:
+                rollback_state = self._capture_database_rollback(rollback_root)
+                self._write_active_restore_marker("database-restore", op_key, rollback_root, safety)
+            except Exception as exc:
+                logger.exception("Could not prepare database rollback state; nothing was restored")
+                message = (
+                    "Could not prepare restore rollback state; nothing was restored. "
+                    f"Safety backup: {safety}. Error: {type(exc).__name__}: {exc}"
+                )
+                try:
+                    self.journal.mark_failed(op_id, message, retryable=True)
+                except Exception:
+                    logger.exception("Could not record restore preparation failure")
+                raise BackupError(message) from exc
+            try:
+                self._apply_database_restore(
+                    source_path,
+                    journal=self.journal,
+                    operation_key=op_key,
+                    operation_payload=op_payload,
+                )
+            except Exception as exc:
+                failure_message = f"{type(exc).__name__}: {exc}"
+                logger.exception(
+                    "Database restore failed; attempting rollback (safety backup: %s)", safety
+                )
+                rolled_back, outcome_message = self._rollback_full_restore(
+                    rollback_state,
+                    ["database"],
+                    journal=self.journal,
+                    operation_key=op_key,
+                    operation_payload=op_payload,
+                    safety=safety,
+                    failure_message=failure_message,
+                    kind="database-restore",
+                )
+                if not rolled_back:
+                    logger.error(
+                        "Database restore rollback failed; manual recovery from safety "
+                        "backup %s is required",
+                        safety,
+                    )
+                raise BackupError(outcome_message) from exc
+            try:
+                current = self.journal.get_by_key(op_key)
+                if current is not None and current.state != "done":
+                    self.journal.mark_done(current.id)
+            except Exception:
+                logger.exception("Could not finalize database restore operation journal")
+        finally:
+            self._clear_restore_marker()
+            shutil.rmtree(rollback_root, ignore_errors=True)
+            try:
+                if persistent_store.is_dir() and not any(persistent_store.iterdir()):
+                    persistent_store.rmdir()
+            except OSError:
+                logger.warning("Could not remove empty restore rollback directory")
         logger.info("Database restored from %s (safety backup %s)", source_path, safety)
         return RestoreResult(restored_from=source_path, safety_backup=safety)
 

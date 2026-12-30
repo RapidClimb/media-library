@@ -638,11 +638,12 @@ class OperationJournal:
             return "failed"
         if op.kind in ("metadata-export", "portable-export"):
             return self._reconcile_export(op)
-        if op.kind == "full-restore":
+        if op.kind in ("full-restore", "database-restore"):
+            label = "full restore" if op.kind == "full-restore" else "database restore"
             try:
                 self.mark_needs_attention(
                     op.id,
-                    "The full restore did not finish; inspect the data and use the "
+                    f"The {label} did not finish; inspect the data and use the "
                     "safety backup if needed.",
                 )
             except OperationJournalError:

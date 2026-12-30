@@ -483,3 +483,136 @@ def test_startup_recovery_refuses_mixed_data_if_auto_rollback_fails(
     with pytest.raises(BackupError):
         bootstrap(home, console_log=False)
     assert attempts == 1, "a failed startup rollback must not be retried blindly on every launch"
+
+
+def _database_pair(tmp_path: Path) -> tuple[Any, Path]:
+    source = _world(
+        tmp_path,
+        "db-restore-source",
+        folder="源作品",
+        language="en",
+        theme="dark",
+        volume=40,
+        cover_name="src-cover.png",
+        cover_bytes=b"src-cover",
+        icon_name="src-icon.png",
+        icon_bytes=b"src-icon",
+    )
+    source_db = source.backup_service.backup_database(tmp_path / "source-library.db")
+    target = _world(
+        tmp_path,
+        "db-restore-target",
+        folder="目标作品",
+        language="ja",
+        theme="dark",
+        volume=80,
+        cover_name="dst-cover.png",
+        cover_bytes=b"dst-cover",
+        icon_name="dst-icon.png",
+        icon_bytes=b"dst-icon",
+    )
+    return target, source_db
+
+
+def test_restore_database_records_journal_and_cleans_up(tmp_path: Path) -> None:
+    target, source_db = _database_pair(tmp_path)
+    before_items = _snapshot(target)["items"]
+
+    result = target.backup_service.restore_database(source_db)
+
+    assert result.restored_from == source_db
+    assert _snapshot(target)["items"] != before_items
+    ops = target.backup_service.journal.list_operations(kind="database-restore")
+    assert len(ops) == 1
+    assert ops[0].state == "done"
+    assert ops[0].payload.get("source_name") == source_db.name
+    assert not target.backup_service.active_restore_marker_path.exists()
+    store = target.backup_service.restore_rollback_dir
+    assert not store.exists() or not list(store.iterdir())
+
+
+def test_restore_database_apply_failure_rolls_back_and_marks_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, source_db = _database_pair(tmp_path)
+    before_items = _snapshot(target)["items"]
+    live_db = target.paths.database_path.resolve()
+
+    failed_once = False
+
+    def fail_on_live_migrations(connection: Any, migrations: Any) -> Any:
+        nonlocal failed_once
+        db_name = connection.execute("PRAGMA database_list").fetchone()[2]
+        if not failed_once and db_name and Path(db_name).resolve() == live_db:
+            failed_once = True
+            raise RuntimeError("injected failure after live database overwrite")
+        return None
+
+    monkeypatch.setattr("media_library.backup.apply_migrations", fail_on_live_migrations)
+    with pytest.raises(BackupError) as excinfo:
+        target.backup_service.restore_database(source_db)
+
+    assert "safety" in str(excinfo.value).lower()
+    assert _snapshot(target)["items"] == before_items
+    ops = target.backup_service.journal.list_operations(kind="database-restore")
+    assert len(ops) == 1
+    assert ops[0].state == "failed" and ops[0].retryable is True
+    assert not target.backup_service.active_restore_marker_path.exists()
+
+
+_CRASH_DB_RESTORE_SCRIPT = """
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+from media_library import backup as backup_module
+from media_library.app import bootstrap
+
+home, source_db = sys.argv[1], sys.argv[2]
+context = bootstrap(home, console_log=False)
+live_db = context.paths.database_path.resolve()
+real_migrations = backup_module.apply_migrations
+
+
+def crashing_migrations(connection, migrations):
+    result = real_migrations(connection, migrations)
+    row = connection.execute("PRAGMA database_list").fetchone()
+    if row and row[2] and Path(row[2]).resolve() == live_db:
+        os._exit(7)
+    return result
+
+
+backup_module.apply_migrations = crashing_migrations
+context.backup_service.restore_database(Path(source_db))
+os._exit(99)
+"""
+
+
+def test_database_restore_process_kill_recovers_on_next_startup(tmp_path: Path) -> None:
+    target, source_db = _database_pair(tmp_path)
+    before_items = _snapshot(target)["items"]
+    home = target.paths.home
+
+    env = dict(os.environ)
+    env["MEDIA_LIBRARY_HOME"] = str(home)
+    completed = subprocess.run(
+        [sys.executable, "-c", _CRASH_DB_RESTORE_SCRIPT, str(home), str(source_db)],
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 7, completed.stderr + completed.stdout
+
+    marker_path = target.backup_service.active_restore_marker_path
+    assert marker_path.is_file(), "database restore crash marker must survive hard kill"
+
+    restarted = bootstrap(home, console_log=False)
+    assert _snapshot(restarted)["items"] == before_items
+    assert not marker_path.exists()
+    ops = restarted.backup_service.journal.list_operations(kind="database-restore")
+    assert len(ops) == 1
+    assert ops[0].state == "failed" and ops[0].retryable is True
