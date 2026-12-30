@@ -1,6 +1,6 @@
 # 项目文件地图（源码 1.17.2 已发布）
 
-> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前源码版本 **1.17.3**（2026-12-30 本地构建候选，尚未公开发布，未签名；V2/V3 在本地执行，未 push / tag / Release），公开正式发布仍为 **1.17.2**（2026-12-26，未签名；annotated tag `v1.17.2` → `a4ff250`，[GitHub Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.2) / GitHub Latest；发布证据位于 `.local/v1.17.2/final-dist-release/`，详见 [PACKAGING.md](../guides/PACKAGING.md) 与 [releases/v1.17.2.md](../releases/v1.17.2.md)；上一正式发布 **1.17.1**，2026-12-23；再早 **1.17.0**，2026-12-21；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v26**，设置 schema **v13**。
+> 快速定位“某个东西在哪里”。源码 / 测试 / 文档 / 打包 / 脚本是仓库内容；`.local/`、`.venv/`、`dist/`、`.dev-home/` 与缓存是本地目录，不提交。当前源码版本 **1.17.3**（2026-12-31 安全守卫收尾后本地重建候选，尚未公开发布，未签名；V2/V3 与安全守卫收尾在本地执行，未 push / tag / Release），公开正式发布仍为 **1.17.2**（2026-12-26，未签名；annotated tag `v1.17.2` → `a4ff250`，[GitHub Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.2) / GitHub Latest；发布证据位于 `.local/v1.17.2/final-dist-release/`，详见 [PACKAGING.md](../guides/PACKAGING.md) 与 [releases/v1.17.2.md](../releases/v1.17.2.md)；上一正式发布 **1.17.1**，2026-12-23；再早 **1.17.0**，2026-12-21；唯一版本源 `src/media_library/__init__.py`），数据库 schema **v26**，设置 schema **v13**。
 
 ## 顶层结构
 

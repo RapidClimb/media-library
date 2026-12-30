@@ -1,16 +1,16 @@
 # 更新日志
 
-> 当前源码版本为 **1.17.3**（2026-12-30 本地候选，尚未公开，未签名）；公开最新正式版仍为 **1.17.2**（2026-12-26 已发布、未签名）。当前事实速查见 [STATUS.md](STATUS.md)，发布说明见 [releases/](releases/)。
+> 当前源码版本为 **1.17.3**（2026-12-31 安全守卫收尾后重建候选，尚未公开，未签名）；公开最新正式版仍为 **1.17.2**（2026-12-26 已发布、未签名）。当前事实速查见 [STATUS.md](STATUS.md)，发布说明见 [releases/](releases/)。
 >
 > 本页只保留未发布维护、当前版本与最近两个版本的摘要；逐项实现记录与历史验证日志在 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。
 
-## v1.17.3（2026-12-30，本地候选，尚未公开，未签名）
+## v1.17.3（2026-12-31，本地候选，尚未公开，未签名）
 
 ### v1.17.3 维护与安全加固
 
 本版本聚焦数据可靠性、安全边界、后台任务生命周期与架构稳定；完整说明见 [releases/v1.17.3.md](releases/v1.17.3.md)。
 
-- 发布候选与冻结验证（2026-12-30，本地，未 push / 未打 tag / 未发布）：V2 文档升至 1.17.3（`b342f52`）；V3 在该提交上完成冻结 4 分片全量 **2241 executed / 2237 passed / 4 skipped / 0 failed**（250.4 秒，含分支覆盖率 **86.2698%**）与 `coverage_trend.py` 关键服务趋势通过，Ruff / mypy / 架构 / 发布元数据 / 仓库指标 / 仓库卫生 / `test_version.py` / pip check / pip-audit 通过；冻结构建 132.44 秒，冻结 `--self-check`（隔离 `MEDIA_LIBRARY_HOME`）`ok=true` / `frozen=true` / `app_version=1.17.3` / schema 26 / settings 13 / 2,401 keys，冻结 worker IPC 验证通过，隔离安装 / 升级 / 卸载验证 `INSTALL VERIFY: PASS`；产物大小与 SHA-256 见 [releases/v1.17.3.md](releases/v1.17.3.md) 与 `.local/v1.17.3/final-dist-release/SHA256SUMS.txt`。
+- 安全守卫收尾与候选重建（2026-12-31，本地，未 push / 未打 tag / 未发布）：提交 `093ba47` 将构建 / 安装验证 / 环境引导 / worker 验证 / UI 审计 / 基准脚本的递归删除统一接入 `scripts/SafeRemoval.ps1`，UI 审计与 worker 验证拒绝清理调用方提供的任意目录，并补守卫回归；在干净提交 `093ba47` 上完成冻结构建 exit 0（119.46 秒）、冻结 `--self-check`（隔离 `MEDIA_LIBRARY_HOME`）`ok=true` / `frozen=true` / `app_version=1.17.3` / schema 26 / settings 13 / 2,401 keys，冻结 worker IPC 验证通过，隔离安装 / 升级 / 卸载验证 `INSTALL VERIFY: PASS`；4 分片全量 **2244 executed / 2240 passed / 4 skipped / 0 failed**（`-W error`，262.3 秒，含分支覆盖率 **86.2698%**）与 `coverage_trend.py` 关键服务趋势通过；Ruff / mypy / 架构 / 发布元数据 / 仓库指标 / 仓库卫生 / `test_version.py` / pip check / pip-audit 通过；产物大小与 SHA-256 见 [releases/v1.17.3.md](releases/v1.17.3.md) 与 `.local/v1.17.3/final-dist-release/SHA256SUMS.txt`；原 H1/H2 冻结资产与 V3 证据归档于 `.local/v1.17.3/history/`。
 
 - 数据安全与供应链收敛（2026-12-30，本地提交未 push）：完整恢复与单库恢复接入持久回滚快照 `backups/restore-rollback/` 与外部原子标记 `active-restore.json`，启动时自动回滚进程中断现场并支持全表逻辑内容摘要核验；单库恢复接入 Journal，`metadata-export` / `portable-export` 在 Journal 对账中校验目标完整性；4 项对话框后台任务（元数据搜索 / 批量、更新检查、导入预览提交）迁移至 `TaskScope`，遗留裸 daemon 线程清零；凭据管理器写入失败时立即原子重写配置剥离代理 userinfo 与 TMDB 明文 key；GitHub Actions 全部固定到 40 位 commit SHA（保留 `# v7` 注释供 Dependabot 跟踪）。关闭 R-01、R-03～R-06、R-13、R-15、R-16，`accepted` 仅余 R-02、R-11；单轮 4 分片全量 **2216 executed / 2212 passed / 4 skipped**、总体含分支覆盖率 **86.3627%**、quick UI 与原生 2061 layouts 0 finding 通过（提交 `c325643`，证据 `.local/v1.17.3/evidence/accepted-batch-final/`）。
 
