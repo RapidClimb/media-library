@@ -27,7 +27,7 @@
 ## 依赖与供应链
 
 - 依赖审计（2026-12-28，独立 Python 3.14.11 `release-env`，`pip-audit 2.10.1`）：除下述 Pillow 项外无已知漏洞。**Pillow 13.0.0** 命中 `CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9`（`ImageMath` 整数除 / 模的 `INT32_MIN / -1` 崩溃）；PyPI 当前无修复版，应用源码不使用 `ImageMath`，因此安全审计 workflow 仅保留这一条带复查日期与移除条件的显式忽略。上游发布修复版后必须升级 Pillow 并移除忽略。
-- 发布构建输入：官方 Python 3.14.11 安装包按固定 SHA-256 校验后才安装（`scripts/bootstrap_release_env.ps1`）；正式发布 libmpv 使用本地已审核固定 DLL SHA-256，由 `packaging/build.ps1` 默认强制校验；CI 冒烟辅助脚本 `scripts/fetch_ci_libmpv.py` 经统一 URL 策略限制 GitHub API / 资产 / CDN 主机，校验资产 digest 或显式 `--sha256`，并限制归档与解压成员大小。运行时与构建依赖均精确固定版本；CI 工作流权限保持 `contents: read`，Dependabot 每周检查 pip 与 GitHub Actions。GitHub Actions 当前按 major tag 引用并依赖 Dependabot 跟踪，未固定 commit SHA（残余风险登记于本地 `RISKS_FUTURE.md` R-16）。
+- 发布构建输入：官方 Python 3.14.11 安装包按固定 SHA-256 校验后才安装（`scripts/bootstrap_release_env.ps1`）；正式发布 libmpv 使用本地已审核固定 DLL SHA-256，由 `packaging/build.ps1` 默认强制校验；CI 冒烟辅助脚本 `scripts/fetch_ci_libmpv.py` 经统一 URL 策略限制 GitHub API / 资产 / CDN 主机，校验资产 digest 或显式 `--sha256`，并限制归档与解压成员大小。运行时与构建依赖均精确固定版本；CI 工作流权限保持 `contents: read`，GitHub Actions 按完整 commit SHA 固定（保留 `# v7` 版本注释供 Dependabot 每周跟踪更新）。
 
 ## 数据与完整备份范围
 
@@ -69,7 +69,7 @@
 - **Pillow 告警**：Pillow 13.0.0 尚无修复版；应用不导入 / 调用 `ImageMath`，所以当前无法通过应用路径触发该向量，但依赖库本身仍带该公告，详见「依赖与供应链」。
 - **未签名构建**：v1.17.2 安装器与便携包未进行 Windows 代码签名；下载后应使用 GitHub Release / `SHA256SUMS.txt` 校验哈希并自行评估 SmartScreen 提示。
 - **代理迁移失败**：Windows 凭据管理器写入失败时旧内联代理 userinfo 可能保留在旧 `config.json` 直到下次成功迁移（本地已记录 R-15）；完整备份、诊断与日志已脱敏。
-- **Actions 固定策略**：GitHub Actions 使用 major tag 并由 Dependabot 每周跟踪，未固定 commit SHA（已接受 R-16）。
+- **Actions 固定策略**：GitHub Actions 全部按 40 位 commit SHA 固定并附 `# v7` 版本注释，由 Dependabot 每周跟踪 SHA 与版本更新，防止上游 major tag 移动或被篡改。
 - **风险并非为零**：输入预算、URL 白名单与脱敏降低风险，但无法对第三方解码器 / 运行库漏洞或同账户恶意程序提供零风险保证；本地已解锁用户被视为可信边界内。
 
 ## 不在范围内

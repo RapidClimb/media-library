@@ -204,3 +204,26 @@ def test_runtime_dependencies_are_exactly_pinned_and_actions_are_audited() -> No
     assert "package-ecosystem: pip" in dependabot
     assert "package-ecosystem: github-actions" in dependabot
     assert "interval: weekly" in dependabot
+
+
+def test_github_workflows_pin_actions_to_commit_sha() -> None:
+    workflows = sorted((PROJECT_ROOT / ".github" / "workflows").glob("*.yml"))
+    assert workflows
+    uses_pattern = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)(?:\s+#\s*(.+))?$")
+    pinned_pattern = re.compile(r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
+    seen = 0
+    for workflow in workflows:
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            match = uses_pattern.match(line)
+            if match is None:
+                continue
+            seen += 1
+            ref = match.group(1)
+            assert pinned_pattern.match(ref), f"Action must be pinned to a 40-char SHA: {ref}"
+            comment = (match.group(2) or "").strip()
+            assert re.fullmatch(r"v\d+(?:\.\d+)*", comment), (
+                f"Pinned action needs a version comment for Dependabot: {line.strip()}"
+            )
+    assert seen >= 7
