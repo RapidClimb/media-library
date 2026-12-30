@@ -25,7 +25,6 @@ from .database import Database
 
 logger = logging.getLogger(__name__)
 
-OPERATION_STATES = ("intent", "prepared", "applied", "done", "failed", "needs_attention")
 ACTIVE_STATES = ("intent", "prepared", "applied")
 MAX_PAYLOAD_BYTES = 64 * 1024
 MAX_TEXT_LENGTH = 600

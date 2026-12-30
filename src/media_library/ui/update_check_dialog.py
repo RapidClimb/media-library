@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QRect, QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -39,13 +39,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class _CheckBridge(QObject):
-    """Queues worker-thread results back onto the dialog's UI thread."""
-
-    succeeded = Signal(object)
-    failed = Signal(str, str)
-
-
 class UpdateCheckDialog(CenteredDialog):
     """Show the latest stable release and checksums fetched on explicit request."""
 
@@ -62,9 +55,6 @@ class UpdateCheckDialog(CenteredDialog):
             getattr(context, "update_checker", None) if context is not None else None
         )
         self._t = context.translator.tr if context is not None else (lambda key, **kw: key)
-        self._bridge = _CheckBridge(self)
-        self._bridge.succeeded.connect(self._on_check_succeeded)
-        self._bridge.failed.connect(self._on_check_failed)
         self._scope = TaskScope(JobManager(self), self)
         self._scope.succeeded.connect(self._on_scope_succeeded)
         self._checking = False

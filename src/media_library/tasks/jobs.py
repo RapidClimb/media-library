@@ -209,7 +209,7 @@ class _JobRunnable(QRunnable):
                     group=self._spec.group,
                 )
             else:
-                logger.error(
+                logger.exception(
                     "Background job %s failed (%s): %s",
                     self._spec.key,
                     app_error.code,

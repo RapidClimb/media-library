@@ -1935,7 +1935,7 @@ class BackupService:
                             failure_message,
                         )
                     else:
-                        logger.error(
+                        logger.exception(
                             "Full backup restore rollback failed; manual recovery from safety "
                             "backup %s is required",
                             safety,
@@ -2397,7 +2397,7 @@ class BackupService:
                     kind="database-restore",
                 )
                 if not rolled_back:
-                    logger.error(
+                    logger.exception(
                         "Database restore rollback failed; manual recovery from safety "
                         "backup %s is required",
                         safety,

@@ -45,7 +45,6 @@ DIALOG_SECTION_GAP = LAYOUT_TOKENS.dialog_section_gap  # 24: between major block
 DIALOG_FIELD_GAP = LAYOUT_TOKENS.dialog_field_gap  # 16: between fields / rows
 DIALOG_INLINE_GAP = LAYOUT_TOKENS.dialog_inline_gap  # 8: between controls on one row
 DIALOG_TIGHT_GAP = LAYOUT_TOKENS.dialog_tight_gap  # 4: eyebrow-to-title and similar pairs
-DIALOG_MARGINS = (DIALOG_PAD_X, DIALOG_PAD_Y, DIALOG_PAD_X, DIALOG_PAD_Y)
 # Reading measure for helper copy inside dialogs (~40 CJK glyphs at 16px).
 DIALOG_DESCRIPTION_WIDTH = LAYOUT_TOKENS.dialog_description_width
 FOCUS_INSET = LAYOUT_TOKENS.focus_inset
