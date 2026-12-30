@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -950,3 +951,101 @@ def test_database_restore_kill_after_apply_commit_keeps_restored_data(tmp_path: 
     ops = restarted.backup_service.journal.list_operations(kind="database-restore")
     assert len(ops) == 1
     assert ops[0].state == "done" and ops[0].retryable is False
+
+
+_HOLD_RESTORE_LOCK_SCRIPT = """
+import sys
+import time
+from pathlib import Path
+
+from media_library.app import bootstrap
+
+home, ready_path = sys.argv[1:3]
+context = bootstrap(home, console_log=False)
+with context.backup_service._restore_process_lock() as acquired:
+    if not acquired:
+        sys.exit(3)
+    Path(ready_path).write_text("locked", encoding="utf-8")
+    time.sleep(60)
+"""
+
+
+class _HeldRestoreLock:
+    def __init__(self, home: Path, tmp_path: Path) -> None:
+        self.ready_path = tmp_path / "restore-lock-ready.txt"
+        self.err_path = tmp_path / "restore-lock-stderr.txt"
+        env = dict(os.environ)
+        env["MEDIA_LIBRARY_HOME"] = str(home)
+        with self.err_path.open("wb") as err_handle:
+            self.process = subprocess.Popen(
+                [sys.executable, "-c", _HOLD_RESTORE_LOCK_SCRIPT, str(home), str(self.ready_path)],
+                env=env,
+                cwd=Path(__file__).resolve().parents[1],
+                stdout=subprocess.DEVNULL,
+                stderr=err_handle,
+            )
+        deadline = time.monotonic() + 30
+        while not self.ready_path.is_file() and time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                break
+            time.sleep(0.05)
+        if not self.ready_path.is_file():
+            self.close()
+            raise AssertionError(
+                f"child failed to hold restore lock: {self.err_path.read_text(encoding='utf-8')}"
+            )
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait(timeout=15)
+
+    def __enter__(self) -> _HeldRestoreLock:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def test_startup_recovery_respects_other_instance_restore_lock(tmp_path: Path) -> None:
+    target = _world(
+        tmp_path,
+        "lock-startup-target",
+        folder="锁目标",
+        language="zh_CN",
+        theme="default",
+        volume=11,
+        cover_name="lock-cover.png",
+        cover_bytes=b"cover",
+        icon_name="lock-icon.png",
+        icon_bytes=b"icon",
+    )
+    service = target.backup_service
+    orphan = service.restore_rollback_dir / "rollback-active-other"
+
+    with _HeldRestoreLock(target.paths.home, tmp_path):
+        _write(orphan / "keep.txt", "active")
+        with pytest.raises(BackupError):
+            service.recover_interrupted_restore()
+        assert (orphan / "keep.txt").is_file(), "must not delete another instance's snapshot"
+
+    assert service.recover_interrupted_restore() is False
+    assert not orphan.exists(), "orphan cleanup must proceed once the lock is released"
+
+
+def test_concurrent_restore_rejected_while_another_instance_holds_lock(tmp_path: Path) -> None:
+    target, source_db = _database_pair(tmp_path)
+    package = target.backup_service.backup_full()
+    before = _snapshot(target)
+    home = target.paths.home
+
+    with _HeldRestoreLock(home, tmp_path):
+        with pytest.raises(BackupError):
+            target.backup_service.restore_database(source_db)
+        with pytest.raises(BackupError):
+            target.backup_service.restore_full_backup(package)
+        assert _snapshot(target) == before
+        assert not target.backup_service.journal.list_operations(kind="database-restore")
+
+    target.backup_service.restore_database(source_db)
+    assert _snapshot(target)["items"] != before["items"]

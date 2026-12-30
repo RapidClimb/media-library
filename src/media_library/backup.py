@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import math
+import msvcrt
 import os
 import shutil
 import sqlite3
 import tempfile
 import threading
+import time
 import uuid
 import zipfile
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,6 +47,8 @@ from .user_data import (
 logger = logging.getLogger(__name__)
 
 _RESTORE_MARKER_VERSION = 1
+_RESTORE_LOCK_NAME = ".restore.lock"
+_RESTORE_PROCESS_MUTEX = threading.Lock()
 _ROLLBACK_MANIFEST_NAME = "state.json"
 _ROLLBACK_MANIFEST_LIMIT = 16 * 1024 * 1024
 
@@ -1312,6 +1317,44 @@ class BackupService:
             resources=resources,
         )
 
+    @contextlib.contextmanager
+    def _restore_process_lock(self, *, timeout: float = 2.0) -> Iterator[bool]:
+        """Acquire the cross-process restore lock (released by the OS on process exit).
+
+        Briefly retries so a lock left by a process that just exited can be released
+        by the OS, while still rejecting a second instance during an active restore.
+        """
+        deadline = time.monotonic() + timeout
+        while not _RESTORE_PROCESS_MUTEX.acquire(blocking=False):
+            if time.monotonic() >= deadline:
+                yield False
+                return
+            time.sleep(0.05)
+        fd: int | None = None
+        locked = False
+        try:
+            self.backups_dir.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(self.backups_dir / _RESTORE_LOCK_NAME), os.O_CREAT | os.O_RDWR, 0o600)
+            while True:
+                os.lseek(fd, 0, os.SEEK_SET)
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.05)
+            yield locked
+        finally:
+            if fd is not None:
+                if locked:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    with contextlib.suppress(OSError):
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                os.close(fd)
+            _RESTORE_PROCESS_MUTEX.release()
+
     def _write_active_restore_marker(
         self,
         kind: str,
@@ -1407,6 +1450,17 @@ class BackupService:
         Must run before ``backup_before_migration()`` and ``database.initialize()``.
         Raises ``BackupError`` rather than opening a mixed or unrecoverable state.
         """
+        with self._restore_process_lock() as acquired:
+            if not acquired:
+                raise BackupError(
+                    "Another application instance holds the restore lock; refusing to run "
+                    "concurrent startup restore recovery or open the catalog during a restore."
+                )
+            return self._recover_interrupted_restore_locked(specs=specs)
+
+    def _recover_interrupted_restore_locked(
+        self, *, specs: Sequence[UserDataSpec] | None = None
+    ) -> bool:
         marker_path = self.active_restore_marker_path
         if not marker_path.is_file():
             self._cleanup_orphan_rollback_snapshots()
@@ -1784,6 +1838,17 @@ class BackupService:
         self, source: Path, *, specs: Sequence[UserDataSpec] | None = None
     ) -> FullRestoreResult:
         """Validate a full package completely, snapshot current data, then restore."""
+        with self._restore_process_lock() as acquired:
+            if not acquired:
+                raise BackupError(
+                    "Another restore operation is in progress in this or another instance; "
+                    "nothing was restored."
+                )
+            return self._restore_full_backup_locked(source, specs=specs)
+
+    def _restore_full_backup_locked(
+        self, source: Path, *, specs: Sequence[UserDataSpec] | None = None
+    ) -> FullRestoreResult:
         resolved = resolve_user_data_specs(specs)
         source_path = Path(source).expanduser().resolve()
         if not source_path.is_file():
@@ -2256,6 +2321,15 @@ class BackupService:
 
     def restore_database(self, source: Path) -> RestoreResult:
         """Validate ``source``, journal the intent, snapshot and restore into the live DB."""
+        with self._restore_process_lock() as acquired:
+            if not acquired:
+                raise BackupError(
+                    "Another restore operation is in progress in this or another instance; "
+                    "nothing was restored."
+                )
+            return self._restore_database_locked(source)
+
+    def _restore_database_locked(self, source: Path) -> RestoreResult:
         source_path = Path(source).expanduser().resolve()
         if not source_path.is_file():
             raise BackupError(f"Backup file does not exist: {source_path}")
