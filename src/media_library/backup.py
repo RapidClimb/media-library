@@ -44,7 +44,7 @@ from .user_data import (
 logger = logging.getLogger(__name__)
 
 _RESTORE_MARKER_VERSION = 1
-_ROLLBACK_MANIFEST_NAME = "rollback-manifest.json"
+_ROLLBACK_MANIFEST_NAME = "state.json"
 _ROLLBACK_MANIFEST_LIMIT = 16 * 1024 * 1024
 
 
@@ -1778,7 +1778,7 @@ class BackupService:
                     f"Could not record the restore operation; nothing was restored. {exc}"
                 ) from exc
             persistent_store = self.restore_rollback_dir
-            rollback_root = persistent_store / f"rollback-{uuid.uuid4().hex}"
+            rollback_root = persistent_store / f"rollback-{uuid.uuid4().hex[:12]}"
             try:
                 try:
                     rollback_state = self._capture_restore_rollback(
@@ -2243,7 +2243,7 @@ class BackupService:
             ) from exc
 
         persistent_store = self.restore_rollback_dir
-        rollback_root = persistent_store / f"rollback-{uuid.uuid4().hex}"
+        rollback_root = persistent_store / f"rollback-{uuid.uuid4().hex[:12]}"
         try:
             try:
                 rollback_state = self._capture_database_rollback(rollback_root)

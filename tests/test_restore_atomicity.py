@@ -616,3 +616,37 @@ def test_database_restore_process_kill_recovers_on_next_startup(tmp_path: Path) 
     ops = restarted.backup_service.journal.list_operations(kind="database-restore")
     assert len(ops) == 1
     assert ops[0].state == "failed" and ops[0].retryable is True
+
+
+def test_restore_rollback_paths_fit_windows_max_path(tmp_path: Path) -> None:
+    import threading
+
+    probe, source_db = _database_pair(tmp_path / "seed")
+    store_str = str(probe.backup_service.restore_rollback_dir)
+    # Pre-fix budget: "\rollback-" (10) + 32 hex + "\" (1) + "." (1) + manifest (22)
+    # + "." + pid + "." + thread ident + ".tmp" (4).
+    suffix_len = (
+        1
+        + 9
+        + 32
+        + 1
+        + 1
+        + 22
+        + 1
+        + len(str(os.getpid()))
+        + 1
+        + len(str(threading.get_ident()))
+        + 4
+    )
+    pad = 268 - (len(store_str) + suffix_len)
+    assert pad > 0
+
+    deep_base = tmp_path / ("x" * pad)
+    target, _unused = _database_pair(deep_base)
+    rollback_store = target.backup_service.restore_rollback_dir
+    expected_manifest_tmp = len(str(rollback_store)) + suffix_len
+    assert 262 <= expected_manifest_tmp <= 272, expected_manifest_tmp
+
+    result = target.backup_service.restore_database(source_db)
+    assert result.restored_from == source_db.resolve()
+    assert result.safety_backup.is_file()
