@@ -183,6 +183,8 @@ def _wire_core(
     register_image_plugins()
     database = Database(paths.database_path)
     backup_service = BackupService(database, paths)
+    if backup_service.recover_interrupted_restore():
+        log.warning("Startup recovery restored the pre-restore snapshot before opening the catalog")
     # Protect an existing catalog before this version changes its schema. The
     # snapshot is verified first; if it cannot be written, startup stops and
     # the database is left at its previous schema.

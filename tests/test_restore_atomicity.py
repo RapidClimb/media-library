@@ -5,6 +5,9 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import json
+import os
+import subprocess
+import sys
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -377,3 +380,106 @@ def test_rollback_database_verification_detects_logical_row_diff(
     assert len(operations) == 1
     assert operations[0].state == "needs_attention"
     assert _snapshot(target)["items"] != before["items"]
+
+
+_CRASH_RESTORE_SCRIPT = """
+import os
+import sys
+from pathlib import Path
+
+from media_library.app import bootstrap
+from media_library.backup import BackupService
+
+home, package, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+context = bootstrap(home, console_log=False)
+marker = context.backup_service.backups_dir / "active-restore.json"
+
+if mode == "before_apply":
+    real_apply = BackupService._apply_full_restore
+
+    def wrapped_apply(self, *args, **kwargs):
+        os._exit(7)
+
+    BackupService._apply_full_restore = wrapped_apply
+else:
+    real_copy = BackupService._copy_atomic
+
+    def crash_copy(source, destination):
+        if Path(destination).name == mode:
+            os._exit(7)
+        return real_copy(source, destination)
+
+    BackupService._copy_atomic = staticmethod(crash_copy)
+
+context.backup_service.restore_full_backup(Path(package))
+os._exit(99)
+"""
+
+
+def _run_crash_restore(home: Path, package: Path, mode: str) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["MEDIA_LIBRARY_HOME"] = str(home)
+    return subprocess.run(
+        [sys.executable, "-c", _CRASH_RESTORE_SCRIPT, str(home), str(package), mode],
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("crash_point", ["config.json", "before_apply"])
+def test_full_restore_process_kill_recovers_on_next_startup(
+    tmp_path: Path, crash_point: str
+) -> None:
+    target, package = _fault_target(tmp_path)
+    before = _snapshot(target)
+    home = target.paths.home
+
+    completed = _run_crash_restore(home, package, crash_point)
+    assert completed.returncode == 7, completed.stderr + completed.stdout
+
+    marker_path = target.backup_service.backups_dir / "active-restore.json"
+    persistent_store = target.backup_service.backups_dir / "restore-rollback"
+    assert marker_path.is_file(), "crash marker must survive a hard kill"
+    assert persistent_store.is_dir() and list(persistent_store.iterdir()), (
+        "persistent rollback snapshots must survive a hard kill"
+    )
+
+    restarted = bootstrap(home, console_log=False)
+    assert _snapshot(restarted) == before
+    assert not marker_path.exists()
+    assert not persistent_store.exists() or not list(persistent_store.iterdir())
+    ops = restarted.backup_service.journal.list_operations(kind="full-restore")
+    assert len(ops) == 1
+    assert ops[0].state == "failed" and ops[0].retryable is True
+    last_error = (ops[0].last_error or "").lower()
+    assert "rolled back" in last_error or "interrupted" in last_error
+
+
+def test_startup_recovery_refuses_mixed_data_if_auto_rollback_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path)
+    home = target.paths.home
+    completed = _run_crash_restore(home, package, "config.json")
+    assert completed.returncode == 7, completed.stderr + completed.stdout
+
+    attempts = 0
+
+    def fail_db(self: Any, snapshot: Path) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise OSError("injected startup rollback failure")
+
+    monkeypatch.setattr(BackupService, "_restore_database_old", fail_db)
+    with pytest.raises(BackupError) as excinfo:
+        bootstrap(home, console_log=False)
+    assert attempts == 1
+    assert "safety" in str(excinfo.value).lower() or "manual recovery" in str(excinfo.value).lower()
+
+    with pytest.raises(BackupError):
+        bootstrap(home, console_log=False)
+    assert attempts == 1, "a failed startup rollback must not be retried blindly on every launch"

@@ -43,6 +43,10 @@ from .user_data import (
 
 logger = logging.getLogger(__name__)
 
+_RESTORE_MARKER_VERSION = 1
+_ROLLBACK_MANIFEST_NAME = "rollback-manifest.json"
+_ROLLBACK_MANIFEST_LIMIT = 16 * 1024 * 1024
+
 
 def _is_windows_safe_manifest_segment(segment: str) -> bool:
     """Reject Windows device names, trailing dots/spaces and illegal characters."""
@@ -581,6 +585,14 @@ class BackupService:
     @property
     def backups_dir(self) -> Path:
         return self.paths.data_dir / "backups"
+
+    @property
+    def restore_rollback_dir(self) -> Path:
+        return self.backups_dir / "restore-rollback"
+
+    @property
+    def active_restore_marker_path(self) -> Path:
+        return self.backups_dir / "active-restore.json"
 
     @property
     def exports_dir(self) -> Path:
@@ -1166,9 +1178,278 @@ class BackupService:
                     existed=existed,
                     files=captured,
                 )
+        state = _RestoreRollbackState(
+            database_snapshot=database_snapshot,
+            resources=resources,
+        )
+        self._write_rollback_manifest(rollback_root, state, int(manifest["version"]))
+        return state
+
+    def _write_rollback_manifest(
+        self,
+        rollback_root: Path,
+        state: _RestoreRollbackState,
+        backup_format_version: int,
+    ) -> None:
+        resources: dict[str, Any] = {}
+        for spec_id, entry in state.resources.items():
+            if isinstance(entry, _RollbackFile):
+                resources[spec_id] = {
+                    "type": "file",
+                    "relative_path": entry.relative_path,
+                    "existed": entry.existed,
+                    "sha256": entry.sha256,
+                    "size": entry.size,
+                }
+            else:
+                resources[spec_id] = {
+                    "type": "directory",
+                    "relative_path": entry.relative_path,
+                    "existed": entry.existed,
+                    "files": {
+                        name: [digest, size] for name, (_path, digest, size) in entry.files.items()
+                    },
+                }
+        write_json_atomic(
+            rollback_root / _ROLLBACK_MANIFEST_NAME,
+            {
+                "version": 1,
+                "backup_format_version": int(backup_format_version),
+                "resources": resources,
+            },
+        )
+
+    def _load_rollback_state(
+        self,
+        rollback_root: Path,
+        *,
+        specs: Sequence[UserDataSpec] | None = None,
+    ) -> _RestoreRollbackState:
+        if rollback_root.resolve().parent != self.restore_rollback_dir.resolve():
+            raise BackupError("Rollback snapshot directory is outside the dedicated store.")
+        manifest_path = rollback_root / _ROLLBACK_MANIFEST_NAME
+        if not manifest_path.is_file() or manifest_path.stat().st_size > _ROLLBACK_MANIFEST_LIMIT:
+            raise BackupError("Rollback manifest is missing or oversized.")
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("version") != 1:
+            raise BackupError("Unsupported rollback manifest version.")
+        backup_format_version = data.get("backup_format_version")
+        raw_resources = data.get("resources")
+        if isinstance(backup_format_version, bool) or not isinstance(backup_format_version, int):
+            raise BackupError("Invalid rollback format version.")
+        if not isinstance(raw_resources, dict):
+            raise BackupError("Invalid rollback resource table.")
+
+        database_snapshot = rollback_root / "library.db"
+        if not database_snapshot.is_file():
+            raise BackupError("Rollback database snapshot is missing.")
+
+        resolved = resolve_user_data_specs(specs)
+        known = {
+            spec.id: spec
+            for spec in full_backup_specs(int(backup_format_version), resolved)
+            if spec.id != "library"
+        }
+        resources: dict[str, _RollbackFile | _RollbackDirectory] = {}
+        for spec_id, raw in raw_resources.items():
+            if spec_id not in known or not isinstance(raw, dict):
+                continue
+            spec = known[spec_id]
+            if raw.get("relative_path") != spec.relative_path or not isinstance(
+                raw.get("existed"), bool
+            ):
+                raise BackupError("Rollback resource metadata mismatch.")
+            existed = bool(raw["existed"])
+            if raw.get("type") == "file":
+                if not spec.backup_inclusion == BackupInclusion.FILE:
+                    raise BackupError("Rollback file resource type mismatch.")
+                sha = raw.get("sha256")
+                size = raw.get("size")
+                if existed and (not isinstance(sha, str) or not sha):
+                    raise BackupError("Rollback file digest is missing.")
+                snapshot = (rollback_root / spec.relative_path) if existed else None
+                resources[spec_id] = _RollbackFile(
+                    relative_path=spec.relative_path,
+                    destination=spec.path_for(self.paths),
+                    snapshot=snapshot,
+                    existed=existed,
+                    sha256=sha if isinstance(sha, str) else None,
+                    size=int(size) if isinstance(size, int) and not isinstance(size, bool) else 0,
+                )
+            elif raw.get("type") == "directory":
+                raw_files = raw.get("files")
+                if not isinstance(raw_files, dict):
+                    raise BackupError("Rollback directory file list is invalid.")
+                files: dict[str, tuple[Path, str, int]] = {}
+                for name, item in raw_files.items():
+                    if (
+                        not isinstance(name, str)
+                        or not name
+                        or name.startswith(".")
+                        or "/" in name
+                        or "\\" in name
+                        or not isinstance(item, list)
+                        or len(item) != 2
+                        or not isinstance(item[0], str)
+                        or isinstance(item[1], bool)
+                        or not isinstance(item[1], int)
+                        or item[1] < 0
+                    ):
+                        raise BackupError("Invalid rollback directory entry.")
+                    files[name] = (
+                        rollback_root / spec.relative_path / name,
+                        item[0],
+                        int(item[1]),
+                    )
+                resources[spec_id] = _RollbackDirectory(
+                    relative_path=spec.relative_path,
+                    destination=spec.path_for(self.paths),
+                    existed=existed,
+                    files=files,
+                )
         return _RestoreRollbackState(
             database_snapshot=database_snapshot,
             resources=resources,
+        )
+
+    def _write_active_restore_marker(
+        self,
+        kind: str,
+        operation_key: str,
+        rollback_root: Path,
+        safety: Path,
+    ) -> None:
+        write_json_atomic(
+            self.active_restore_marker_path,
+            {
+                "version": 1,
+                "kind": kind,
+                "operation_key": operation_key,
+                "rollback_root": str(rollback_root.resolve()),
+                "safety_backup": str(safety.resolve()),
+                "status": "ready",
+            },
+        )
+
+    def _clear_restore_marker(self) -> None:
+        try:
+            self.active_restore_marker_path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not remove completed restore recovery marker")
+
+    def _cleanup_orphan_rollback_snapshots(self) -> None:
+        store = self.restore_rollback_dir
+        try:
+            if not store.is_dir() or store.is_symlink():
+                return
+            for child in sorted(store.iterdir()):
+                try:
+                    if (
+                        child.is_dir()
+                        and not child.is_symlink()
+                        and child.name.startswith("rollback-")
+                    ):
+                        shutil.rmtree(child, ignore_errors=True)
+                except OSError:
+                    logger.warning("Could not remove orphan rollback snapshot directory")
+            try:
+                if not any(store.iterdir()):
+                    store.rmdir()
+            except OSError:
+                pass
+        except OSError:
+            logger.warning("Could not scan for orphan rollback snapshots")
+
+    def recover_interrupted_restore(self, *, specs: Sequence[UserDataSpec] | None = None) -> bool:
+        """Roll back an interrupted restore using its persisted marker and snapshot.
+
+        Must run before ``backup_before_migration()`` and ``database.initialize()``.
+        Raises ``BackupError`` rather than opening a mixed or unrecoverable state.
+        """
+        marker_path = self.active_restore_marker_path
+        if not marker_path.is_file():
+            self._cleanup_orphan_rollback_snapshots()
+            return False
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise BackupError(
+                "The interrupted-restore marker is unreadable; refusing to start. "
+                "Inspect the backups directory and safety backups."
+            ) from exc
+        if not isinstance(marker, dict) or marker.get("version") != 1:
+            raise BackupError(
+                "The interrupted-restore marker has an unsupported format; refusing to start."
+            )
+        kind = marker.get("kind")
+        operation_key = marker.get("operation_key")
+        safety_text = marker.get("safety_backup")
+        rollback_text = marker.get("rollback_root")
+        if (
+            kind != "full-restore"
+            or not isinstance(operation_key, str)
+            or not operation_key
+            or not isinstance(safety_text, str)
+            or not isinstance(rollback_text, str)
+        ):
+            raise BackupError("The interrupted-restore marker is incomplete; refusing to start.")
+        safety = Path(safety_text)
+        if marker.get("status") == "rollback-failed":
+            raise BackupError(
+                "Automatic rollback of the interrupted restore already failed; manual "
+                f"recovery from the safety backup is required: {safety}"
+            )
+        rollback_root = Path(rollback_text)
+        failure_detail = ""
+        try:
+            if (
+                rollback_root.is_symlink()
+                or rollback_root.resolve().parent != self.restore_rollback_dir.resolve()
+            ):
+                raise BackupError("Rollback root is outside the dedicated restore-rollback store.")
+            state = self._load_rollback_state(rollback_root, specs=specs)
+            ok, failure_detail = self._rollback_full_restore(
+                state,
+                list(state.resources.keys()) + ["database"],
+                journal=self.journal,
+                operation_key=operation_key,
+                operation_payload={
+                    "source_name": "interrupted-restore",
+                    "safety_backup_name": safety.name,
+                },
+                safety=safety,
+                failure_message=(
+                    "The restore was interrupted before completion (process exit or crash); "
+                    "startup recovery restored the pre-restore snapshot"
+                ),
+            )
+        except Exception as exc:
+            ok = False
+            failure_detail = f"{type(exc).__name__}: {exc}"
+            logger.exception("Startup rollback of an interrupted restore failed")
+        if ok:
+            self._clear_restore_marker()
+            shutil.rmtree(rollback_root, ignore_errors=True)
+            try:
+                store = self.restore_rollback_dir
+                if store.is_dir() and not any(store.iterdir()):
+                    store.rmdir()
+            except OSError:
+                pass
+            logger.warning(
+                "Recovered an interrupted restore by rolling back to the pre-restore snapshot"
+            )
+            return True
+
+        try:
+            updated = dict(marker)
+            updated["status"] = "rollback-failed"
+            write_json_atomic(marker_path, updated)
+        except OSError:
+            logger.warning("Could not mark recovery marker as rollback-failed")
+        raise BackupError(
+            "Startup automatic rollback of the interrupted restore failed; manual recovery "
+            f"from the safety backup is required: {safety}. Details: {failure_detail}"
         )
 
     @staticmethod
@@ -1494,13 +1775,14 @@ class BackupService:
                 raise BackupError(
                     f"Could not record the restore operation; nothing was restored. {exc}"
                 ) from exc
-            persistent_store = self.backups_dir / "restore-rollback"
+            persistent_store = self.restore_rollback_dir
             rollback_root = persistent_store / f"rollback-{uuid.uuid4().hex}"
             try:
                 try:
                     rollback_state = self._capture_restore_rollback(
                         manifest, resolved, rollback_root
                     )
+                    self._write_active_restore_marker("full-restore", op_key, rollback_root, safety)
                 except Exception as exc:
                     logger.exception(
                         "Could not capture pre-restore rollback state; nothing was restored"
@@ -1559,6 +1841,7 @@ class BackupService:
                 except Exception:
                     logger.exception("Could not finalize full restore operation journal")
             finally:
+                self._clear_restore_marker()
                 shutil.rmtree(rollback_root, ignore_errors=True)
                 try:
                     if persistent_store.is_dir() and not any(persistent_store.iterdir()):
