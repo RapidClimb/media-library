@@ -20,6 +20,10 @@ class LibraryError(RuntimeError):
     """A user-facing library configuration or scanning problem."""
 
 
+class LibraryScanCancelled(LibraryError):
+    """A library scan stopped cooperatively before committing its current root."""
+
+
 def is_ignored_name(name: str) -> bool:
     """Hide dotfiles, folder metadata, and sidecar subtitles/lyrics from the catalog."""
     if name.startswith(".") or name.casefold() in IGNORED_NAMES:

@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from ..diagnostics import build_diagnostic_bundle, write_diagnostic_bundle
@@ -65,6 +66,52 @@ class SettingsStorageMixin(QDialog):
         self._storage_busy = busy
         for button in self._storage_action_buttons():
             button.setEnabled(not busy)
+        close_button = getattr(self, "_close_button", None)
+        if close_button is not None:
+            close_button.setEnabled(not busy)
+
+    def _begin_restore_maintenance(self, operation: str) -> tuple[bool, bool]:
+        host = getattr(self, "_host", None)
+        host_active = getattr(host, "restore_maintenance_active", False)
+        if callable(host_active):
+            host_active = host_active()
+        if host_active:
+            return False, False
+        if operation not in ("restore_database", "restore_full_backup"):
+            return True, False
+        if getattr(self, "_restore_maintenance_active", False):
+            return False, False
+        enter = getattr(host, "enter_restore_maintenance", None)
+        if callable(enter) and not enter():
+            return False, False
+        self._restore_maintenance_active = True
+        return True, True
+
+    def _leave_restore_maintenance(self) -> None:
+        if not getattr(self, "_restore_maintenance_active", False):
+            return
+        self._restore_maintenance_active = False
+        host = getattr(self, "_host", None)
+        leave = getattr(host, "leave_restore_maintenance", None)
+        if callable(leave):
+            leave()
+
+    def _request_app_restart(self) -> None:
+        """Close the restored session so stale UI state cannot write again."""
+        host = getattr(self, "_host", None)
+
+        def close_app() -> None:
+            try:
+                self.close()
+            except RuntimeError:
+                pass
+            if host is not None:
+                try:
+                    host.close()
+                except RuntimeError:
+                    pass
+
+        QTimer.singleShot(0, close_app)
 
     def _submit_storage_task(
         self,
@@ -78,6 +125,16 @@ class SettingsStorageMixin(QDialog):
         scope = self._ensure_storage_scope()
         if self._storage_busy or scope.active_keys():
             return False
+        maintenance_ok, maintenance_started = self._begin_restore_maintenance(operation)
+        if not maintenance_ok:
+            self._set_storage_status(
+                self._t(
+                    error_key,
+                    detail="background tasks are still running or a restore already completed; "
+                    "wait or restart before retrying",
+                )
+            )
+            return False
 
         def runner(_context: Any) -> Any:
             require_background_thread(operation)
@@ -88,6 +145,8 @@ class SettingsStorageMixin(QDialog):
         if not scope.submit(JobSpec(key, "settings_storage", runner)):
             self._storage_pending.pop(key, None)
             self._set_storage_busy(False)
+            if maintenance_started:
+                self._leave_restore_maintenance()
             return False
         return True
 
@@ -119,6 +178,11 @@ class SettingsStorageMixin(QDialog):
                 message_key="error.app.unexpected",
                 detail=sanitize_error_detail(info),
             )
+        if (
+            operation in ("restore_database", "restore_full_backup")
+            and info.code != "restore_rollback_failed"
+        ):
+            self._leave_restore_maintenance()
         logger.error(
             "Settings storage task %s failed (%s): %s",
             operation,
@@ -137,7 +201,9 @@ class SettingsStorageMixin(QDialog):
         )
 
     def _on_storage_task_cancelled(self, key: str, _reason: str) -> None:
-        getattr(self, "_storage_pending", {}).pop(key, None)
+        pending = getattr(self, "_storage_pending", {}).pop(key, None)
+        if pending is not None and pending[2] in ("restore_database", "restore_full_backup"):
+            self._leave_restore_maintenance()
         self._set_storage_busy(False)
 
     def _shutdown_storage_tasks(self, _result: int = 0) -> None:
@@ -203,6 +269,7 @@ class SettingsStorageMixin(QDialog):
                 self._t("settings.storage.restore_title"),
                 self._t("settings.storage.restore_restart", safety=str(result.safety_backup)),
             )
+            self._request_app_restart()
 
         self._submit_storage_task(
             key="settings.storage.restore",
@@ -246,6 +313,7 @@ class SettingsStorageMixin(QDialog):
                 self._t("settings.storage.full_restore_confirm_title"),
                 self._t("settings.storage.full_restore_restart", safety=str(result.safety_backup)),
             )
+            self._request_app_restart()
 
         self._submit_storage_task(
             key="settings.storage.full_restore",
@@ -451,9 +519,21 @@ class SettingsStorageMixin(QDialog):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return False
+        maintenance_ok, maintenance_started = self._begin_restore_maintenance("restore_full_backup")
+        if not maintenance_ok:
+            self._set_storage_status(
+                self._t(
+                    "settings.storage.full_restore_failed",
+                    detail="background tasks are still running or a restore already completed; "
+                    "wait or restart before retrying",
+                )
+            )
+            return False
         try:
             result = self._context.backup_service.restore_full_backup(path)
         except Exception as exc:
+            if maintenance_started and getattr(exc, "code", "") != "restore_rollback_failed":
+                self._leave_restore_maintenance()
             logger.exception("Could not restore full backup package")
             ErrorPresenter(self._t).present(
                 exc,
@@ -474,6 +554,7 @@ class SettingsStorageMixin(QDialog):
             self._t("settings.storage.full_restore_confirm_title"),
             self._t("settings.storage.full_restore_restart", safety=str(result.safety_backup)),
         )
+        self._request_app_restart()
         return True
 
     def _on_import_metadata_clicked(self) -> None:
@@ -650,9 +731,21 @@ class SettingsStorageMixin(QDialog):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return False
+        maintenance_ok, maintenance_started = self._begin_restore_maintenance("restore_database")
+        if not maintenance_ok:
+            self._set_storage_status(
+                self._t(
+                    "settings.storage.restore_failed",
+                    detail="background tasks are still running or a restore already completed; "
+                    "wait or restart before retrying",
+                )
+            )
+            return False
         try:
             result = self._context.backup_service.restore_database(path)
         except Exception as exc:
+            if maintenance_started and getattr(exc, "code", "") != "restore_rollback_failed":
+                self._leave_restore_maintenance()
             logger.exception("Could not restore database backup")
             ErrorPresenter(self._t).present(
                 exc,
@@ -670,6 +763,7 @@ class SettingsStorageMixin(QDialog):
             self._t("settings.storage.restore_title"),
             self._t("settings.storage.restore_restart", safety=str(result.safety_backup)),
         )
+        self._request_app_restart()
         return True
 
     def _open_guide(self) -> None:

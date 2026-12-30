@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -294,6 +295,34 @@ def test_pdf_view_retry_placeholder_and_ordinary_scroll_no_resend(
         view.close()
         view.deleteLater()
         qapp.processEvents()
+
+
+def test_cancelled_queued_pdf_render_task_skips_worker_call(qapp, monkeypatch) -> None:
+    from media_library.ui.pdf_reader_view import _PdfBridge, _PdfRenderTask
+
+    called: list[object] = []
+    finished: list[object] = []
+    bridge = _PdfBridge()
+    bridge.finished.connect(finished.append)
+    cancel = threading.Event()
+    cancel.set()
+    monkeypatch.setattr(
+        "media_library.media_parse.render_pdf_page_isolated",
+        lambda *args, **kwargs: called.append((args, kwargs)),
+    )
+    task = _PdfRenderTask(
+        generation=1,
+        path=Path("ignored.pdf"),
+        page=0,
+        width=16,
+        height=16,
+        bridge=bridge,
+        cancel=cancel,
+    )
+    task.run()
+
+    assert called == []
+    assert finished == []
 
 
 def test_pdf_view_cache_snapshot_stays_bounded(qapp, tmp_path: Path, monkeypatch) -> None:

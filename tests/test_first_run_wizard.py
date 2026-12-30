@@ -557,7 +557,7 @@ def test_partial_scan_failure_receipt_is_sanitized_and_view_activity(
         monkeypatch.setattr(
             context.library,
             "scan",
-            lambda categories=None, root_ids=None: report,
+            lambda categories=None, root_ids=None, *, is_cancelled=None: report,
         )
         opened: list[bool] = []
         monkeypatch.setattr(window, "_open_activity_panel", lambda: opened.append(True))

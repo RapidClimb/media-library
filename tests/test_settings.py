@@ -9,10 +9,12 @@ import pytest
 from media_library.credentials import CredentialError, MemoryCredentialStore
 from media_library.filters import LibraryFilterState
 from media_library.settings import (
+    PROXY_CREDENTIAL_NAME,
     SETTINGS_SCHEMA_VERSION,
     TMDB_CREDENTIAL_NAME,
     AppSettings,
     SettingsStore,
+    encode_proxy_credentials,
     normalize_proxy_url,
 )
 
@@ -317,6 +319,224 @@ def test_corrupt_settings_keep_stored_tmdb_credential(tmp_path: Path) -> None:
     unreadable.mkdir()
     fallback = SettingsStore(unreadable, credential_store=memory).load()
     assert fallback.tmdb_api_key == "stored-key.value-value"
+
+
+def test_corrupt_settings_and_unrelated_save_keep_stored_proxy_credentials(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text("{not json", encoding="utf-8")
+    memory = MemoryCredentialStore()
+    memory.set(PROXY_CREDENTIAL_NAME, encode_proxy_credentials("alice", "hunter2"))
+    memory.set(TMDB_CREDENTIAL_NAME, "stored-key.value-value")
+    store = SettingsStore(path, credential_store=memory)
+
+    loaded = store.load()
+    store.save(loaded)
+
+    assert memory.get(PROXY_CREDENTIAL_NAME) == encode_proxy_credentials("alice", "hunter2")
+    assert memory.get(TMDB_CREDENTIAL_NAME) == "stored-key.value-value"
+
+
+def test_credential_read_failure_does_not_delete_secrets_on_unrelated_controller_save(
+    tmp_path: Path,
+) -> None:
+    from media_library.ui.settings_controller import SettingsController
+
+    class FailingReadStore(MemoryCredentialStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_reads = True
+
+        def get(self, name: str) -> str | None:
+            if self.fail_reads:
+                raise OSError("temporary credential store read failure")
+            return super().get(name)
+
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
+                "language": "en",
+                "proxy_mode": "custom",
+                "proxy_url": "http://proxy.local:8080",
+            }
+        ),
+        encoding="utf-8",
+    )
+    memory = FailingReadStore()
+    memory.set(PROXY_CREDENTIAL_NAME, encode_proxy_credentials("alice", "hunter2"))
+    memory.set(TMDB_CREDENTIAL_NAME, "stored-key.value-value")
+    store = SettingsStore(path, credential_store=memory)
+    loaded = store.load()
+    assert loaded.tmdb_api_key == "" and loaded.proxy_password == ""
+    memory.fail_reads = False
+
+    controller = SettingsController(
+        SimpleNamespace(settings_store=store, settings=loaded, dlsite_sync=None)
+    )
+    assert controller.set_theme("dark") is True
+
+    assert memory.get(PROXY_CREDENTIAL_NAME) == encode_proxy_credentials("alice", "hunter2")
+    assert memory.get(TMDB_CREDENTIAL_NAME) == "stored-key.value-value"
+
+
+def test_controller_explicit_clears_still_remove_credentials(tmp_path: Path) -> None:
+    from media_library.ui.settings_controller import SettingsController
+
+    path = tmp_path / "config.json"
+    memory = MemoryCredentialStore()
+    memory.set(PROXY_CREDENTIAL_NAME, encode_proxy_credentials("alice", "hunter2"))
+    memory.set(TMDB_CREDENTIAL_NAME, "stored-key.value-value")
+    store = SettingsStore(path, credential_store=memory)
+    store.save(
+        AppSettings(
+            online_metadata_sources=("steam",),
+            proxy_mode="custom",
+            proxy_url="http://proxy.local:8080",
+            proxy_username="alice",
+            proxy_password="hunter2",
+            tmdb_api_key="stored-key.value-value",
+        )
+    )
+    controller = SettingsController(
+        SimpleNamespace(settings_store=store, settings=store.load(), dlsite_sync=None)
+    )
+
+    assert controller.set_online_metadata_sources(["steam"], "") is True
+    assert memory.get(TMDB_CREDENTIAL_NAME) is None
+    assert memory.get(PROXY_CREDENTIAL_NAME) is not None
+
+    assert controller.set_network_settings("system", "") is True
+    assert memory.get(PROXY_CREDENTIAL_NAME) is None
+
+
+def test_network_save_after_credential_read_failure_preserves_matching_password(
+    tmp_path: Path,
+) -> None:
+    class FailingReadStore(MemoryCredentialStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_reads = True
+
+        def get(self, name: str) -> str | None:
+            if self.fail_reads:
+                raise OSError("temporary credential store read failure")
+            return super().get(name)
+
+    from media_library.ui.settings_controller import SettingsController
+
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
+                "language": "en",
+                "proxy_mode": "custom",
+                "proxy_url": "http://proxy.local:8080",
+            }
+        ),
+        encoding="utf-8",
+    )
+    memory = FailingReadStore()
+    memory.set(PROXY_CREDENTIAL_NAME, encode_proxy_credentials("alice", "hunter2"))
+    store = SettingsStore(path, credential_store=memory)
+    loaded = store.load()
+    assert loaded.proxy_username == "" and loaded.proxy_password == ""
+    memory.fail_reads = False
+
+    controller = SettingsController(
+        SimpleNamespace(settings_store=store, settings=loaded, dlsite_sync=None)
+    )
+    assert (
+        controller.set_network_settings(
+            "custom",
+            "http://proxy.local:8080",
+            proxy_username="alice",
+        )
+        is True
+    )
+    assert memory.get(PROXY_CREDENTIAL_NAME) == encode_proxy_credentials("alice", "hunter2")
+    assert controller.settings.proxy_password == "hunter2"
+
+
+def test_network_save_with_unreadable_credentials_refuses_to_erase_password(
+    tmp_path: Path,
+) -> None:
+    class AlwaysFailingReadStore(MemoryCredentialStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_reads = True
+
+        def get(self, name: str) -> str | None:
+            if self.fail_reads:
+                raise OSError("credential store read failure")
+            return super().get(name)
+
+    from media_library.ui.settings_controller import SettingsController
+
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
+                "language": "en",
+                "proxy_mode": "custom",
+                "proxy_url": "http://proxy.local:8080",
+            }
+        ),
+        encoding="utf-8",
+    )
+    memory = AlwaysFailingReadStore()
+    memory.set(PROXY_CREDENTIAL_NAME, encode_proxy_credentials("alice", "hunter2"))
+    store = SettingsStore(path, credential_store=memory)
+    controller = SettingsController(
+        SimpleNamespace(settings_store=store, settings=store.load(), dlsite_sync=None)
+    )
+
+    assert (
+        controller.set_network_settings(
+            "custom",
+            "http://proxy.local:8080",
+            proxy_username="alice",
+        )
+        is False
+    )
+    memory.fail_reads = False
+    assert memory.get(PROXY_CREDENTIAL_NAME) == encode_proxy_credentials("alice", "hunter2")
+
+
+def test_store_proxy_username_only_reuses_matching_saved_password(tmp_path: Path) -> None:
+    memory = MemoryCredentialStore()
+    memory.set(PROXY_CREDENTIAL_NAME, encode_proxy_credentials("alice", "hunter2"))
+    store = SettingsStore(tmp_path / "config.json", credential_store=memory)
+
+    store.save(
+        AppSettings(
+            proxy_mode="custom",
+            proxy_url="http://proxy.local:8080",
+            proxy_username="alice",
+            proxy_password="",
+        )
+    )
+
+    assert memory.get(PROXY_CREDENTIAL_NAME) == encode_proxy_credentials("alice", "hunter2")
+
+
+def test_store_proxy_password_required_when_changing_saved_account(tmp_path: Path) -> None:
+    memory = MemoryCredentialStore()
+    memory.set(PROXY_CREDENTIAL_NAME, encode_proxy_credentials("alice", "hunter2"))
+    store = SettingsStore(tmp_path / "config.json", credential_store=memory)
+
+    with pytest.raises(CredentialError):
+        store.save(
+            AppSettings(
+                proxy_mode="custom",
+                proxy_url="http://proxy.local:8080",
+                proxy_username="bob",
+                proxy_password="",
+            )
+        )
+    assert memory.get(PROXY_CREDENTIAL_NAME) == encode_proxy_credentials("alice", "hunter2")
 
 
 def test_credential_failure_is_reported_and_config_is_not_written(tmp_path: Path) -> None:

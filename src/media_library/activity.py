@@ -20,7 +20,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Signal
 
 from .errors import sanitize_error_detail
-from .json_store import write_json_atomic
+from .json_store import preserve_unreadable_json, write_json_atomic
 from .tasks.jobs import JobEvent
 
 logger = logging.getLogger(__name__)
@@ -260,6 +260,8 @@ class ActivityStore:
     def __init__(self, path: Path | str) -> None:
         self._path = Path(path)
         self.last_error: str | None = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
 
     @property
     def path(self) -> Path:
@@ -267,6 +269,8 @@ class ActivityStore:
 
     def load(self) -> list[ActivityRecord]:
         self.last_error = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
         try:
             raw = self._path.read_text(encoding="utf-8")
             payload = json.loads(raw)
@@ -274,14 +278,18 @@ class ActivityStore:
             return []
         except OSError, UnicodeDecodeError:
             self.last_error = "read"
+            self._unreadable = True
+            self._unreadable_error = "read"
             logger.warning("Could not read activity store; starting with no activity history")
             return []
         except json.JSONDecodeError:
             self.last_error = "invalid"
+            self._unreadable = True
             logger.warning("Ignoring corrupt activity store; starting with no activity history")
             return []
         if not isinstance(payload, Mapping):
             self.last_error = "invalid"
+            self._unreadable = True
             logger.warning("Ignoring invalid activity store root")
             return []
         schema = payload.get("schema")
@@ -291,11 +299,14 @@ class ActivityStore:
             or schema != ACTIVITY_SCHEMA_VERSION
         ):
             self.last_error = "version"
+            self._unreadable = True
+            self._unreadable_error = "version"
             logger.warning("Ignoring activity store with unsupported schema version")
             return []
         raw_records = payload.get("records")
         if not isinstance(raw_records, list):
             self.last_error = "invalid"
+            self._unreadable = True
             logger.warning("Ignoring activity store without a records list")
             return []
         records: list[ActivityRecord] = []
@@ -308,10 +319,22 @@ class ActivityStore:
             records.append(record)
         if dropped:
             self.last_error = "invalid"
+            self._unreadable = True
             logger.warning("Dropped %d invalid activity record(s)", dropped)
         return records
 
     def save(self, records: Iterable[ActivityRecord]) -> bool:
+        if self._unreadable:
+            try:
+                preserve_unreadable_json(self._path)
+            except OSError as exc:
+                self.last_error = self._unreadable_error
+                logger.warning(
+                    "Could not preserve unreadable activity store; refusing to overwrite: %s", exc
+                )
+                return False
+            self._unreadable = False
+            self._unreadable_error = "invalid"
         self.last_error = None
         items = list(records)
         active = [record for record in items if record.is_active]

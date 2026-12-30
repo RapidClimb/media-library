@@ -102,6 +102,49 @@ def test_full_backup_v2_restore_with_no_icons_clears_target_icon_directory(
     assert list(user_data_spec("bookmark-icons").path_for(target.paths).iterdir()) == []
 
 
+def test_full_backup_settings_snapshot_strips_legacy_secrets(tmp_path: Path) -> None:
+    source = _world(tmp_path, "source")
+    source.paths.settings_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 13,
+                "language": "en",
+                "proxy_mode": "custom",
+                "proxy_url": "http://alice:hunter2@proxy.local:8080",
+                "tmdb_api_key": "LEGACY-TMDB-SECRET",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    package = source.backup_service.backup_full()
+    with zipfile.ZipFile(package) as archive:
+        saved = json.loads(archive.read("config.json"))
+    assert saved["proxy_url"] == "http://proxy.local:8080"
+    assert "tmdb_api_key" not in saved
+    assert "LEGACY-TMDB-SECRET" not in json.dumps(saved)
+    assert "hunter2" not in json.dumps(saved)
+
+    # A malformed proxy URL can still carry userinfo; omit it from the backup.
+    source.paths.settings_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 13,
+                "language": "en",
+                "proxy_mode": "custom",
+                "proxy_url": "http://alice:hunter2@proxy.local:99999",
+            }
+        ),
+        encoding="utf-8",
+    )
+    package = source.backup_service.backup_full()
+    with zipfile.ZipFile(package) as archive:
+        saved = json.loads(archive.read("config.json"))
+    assert saved["proxy_url"] == ""
+    assert "alice" not in json.dumps(saved)
+    assert "hunter2" not in json.dumps(saved)
+
+
 def test_full_backup_creation_rejects_corrupt_config_and_playback_volumes(
     tmp_path: Path,
 ) -> None:

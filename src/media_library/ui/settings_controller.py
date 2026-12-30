@@ -42,10 +42,25 @@ class SettingsController(QObject):
     def settings(self) -> AppSettings:
         return self._settings
 
-    def _save(self, candidate: AppSettings, error_key: str) -> bool:
+    def _save(
+        self,
+        candidate: AppSettings,
+        error_key: str,
+        *,
+        delete_missing_proxy_credentials: bool = False,
+        delete_missing_tmdb_credential: bool = False,
+    ) -> bool:
         self.last_error_key = None
         try:
-            self.store.save(candidate)
+            clear_options: dict[str, bool] = {}
+            if delete_missing_proxy_credentials:
+                clear_options["delete_missing_proxy_credentials"] = True
+            if delete_missing_tmdb_credential:
+                clear_options["delete_missing_tmdb_credential"] = True
+            if clear_options:
+                self.store.save(candidate, **clear_options)
+            else:
+                self.store.save(candidate)
         except OSError, ValueError:
             logger.exception("Could not save settings (%s)", error_key)
             self.last_error_key = error_key
@@ -116,6 +131,19 @@ class SettingsController(QObject):
                 password = old_settings.proxy_password
             else:
                 password = ""
+        if sanitized_url and username and not password:
+            # A previous credential-store read may have failed (for example at
+            # startup).  Recover the matching saved password before building
+            # the candidate so both the live session and persisted settings get
+            # the same secret instead of an empty password.
+            read_stored = getattr(self.store, "stored_proxy_credentials", None)
+            if callable(read_stored):
+                try:
+                    stored_username, stored_password = read_stored()
+                except OSError:
+                    stored_username, stored_password = "", ""
+                if stored_password and stored_username == username:
+                    password = stored_password
         if not sanitized_url:
             username, password = "", ""
         candidate = replace(
@@ -125,7 +153,13 @@ class SettingsController(QObject):
             proxy_username=username,
             proxy_password=password,
         )
-        if candidate != self._settings and not self._save(candidate, "error.save_network"):
+        if candidate != self._settings and not self._save(
+            candidate,
+            "error.save_network",
+            delete_missing_proxy_credentials=not (
+                candidate.proxy_username or candidate.proxy_password
+            ),
+        ):
             return False
         sync = self._context.dlsite_sync
         if sync is not None:
@@ -138,7 +172,10 @@ class SettingsController(QObject):
                 self._settings = old_settings
                 self._context.settings = old_settings
                 try:
-                    self.store.save(old_settings)
+                    if old_settings.proxy_username or old_settings.proxy_password:
+                        self.store.save(old_settings)
+                    else:
+                        self.store.save(old_settings, delete_missing_proxy_credentials=True)
                     if old_settings != candidate:
                         sync.set_network(old_settings.proxy_mode, old_settings.runtime_proxy_url())
                 except Exception:
@@ -257,7 +294,11 @@ class SettingsController(QObject):
         if candidate == self._settings:
             self.last_error_key = None
             return True
-        if not self._save(candidate, "error.save_metadata_sources"):
+        if not self._save(
+            candidate,
+            "error.save_metadata_sources",
+            delete_missing_tmdb_credential=bool(self._settings.tmdb_api_key) and not api_key,
+        ):
             return False
         logger.info("Online metadata sources changed: %s", ",".join(sources) or "none")
         return True

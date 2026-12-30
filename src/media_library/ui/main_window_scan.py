@@ -182,6 +182,24 @@ class ScanMixin(MainWindowMixinBase):
         paths = [root.resolved_root for root in roots if root.resolved_root is not None]
         self._watcher.set_enabled(self._settings.watch_folders, paths, force=force)
 
+    def enter_restore_maintenance(self, timeout_ms: int = 10000) -> bool:
+        """Quiesce background writers before a destructive restore starts."""
+        if not self._task_center.begin_maintenance(timeout_ms):
+            return False
+        self._cancel_catalog_query()
+        if hasattr(self, "_watcher"):
+            self._watcher.set_enabled(False, [], force=True)
+        return True
+
+    @property
+    def restore_maintenance_active(self) -> bool:
+        return self._task_center.maintenance_active
+
+    def leave_restore_maintenance(self) -> None:
+        """Resume background writers when a restore failed before committing."""
+        self._task_center.end_maintenance()
+        self._sync_library_watcher(force=True)
+
     def _start_scan(self) -> None:
         if not self._scan_ctl.request_scan():
             return

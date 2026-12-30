@@ -401,7 +401,39 @@ class SettingsStore:
             return "", ""
         return decoded
 
-    def _store_proxy_credentials(self, username: str, password: str) -> None:
+    def stored_proxy_credentials(self) -> tuple[str, str]:
+        """Return the currently stored proxy credentials, or empty when unavailable."""
+        return self._stored_proxy_credentials()
+
+    def _store_proxy_credentials(
+        self,
+        username: str,
+        password: str,
+        *,
+        preserve_existing_password: bool = False,
+    ) -> None:
+        if preserve_existing_password and username and not password:
+            # The network page treats a blank password as "keep the saved
+            # password".  A failed credential read leaves the same blank value
+            # in AppSettings, so recover the matching stored secret instead of
+            # overwriting it with an empty password.  If the store is still
+            # unreadable, refuse to replace the secret with an empty one.
+            try:
+                stored = self.credential_store.get(PROXY_CREDENTIAL_NAME)
+            except (CredentialError, OSError) as exc:
+                raise CredentialError(
+                    "Could not read the saved proxy password; refusing to replace it "
+                    "with an empty value."
+                ) from exc
+            existing = decode_proxy_credentials(stored) if isinstance(stored, str) else None
+            if existing is not None:
+                old_username, old_password = existing
+                if old_password and old_username == username:
+                    password = old_password
+                elif old_password and old_username != username:
+                    raise CredentialError(
+                        "A proxy password is required when changing the saved account."
+                    )
         if username or password:
             self.credential_store.set(
                 PROXY_CREDENTIAL_NAME, encode_proxy_credentials(username, password)
@@ -705,7 +737,21 @@ class SettingsStore:
             reader_comic_webtoon=reader_comic_webtoon,
         )
 
-    def save(self, settings: AppSettings) -> None:
+    def save(
+        self,
+        settings: AppSettings,
+        *,
+        delete_missing_proxy_credentials: bool = False,
+        delete_missing_tmdb_credential: bool = False,
+    ) -> None:
+        """Persist settings and explicitly supplied credentials.
+
+        An empty credential value can also mean "the credential store was
+        unreadable while loading".  Ordinary settings saves therefore only
+        upsert non-empty secrets and never delete an existing credential unless
+        the caller explicitly asks to clear it (the network / online-source
+        pages do this after the user clears an already loaded secret).
+        """
         if settings.language not in SUPPORTED_LANGUAGES:
             raise ValueError(f"Unsupported language: {settings.language}")
         if settings.theme not in THEMES:
@@ -829,10 +875,18 @@ class SettingsStore:
             "online_metadata_sources": list(online_sources),
         }
         # Persist secrets first: if Credential Manager refuses, no partial
-        # settings file is written and the caller sees the failure.
-        self._store_proxy_credentials(proxy_username, proxy_password)
+        # settings file is written and the caller sees the failure.  Empty
+        # values from a failed read are not proof that the user cleared them.
+        if proxy_username or proxy_password:
+            self._store_proxy_credentials(
+                proxy_username,
+                proxy_password,
+                preserve_existing_password=True,
+            )
+        elif delete_missing_proxy_credentials:
+            self._store_proxy_credentials("", "")
         if tmdb_api_key:
             self.credential_store.set(TMDB_CREDENTIAL_NAME, tmdb_api_key)
-        else:
+        elif delete_missing_tmdb_credential:
             self.credential_store.delete(TMDB_CREDENTIAL_NAME)
         write_json_atomic(self.path, payload)

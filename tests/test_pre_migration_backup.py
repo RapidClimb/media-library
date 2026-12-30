@@ -217,7 +217,9 @@ def test_backup_before_migration_failure_raises_and_keeps_previous_schema(tmp_pa
     assert blocking.is_file()
     # No half-written snapshot may be left behind anywhere.
     leftovers = [entry for entry in (home / "data").iterdir() if entry.name != "backups"]
-    assert leftovers == [path] or all(entry.suffix == ".db" for entry in leftovers)
+    assert leftovers == [path] or all(
+        entry.suffix == ".db" or entry.name == ".restore.lock" for entry in leftovers
+    )
     assert not list((home / "data").glob("**/*.tmp"))
 
 

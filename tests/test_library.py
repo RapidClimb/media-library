@@ -14,6 +14,7 @@ from media_library.library import (
     CATEGORY_FOLDER_NAMES,
     FOLDER_CATEGORIES,
     LibraryError,
+    LibraryScanCancelled,
     LibraryService,
     WindowsVolumeResolver,
 )
@@ -63,6 +64,24 @@ def test_default_library_seeds_folders_once(tmp_path: Path, resolver_class) -> N
     service.ensure_default_library()
     assert games_root.id not in [root.id for root in service.list_roots()]
     assert (paths.home / "游戏").is_dir()
+
+
+def test_scan_cooperatively_cancels_before_committing_root(tmp_path: Path, resolver_class) -> None:
+    service, _resolver, _volume, _paths, _database = _make_service(tmp_path, resolver_class)
+    service.ensure_default_library()
+    _write(service.paths.home / "游戏" / "新作品" / "Game.exe")
+
+    calls = 0
+
+    def cancelled() -> bool:
+        nonlocal calls
+        calls += 1
+        return calls >= 4
+
+    with pytest.raises(LibraryScanCancelled):
+        service.scan(is_cancelled=cancelled)
+    assert calls >= 4
+    assert service.list_items("games") == []
 
 
 def test_top_level_scan_and_search(tmp_path: Path, resolver_class) -> None:

@@ -18,11 +18,11 @@
 
 - v1.16.0 起，TMDB API Key / Read Access Token 保存在当前用户的 **Windows 凭据管理器**（目标名 `MediaLibrary/tmdb-api-key`），不再写入 `data/config.json`；升级后首次启动会把旧配置里的明文 `tmdb_api_key` 自动迁入并从配置文件移除。凭据只对当前 Windows 用户可用，不随 `data/` 文件夹复制到其它机器。环境变量 `MEDIA_LIBRARY_TMDB_API_KEY` / `MEDIA_LIBRARY_TMDB_ACCESS_TOKEN` 会覆盖已保存的值。请勿提交或分享凭据导出、整个 `data/` 目录或含密钥的日志截图。
 - 如果怀疑密钥已泄露，请立即在 TMDB 账户中吊销并重新生成，然后更新本机设置或环境变量。
-- 自 v1.17.3 开发线起，自定义 HTTP(S) 代理的 `proxy_url` 在 `data/config.json` 中不再保存用户名与密码；凭据改存当前用户的 **Windows 凭据管理器**（目标名 `MediaLibrary/proxy-credentials`），运行时才组装到请求代理 URL。升级后首次加载含 userinfo 的旧 `proxy_url` 会自动迁移并写回无 userinfo 的地址；若凭据管理器写入失败，会保留旧配置值并记录不含密码的警告，供下次启动重试。完整备份只包含脱敏后的配置，诊断包与日志同样脱敏，不包含代理密码。
+- 自 v1.17.3 开发线起，自定义 HTTP(S) 代理的 `proxy_url` 在 `data/config.json` 中不再保存用户名与密码；凭据改存当前用户的 **Windows 凭据管理器**（目标名 `MediaLibrary/proxy-credentials`），运行时才组装到请求代理 URL。升级后首次加载含 userinfo 的旧 `proxy_url` 会自动迁移并写回无 userinfo 的地址；若凭据管理器写入失败，本次会话保留内存凭据并立即从配置文件剥离明文，仅当磁盘重写也失败时旧明文才会保留到下次成功写入，日志中不记录密码；网络页重新填写已存账号但密码留空时复用已存密码，凭据库仍不可读时拒绝用空密码覆盖。完整备份只包含脱敏后的配置，诊断包与日志同样脱敏，不包含代理密码。
 - 移除代理凭据：在「设置 → 元数据与网络」中清空用户名/密码并保存，或切换到「系统代理 / 不使用代理」并应用；也可在 Windows 凭据管理器中手动删除 `MediaLibrary/proxy-credentials`。环境变量 `MEDIA_LIBRARY_METADATA_PROXY` 可能含 userinfo，它只影响当前进程且不会写入配置或备份，请自行保管。
 - 应用不会读取或保存 DLsite 账号 Cookie，也不会登录在线来源。
 - 「导出脱敏诊断包」只收集白名单字段（版本、schema、计数、脱敏设置摘要）并对日志末尾做路径 / 凭据脱敏，不包含数据库、媒体文件、标题、文件名或绝对路径；导出前会显示文件清单。仍建议在分享前自行检查内容。
-- 本地 `data/`、数据库与完整备份依赖当前 Windows 用户的文件系统 ACL 保护；应用不额外加密数据库或备份包，请妥善保管账户与备份目录。
+- 本地 `data/`、数据库与完整备份依赖当前 Windows 用户的文件系统 ACL 保护；应用不额外加密数据库或备份包，请妥善保管账户与备份目录。GUI 按数据目录持有单实例锁，防止两个进程同时恢复或读写同一数据库。
 
 ## 依赖与供应链
 
@@ -31,7 +31,7 @@
 
 ## 数据与完整备份范围
 
-- **完整备份**（`.mlfull.zip`，manifest v1 / v2）包含：`library.db`、脱敏后的 `config.json`（不含 TMDB Key、代理凭据或旧内联 userinfo）、`playback_volumes.json`、`covers/`、v2 起的 `bookmark_icons/`。**不包含**媒体文件、日志、活动 / 引导 / 待办 / 自检状态与 Windows 凭据管理器内容。
+- **完整备份**（`.mlfull.zip`，manifest v1 / v2）包含：`library.db`、脱敏后的 `config.json`（不含 TMDB Key、代理凭据或旧内联 userinfo）、`playback_volumes.json`、`covers/`、v2 起的 `bookmark_icons/`。**不包含**媒体文件、日志、活动 / 引导 / 待办 / 自检状态与 Windows 凭据管理器内容。设置快照在备份边界再次移除历史明文 `tmdb_api_key` 并剥离 / 丢弃畸形代理 URL 中的 userinfo，即使旧配置迁移尚未完成也不会进入备份包。
 - 完整备份创建只用不跟随符号链接 / junction / 未知重解析点的快照；恢复前校验 manifest 白名单路径、Windows 保留设备名与非法字符、条目 / 大小 / SHA-256 上限，并先创建安全备份、失败回滚。备份包不加密，请存放在受保护的用户目录，不要公开分享。
 - 元数据 JSON 导出 / 导入仅含元数据、标签、书签、合集与播放 / 阅读状态，不含媒体文件或凭据；导入受 32 MiB 文件、表 / 行 / 字段 / 字符串长度与嵌套深度上限约束，导入过程保持数据库与全文索引事务一致。
 - 便携元数据包只导出选中条目的元数据与可选 XMP 侧车，不改写源媒体文件。`config.json` 与数据库本身也未加密；同账户本地用户可直接读取，这是本机应用的信任边界。

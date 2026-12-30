@@ -142,7 +142,13 @@ class CatalogReadContext(Protocol):
 class SettingsStoreContract(Protocol):
     """Persistence member needed by ``SettingsController``."""
 
-    def save(self, settings: AppSettings) -> None: ...
+    def save(
+        self,
+        settings: AppSettings,
+        *,
+        delete_missing_proxy_credentials: bool = False,
+        delete_missing_tmdb_credential: bool = False,
+    ) -> None: ...
 
 
 class DlsiteNetworkSyncContract(Protocol):

@@ -6,6 +6,7 @@ import dataclasses
 import inspect
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -248,6 +249,7 @@ def test_full_restore_rollback_database_failure_sets_needs_attention(
     monkeypatch.setattr(BackupService, "_restore_database_old", fail_rollback_db)
     with pytest.raises(BackupError) as excinfo:
         target.backup_service.restore_full_backup(package)
+    assert excinfo.value.code == "restore_rollback_failed"
     message = str(excinfo.value)
     backups = sorted(target.backup_service.backups_dir.glob("full-pre-restore-*.mlfull.zip"))
     assert len(backups) == 1
@@ -341,6 +343,33 @@ def test_rollback_snapshots_use_persistent_store_and_clean_up(
     rollback_persistent = rollback_target.backup_service.backups_dir / "restore-rollback"
     assert not rollback_persistent.exists() or not list(rollback_persistent.iterdir())
     assert _snapshot(rollback_target) == before
+
+
+def test_rolled_back_restore_survives_marker_cleanup_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path)
+    before = _snapshot(target)
+    _fail_copy_for(monkeypatch, "config.json")
+    real_clear = inspect.getattr_static(BackupService, "_clear_restore_marker")
+    monkeypatch.setattr(BackupService, "_clear_restore_marker", lambda self: False)
+    marker = target.backup_service.active_restore_marker_path
+    store = target.backup_service.restore_rollback_dir
+    try:
+        with pytest.raises(BackupError):
+            target.backup_service.restore_full_backup(package)
+        assert json.loads(marker.read_text(encoding="utf-8"))["status"] == "rolled-back"
+        assert store.is_dir() and any(store.iterdir())
+    finally:
+        monkeypatch.setattr(BackupService, "_clear_restore_marker", real_clear)
+
+    restarted = bootstrap(target.paths.home, console_log=False)
+    assert _snapshot(restarted) == before
+    assert not marker.exists()
+    assert not store.exists() or not any(store.iterdir())
+    operations = restarted.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "failed" and operations[0].retryable is True
 
 
 @pytest.mark.parametrize("tamper", ["update", "delete"])
@@ -933,6 +962,31 @@ def test_full_restore_kill_after_apply_commit_keeps_restored_data(
     assert ops[0].state == "done" and ops[0].retryable is False
 
 
+def test_applied_restore_marker_is_relocatable_with_portable_home(tmp_path: Path) -> None:
+    target, package = _fault_target(tmp_path)
+    home = target.paths.home
+    completed = _run_crash_after_commit(home, package, "full", "before_mark_done")
+    assert completed.returncode == 7, completed.stderr + completed.stdout
+    marker_path = target.backup_service.active_restore_marker_path
+    marker = json.loads(marker_path.read_text(encoding="utf-8"))
+    assert marker["status"] == "applied"
+    assert marker["rollback_root"] == Path(marker["rollback_root"]).name
+    assert marker["safety_backup"] == Path(marker["safety_backup"]).name
+    applied_items = _snapshot(target)["items"]
+
+    moved_home = tmp_path / "moved-home"
+    shutil.copytree(home, moved_home)
+    restarted = bootstrap(moved_home, console_log=False)
+
+    assert _snapshot(restarted)["items"] == applied_items
+    assert not (moved_home / "data" / "backups" / "active-restore.json").exists()
+    store = moved_home / "data" / "backups" / "restore-rollback"
+    assert not store.exists() or not any(store.iterdir())
+    operations = restarted.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "done" and operations[0].retryable is False
+
+
 def test_database_restore_kill_after_apply_commit_keeps_restored_data(tmp_path: Path) -> None:
     target, source_db = _database_pair(tmp_path)
     before_items = _snapshot(target)["items"]
@@ -1047,6 +1101,10 @@ def test_concurrent_restore_rejected_while_another_instance_holds_lock(tmp_path:
             target.backup_service.restore_database(source_db)
         with pytest.raises(BackupError):
             target.backup_service.restore_full_backup(package)
+        with pytest.raises(BackupError, match="backup or restore"):
+            target.backup_service.backup_database()
+        with pytest.raises(BackupError, match="backup or restore"):
+            target.backup_service.backup_full()
         assert _snapshot(target) == before
         assert not target.backup_service.journal.list_operations(kind="database-restore")
 
@@ -1060,3 +1118,92 @@ def test_unopenable_restore_lock_is_reported_as_backup_error(tmp_path: Path) -> 
 
     with pytest.raises(BackupError, match="restore lock"):
         bootstrap(home, console_log=False)
+
+
+def test_rolled_back_restore_with_marker_write_failure_is_not_rerolled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path)
+    _fail_copy_for(monkeypatch, "config.json")
+    marker = target.backup_service.active_restore_marker_path
+    with monkeypatch.context() as context:
+        context.setattr(BackupService, "_mark_restore_marker_rolled_back", lambda self: None)
+        with pytest.raises(BackupError):
+            target.backup_service.restore_full_backup(package)
+    assert json.loads(marker.read_text(encoding="utf-8"))["status"] == "ready"
+    assert any(target.backup_service.restore_rollback_dir.iterdir())
+
+    target.bookmarks.create_bookmark("https://after-failure.example/", "After failure")
+    restarted = bootstrap(target.paths.home, console_log=False)
+
+    titles = [bookmark.title for bookmark in restarted.bookmarks.list_bookmarks()]
+    assert "After failure" in titles
+    assert "site-old-icon.png" in titles
+    assert not marker.exists()
+    operations = restarted.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1 and operations[0].state == "failed"
+
+
+def test_full_restore_keeps_data_when_terminal_marker_and_done_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path)
+    before = _snapshot(target)["items"]
+    marker = target.backup_service.active_restore_marker_path
+
+    def fail_mark_done(*args: Any, **kwargs: Any) -> None:
+        raise OSError("simulated journal finalize failure")
+
+    with monkeypatch.context() as context:
+        context.setattr(BackupService, "_mark_restore_marker_applied", lambda self: None)
+        context.setattr(target.backup_service.journal, "mark_done", fail_mark_done)
+        target.backup_service.restore_full_backup(package)
+
+    assert json.loads(marker.read_text(encoding="utf-8"))["status"] == "ready"
+    applied_items = _snapshot(target)["items"]
+    assert applied_items != before
+    operations = target.backup_service.journal.list_operations(kind="full-restore")
+    assert operations[0].state == "applied"
+    resources = {
+        item.resource for item in target.backup_service.journal.resources(operations[0].id)
+    }
+    assert "apply-complete" in resources
+
+    restarted = bootstrap(target.paths.home, console_log=False)
+    assert _snapshot(restarted)["items"] == applied_items
+    assert not marker.exists()
+    operations = restarted.backup_service.journal.list_operations(kind="full-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "done" and operations[0].retryable is False
+
+
+def test_database_restore_keeps_data_when_terminal_marker_and_done_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, source_db = _database_pair(tmp_path)
+    before = _snapshot(target)["items"]
+    marker = target.backup_service.active_restore_marker_path
+
+    def fail_mark_done(*args: Any, **kwargs: Any) -> None:
+        raise OSError("simulated journal finalize failure")
+
+    with monkeypatch.context() as context:
+        context.setattr(BackupService, "_mark_restore_marker_applied", lambda self: None)
+        context.setattr(target.backup_service.journal, "mark_done", fail_mark_done)
+        target.backup_service.restore_database(source_db)
+
+    applied_items = _snapshot(target)["items"]
+    assert applied_items != before
+    operations = target.backup_service.journal.list_operations(kind="database-restore")
+    assert operations[0].state == "applied"
+    resources = {
+        item.resource for item in target.backup_service.journal.resources(operations[0].id)
+    }
+    assert "apply-complete" in resources
+
+    restarted = bootstrap(target.paths.home, console_log=False)
+    assert _snapshot(restarted)["items"] == applied_items
+    assert not marker.exists()
+    operations = restarted.backup_service.journal.list_operations(kind="database-restore")
+    assert len(operations) == 1
+    assert operations[0].state == "done" and operations[0].retryable is False

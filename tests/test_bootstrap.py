@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from media_library.app import bootstrap
+import pytest
+
+from media_library.app import AppInstanceError, bootstrap, release_instance_lock
 
 
 def test_bootstrap_prepares_local_runtime_and_settings(qapp, tmp_path: Path) -> None:
@@ -26,3 +28,16 @@ def test_bootstrap_prepares_local_runtime_and_settings(qapp, tmp_path: Path) -> 
     assert again.schema_version == 26
     assert again.translator.language == "en"
     assert len(again.library.list_roots()) == 5
+
+
+def test_bootstrap_single_instance_lock_rejects_second_gui_context(qapp, tmp_path: Path) -> None:
+    home = tmp_path / "single-instance-home"
+    bootstrap(home, console_log=False, single_instance=True)
+    try:
+        with pytest.raises(AppInstanceError):
+            bootstrap(home, console_log=False, single_instance=True)
+    finally:
+        release_instance_lock()
+    second = bootstrap(home, console_log=False, single_instance=True)
+    assert second is not None
+    release_instance_lock()

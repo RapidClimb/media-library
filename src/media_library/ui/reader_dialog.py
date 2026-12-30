@@ -847,6 +847,8 @@ class ReaderDialog(ReaderTextViewMixin, ReaderComicViewMixin, ReaderPdfViewMixin
         webtoon_timer = getattr(self, "_comic_webtoon_save_timer", None)
         if webtoon_timer is not None:
             webtoon_timer.stop()
+        if self._pdf_view is not None:
+            self._pdf_view.shutdown()
         self._cancel_comic_decode()
         try:
             self._comic_bridge.finished.disconnect(self._on_comic_decode_finished)

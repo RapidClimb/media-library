@@ -387,6 +387,19 @@ class JobManager(QObject):
             if spec.group == group:
                 self.cancel(spec.key)
 
+    def cancel_all(self) -> None:
+        """Cancel every pending and running job without permanently shutting down."""
+        for key in list(self._running):
+            self.cancel(key)
+        for spec in list(self._pending):
+            self.cancel(spec.key)
+
+    def wait_for_done(self, timeout_ms: int = 1500) -> bool:
+        """Wait for currently running runnables; return whether they finished."""
+        if not self._running:
+            return True
+        return bool(QThreadPool.globalInstance().waitForDone(max(0, int(timeout_ms))))
+
     def set_group_limit(self, group: str, limit: int) -> None:
         self._group_limits[group] = max(1, int(limit))
         self._pump()
@@ -394,9 +407,9 @@ class JobManager(QObject):
     def group_limits(self) -> Mapping[str, int]:
         return dict(self._group_limits)
 
-    def shutdown(self, timeout_ms: int = 1500) -> None:
+    def shutdown(self, timeout_ms: int = 1500) -> bool:
         if self._shutting_down:
-            return
+            return self.wait_for_done(timeout_ms)
         self._shutting_down = True
         for spec in self._pending:
             self.event.emit(
@@ -410,8 +423,7 @@ class JobManager(QObject):
         self._pending.clear()
         for running in list(self._running.values()):
             running.token.cancel()
-        if self._running:
-            QThreadPool.globalInstance().waitForDone(timeout_ms)
+        return self.wait_for_done(timeout_ms)
 
 
 __all__ = [

@@ -7,7 +7,7 @@ import os
 import sqlite3
 import stat
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ from .models import (
     CATEGORY_ORDER,
     FOLDER_CATEGORIES,
     LibraryError,
+    LibraryScanCancelled,
     RootRecord,
     RootScanResult,
     ScanReport,
@@ -352,8 +353,12 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
         self,
         categories: Sequence[str] | None = None,
         root_ids: Sequence[int] | None = None,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> ScanReport:
         """Refresh top-level entries for selected roots; keep offline history."""
+        if is_cancelled is not None and is_cancelled():
+            raise LibraryScanCancelled("Library scan was cancelled before it started.")
         if categories is None:
             selected_categories = set(FOLDER_CATEGORIES)
         else:
@@ -374,7 +379,11 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                 and (selected_ids is None or int(row["id"]) in selected_ids)
             ]
             targets.sort(key=lambda row: (CATEGORY_ORDER.get(str(row["category"]), 99), row["id"]))
-            results = [self._scan_root(connection, row) for row in targets]
+            results = []
+            for row in targets:
+                if is_cancelled is not None and is_cancelled():
+                    raise LibraryScanCancelled("Library scan was cancelled between roots.")
+                results.append(self._scan_root(connection, row, is_cancelled=is_cancelled))
         # Search metadata rows are synchronised per added/changed item inside
         # each root scan, so an unchanged scan does not rebuild the whole index.
         report = ScanReport(tuple(results))
@@ -387,7 +396,13 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
         )
         return report
 
-    def _scan_root(self, connection: sqlite3.Connection, row: sqlite3.Row) -> RootScanResult:
+    def _scan_root(
+        self,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> RootScanResult:
         root_id = int(row["id"])
         category = str(row["category"])
         now = _utc_now()
@@ -407,6 +422,8 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
 
         try:
             entries = list(os.scandir(root_dir))
+            if is_cancelled is not None and is_cancelled():
+                raise LibraryScanCancelled("Library scan was cancelled before updating a root.")
             connection.execute("BEGIN IMMEDIATE")
             old_rows = connection.execute(
                 """
@@ -456,6 +473,8 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             seen_item_ids: set[int] = set()
             cover_listing_cache: dict[Path, dict[str, str]] = {}
             for entry in entries:
+                if is_cancelled is not None and is_cancelled():
+                    raise LibraryScanCancelled("Library scan was cancelled while reading a root.")
                 if ignored(entry.name):
                     skipped += 1
                     continue
@@ -637,6 +656,8 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                 "UPDATE library_roots SET last_scan_at = ?, last_scan_error = NULL WHERE id = ?",
                 (now, root_id),
             )
+            if is_cancelled is not None and is_cancelled():
+                raise LibraryScanCancelled("Library scan was cancelled before committing a root.")
             connection.commit()
             return RootScanResult(
                 root_id,
@@ -651,6 +672,9 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                 skipped=skipped,
                 failed=failed,
             )
+        except LibraryScanCancelled:
+            connection.rollback()
+            raise
         except Exception as exc:
             connection.rollback()
             message = f"{type(exc).__name__}: {exc}"[:600]

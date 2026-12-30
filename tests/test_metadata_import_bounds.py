@@ -244,6 +244,11 @@ def test_settings_metadata_import_rejects_duplicate_submission(
         return object()
 
     monkeypatch.setattr(context.backup_service, "preview_metadata_import", slow_preview)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
     try:
         dialog._on_import_metadata_clicked_async()
         assert started.wait(timeout=2.0)
@@ -254,10 +259,15 @@ def test_settings_metadata_import_rejects_duplicate_submission(
         assert scope is not None and scope.active_keys()
         dialog.close()
         qapp.processEvents()
-        assert scope.closed is True
-        assert scope.active_keys() == ()
+        assert scope.closed is False
+        assert scope.active_keys()
         release.set()
         assert _pump_until(qapp, lambda: not scope.manager.active_keys())
+        qapp.processEvents()
+        assert scope.closed is False
+        dialog.close()
+        qapp.processEvents()
+        assert scope.closed is True
     finally:
         release.set()
         dialog.close()

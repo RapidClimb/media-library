@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
@@ -64,6 +65,11 @@ from .update_check import UpdateChecker
 logger = logging.getLogger(__name__)
 # Local-only startup timing anchor (no telemetry); UI logs the segment splits.
 PROCESS_STARTED_AT = time.perf_counter()
+_APP_INSTANCE_LOCK: QLockFile | None = None
+
+
+class AppInstanceError(RuntimeError):
+    """Raised when another GUI instance already owns the same data directory."""
 
 
 @dataclass(slots=True)
@@ -174,10 +180,20 @@ def _wire_core(
     home: Path | str | None,
     *,
     console_log: bool,
+    single_instance: bool = False,
 ) -> _CoreWiring:
     """Prepare folders, logging, database migration, settings, and translations."""
+    global _APP_INSTANCE_LOCK
     paths = AppPaths.for_home(home) if home is not None else AppPaths.discover()
     paths.ensure_writable()
+    if single_instance:
+        lock = QLockFile(str(paths.data_dir / ".instance.lock"))
+        if not lock.tryLock(100):
+            raise AppInstanceError(
+                "Media Library is already running for this data folder. Close the other "
+                "window and try again.\n\n媒体库已在该数据目录运行，请关闭另一个窗口后重试。"
+            )
+        _APP_INSTANCE_LOCK = lock
     configure_logging(paths.logs_dir, console=console_log)
     log = logging.getLogger(LOGGER_NAME)
     register_image_plugins()
@@ -348,9 +364,10 @@ def bootstrap(
     console_log: bool = True,
     volume_resolver: VolumeResolver | None = None,
     online_metadata: bool | None = None,
+    single_instance: bool = False,
 ) -> AppContext:
     """Prepare runtime folders, logging, database, settings, and translations."""
-    core = _wire_core(home, console_log=console_log)
+    core = _wire_core(home, console_log=console_log, single_instance=single_instance)
     library = _wire_library(core, volume_resolver=volume_resolver)
     playback_reading = _wire_playback_reading(core)
     metadata = _wire_metadata(core)
@@ -431,7 +448,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     apply_app_style(app)
 
     try:
-        context = bootstrap()
+        context = bootstrap(single_instance=True)
+    except AppInstanceError as exc:
+        QMessageBox.information(None, "Media Library", str(exc))
+        return 1
     except OSError as exc:
         logging.getLogger(__name__).exception("Application startup failed (writable folder)")
         QMessageBox.critical(
@@ -457,5 +477,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     window = MainWindow(context)
     window.show()
     exit_code = app.exec()
+    release_instance_lock()
     logger.info("Media Library exited with code %s", exit_code)
     return exit_code
+
+
+def release_instance_lock() -> None:
+    """Release the GUI single-instance lock (used by ``main`` and tests)."""
+    global _APP_INSTANCE_LOCK
+    lock = _APP_INSTANCE_LOCK
+    _APP_INSTANCE_LOCK = None
+    if lock is not None:
+        lock.unlock()

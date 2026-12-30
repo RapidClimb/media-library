@@ -899,12 +899,31 @@ class MainWindow(
             self._game_timer.stop()
             self._update_game_status_label()
         self._close_onboarding_wizard()
-        self._flush_session_state_on_close()
         self._startup_timer.stop()
         self._unavailable_timer.stop()
-        self._task_center.shutdown()
+        self._cancel_catalog_query()
+        if hasattr(self, "_catalog_job_manager"):
+            self._catalog_job_manager.shutdown(500)
+        if not self._task_center.shutdown():
+            retry = getattr(self, "_close_retry_timer", None)
+            if retry is None:
+                retry = QTimer(self)
+                retry.setSingleShot(True)
+                retry.timeout.connect(self._retry_close_after_tasks)
+                self._close_retry_timer = retry
+            retry.start(100)
+            event.ignore()
+            return
+        retry = getattr(self, "_close_retry_timer", None)
+        if retry is not None:
+            retry.stop()
+        self._flush_session_state_on_close()
         self._detail_cover_loader.shutdown()
         self._watcher.stop()
         self._dispose_theme_listener()
         self._dispose_surface_pages()
         super().closeEvent(event)
+
+    def _retry_close_after_tasks(self) -> None:
+        """Retry closing after cooperative background work had time to stop."""
+        self.close()

@@ -10,6 +10,7 @@ JavaScript.
 from __future__ import annotations
 
 import bisect
+import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
@@ -49,13 +50,23 @@ class _PdfBridge(QObject):
 
 
 class _PdfProbeTask(QRunnable):
-    def __init__(self, *, generation: int, path: Path, bridge: _PdfBridge) -> None:
+    def __init__(
+        self,
+        *,
+        generation: int,
+        path: Path,
+        bridge: _PdfBridge,
+        cancel: threading.Event,
+    ) -> None:
         super().__init__()
         self._generation = generation
         self._path = path
         self._bridge = bridge
+        self._cancel = cancel
 
     def run(self) -> None:  # QRunnable override
+        if self._cancel.is_set():
+            return
         result: object = None
         error: Exception | None = None
         try:
@@ -64,6 +75,8 @@ class _PdfProbeTask(QRunnable):
             result = probe_pdf_isolated(self._path)
         except Exception as exc:  # reported as an error state
             error = exc
+        if self._cancel.is_set():
+            return
         try:
             self._bridge.finished.emit(("probe", self._generation, -1, None, result, error))
         except RuntimeError:
@@ -80,6 +93,7 @@ class _PdfRenderTask(QRunnable):
         width: int,
         height: int,
         bridge: _PdfBridge,
+        cancel: threading.Event,
     ) -> None:
         super().__init__()
         self._generation = generation
@@ -88,8 +102,11 @@ class _PdfRenderTask(QRunnable):
         self._width = width
         self._height = height
         self._bridge = bridge
+        self._cancel = cancel
 
     def run(self) -> None:  # QRunnable override
+        if self._cancel.is_set():
+            return
         result: object = None
         error: Exception | None = None
         try:
@@ -100,6 +117,8 @@ class _PdfRenderTask(QRunnable):
             )
         except Exception as exc:  # one failed page render must not crash the view
             error = exc
+        if self._cancel.is_set():
+            return
         try:
             self._bridge.finished.emit(
                 (
@@ -192,6 +211,8 @@ class PdfReaderView(QWidget):
         self._pending: set[int] = set()
         self._probe_generation = 0
         self._render_generation = 0
+        self._probe_cancel = threading.Event()
+        self._render_cancel = threading.Event()
         self._current_page = 0
         self._pool = decode_pool("pdf", max_threads=2)
         self._bridge = _PdfBridge(self)
@@ -350,6 +371,8 @@ class PdfReaderView(QWidget):
 
     # ------------------------------------------------------------------ opening
     def open_path(self, path: Path | str) -> None:
+        self._probe_cancel.set()
+        self._render_cancel.set()
         self._path = Path(path)
         self._ready = False
         self._announced_ready = False
@@ -366,6 +389,8 @@ class PdfReaderView(QWidget):
         self._clear_pages()
         self._probe_generation += 1
         self._render_generation += 1
+        self._probe_cancel = threading.Event()
+        self._render_cancel = threading.Event()
         self._controls.hide()
         self._message_label.setText(self._tr("reader.pdf.loading"))
         self._stack.setCurrentWidget(self._message_label)
@@ -374,6 +399,7 @@ class PdfReaderView(QWidget):
                 generation=self._probe_generation,
                 path=self._path,
                 bridge=self._bridge,
+                cancel=self._probe_cancel,
             )
         )
 
@@ -485,7 +511,9 @@ class PdfReaderView(QWidget):
             return
         self._display_sizes = display_sizes
         self._page_tops = tops
+        self._render_cancel.set()
         self._render_generation += 1
+        self._render_cancel = threading.Event()
         self._pending.clear()
         self._canvas.setFixedSize(canvas_width, canvas_height)
         self._canvas.adjustSize()
@@ -637,6 +665,7 @@ class PdfReaderView(QWidget):
                 width=width,
                 height=height,
                 bridge=self._bridge,
+                cancel=self._render_cancel,
             )
         )
 
@@ -795,13 +824,23 @@ class PdfReaderView(QWidget):
             return
         self._ready = False
         self._error_text = detail
+        self._render_cancel.set()
         self._render_generation += 1
+        self._render_cancel = threading.Event()
         self._pending.clear()
         self._clear_pages()
         self._controls.hide()
         self._message_label.setText(self._tr("reader.pdf.error_message", detail=detail))
         self._stack.setCurrentWidget(self._message_label)
         self.error.emit(detail)
+
+    def shutdown(self) -> None:
+        """Cancel queued probe/render tasks and prevent late callbacks."""
+        self._probe_cancel.set()
+        self._render_cancel.set()
+        self._probe_generation += 1
+        self._render_generation += 1
+        self._pending.clear()
 
     def _on_zoom_selected(self, index: int) -> None:
         if index < 0:

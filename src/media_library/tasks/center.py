@@ -151,6 +151,7 @@ class TaskCenter(QObject):
         self._metadata_signals: _MetadataSignals | None = None
         self._fingerprint_job_active = False
         self._shutting_down = False
+        self._maintenance_active = False
         self.jobs = JobManager(self)
         self.jobs.event.connect(self._on_jobs_event)
 
@@ -171,6 +172,10 @@ class TaskCenter(QObject):
     @property
     def fingerprint_active(self) -> bool:
         return self._fingerprint_job_active
+
+    @property
+    def maintenance_active(self) -> bool:
+        return self._maintenance_active
 
     def _on_jobs_event(self, event: object) -> None:
         if isinstance(event, JobEvent):
@@ -222,12 +227,12 @@ class TaskCenter(QObject):
         self.job_event.emit(event)
 
     def start_scan(self, service: LibraryService) -> bool:
-        if self._scan_job_active or self._shutting_down:
+        if self._scan_job_active or self._shutting_down or self._maintenance_active:
             return False
         self._scan_job_active = True
 
-        def runner(_context: object) -> object:
-            return service.scan(FOLDER_CATEGORIES)
+        def runner(context: JobContext) -> object:
+            return service.scan(FOLDER_CATEGORIES, is_cancelled=context.is_cancelled)
 
         started = self.jobs.start(
             JobSpec(
@@ -253,7 +258,7 @@ class TaskCenter(QObject):
         prefer_cache: bool = False,
     ) -> bool:
         items = list(targets)
-        if self._metadata_active or not items or self._shutting_down:
+        if self._metadata_active or not items or self._shutting_down or self._maintenance_active:
             return False
         signals = _MetadataSignals(self)
         cancel_event = threading.Event()
@@ -327,7 +332,7 @@ class TaskCenter(QObject):
 
     def start_fingerprints(self, index: FingerprintIndex) -> bool:
         """Start one fingerprint refresh through the shared heavy-disk scheduler."""
-        if self._fingerprint_job_active or self._shutting_down:
+        if self._fingerprint_job_active or self._shutting_down or self._maintenance_active:
             return False
         self._fingerprint_job_active = True
 
@@ -371,16 +376,31 @@ class TaskCenter(QObject):
         if self._fingerprint_job_active:
             self.jobs.cancel(FINGERPRINT_JOB_KEY)
 
-    def shutdown(self, timeout_ms: int = 1500) -> None:
+    def begin_maintenance(self, timeout_ms: int = 10000) -> bool:
+        """Stop background writers and block new jobs until maintenance ends."""
+        if self._maintenance_active:
+            return False
+        self._maintenance_active = True
+        self.cancel_metadata()
+        self.jobs.cancel_all()
+        if not self.jobs.wait_for_done(timeout_ms):
+            self._maintenance_active = False
+            return False
+        return True
+
+    def end_maintenance(self) -> None:
+        self._maintenance_active = False
+
+    def shutdown(self, timeout_ms: int = 1500) -> bool:
         """Cancel metadata/fingerprint work and wait briefly for running jobs."""
         self._shutting_down = True
         self.cancel_metadata()
         self.cancel_fingerprints()
-        self.jobs.shutdown(timeout_ms)
+        return self.jobs.shutdown(timeout_ms)
 
     def start_job(self, spec: JobSpec) -> bool:
         """Start one new-style job through the unified runtime."""
-        if self._shutting_down:
+        if self._shutting_down or self._maintenance_active:
             return False
         return self.jobs.start(spec)
 

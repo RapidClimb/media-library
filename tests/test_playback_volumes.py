@@ -90,6 +90,13 @@ def test_volume_store_rejects_unsupported_schema_version(tmp_path: Path) -> None
     assert store.get("C:/media/a.mkv") is None
     assert store.last_error == "invalid"
     assert path.read_text(encoding="utf-8") == payload
+    new_media = tmp_path / "new.mkv"
+    assert store.set(new_media, 42) == 42
+    assert store.get(new_media) == 42
+    assert store.last_error is None
+    backups = list(tmp_path.glob("playback_volumes.json.corrupt-*"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == payload
 
 
 def test_volume_store_clears_and_prunes_oldest_entries(tmp_path: Path, monkeypatch) -> None:

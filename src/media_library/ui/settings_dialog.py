@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QShowEvent
+from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QLabel,
     QWidget,
@@ -105,6 +105,21 @@ class SettingsDialog(
             self, self._apply_dialog_theme
         )
         self.register_cleanup(self._detach_theme, name="settings.detach_theme")
+
+    def _storage_close_blocked(self) -> bool:
+        """A storage operation owns its result; do not detach while it runs."""
+        return bool(getattr(self, "_storage_busy", False))
+
+    def reject(self) -> None:
+        if self._storage_close_blocked():
+            return
+        super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._storage_close_blocked():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _apply_dialog_theme(self) -> None:
         polish_endfield(self)

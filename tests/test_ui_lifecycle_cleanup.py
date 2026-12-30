@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget
 from media_library.app import bootstrap
 from media_library.media_files import discover_media_files
 from media_library.storage import DiskUsageReport
+from media_library.tasks import TaskCenter
 from media_library.tasks.jobs import JobManager, JobSpec
 from media_library.text_index import TextSearchCancelled
 from media_library.ui import image_viewer, reader_comic_view
@@ -288,3 +289,32 @@ def test_settings_disk_scan_is_cancelled_and_slot_released_on_all_close_paths(
         window.deleteLater()
         qapp.processEvents()
         job_manager.shutdown(500)
+
+
+def test_window_close_retries_until_task_center_reports_stopped(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    context = bootstrap(tmp_path / "close-retry-home", console_log=False)
+    window = MainWindow(context)
+    window.show()
+    qapp.processEvents()
+    task_center = window.findChild(TaskCenter)
+    assert task_center is not None
+    calls: list[int] = []
+
+    def fake_shutdown(timeout_ms: int = 1500) -> bool:
+        calls.append(timeout_ms)
+        return len(calls) >= 2
+
+    monkeypatch.setattr(task_center, "shutdown", fake_shutdown)
+    try:
+        window.close()
+        qapp.processEvents()
+        assert window.isVisible() is True
+        assert len(calls) == 1
+        assert _pump(qapp, lambda: not window.isVisible(), timeout=3.0)
+        assert len(calls) >= 2
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()

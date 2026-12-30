@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 _RESTORE_MARKER_VERSION = 1
 _RESTORE_LOCK_NAME = ".restore.lock"
 _RESTORE_PROCESS_MUTEX = threading.Lock()
+_RESTORE_COMPLETE_RESOURCE = "apply-complete"
 _ROLLBACK_MANIFEST_NAME = "state.json"
 _ROLLBACK_MANIFEST_LIMIT = 16 * 1024 * 1024
 
@@ -311,25 +312,34 @@ def _copy_snapshot_file(source: Path, destination: Path) -> None:
 
 
 def _copy_settings_snapshot_file(source: Path, destination: Path) -> None:
-    """Copy settings for backup with any legacy inline proxy userinfo stripped."""
+    """Copy settings for backup with legacy secrets stripped.
+
+    The backup boundary must not trust that an earlier startup migration
+    rewrote the live config: a legacy plaintext TMDB key or malformed proxy
+    URL may still be on disk and must never enter a package.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         raw = json.loads(source.read_text(encoding="utf-8"))
     except OSError, UnicodeDecodeError, ValueError:
         _copy_snapshot_file(source, destination)
         return
-    if isinstance(raw, dict) and isinstance(raw.get("proxy_url"), str):
-        proxy_url = raw["proxy_url"]
+    if not isinstance(raw, dict):
+        _copy_snapshot_file(source, destination)
+        return
+    sanitized_settings = dict(raw)
+    sanitized_settings.pop("tmdb_api_key", None)
+    proxy_url = sanitized_settings.get("proxy_url")
+    if isinstance(proxy_url, str) and proxy_url.strip():
         try:
-            sanitized, username, password = split_proxy_url_credentials(proxy_url)
+            clean_url, _username, _password = split_proxy_url_credentials(proxy_url)
         except ValueError:
-            sanitized, username, password = proxy_url, "", ""
-        if username or password:
-            raw = dict(raw)
-            raw["proxy_url"] = sanitized
-            write_json_atomic(destination, raw)
-            return
-    _copy_snapshot_file(source, destination)
+            # A malformed URL can still contain userinfo.  Dropping it from a
+            # backup is safer than copying an unknown credential shape.
+            sanitized_settings["proxy_url"] = ""
+        else:
+            sanitized_settings["proxy_url"] = clean_url
+    write_json_atomic(destination, sanitized_settings)
 
 
 def _verify_written_package(path: Path, manifest_bytes: bytes, manifest: dict[str, Any]) -> None:
@@ -604,6 +614,15 @@ class BackupService:
         return self.paths.data_dir / "exports"
 
     def backup_database(self, destination: Path | None = None) -> Path:
+        """Write a database backup, serialized with restores and other backups."""
+        with self._restore_process_lock() as acquired:
+            if not acquired:
+                raise BackupError(
+                    "Another backup or restore operation is in progress; nothing was backed up."
+                )
+            return self._backup_database_locked(destination)
+
+    def _backup_database_locked(self, destination: Path | None = None) -> Path:
         """Write a consistent snapshot using ``VACUUM INTO`` and verify it."""
         directory = self.backups_dir if destination is None else Path(destination).parent
         directory.mkdir(parents=True, exist_ok=True)
@@ -622,6 +641,16 @@ class BackupService:
         return destination
 
     def backup_before_migration(self) -> Path | None:
+        """Create a pre-migration snapshot while holding the backup/restore lock."""
+        with self._restore_process_lock() as acquired:
+            if not acquired:
+                raise BackupError(
+                    "Another backup or restore operation is in progress; the database was "
+                    "not migrated."
+                )
+            return self._backup_before_migration_locked()
+
+    def _backup_before_migration_locked(self) -> Path | None:
         """Snapshot an existing database before pending schema migrations run.
 
         Must be called *before* ``Database.connect()`` / ``Database.initialize()``
@@ -840,6 +869,20 @@ class BackupService:
         return result
 
     def backup_full(
+        self,
+        destination: Path | None = None,
+        *,
+        specs: Sequence[UserDataSpec] | None = None,
+    ) -> Path:
+        """Write a full backup, serialized with restores and other backups."""
+        with self._restore_process_lock() as acquired:
+            if not acquired:
+                raise BackupError(
+                    "Another backup or restore operation is in progress; nothing was backed up."
+                )
+            return self._backup_full_locked(destination, specs=specs)
+
+    def _backup_full_locked(
         self,
         destination: Path | None = None,
         *,
@@ -1378,28 +1421,54 @@ class BackupService:
                 "version": _RESTORE_MARKER_VERSION,
                 "kind": kind,
                 "operation_key": operation_key,
-                "rollback_root": str(rollback_root.resolve()),
-                "safety_backup": str(safety.resolve()),
+                # Store only the dedicated directory name, never an absolute
+                # path: a portable home may be moved before the next start.
+                "rollback_root": rollback_root.name,
+                "safety_backup": safety.name,
                 "status": "ready",
             },
         )
 
+    @staticmethod
+    def _resolve_marker_location(value: str, base: Path) -> Path:
+        """Resolve a marker name under *base*, accepting legacy absolute paths."""
+        candidate = Path(value)
+        if not candidate.is_absolute() and candidate.name == value and value not in (".", ".."):
+            return base / value
+        return candidate
+
+    def _set_restore_marker_status(self, status: str) -> bool:
+        """Atomically advance the marker when it exists; absent is already clean."""
+        marker_path = self.active_restore_marker_path
+        if not marker_path.exists():
+            return True
+        try:
+            raw = json.loads(marker_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                logger.warning("Could not advance restore recovery marker to %s", status)
+                return False
+            raw["status"] = status
+            write_json_atomic(marker_path, raw)
+            return True
+        except OSError, ValueError:
+            logger.warning("Could not advance restore recovery marker to %s", status)
+            return False
+
     def _mark_restore_marker_applied(self) -> None:
         """Atomically record that apply committed before the Journal is finalized."""
-        try:
-            raw = json.loads(self.active_restore_marker_path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                return
-            raw["status"] = "applied"
-            write_json_atomic(self.active_restore_marker_path, raw)
-        except OSError, ValueError:
-            logger.warning("Could not advance restore recovery marker to applied")
+        self._set_restore_marker_status("applied")
 
-    def _clear_restore_marker(self) -> None:
+    def _mark_restore_marker_rolled_back(self) -> None:
+        """Atomically record that the pre-restore snapshot was verified restored."""
+        self._set_restore_marker_status("rolled-back")
+
+    def _clear_restore_marker(self) -> bool:
         try:
             self.active_restore_marker_path.unlink(missing_ok=True)
+            return True
         except OSError:
             logger.warning("Could not remove completed restore recovery marker")
+            return False
 
     def _cleanup_orphan_rollback_snapshots(self) -> None:
         store = self.restore_rollback_dir
@@ -1433,7 +1502,50 @@ class BackupService:
         except Exception:
             logger.warning("Could not query restore Journal state during startup recovery")
             return False
-        return current is not None and current.state == "done"
+        if current is None:
+            return False
+        if current.state == "done":
+            return True
+        if current.state != "applied" or current.kind not in (
+            "full-restore",
+            "database-restore",
+        ):
+            return False
+        try:
+            return any(
+                resource.resource == _RESTORE_COMPLETE_RESOURCE
+                for resource in self.journal.resources(current.id)
+            )
+        except Exception:
+            logger.warning("Could not query restore Journal resources during startup recovery")
+            return False
+
+    def _rollback_already_completed(self, marker: dict[str, Any], operation_key: str) -> bool:
+        """Return True when the Journal proves a verified rollback already finished."""
+        if marker.get("status") == "rolled-back":
+            return True
+        try:
+            current = self.journal.get_by_key(operation_key)
+        except Exception:
+            logger.warning("Could not query restore Journal state during startup recovery")
+            return False
+        if current is None or current.state != "failed":
+            return False
+        try:
+            return any(
+                resource.resource == "rollback" for resource in self.journal.resources(current.id)
+            )
+        except Exception:
+            logger.warning("Could not query restore Journal resources during startup recovery")
+            return False
+
+    def _ensure_no_pending_restore_state(self) -> None:
+        if self.active_restore_marker_path.exists():
+            raise BackupError(
+                "A previous restore left unfinished recovery state; restart the application "
+                "before retrying the restore.",
+                code="restore_recovery_pending",
+            )
 
     def _finalize_completed_restore(self, operation_key: str) -> None:
         """Keep applied data and ensure the Journal reflects the completed commit."""
@@ -1444,8 +1556,42 @@ class BackupService:
         except Exception:
             logger.exception("Could not finalize completed restore Journal during recovery")
 
-    def _discard_restore_artifacts(self, rollback_root: Path) -> None:
-        self._clear_restore_marker()
+    def _finalize_rolled_back_restore(self, operation_key: str) -> None:
+        """Ensure the Journal records an already completed startup rollback."""
+        try:
+            current = self.journal.get_by_key(operation_key)
+            if current is not None and current.state in ("intent", "prepared", "applied"):
+                self.journal.mark_failed(
+                    current.id,
+                    "The restore failed and its rollback completed; startup cleanup finished.",
+                    retryable=True,
+                )
+        except Exception:
+            logger.exception("Could not finalize rolled-back restore Journal during recovery")
+
+    def _finish_restore_cleanup(self, rollback_root: Path | None) -> None:
+        """Remove snapshots only once the marker durably records a terminal state.
+
+        If the marker cannot be advanced or removed, the snapshot and marker stay
+        paired so the next startup can retry cleanup without losing rollback data.
+        """
+        marker_path = self.active_restore_marker_path
+        if marker_path.exists():
+            try:
+                marker = json.loads(marker_path.read_text(encoding="utf-8"))
+            except OSError, ValueError:
+                logger.warning("Could not read restore recovery marker during cleanup")
+                return
+            if not isinstance(marker, dict) or marker.get("status") not in (
+                "applied",
+                "rolled-back",
+            ):
+                logger.warning("Preserving rollback snapshot until the restore marker is terminal")
+                return
+        if not self._clear_restore_marker():
+            return
+        if rollback_root is None:
+            return
         shutil.rmtree(rollback_root, ignore_errors=True)
         try:
             store = self.restore_rollback_dir
@@ -1498,21 +1644,34 @@ class BackupService:
             or not isinstance(rollback_text, str)
         ):
             raise BackupError("The interrupted-restore marker is incomplete; refusing to start.")
-        safety = Path(safety_text)
+        safety = self._resolve_marker_location(safety_text, self.backups_dir)
         if marker.get("status") == "rollback-failed":
             raise BackupError(
                 "Automatic rollback of the interrupted restore already failed; manual "
-                f"recovery from the safety backup is required: {safety}"
+                f"recovery from the safety backup is required: {safety}",
+                code="restore_rollback_failed",
             )
-        rollback_root = Path(rollback_text)
+        rollback_root = self._resolve_marker_location(rollback_text, self.restore_rollback_dir)
         valid_rollback_root = (
             not rollback_root.is_symlink()
             and rollback_root.resolve().parent == self.restore_rollback_dir.resolve()
         )
-        if valid_rollback_root and self._restore_already_completed(marker, operation_key):
+        # Marker status is authoritative for an already terminal outcome.  Do
+        # not make cleanup depend on the snapshot path still resolving after a
+        # portable home move or after an already verified rollback.
+        if marker.get("status") == "applied" or self._restore_already_completed(
+            marker, operation_key
+        ):
             self._finalize_completed_restore(operation_key)
-            self._discard_restore_artifacts(rollback_root)
+            self._set_restore_marker_status("applied")
+            self._finish_restore_cleanup(rollback_root if valid_rollback_root else None)
             logger.info("Kept already-completed restore after restart and cleaned recovery state")
+            return False
+        if self._rollback_already_completed(marker, operation_key):
+            self._finalize_rolled_back_restore(operation_key)
+            self._set_restore_marker_status("rolled-back")
+            self._finish_restore_cleanup(rollback_root if valid_rollback_root else None)
+            logger.info("Cleaned up an already completed restore rollback after restart")
             return False
         failure_detail = ""
         try:
@@ -1540,7 +1699,7 @@ class BackupService:
             failure_detail = f"{type(exc).__name__}: {exc}"
             logger.exception("Startup rollback of an interrupted restore failed")
         if ok:
-            self._discard_restore_artifacts(rollback_root)
+            self._finish_restore_cleanup(rollback_root)
             logger.warning(
                 "Recovered an interrupted restore by rolling back to the pre-restore snapshot"
             )
@@ -1554,7 +1713,8 @@ class BackupService:
             logger.warning("Could not mark recovery marker as rollback-failed")
         raise BackupError(
             "Startup automatic rollback of the interrupted restore failed; manual recovery "
-            f"from the safety backup is required: {safety}. Details: {failure_detail}"
+            f"from the safety backup is required: {safety}. Details: {failure_detail}",
+            code="restore_rollback_failed",
         )
 
     @staticmethod
@@ -1732,6 +1892,11 @@ class BackupService:
                 issues.append(f"{resource}: live state does not match pre-restore snapshot")
         ok = not issues
         if ok:
+            # Persist the verified rollback before any cleanup.  If removing
+            # the marker later fails, startup can safely finish cleanup from
+            # this terminal status instead of treating the old marker as ready.
+            self._mark_restore_marker_rolled_back()
+        if ok:
             message = (
                 "Could not restore full backup; it was rolled back to the pre-restore state. "
                 f"Safety backup: {safety}. Error: {failure_message}"
@@ -1843,6 +2008,12 @@ class BackupService:
                         spec.id,
                         detail=f"{spec.relative_path} ({copied} files)",
                     )
+        if journal is not None and restored_op_id is not None:
+            journal.mark_applied(
+                restored_op_id,
+                _RESTORE_COMPLETE_RESOURCE,
+                detail="all restore resources applied",
+            )
 
     def restore_full_backup(
         self, source: Path, *, specs: Sequence[UserDataSpec] | None = None
@@ -1859,6 +2030,7 @@ class BackupService:
     def _restore_full_backup_locked(
         self, source: Path, *, specs: Sequence[UserDataSpec] | None = None
     ) -> FullRestoreResult:
+        self._ensure_no_pending_restore_state()
         resolved = resolve_user_data_specs(specs)
         source_path = Path(source).expanduser().resolve()
         if not source_path.is_file():
@@ -1868,7 +2040,7 @@ class BackupService:
             manifest = self._extract_full_package(source_path, staging, specs=resolved)
             self.backups_dir.mkdir(parents=True, exist_ok=True)
             try:
-                safety = self.backup_full(
+                safety = self._backup_full_locked(
                     _unique_path(
                         self.backups_dir, f"full-pre-restore-{_timestamp()}", FULL_BACKUP_SUFFIX
                     ),
@@ -1950,7 +2122,10 @@ class BackupService:
                             "backup %s is required",
                             safety,
                         )
-                    raise BackupError(outcome_message) from exc
+                    raise BackupError(
+                        outcome_message,
+                        code=None if rolled_back else "restore_rollback_failed",
+                    ) from exc
                 self._mark_restore_marker_applied()
                 try:
                     current = self.journal.get_by_key(op_key)
@@ -1959,13 +2134,7 @@ class BackupService:
                 except Exception:
                     logger.exception("Could not finalize full restore operation journal")
             finally:
-                self._clear_restore_marker()
-                shutil.rmtree(rollback_root, ignore_errors=True)
-                try:
-                    if persistent_store.is_dir() and not any(persistent_store.iterdir()):
-                        persistent_store.rmdir()
-                except OSError:
-                    logger.warning("Could not remove empty restore rollback directory")
+                self._finish_restore_cleanup(rollback_root)
         logger.info("Full backup restored from %s (safety backup %s)", source_path, safety)
         return FullRestoreResult(
             restored_from=source_path,
@@ -2323,6 +2492,12 @@ class BackupService:
                     detail="database",
                     connection=destination,
                 )
+                journal.mark_applied(
+                    restored_op_id,
+                    _RESTORE_COMPLETE_RESOURCE,
+                    detail="database restore committed",
+                    connection=destination,
+                )
                 destination.commit()
             finally:
                 destination.close()
@@ -2340,13 +2515,14 @@ class BackupService:
             return self._restore_database_locked(source)
 
     def _restore_database_locked(self, source: Path) -> RestoreResult:
+        self._ensure_no_pending_restore_state()
         source_path = Path(source).expanduser().resolve()
         if not source_path.is_file():
             raise BackupError(f"Backup file does not exist: {source_path}")
         self._validate_database(source_path)
         self.backups_dir.mkdir(parents=True, exist_ok=True)
         try:
-            safety = self.backup_database(
+            safety = self._backup_database_locked(
                 _unique_path(self.backups_dir, f"library-pre-restore-{_timestamp()}", ".db")
             )
         except BackupError as exc:
@@ -2412,7 +2588,10 @@ class BackupService:
                         "backup %s is required",
                         safety,
                     )
-                raise BackupError(outcome_message) from exc
+                raise BackupError(
+                    outcome_message,
+                    code=None if rolled_back else "restore_rollback_failed",
+                ) from exc
             self._mark_restore_marker_applied()
             try:
                 current = self.journal.get_by_key(op_key)
@@ -2421,13 +2600,7 @@ class BackupService:
             except Exception:
                 logger.exception("Could not finalize database restore operation journal")
         finally:
-            self._clear_restore_marker()
-            shutil.rmtree(rollback_root, ignore_errors=True)
-            try:
-                if persistent_store.is_dir() and not any(persistent_store.iterdir()):
-                    persistent_store.rmdir()
-            except OSError:
-                logger.warning("Could not remove empty restore rollback directory")
+            self._finish_restore_cleanup(rollback_root)
         logger.info("Database restored from %s (safety backup %s)", source_path, safety)
         return RestoreResult(restored_from=source_path, safety_backup=safety)
 

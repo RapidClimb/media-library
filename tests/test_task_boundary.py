@@ -204,6 +204,7 @@ def test_settings_storage_buttons_run_off_ui_thread_and_report_errors(
     dialog = SettingsDialog(context, window)
     dialog.show()
     dialog._show_section("storage")
+    import_button = dialog._import_metadata_button
     qapp.processEvents()
     main_ident = threading.get_ident()
     offload: list[int] = []
@@ -230,9 +231,7 @@ def test_settings_storage_buttons_run_off_ui_thread_and_report_errors(
         assert "disk full" in dialog._storage_status_label.text()
         assert offload[-1] != main_ident
 
-        # Restore confirmation stays on the UI thread; the restore call runs
-        # in the background and returns through a scope signal.
-        restore_calls: list[int] = []
+        # Shared dialogs used by metadata import and restore.
         info_calls: list[tuple[str, str]] = []
         monkeypatch.setattr(
             QFileDialog,
@@ -249,19 +248,6 @@ def test_settings_storage_buttons_run_off_ui_thread_and_report_errors(
             "information",
             lambda _parent, title, text: info_calls.append((title, text)),
         )
-
-        def restore(_path: Path):
-            restore_calls.append(threading.get_ident())
-            return SimpleNamespace(
-                restored_from=tmp_path / "sample.db",
-                safety_backup=tmp_path / "safety.db",
-            )
-
-        monkeypatch.setattr(context.backup_service, "restore_database", restore)
-        dialog._restore_button.click()
-        assert _pump_until(qapp, lambda: "数据库已恢复" in dialog._storage_status_label.text())
-        assert restore_calls and restore_calls[-1] != main_ident
-        assert info_calls and "safety.db" in info_calls[-1][1]
 
         # Metadata import preview + apply both use the background scope and
         # keep confirmation on the UI thread.
@@ -285,10 +271,34 @@ def test_settings_storage_buttons_run_off_ui_thread_and_report_errors(
             "import_metadata",
             lambda path: import_calls.append(("import", threading.get_ident())) or result,
         )
-        dialog._import_metadata_button.click()
+        import_button.click()
         assert _pump_until(qapp, lambda: "元数据导入完成" in dialog._storage_status_label.text())
         assert [name for name, _ident in import_calls] == ["preview", "import"]
         assert all(ident != main_ident for _name, ident in import_calls)
+
+        # Restore confirmation stays on the UI thread; the restore call runs
+        # in the background and returns through a scope signal.
+        restore_calls: list[int] = []
+
+        def restore(_path: Path):
+            restore_calls.append(threading.get_ident())
+            return SimpleNamespace(
+                restored_from=tmp_path / "sample.db",
+                safety_backup=tmp_path / "safety.db",
+            )
+
+        monkeypatch.setattr(context.backup_service, "restore_database", restore)
+        dialog._restore_button.click()
+        assert _pump_until(qapp, lambda: "数据库已恢复" in dialog._storage_status_label.text())
+        assert restore_calls and restore_calls[-1] != main_ident
+        assert info_calls and "safety.db" in info_calls[-1][1]
+
+        # A successful restore keeps maintenance active until restart, so a
+        # new storage write cannot run against the restored database.
+        prior_imports = list(import_calls)
+        import_button.click()
+        qapp.processEvents()
+        assert import_calls == prior_imports
     finally:
         dialog.close()
         dialog.deleteLater()
@@ -297,7 +307,7 @@ def test_settings_storage_buttons_run_off_ui_thread_and_report_errors(
         qapp.processEvents()
 
 
-def test_settings_close_cancels_running_background_task_without_callbacks(
+def test_settings_close_is_blocked_until_storage_task_completes(
     qapp: QApplication, tmp_path: Path, monkeypatch
 ) -> None:
     context = bootstrap(tmp_path / "home", console_log=False)
@@ -321,13 +331,16 @@ def test_settings_close_cancels_running_background_task_without_callbacks(
         scope = dialog._storage_scope
         assert scope is not None and scope.active_keys()
         dialog.close()
+        dialog.reject()
         qapp.processEvents()
-        assert scope.closed is True
-        assert scope.active_keys() == ()
+        assert scope.closed is False
+        assert scope.active_keys() == ("settings.storage.backup",)
         release.set()
         assert _pump_until(qapp, lambda: not scope.manager.active_keys())
-        # The closed dialog must not receive the late result.
-        assert "数据库备份已创建" not in dialog._storage_status_label.text()
+        assert "数据库备份已创建" in dialog._storage_status_label.text()
+        dialog.close()
+        qapp.processEvents()
+        assert scope.closed is True
     finally:
         release.set()
         window.close()
