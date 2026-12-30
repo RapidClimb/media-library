@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
@@ -329,4 +332,201 @@ def test_settings_close_cancels_running_background_task_without_callbacks(
         release.set()
         window.close()
         window.deleteLater()
+        qapp.processEvents()
+
+
+def test_remaining_legacy_slots_migrated_and_no_bare_threads() -> None:
+    migrated_keys = (
+        "metadata_search_remote",
+        "metadata_batch",
+        "update_check",
+        "import_preview_commit",
+        "fulltext_body_search",
+        "image_viewer_decode",
+        "image_compare_decode",
+        "reader_comic_decode",
+    )
+    for key in migrated_keys:
+        assert long_operation(key).status == "migrated", f"{key} still marked legacy"
+
+    repo_src = Path(__file__).resolve().parents[1] / "src" / "media_library" / "ui"
+    for name in (
+        "metadata_dialog.py",
+        "metadata_batch_dialog.py",
+        "update_check_dialog.py",
+        "import_preview_dialog.py",
+    ):
+        tree = ast.parse((repo_src / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            assert not (isinstance(func, ast.Attribute) and func.attr == "Thread"), (
+                f"{name} still creates threading.Thread"
+            )
+            if isinstance(func, ast.Attribute) and func.attr == "start":
+                owner = func.value
+                assert not (
+                    isinstance(owner, ast.Call)
+                    and isinstance(owner.func, ast.Attribute)
+                    and owner.func.attr == "globalInstance"
+                ), f"{name} still starts raw global QThreadPool workers"
+
+
+def _field(obj: object, name: str) -> Any:
+    return inspect.getattr_static(obj, f"_{name}")
+
+
+def test_metadata_remote_search_uses_scope_and_drops_late_result(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_library.metadata import MetadataCandidate
+    from media_library.ui.metadata_dialog import MetadataDialog
+
+    context = bootstrap(tmp_path / "meta-home", console_log=False)
+    game = context.paths.home / "游戏" / "GameA" / "GameA.exe"
+    game.parent.mkdir(parents=True)
+    game.write_bytes(b"exe")
+    context.library.scan()
+    item = context.library.list_items("games")[0]
+    dialog = MetadataDialog(context, item)
+    main_ident = threading.get_ident()
+    started = threading.Event()
+    release = threading.Event()
+    worker_threads: list[int] = []
+
+    def slow_search(query, *, provider_ids=None, strict=False):
+        worker_threads.append(threading.get_ident())
+        started.set()
+        release.wait(timeout=3.0)
+        return [MetadataCandidate("steam", "10", 90, "name_match", title="Late Result")]
+
+    try:
+        monkeypatch.setattr(context.metadata_matcher, "search", slow_search)
+        source_combo = _field(dialog, "source_combo")
+        values = [source_combo.itemData(index) for index in range(source_combo.count())]
+        assert "steam" in values
+        source_combo.setCurrentIndex(values.index("steam"))
+        _field(dialog, "search_candidates")(dialog, "GameA")
+        assert started.wait(timeout=2.0)
+        assert worker_threads and worker_threads[0] != main_ident
+        scope = _field(dialog, "search_scope")
+        assert isinstance(scope, TaskScope) and scope.active_keys()
+
+        dialog.close()
+        qapp.processEvents()
+        assert scope.closed is True and scope.active_keys() == ()
+        release.set()
+        assert _pump_until(qapp, lambda: not scope.manager.active_keys())
+        qapp.processEvents()
+        assert _field(dialog, "candidates") == []
+    finally:
+        release.set()
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_update_check_uses_scope_and_cancels_on_close(qapp: QApplication, tmp_path: Path) -> None:
+    from media_library.ui.update_check_dialog import UpdateCheckDialog
+
+    context = bootstrap(tmp_path / "upd-home", console_log=False)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_check():
+        started.set()
+        release.wait(timeout=3.0)
+        return None
+
+    checker = SimpleNamespace(current_version="1.17.2", check=slow_check)
+    dialog = UpdateCheckDialog(context, checker=checker)
+    try:
+        dialog.start_check()
+        assert started.wait(timeout=2.0)
+        scope = _field(dialog, "scope")
+        assert isinstance(scope, TaskScope) and scope.active_keys()
+
+        dialog.close()
+        qapp.processEvents()
+        assert scope.closed is True and scope.active_keys() == ()
+        release.set()
+        assert _pump_until(qapp, lambda: not scope.manager.active_keys())
+        assert _field(dialog, "release") is None
+    finally:
+        release.set()
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_import_preview_commit_scope_preserve_result_and_close_cancels_refresh(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_library.ui import import_preview_dialog as dialog_module
+    from media_library.ui.import_preview_dialog import ImportPreviewDialog
+
+    context = bootstrap(tmp_path / "imp-home", console_log=False)
+    source = tmp_path / "external-import" / "Alpha"
+    source.mkdir(parents=True)
+    (source / "Alpha.exe").write_bytes(b"alpha-exe")
+
+    captured_specs: list[JobSpec] = []
+    original_start = JobManager.start
+
+    def spy_start(self, spec: JobSpec) -> bool:
+        captured_specs.append(spec)
+        return original_start(self, spec)
+
+    monkeypatch.setattr(JobManager, "start", spy_start)
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    dialog = ImportPreviewDialog(context)
+    try:
+        _field(dialog, "source_edit").setText(str(source.parent))
+        _field(dialog, "on_analyze")(dialog)
+        assert _pump_until(
+            qapp,
+            lambda: (
+                dialog.preview is not None
+                and bool(dialog.preview.roots)
+                and not _field(dialog, "analysis_running")
+            ),
+            timeout=10.0,
+        )
+
+        refresh_started = threading.Event()
+        real_preview = dialog_module.preview_import
+
+        def slow_refresh(source_dir, category, library, *, container_depth=1, cancel=None):
+            refresh_started.set()
+            deadline = time.monotonic() + 5.0
+            while not (cancel is not None and cancel()) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return real_preview(
+                source_dir, category, library, container_depth=container_depth, cancel=cancel
+            )
+
+        monkeypatch.setattr(dialog_module, "preview_import", slow_refresh)
+        _field(dialog, "on_confirm_import")(dialog)
+        assert refresh_started.wait(timeout=8.0)
+        commit_specs = [spec for spec in captured_specs if spec.kind == "import_preview_commit"]
+        assert commit_specs, "import commit was not submitted through TaskScope/JobManager"
+        assert commit_specs[-1].preserve_result_on_cancel is True
+        assert context.library.list_items("games"), "confirmed import must persist on disk"
+        assert _pump_until(qapp, lambda: _field(dialog, "import_applied") is True)
+
+        scope = _field(dialog, "task_scope")
+        assert isinstance(scope, TaskScope)
+        dialog.close()
+        qapp.processEvents()
+        assert _field(dialog, "closing") is True and scope.closed is True
+        assert _pump_until(qapp, lambda: not _field(dialog, "importing"))
+        assert context.library.list_items("games")
+        assert dialog.last_result is not None
+    finally:
+        dialog.close()
+        dialog.deleteLater()
         qapp.processEvents()

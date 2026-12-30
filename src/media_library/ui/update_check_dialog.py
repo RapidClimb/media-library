@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QRect, QSize, Qt, QUrl, Signal
@@ -23,6 +22,8 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..errors import ErrorInfo, sanitize_error_detail, to_app_error
+from ..tasks.boundary import TaskScope, require_background_thread
+from ..tasks.jobs import JobContext, JobManager, JobSpec
 from ..update_check import ReleaseAsset, ReleaseInfo, UpdateCheckError
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .dialog_scaffold import DialogHeader
@@ -64,6 +65,8 @@ class UpdateCheckDialog(CenteredDialog):
         self._bridge = _CheckBridge(self)
         self._bridge.succeeded.connect(self._on_check_succeeded)
         self._bridge.failed.connect(self._on_check_failed)
+        self._scope = TaskScope(JobManager(self), self)
+        self._scope.succeeded.connect(self._on_scope_succeeded)
         self._checking = False
         self._started = False
         self._closed = False
@@ -207,6 +210,7 @@ class UpdateCheckDialog(CenteredDialog):
 
     def _detach(self) -> None:
         self._closed = True
+        self._scope.close(cancel=True)
         if self._context is not None and self._language_connected:
             self._language_connected = False
             try:
@@ -224,8 +228,8 @@ class UpdateCheckDialog(CenteredDialog):
             self._render_state()
 
     def start_check(self) -> None:
-        """Perform one explicit GitHub Releases request in a daemon worker."""
-        if self._checking:
+        """Perform one explicit GitHub Releases request through the task scope."""
+        if self._checking or self._scope.closed:
             return
         self._started = True
         self._checking = True
@@ -241,28 +245,13 @@ class UpdateCheckDialog(CenteredDialog):
             self._render_state()
             return
 
-        def emit_failed(code: str, detail: str) -> None:
-            if self._closed:
-                return
-            try:
-                self._bridge.failed.emit(code, detail)
-            except RuntimeError:
-                pass  # the dialog was already destroyed while the worker ran
-
-        def emit_succeeded(release: object) -> None:
-            if self._closed:
-                return
-            try:
-                self._bridge.succeeded.emit(release)
-            except RuntimeError:
-                pass
-
-        def worker() -> None:
+        def runner(_ctx: JobContext) -> tuple[str, object, str, str]:
+            require_background_thread("update_check")
             try:
                 release = checker.check()
             except UpdateCheckError as exc:
                 info = to_app_error(exc).info
-                emit_failed(info.code, info.detail)
+                return "error", None, info.code, info.detail or ""
             except Exception as exc:  # keep worker failures localizable
                 info = to_app_error(exc).info
                 logger.warning(
@@ -270,11 +259,23 @@ class UpdateCheckDialog(CenteredDialog):
                     info.code,
                     info.detail or type(exc).__name__,
                 )
-                emit_failed("unexpected", info.detail or type(exc).__name__)
-            else:
-                emit_succeeded(release)
+                return "error", None, "unexpected", info.detail or type(exc).__name__
+            return "ok", release, "", ""
 
-        threading.Thread(target=worker, name="update-check", daemon=True).start()
+        if not self._scope.submit(
+            JobSpec("update.check", "update_check", runner, group="metadata")
+        ):
+            self._checking = False
+            self._render_state()
+
+    def _on_scope_succeeded(self, _key: str, result: object) -> None:
+        if self._closed or self._scope.closed or not isinstance(result, tuple) or len(result) != 4:
+            return
+        status, release, code, detail = result
+        if status == "ok":
+            self._on_check_succeeded(release)
+        else:
+            self._on_check_failed(str(code), str(detail))
 
     def _on_check_succeeded(self, release: object) -> None:
         self._checking = False

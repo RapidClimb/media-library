@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
@@ -35,7 +34,7 @@ from ..metadata import (
 from ..metadata.local_service import LocalProbeResult
 from ..metadata.providers import provider_available
 from ..tasks.boundary import TaskScope, require_background_thread
-from ..tasks.jobs import JobManager, JobSpec
+from ..tasks.jobs import JobContext, JobManager, JobSpec
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, WrappedLabel
 from .dialog_utils import exec_and_release
@@ -87,6 +86,8 @@ class MetadataDialog(CenteredDialog):
         self._probe_scope = TaskScope(JobManager(self), self)
         self._probe_scope.succeeded.connect(self._on_probe_succeeded)
         self._probe_scope.failed.connect(self._on_probe_failed)
+        self._search_scope = TaskScope(JobManager(self), self)
+        self._search_scope.succeeded.connect(self._on_search_scope_succeeded)
         self._cover_state = context.metadata_covers.describe(item)
         self._candidates: list[MetadataCandidate] = []
         self._search_generation = 0
@@ -464,6 +465,14 @@ class MetadataDialog(CenteredDialog):
 
     def _cancel_metadata_search(self) -> None:
         self._search_generation += 1
+        self._search_scope.close(cancel=True)
+
+    def _on_search_scope_succeeded(self, _key: str, result: object) -> None:
+        if self._search_scope.closed or not isinstance(result, tuple) or len(result) != 3:
+            return
+        generation, candidates, error = result
+        if isinstance(generation, int) and isinstance(error, str):
+            self.search_finished.emit(generation, candidates, error)
 
     def _open_local_metadata(self) -> None:
         dialog = LocalMetadataDialog(self._context, self._item, self)
@@ -579,6 +588,7 @@ class MetadataDialog(CenteredDialog):
 
     def _search_candidates(self, text: str) -> None:
         self._search_generation += 1
+        self._search_scope.cancel()
         generation = self._search_generation
         query = MetadataQuery(
             item_title=self._item.title,
@@ -610,13 +620,8 @@ class MetadataDialog(CenteredDialog):
             self._set_status(self._t("metadata.search.pending", source=self._source_name(source)))
             all_online = source == _ALL_ONLINE_SOURCE
 
-            def emit_finished(found: list[MetadataCandidate], error: str) -> None:
-                try:
-                    self.search_finished.emit(generation, found, error)
-                except RuntimeError:
-                    pass  # the dialog was already destroyed while the worker ran
-
-            def work() -> None:
+            def runner(_ctx: JobContext) -> tuple[int, list[MetadataCandidate], str]:
+                require_background_thread("metadata_search_remote")
                 try:
                     if all_online:
                         found, errors = self._matcher.search_partial(query, provider_ids=ids)
@@ -629,11 +634,17 @@ class MetadataDialog(CenteredDialog):
                         error = ""
                 except Exception as exc:
                     logger.exception("Online metadata search failed")
-                    emit_finished([], str(exc))
-                else:
-                    emit_finished(found, error)
+                    return generation, [], str(exc)
+                return generation, found, error
 
-            threading.Thread(target=work, daemon=True, name="metadata-search").start()
+            self._search_scope.submit(
+                JobSpec(
+                    f"metadata.online_search.{generation}",
+                    "metadata_search_remote",
+                    runner,
+                    group="metadata",
+                )
+            )
             return
         try:
             found = self._matcher.search(query, provider_ids=ids or None)

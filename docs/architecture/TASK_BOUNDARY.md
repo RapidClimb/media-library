@@ -17,7 +17,7 @@
 
 - 对话框自持 `JobManager` + `TaskScope`（parent 为对话框），关闭/完成时 `scope.close(cancel=True)`：取消令牌、摘除事件订阅，不阻塞 UI 线程等待线程结束；不销毁运行中的 `QThread`。
 - 需要比打开者活得更久的任务调用 `scope.release()`，由长生命周期 manager 继续拥有并最终回收；调用方不再接收结果。
-- 关闭后已开始的短阻塞式服务调用（例如 SQLite 备份）无法合作取消时仍在全局线程池中运行到结束，但其信号已断开，不会触碰关闭的控件；F-02 全文搜索与 F-08 图片 / 对比 / 漫画解码已迁到应用级长生命周期池并支持取消丢弃（见 DECISIONS §21），其余自带 `QThread` / daemon 线程旧路径继续登记在下方清单。
+- 关闭后已开始的短阻塞式服务调用（例如 SQLite 备份、已进入阻塞网络请求的候选搜索/更新检查）无法立即中断时仍在全局线程池中运行到结束，但其 `TaskScope` 已关闭（取消令牌并断开事件订阅），结果不再回调关闭的控件；F-02 全文搜索与 F-08 图片 / 对比 / 漫画解码迁到应用级长生命周期池并支持取消丢弃（见 DECISIONS §21）。当前 `LONG_OPERATIONS` 清单内所有项均为 `migrated`，无遗留 `legacy` 裸线程或自建池入口。
 
 ## 3. 长 I/O 清单与迁移状态
 
@@ -37,19 +37,16 @@
 | `import_metadata` | 导入元数据 JSON…（确认后应用） | `BackupService.import_metadata` | 同上 |
 | `export_diagnostics` | 导出脱敏诊断包…（收集 + 写入） | `diagnostics.build_diagnostic_bundle` / `write_diagnostic_bundle` | 同上；确认框回 UI 线程 |
 | `local_metadata_probe` | 元数据对话框本地按钮计数 / 本地元数据对话框 | `LocalMetadataService.probe` | 各对话框 scope；加载态 -> 结果/错误，关闭取消 |
+| `metadata_search_remote` | 元数据对话框在线来源搜索 | `MetadataMatcher.search` / `search_partial` | 对话框 `_search_scope`（`JobSpec` 唯一 generation key）；新搜索或本地搜索取消旧任务，结果经 `succeeded` → `search_finished` 回主线程并校验 generation；关闭取消并断开回调 |
+| `metadata_batch` | 批量元数据查询 / 单项重查 | `MetadataMatcher.search_partial`（逐项） | 对话框 `_batch_scope`（固定 key `metadata.batch`）；停止/取消通过 `_cancel_event` + JobSpec token 协作退出，完成/取消经 scope 信号发 `batch_finished`；关闭清理 scope |
+| `update_check` | 手动更新检查 / 重新检查 | `UpdateChecker.check` | 对话框 `_scope`（key `update.check`）；异常保留原 `UpdateCheckError` code / unexpected 契约经 scope `succeeded` 分发；关闭 `_detach` 关闭 scope |
+| `import_preview_commit` | 导入预览分析、确认导入与写库后预览刷新 | `ImportPreviewWorker` / `ImportCommitWorker`（`preview_import` / `apply_import`） | 对话框 `_task_scope`：分析 `preserve_result_on_cancel=False`，提交 `preserve_result_on_cancel=True`；写库 / 扫描开始后不中断并落盘，写库完成立即 `applied` 解锁关闭，之后关闭只取消只读 refresh（取消回调经 `_CancelBridge` 同时响应 `worker.cancel()` 与 JobSpec token），所有回调先检查 `_closing` / `_alive()` 不触碰已关闭或已销毁控件 |
+| `fulltext_body_search` | 全文搜索正文匹配 | `FullTextIndex.body_matches` | F-02 应用级 `_BodySearchRuntime`（具名 `QThreadPool` + 取消令牌 / SQLite progress handler，关闭不 `wait` 阻塞） |
+| `image_viewer_decode` / `image_compare_decode` / `reader_comic_decode` | 图片查看 / 多图对比 / 漫画页解码 | 应用级具名解码池 `decode_pool(...)` | F-08 应用级具名 `QThreadPool`；关闭取消令牌并丢弃结果，不析构运行中的池 |
+
+`status == "legacy"` 的条目当前为零；F-09 设置磁盘扫描关闭清理通过 `DiskUsagePanel.shutdown` 完成。
 
 设置存储旧同步方法（`_on_backup_clicked`、`_restore_from_path`、`_import_metadata_from_path` 等）保留为同步测试/API 适配器；真实按钮接 `*_async` 槽，期间禁用存储动作按钮避免并发写操作。`LocalMetadataDialog(..., background_probe=False)` 与 `MetadataDialog._local_probe` 完成后结构保持原有字段与候选内容。
-
-尚未迁移（`status == "legacy"`，交由后续专项）：
-
-| key | 位置 | 后续归属 |
-|---|---|---|
-| `metadata_search_remote` | `ui/metadata_dialog.py` 在线候选 daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期，线程本身仍为 daemon） |
-| `metadata_batch` | `ui/metadata_batch_dialog.py` daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期） |
-| `update_check` | `ui/update_check_dialog.py` daemon 线程 | 后续专项（U4 已迁移对话框清理生命周期） |
-| `import_preview_commit` | `ui/import_preview_dialog.py` 自建 QRunnable/池 | 后续专项（S4 已完成导入边界与代理加固，后台提交生命周期未迁） |
-
-`fulltext_body_search`（F-02，应用级 `_BodySearchRuntime`）、`image_viewer_decode` / `image_compare_decode` / `reader_comic_decode`（F-08，应用级具名解码池）与设置磁盘扫描关闭清理（F-09，`DiskUsagePanel.shutdown`）已在 `ui-lifecycle-cleanup` 迁移并补充回归测试。
 
 ## 4. 接入示例
 

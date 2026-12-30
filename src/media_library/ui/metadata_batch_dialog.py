@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
 
 from ..metadata import MetadataCandidate, MetadataQuery, MetadataValidationError
 from ..metadata.providers import provider_available
+from ..tasks.boundary import TaskScope, require_background_thread
+from ..tasks.jobs import JobContext, JobManager, JobSpec
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield
@@ -89,10 +91,13 @@ class MetadataBatchDialog(CenteredDialog):
         self.batch_item_started.connect(self._on_item_started)
         self.batch_item_finished.connect(self._on_item_finished)
         self.batch_finished.connect(self._on_batch_finished)
+        self._batch_scope = TaskScope(JobManager(self), self)
+        self._batch_scope.succeeded.connect(self._on_batch_scope_done)
+        self._batch_scope.cancelled.connect(self._on_batch_scope_cancelled)
         if self._items:
             self._item_list.setCurrentRow(0)
         self._on_current_item_changed()
-        self.register_cleanup(self._cancel_event.set, name="metadata_batch.cancel")
+        self.register_cleanup(self._shutdown_batch_scope, name="metadata_batch.cancel")
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -384,13 +389,28 @@ class MetadataBatchDialog(CenteredDialog):
         self._update_bind_button()
         name_map = dict(self._provider_names)
         all_online = source == ALL_ONLINE_SOURCE
-        worker = threading.Thread(
-            target=self._run_batch,
-            args=(indices, ids, all_online, name_map),
-            name="metadata-batch",
-            daemon=True,
-        )
-        worker.start()
+
+        def runner(ctx: JobContext) -> None:
+            require_background_thread("metadata_batch")
+            self._run_batch(indices, ids, all_online, name_map, ctx=ctx)
+
+        if not self._batch_scope.submit(
+            JobSpec("metadata.batch", "metadata_batch", runner, group="metadata")
+        ):
+            self._running = False
+            self._restore_buttons_after_batch()
+
+    def _shutdown_batch_scope(self) -> None:
+        self._cancel_event.set()
+        self._batch_scope.close(cancel=True)
+
+    def _on_batch_scope_done(self, _key: str, _result: object) -> None:
+        if not self._batch_scope.closed:
+            self.batch_finished.emit()
+
+    def _on_batch_scope_cancelled(self, _key: str, _reason: str) -> None:
+        if not self._batch_scope.closed:
+            self.batch_finished.emit()
 
     def _run_batch(
         self,
@@ -398,9 +418,11 @@ class MetadataBatchDialog(CenteredDialog):
         provider_ids: list[str],
         all_online: bool,
         name_map: dict[str, str],
+        *,
+        ctx: JobContext | None = None,
     ) -> None:
         for index in indices:
-            if self._cancel_event.is_set():
+            if self._cancel_event.is_set() or (ctx is not None and ctx.is_cancelled()):
                 break
             try:
                 self.batch_item_started.emit(index)
@@ -431,10 +453,6 @@ class MetadataBatchDialog(CenteredDialog):
                     self.batch_item_finished.emit(index, list(found), error)
             except RuntimeError:
                 return
-        try:
-            self.batch_finished.emit()
-        except RuntimeError:
-            pass
 
     def _on_item_started(self, index: int) -> None:
         self._statuses[index] = "running"
@@ -465,14 +483,17 @@ class MetadataBatchDialog(CenteredDialog):
         if self._item_list.currentRow() == index:
             self._show_item_results(index)
 
-    def _on_batch_finished(self) -> None:
-        self._running = False
+    def _restore_buttons_after_batch(self) -> None:
         self._start_button.setEnabled(True)
         self._stop_button.setEnabled(False)
         self._source_combo.setEnabled(True)
         self._close_button.setEnabled(True)
         self._query_edit.setEnabled(self._item_list.currentRow() not in self._bound)
         self._retry_button.setEnabled(True)
+
+    def _on_batch_finished(self) -> None:
+        self._running = False
+        self._restore_buttons_after_batch()
         if self._cancel_event.is_set():
             self._progress_label.setText(
                 self._t(
@@ -493,6 +514,7 @@ class MetadataBatchDialog(CenteredDialog):
     def _stop_batch(self) -> None:
         if self._running:
             self._cancel_event.set()
+            self._batch_scope.cancel()
             self._stop_button.setEnabled(False)
             self._progress_label.setText(self._t("metadata.batch.stopping"))
 
