@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import io
 import os
-import shutil
 import sys
+import tempfile
 import time
 import traceback
 import zipfile
@@ -14,13 +14,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
+SCRIPTS = ROOT / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
 
 from PIL import Image  # noqa: E402
+from safe_removal import remove_safe_tree, require_managed_descendant  # noqa: E402
 
 from media_library.media_worker_client import MediaWorkerClient  # noqa: E402
 from media_library.worker_protocol import PROTOCOL_VERSION  # noqa: E402
+
+LOCAL_ROOT = ROOT / ".local"
 
 
 def _pid_alive(pid: int) -> bool:
@@ -108,17 +114,13 @@ def _build_command(args: argparse.Namespace) -> list[str]:
 
 
 def _prepare_work_dir(raw: str | None) -> tuple[Path, bool]:
+    LOCAL_ROOT.mkdir(parents=True, exist_ok=True)
     if raw:
-        work_dir = Path(raw).resolve()
-        if work_dir == Path(work_dir.anchor) or work_dir == Path.home().resolve():
-            raise ValueError("refusing to use an unsafe work directory")
-        if work_dir.exists():
-            shutil.rmtree(work_dir)
+        work_dir = require_managed_descendant(Path(raw), LOCAL_ROOT, "--work-dir")
+        remove_safe_tree(work_dir, LOCAL_ROOT)
         work_dir.mkdir(parents=True)
         return work_dir, True
-    import tempfile
-
-    return Path(tempfile.mkdtemp(prefix="media-library-worker-verify-")), True
+    return Path(tempfile.mkdtemp(prefix="media-library-worker-verify-", dir=LOCAL_ROOT)), True
 
 
 def run_verification(args: argparse.Namespace) -> list[str]:
@@ -245,7 +247,7 @@ def run_verification(args: argparse.Namespace) -> list[str]:
             os.environ.pop("PYTHONPATH", None)
         else:
             os.environ["PYTHONPATH"] = previous_pythonpath
-        shutil.rmtree(work_dir, ignore_errors=True)
+        remove_safe_tree(work_dir, LOCAL_ROOT)
 
 
 def main(argv: list[str] | None = None) -> int:

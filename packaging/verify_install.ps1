@@ -24,15 +24,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$safeRemoval = Join-Path $projectRoot 'scripts\SafeRemoval.ps1'
+if (-not (Test-Path -LiteralPath $safeRemoval -PathType Leaf)) {
+    throw "Missing project safety helper: $safeRemoval"
+}
+. $safeRemoval
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
 if ([string]::IsNullOrWhiteSpace($TestRoot)) {
     $TestRoot = Join-Path $projectRoot '.local\install-verify'
 }
 $TestRoot = [IO.Path]::GetFullPath($TestRoot)
 $localRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.local'))
-if (-not $TestRoot.StartsWith($localRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    throw "Refusing to verify outside the project .local folder: $TestRoot"
-}
+$TestRoot = Resolve-SafeRemovalTarget -Path $TestRoot -AllowedRoot $localRoot
 
 # Safety: never touch registry entries / shortcuts of an existing real installation.
 $existingInstalls = New-Object System.Collections.Generic.List[string]
@@ -71,13 +74,7 @@ function Check-Path([string]$Path, [bool]$ShouldExist, [string]$Label) {
     }
 }
 
-if (Test-Path -LiteralPath $TestRoot) {
-    # Safety check repeated right before deletion.
-    if (-not $TestRoot.StartsWith($localRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to remove unsafe test root: $TestRoot"
-    }
-    Remove-Item -LiteralPath $TestRoot -Recurse -Force
-}
+Remove-SafeTree -Path $TestRoot -AllowedRoot $localRoot
 New-Item -ItemType Directory -Path $TestRoot -Force | Out-Null
 
 function Invoke-Setup([string]$Installer, [string]$Destination, [string]$LogName) {

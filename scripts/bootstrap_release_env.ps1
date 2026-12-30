@@ -23,6 +23,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$safeRemoval = Join-Path $projectRoot 'scripts\SafeRemoval.ps1'
+if (-not (Test-Path -LiteralPath $safeRemoval -PathType Leaf)) {
+    throw "Missing project safety helper: $safeRemoval"
+}
+. $safeRemoval
 Set-Location -LiteralPath $projectRoot
 
 if ([string]::IsNullOrWhiteSpace($ToolsDir)) { $ToolsDir = Join-Path $projectRoot '.local\tooling' }
@@ -60,7 +65,7 @@ if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) {
     }
     if (Test-Path -LiteralPath $pythonDir) {
         if (-not $Force) { throw "Python directory exists but python.exe is missing: $pythonDir. Re-run with -Force after verifying the path." }
-        Remove-Item -LiteralPath $pythonDir -Recurse -Force
+        Remove-SafeTree -Path $pythonDir -AllowedRoot $localRoot
     }
     Write-Host "Installing Python $PythonVersion into $pythonDir ..."
     $installArgs = @(
@@ -85,7 +90,7 @@ if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) {
 }
 
 if ($Force -and (Test-Path -LiteralPath $VenvDir)) {
-    Remove-Item -LiteralPath $VenvDir -Recurse -Force
+    Remove-SafeTree -Path $VenvDir -AllowedRoot $localRoot
 }
 
 if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {

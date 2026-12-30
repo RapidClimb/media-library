@@ -19,6 +19,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$safeRemoval = Join-Path $projectRoot 'scripts\SafeRemoval.ps1'
+if (-not (Test-Path -LiteralPath $safeRemoval -PathType Leaf)) {
+    throw "Missing project safety helper: $safeRemoval"
+}
+. $safeRemoval
 Set-Location -LiteralPath $projectRoot
 
 $python = $Python
@@ -126,13 +131,13 @@ if (-not $SkipPortable) {
     Write-Host '== Portable zip =='
     $stageRoot = Join-Path $distDir 'portable-stage'
     $stageProduct = Join-Path $stageRoot "MediaLibrary-$version"
-    if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
+    Remove-SafeTree -Path $stageRoot -AllowedRoot $distDir
     New-Item -ItemType Directory -Path (Join-Path $stageProduct 'app') -Force | Out-Null
     Copy-Item -Path (Join-Path $appDir '*') -Destination (Join-Path $stageProduct 'app') -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README-PORTABLE.txt') -Destination (Join-Path $stageProduct 'README-PORTABLE.txt') -Force
     $portableZip = Join-Path $distDir "MediaLibrary-$version-portable.zip"
     Compress-Archive -Path (Join-Path $stageProduct '*') -DestinationPath $portableZip -Force
-    Remove-Item -LiteralPath $stageRoot -Recurse -Force
+    Remove-SafeTree -Path $stageRoot -AllowedRoot $distDir
     Write-Host "Portable zip: $portableZip"
 }
 

@@ -3,8 +3,10 @@
 Usage (from the project root):
     .\\.venv\\Scripts\\python.exe scripts\\ui_audit_shots.py --output .local\\ui_audit\\shots
 
-The script seeds a synthetic library under ``--home`` (default: ``<output>/home``),
-runs the scan / text index, then grabs each surface with ``QWidget.grab()``.
+The script seeds a synthetic library under ``--home`` (default: ``<output>/home``;
+if that path already exists, a fresh ``home-<run>`` sibling is used, and an
+existing explicit ``--home`` is rejected instead of deleted), runs the scan /
+text index, then grabs each surface with ``QWidget.grab()``.
 It never touches real media, the real installation or the user's data folder.
 Set ``QT_QPA_PLATFORM=windows`` (optionally with ``QT_SCALE_FACTOR=1.5``) to
 capture the same surfaces on the real Windows platform.
@@ -19,6 +21,7 @@ import shutil
 import sys
 import time
 import traceback
+import uuid
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -336,13 +339,24 @@ def _capture(app: QApplication, argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    out = (ROOT / args.output) if not Path(args.output).is_absolute() else Path(args.output)
+    out = (
+        (ROOT / args.output) if not Path(args.output).is_absolute() else Path(args.output)
+    ).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    home = Path(args.home) if args.home else out / "home"
-    if not Path(args.home).is_absolute() and args.home:
-        home = ROOT / home
-    if home.exists():
-        shutil.rmtree(home, ignore_errors=True)
+    if args.home:
+        requested_home = Path(args.home)
+        home = (requested_home if requested_home.is_absolute() else ROOT / requested_home).resolve()
+        local_root = (ROOT / ".local").resolve()
+        if not (home.is_relative_to(out) or home.is_relative_to(local_root)):
+            raise ValueError(f"--home must be inside --output or {local_root}: {home}")
+        if home.exists():
+            raise ValueError(
+                f"--home already exists; choose a fresh directory instead of deleting it: {home}"
+            )
+    else:
+        home = out / "home"
+        if home.exists():
+            home = out / f"home-{uuid.uuid4().hex[:8]}"
     home.mkdir(parents=True, exist_ok=True)
     work = out / "_work"
     work.mkdir(parents=True, exist_ok=True)

@@ -32,9 +32,9 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import logging
 import os
 import platform
-import shutil
 import statistics
 import subprocess
 import sys
@@ -47,8 +47,13 @@ from pathlib import Path
 _PROCESS_T0 = time.perf_counter()
 
 ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = Path(__file__).resolve().parent
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from safe_removal import remove_safe_tree  # noqa: E402
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
@@ -916,7 +921,9 @@ def run_benchmark(
     from media_library.ui.main_window import ALL_VIEW, MainWindow
     from media_library.ui.theme import apply_app_style
 
-    tmp = Path(tempfile.mkdtemp(prefix=f"ml-bench-ui-{items}-"))
+    tmp_parent = ROOT / ".local" / "bench-ui"
+    tmp_parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f"ml-bench-ui-{items}-", dir=tmp_parent))
     home = tmp / "home"
     work_dir = tmp / "work"
     result: dict[str, object] = {
@@ -1155,8 +1162,12 @@ def run_benchmark(
         window.deleteLater()
         app.processEvents()
     finally:
+        logger = logging.getLogger("media_library")
+        for handler in tuple(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
         if not keep_home:
-            shutil.rmtree(tmp, ignore_errors=True)
+            remove_safe_tree(tmp, tmp_parent)
         else:
             result["kept_home"] = str(tmp)
     return result
