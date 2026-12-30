@@ -34,7 +34,7 @@
 - Ruff check / format、mypy 通过（2026-12-30 整理后复核）。
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结发布构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
 - 1.17.2 正式发布本地干净环境全量 pytest：**1706 passed / 4 skipped**（`-W error`，661.42s）；总体分支覆盖率 **86.61%**，13 个关键服务回退均在 1.0 个百分点阈值内。
-- 1.17.3 未发布开发线最新代码基线（`f80a8ee`，2026-12-29）：单轮 4 分片并行全量 pytest **2173 executed / 2169 passed / 4 known skipped / 0 failed**（`-W error`），总体分支覆盖率 **86.3204%**；quick UI `budgets_ok=true`；原生三档三语双主题 `--no-show` **2061 layouts / 0 finding**；Ruff / mypy / 架构守卫 / repo_metrics / release 1.17.2 / 仓库卫生 / 依赖门禁通过（证据 `.local/v1.17.3/evidence/static-full-scan/REPORT.md`）。此前 V1（`048c6c3`）与 D6 V1b（`2c829df`）均完成 3 次 4 分片并行 + 1 次串行全量门禁，历史数字见 `.local/v1.17.3/execution/HANDOFF.md` 与 `evidence/`。
+- 1.17.3 未发布开发线最近全量门禁验证提交（`c325643`，2026-12-30）：单轮 4 分片并行全量 pytest **2216 executed / 2212 passed / 4 known skipped / 0 failed**（`-W error`），总体含分支覆盖率 **86.3627%**，13 个关键服务趋势检查 exit 0；quick UI `budgets_ok=true`；原生三档三语双主题 `--no-show` **2061 layouts / 0 finding**；Ruff / mypy / 架构守卫 / repo_metrics / release 1.17.2 / 仓库卫生 / 依赖门禁通过（证据 `.local/v1.17.3/evidence/accepted-batch-final/`）。此前 V1（`048c6c3`）与 D6 V1b（`2c829df`）均完成 3 次 4 分片并行 + 1 次串行全量门禁，历史数字见 `.local/v1.17.3/execution/HANDOFF.md` 与 `evidence/`。
 - 1.17.2 的 GitHub Actions：发布提交 `a4ff250` 的 tag 触发 CI run `51930491116`（attempt 2）四个 job 全绿；发布后文档提交 `ee08e04` 的 CI run `51934953468` 同样全绿。
 - 1.17.2 的 `SHA256SUMS.txt`、GitHub Release 资产 digest、冻结自检与隔离安装 / 升级 / 卸载验证均已回查一致。
 
@@ -47,13 +47,13 @@
 
 ## 未发布的 1.17.3 开发线
 
-以下改动尚未提升版本号，当前分支 `1.17.3-stability`，最近全量门禁验证提交 `f80a8ee`（其后仅有文档整理与 worker 管道并发修复等，详见 `.local/v1.17.3/execution/HANDOFF.md`）；**未 push、未打 v1.17.3 tag、未创建或修改 GitHub Release**，源码版本仍为 `1.17.2`。发布仍以 [CHANGELOG.md](CHANGELOG.md) 顶部「未发布」与本地交接文档为准。
+以下改动尚未提升版本号，当前分支 `1.17.3-stability`，最近全量门禁验证提交 `c325643`（其后有 3 个静态审计修复本地提交，经维护者指定仅做定向测试与快速门禁验证；完整提交链见 `.local/v1.17.3/execution/HANDOFF.md`）；**未 push、未打 v1.17.3 tag、未创建或修改 GitHub Release**，源码版本仍为 `1.17.2`。发布仍以 [CHANGELOG.md](CHANGELOG.md) 顶部「未发布」与本地交接文档为准。
 
 - 当前开发基线：数据库 schema **v26**（忽略隐藏 `is_ignored` 与操作日志迁移）、设置 schema **v13**、界面状态 schema **v2**；完整备份包格式为 v2（备份包格式版本，不是数据库迁移版本）。
 
-- 数据安全与持久化：完整备份增加 **50,000 条目 / 2 GiB 总解压大小**上限且创建前对齐恢复端约束；Windows 目录联接不跟随；忽略隐藏与操作日志持久化、完整备份包格式 v2 与拒绝保留设备名校验；统一 `AppError` / `ErrorInfo` 错误合同与脱敏（B5）；任务边界（B3）、缓存合同（B6）、测试世界与架构守卫（B7）；`static-full-scan` 加固活动 / 向导 / 设置 / 待办 / 音量 / 在线缓存 / 更新检查 / 扫描规则 / 重复页 worker payload 的数值与版本边界，并修复阅读器非有限比例。
+- 数据安全与持久化：完整备份增加 **50,000 条目 / 2 GiB 总解压大小**上限且创建前对齐恢复端约束；Windows 目录联接不跟随；完整恢复与单库恢复均接入 Journal、持久回滚快照与外部原子标记，支持进程内失败回滚（含数据库全表逻辑内容摘要核验）与启动中断自动回滚，已提交完成的恢复在重启时不被误回滚；恢复入口加跨进程互斥锁防多实例并发互删快照或交叉回滚；导出 / 便携导出在 Journal 对账中校验目标完整性；凭据写入凭据管理器失败时立即剥离磁盘上的代理 userinfo 与明文 API key；忽略隐藏与操作日志持久化、完整备份包格式 v2 与拒绝保留设备名校验；统一 `AppError` / `ErrorInfo` 错误合同与脱敏（B5）；任务边界（B3）、缓存合同（B6）、测试世界与架构守卫（B7）。
 - 架构与扩展：`categories.py` 不可变分类注册表（E1）、`ui/features/shell/surfaces.py` 表面契约（E2）、`app.py` 五段 wiring + `service_contracts.py` 窄协议（E3）、`EXTENDING.md` 扩展指南（E4）；纯 Python 控制器 / ViewModel（B4/U5）、`ui/rendering` 绘制层（U6）、图片页测试迁至公开契约（U11）、`ui/features/__init__.py` 功能切片登记（U9）。
-- UI 与后台隔离：`AppShell` / `ChromeModel`（U1）、`PageDriver`（U2）、`ThemeSpec` / `LayoutSpec` / `ThemeManager` 与统一重绘（U3/U10/U12）、`CenteredDialog` 统一生命周期（U4）、`ErrorPresenter`（U7）、`ViewState`（U8）；用户媒体解析全部迁入隔离 worker（W1），PDF / 漫画 / 图片异步加载与关闭取消，封面统一走缩略图异步加载（C4）。
+- UI 与后台隔离：`AppShell` / `ChromeModel`（U1）、`PageDriver`（U2）、`ThemeSpec` / `LayoutSpec` / `ThemeManager` 与统一重绘（U3/U10/U12）、`CenteredDialog` 统一生命周期（U4）、`ErrorPresenter`（U7）、`ViewState`（U8）；用户媒体解析全部迁入隔离 worker（W1），PDF / 漫画 / 图片异步加载与关闭取消，封面统一走缩略图异步加载（C4）；元数据搜索 / 批量、更新检查与导入预览提交均接入对话框 `TaskScope`，遗留裸 daemon 线程清零（R-13 已关闭）。
 - V1 后审阅修复与复验：D1–D5 修复 worker 取消二进制响应、封面 / 书签图标 EXIF 方向、PDF 加密探测问题分类缓存、worker 协议反序列化校验、搜索刷新重复 id；D6 完成 V1b 全量复验；D1–D4 对应风险 R-30～R-33 已关闭。
 - 发布预检：`scripts/publish_frozen_release.ps1` 冻结字节发布工具；`release.ps1 -Publish` 拒绝含固定哈希的发布说明；CI 覆盖率步骤拆分、依赖审计 workflow、Dependabot 与官方 Python 3.14 发布环境引导脚本；支持范围收敛为 Python 3.14，必需检查为 3.14 测试与 `package-windows` 两项。
 
@@ -63,4 +63,4 @@
 - DNS 重绑定不是完全防御范围；实际使用代理时目标解析由代理完成。
 - 第二台干净 Windows 机器验证按计划暂缓。
 - 不要使用含固定哈希正文的 `release.ps1 -Publish` 发布；使用冻结发布脚本并检查 `docs/releases/` 与 `SHA256SUMS.txt` 一致。
-- 未关闭风险：**R-10**（V2～V4 发布 / 升级 / 卸载全链路验证）、**R-27**（V2 tracked 文档漂移）；accepted 风险为 R-01～R-06、R-11、R-13、R-15、R-16（不得擅改）。
+- 未关闭风险：**R-10**（V2～V4 发布 / 升级 / 卸载全链路验证）、**R-27**（仅余 V2 升版绑定的版本 / 发布文档同步）；`accepted` 延期风险仅剩 **R-02**（真实 ACL / 磁盘满原生故障注入环境限制）与 **R-11**（真实 OneDrive / WOF / DEDUP 样本限制）。R-01、R-03～R-06、R-13、R-15、R-16 已于 2026-12-30 修复并关闭（本地提交未 push）。

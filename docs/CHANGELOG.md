@@ -6,6 +6,10 @@
 
 ## 未发布（发布后维护）
 
+- 数据安全与供应链收敛（2026-12-30，本地提交未 push）：完整恢复与单库恢复接入持久回滚快照 `backups/restore-rollback/` 与外部原子标记 `active-restore.json`，启动时自动回滚进程中断现场并支持全表逻辑内容摘要核验；单库恢复接入 Journal，`metadata-export` / `portable-export` 在 Journal 对账中校验目标完整性；4 项对话框后台任务（元数据搜索 / 批量、更新检查、导入预览提交）迁移至 `TaskScope`，遗留裸 daemon 线程清零；凭据管理器写入失败时立即原子重写配置剥离代理 userinfo 与 TMDB 明文 key；GitHub Actions 全部固定到 40 位 commit SHA（保留 `# v7` 注释供 Dependabot 跟踪）。关闭 R-01、R-03～R-06、R-13、R-15、R-16，`accepted` 仅余 R-02、R-11；单轮 4 分片全量 **2216 executed / 2212 passed / 4 skipped**、总体含分支覆盖率 **86.3627%**、quick UI 与原生 2061 layouts 0 finding 通过（提交 `c325643`，证据 `.local/v1.17.3/evidence/accepted-batch-final/`）。
+
+- 静态审计恢复加固与精简（2026-12-30，本地提交 `268a88b` / `48a7b41` / `506d671`，未 push）：修复已提交（`done`）恢复在清理标记前进程硬杀时重启误回滚并改写 Journal 状态的缺陷（标记推进 `applied` 并兼容 Journal `done` 判定做幂等收尾）；恢复与启动恢复入口加跨进程恢复互斥锁，防止多实例并发互删回滚快照或交叉回滚；清理更新检查遗留未使用信号桥与零引用常量，回滚 / 任务失败日志改记完整异常堆栈。按定向测试与快速门禁验证通过。
+
 - 审阅修复（2026-12-30）：worker lane 的 stdin 关闭统一经 `_write_lock` 与帧写入互斥，写管道同时捕获 `OSError` / `ValueError` 并清理 `_pending`、按 `worker_exited` 归一为 `LaneError`，`on_request_id` 移到请求帧写出之后且在写锁外调用（避免取消通知先于请求帧或回调重入死锁）；CI 两个 Noto 字体固定到 `google/fonts` 提交 `2894aab31764f10f29c421bdfd2340d3b382d384` 并强制校验 SHA-256；`dev` 依赖固定 `pytest==9.2.0`、`ruff==0.17.8`；修正 `STATUS.md` 对 v25/v26 的描述并把 `STATUS.md` 数据库 / 设置 schema 行纳入 RV-37 `check_release.py` 当前事实门禁。
 
 - 稳定性：窗口关闭 / 删除后，延迟的选择同步回调先检查 `shiboken6.isValid`，不再访问已销毁的 `LibraryGridView`；新增窗口销毁后回归验证。CI 首轮 tag run 的 3.12 偶发生命周期失败已有直接覆盖。

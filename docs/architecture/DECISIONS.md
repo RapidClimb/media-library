@@ -256,3 +256,11 @@
 - **阅读器异步与 PDF 视图**：`ReaderDialog` 非 PDF 加载改为应用级解码池异步任务（`_BookLoadBridge` / `_BookLoadTask`，递增 generation），先展示 loading 态，关闭 / 切换后丢弃迟到结果并断开桥；漫画尺寸探测在同一任务内完成；文本恢复位置在异步 `_setup_text` 后经 singleShot 调度；`pdf_reader_view.py` 重写为 worker 探测 / 按需渲染页面 + 竖向滚动视图，保留导航、缩放预设、页码 / 滚动比例位置与错误态信号。
 - **全入口迁移**：图片查看 / 对比（`image_viewer.load_qimage*`）、相似图片 dHash、重复页 CBZ / PDF 扫描、封面归一化（`covers.save_cover_from_path`）、书签图标导入、本地元数据 NFO / ComicInfo / LRC、漫画页读取 / 探测与 LRC 读取全部经 worker；保留主进程的仅网络提供方返回字节解析（`save_cover_jpeg` / `dlsite_sync`）、自检合成图与 import 检查、派生缓存读取、应用自有 ZIP 格式与 worker 内部原语，理由与上限记录于 `SECURITY.md` / `SECURITY_MODEL.md`。
 - **验证与证据**：定向回归 667 + 52 passed（`-W error`、离屏）、Ruff 563 files、mypy 298 source、架构守卫、`check_release.py` 1.17.2、repo_metrics 298/169/201、hygiene、version 18 通过；新增性能内存基线、冻结 worker 启动 / 操作验证与 `--self-check` 证据；R-17 关闭（残余为已文档化的非权限沙箱与可信边界）；未改 schema / locale / 版本号，未 push / tag / Release。
+
+## 32. 近期稳定性与供应链收敛索引（2026-12-30）
+
+> 本节收敛近期实现与风险状态，避免早期带日期条目中的当时决策被当作现行规则；最新风险状态始终以 `.local/v1.17.3/execution/RISKS_FUTURE.md` 与 `docs/STATUS.md` 为准。
+
+- **Worker 协议与进程池**：协议已升级为 v2 JSON 控制头 + 二进制尾帧（业务预算与传输控制头分离，透明通道统一无损 PNG 回传，不再使用 §30 初始实现的 16 MiB 一刀切响应帧与白底 JPEG 回退）；进程池采用 2 槽 worker lane（独立写锁、按 request_id 分发、协作取消与分槽超时重启），stdin 关闭与帧写入互斥。
+- **恢复与凭据状态**：R-01、R-03～R-06、R-13、R-15、R-16 已修复关闭（本地提交未 push）——持久回滚快照与启动中断自动回滚、全表内容摘要核验、单库恢复 Journal、导出对账、对话框任务迁 `TaskScope`、凭据失败迁移立即剥离磁盘明文均生效；已 `done` 恢复增加 `applied` 标记幂等保护不被重启误回滚，恢复入口加跨进程互斥锁防多实例并发交叉操作。
+- **Actions 引用策略更新**：覆盖 N3（2026-12-28）“Actions 维持 major tag”的当时策略——GitHub Actions 现全部按 40 位 commit SHA 固定并保留 `# v7` 注释供 Dependabot 周检（R-16 closed）。当前 `accepted` 仅剩 R-02、R-11，`open` 仅 R-10、R-27（绑定 V2～V4）。

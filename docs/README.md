@@ -37,7 +37,7 @@
 | 现状 | [STATUS.md](STATUS.md)（快速入口）、[ARCHITECTURE.md](architecture/ARCHITECTURE.md) §7、[PROJECT_MAP.md](reference/PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步；STATUS 是精简入口，详细出处仍按本表 |
 | 专题指南 | [PACKAGING.md](guides/PACKAGING.md)、[METADATA.md](guides/METADATA.md)、[EXTENDING.md](architecture/EXTENDING.md)、[JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](guides/CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](reference/THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
 | 历史归档 | [BENCHMARK.md](reference/BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、[ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md)（阶段 0–7 已交付明细）、[history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)（2026-12-27 压缩前快照，已脱敏） | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
-| 内部交接 | `docs/HANDOFF.md`（`.git/info/exclude` 忽略；仅指向 `.local/v1.17.3/execution/HANDOFF.md` 唯一完整交接） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
+| 内部交接 | `docs/HANDOFF.md`（tracked `.gitignore` 忽略；仅指向 `.local/v1.17.3/execution/HANDOFF.md` 唯一完整交接） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
 
 ## 3. 单一事实来源
 
@@ -58,7 +58,7 @@
 - **不留占位符**：`PENDING_*` / `TODO` 不进入提交；未完成就写实际状态。
 - **状态措辞统一**：`已本地提交 <hash>（未 push）`、`未发布`、`未签名`、`候选`，不使用含糊的“最新 / 已上线”。
 - **链接可点**：相对链接必须指向仓库内真实文件；`.local/` 证据只写路径，不提交文件。
-- **内部交接隔离**：`docs/HANDOFF*.md` 位于 `.git/info/exclude`，不得提交或 `git add -f`；完整交接、工程规划、审阅稿与阶段证据归档在本地忽略的 `.local/v1.17.3/`（`execution/`、`planning/`、`evidence/`），公开文档只引用路径或结论。
+- **内部交接隔离**：`docs/HANDOFF*.md` 位于 tracked `.gitignore`（`/docs/HANDOFF.md`），不得提交或 `git add -f`；完整交接、工程规划、审阅稿与阶段证据归档在本地忽略的 `.local/v1.17.3/`（`execution/`、`planning/`、`evidence/`），公开文档只引用路径或结论。
 - **当前事实自动校验**：修改数据库迁移（schema 版本）或 locale key 集合的提交必须通过 `scripts/check_release.py` 的「当前事实」校验（CI 已自动调用，无需新增依赖）；同时校验设置 schema 当前值。同步当前值时更新以下指定锚点句，**不要**改历史段落：`CONTRIBUTING.md` 的「当前数据库 schema … 设置 schema …」与「当前各 **N keys**」、`docs/architecture/DESIGN_SYSTEM.md` §5 的「当前各 **N keys**」、`docs/ROADMAP.md`「当前状态」首条 `- 基线：数据库 schema` 行、`docs/architecture/ARCHITECTURE.md` §7 的 `| 数据库 / 设置 schema |` 与 `| 翻译 |`（该行「当前各 N keys」片段）。删除或改名上述锚点同样会使校验失败；`docs/history/ROADMAP_HISTORY.md`、`CHANGELOG.md` 历史条目、`docs/architecture/JAPANESE_UI_TERMINOLOGY.md` 注明口径段与带日期历史记录中的 `v24` / `2,009` / `2,027` / `1238` / `1336` 等旧数字一律保留。
 - **文件 / 测试计数自动生成**：源码 / UI / `test_*.py` 的当前计数只写在 [STATUS.md](STATUS.md) 的 `repo-metrics` 标记块中；运行 `python scripts/repo_metrics.py --write` 更新，不要手工修改该块。其他文档统一引用 STATUS 的自动生成指标，不复制精确数字；CI 的 `Repository metrics` step 与 `release.ps1` 均运行 `--check`。
 - **改动文档后**：同步上表对应位置，并运行 `scripts/repo_metrics.py --check`、`scripts/check_release.py`、`scripts/check_repo_hygiene.py`、`git diff --check`；发布前按 [PACKAGING.md](guides/PACKAGING.md) 跑完整验证。
