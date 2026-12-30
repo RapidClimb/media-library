@@ -227,7 +227,7 @@ def test_load_ignores_non_string_legacy_tmdb_key(tmp_path: Path) -> None:
         OSError("credential store unavailable"),
     ],
 )
-def test_legacy_tmdb_migration_keeps_session_value_on_store_failure(
+def test_legacy_tmdb_migration_strips_disk_keeps_session_value_on_store_failure(
     tmp_path: Path, error: BaseException
 ) -> None:
     path = tmp_path / "config.json"
@@ -235,6 +235,72 @@ def test_legacy_tmdb_migration_keeps_session_value_on_store_failure(
     store = SettingsStore(path, credential_store=_FakeCredentialStore(set_error=error))
     loaded = store.load()
     assert loaded.tmdb_api_key == "legacy-key"
+    disk_text = path.read_text(encoding="utf-8")
+    assert "legacy-key" not in disk_text
+    assert "tmdb_api_key" not in json.loads(disk_text)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [CredentialError(5, "CredWriteW failed"), OSError("credential store unavailable")],
+)
+def test_combined_proxy_and_tmdb_store_failure_strips_both_without_cross_overwrite(
+    tmp_path: Path, error: BaseException
+) -> None:
+    path = tmp_path / "config.json"
+    _write_config(
+        path,
+        {
+            "schema_version": 5,
+            "language": "en",
+            "proxy_mode": "custom",
+            "proxy_url": "http://alice:hunter2@proxy.local:8080",
+            "online_metadata_sources": ["tmdb"],
+            "tmdb_api_key": "tmdb-secret-key",
+        },
+    )
+    store = SettingsStore(path, credential_store=_FakeCredentialStore(set_error=error))
+    loaded = store.load()
+
+    assert loaded.proxy_username == "alice" and loaded.proxy_password == "hunter2"
+    assert loaded.tmdb_api_key == "tmdb-secret-key"
+    disk_text = path.read_text(encoding="utf-8")
+    for secret in ("hunter2", "alice", "tmdb-secret-key"):
+        assert secret not in disk_text
+    raw = json.loads(disk_text)
+    assert raw["proxy_url"] == "http://proxy.local:8080"
+    assert "tmdb_api_key" not in raw
+    assert raw["schema_version"] == 13
+    assert raw["online_metadata_sources"] == ["tmdb", "dlsite"]
+
+
+def test_store_and_disk_rewrite_both_fail_keep_session_secrets_and_warn_only(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    path = tmp_path / "config.json"
+    _write_config(
+        path,
+        {
+            "schema_version": 13,
+            "language": "en",
+            "proxy_mode": "custom",
+            "proxy_url": "http://alice:hunter2@proxy.local:8080",
+            "tmdb_api_key": "tmdb-secret-key",
+        },
+    )
+
+    def fail_write(target: Path, payload: dict) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("media_library.settings.write_json_atomic", fail_write)
+    store = SettingsStore(
+        path, credential_store=_FakeCredentialStore(set_error=OSError("no store"))
+    )
+    loaded = store.load()
+
+    assert loaded.proxy_password == "hunter2"
+    assert loaded.tmdb_api_key == "tmdb-secret-key"
+    assert "hunter2" not in caplog.text and "tmdb-secret-key" not in caplog.text
 
 
 def test_legacy_tmdb_migration_tolerates_rewrite_failure(tmp_path: Path, monkeypatch) -> None:

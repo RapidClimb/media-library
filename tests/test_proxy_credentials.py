@@ -125,7 +125,9 @@ def test_legacy_inline_proxy_url_is_migrated_on_load(tmp_path: Path) -> None:
     assert store.load().runtime_proxy_url() == loaded.runtime_proxy_url()
 
 
-def test_legacy_migration_failure_keeps_file_and_session_proxy(tmp_path: Path, caplog) -> None:
+def test_legacy_migration_failure_strips_disk_userinfo_keeps_session_proxy(
+    tmp_path: Path, caplog
+) -> None:
     path = tmp_path / "config.json"
     original = json.dumps(
         {
@@ -139,13 +141,20 @@ def test_legacy_migration_failure_keeps_file_and_session_proxy(tmp_path: Path, c
 
     loaded = store.load()
 
-    assert path.read_text(encoding="utf-8") == original
+    disk_text = path.read_text(encoding="utf-8")
+    assert disk_text != original
+    assert PASSWORD not in disk_text and USERNAME not in disk_text
+    assert json.loads(disk_text)["proxy_url"] == "http://proxy.local:8080"
     assert loaded.proxy_url == "http://proxy.local:8080"
     assert loaded.proxy_username == USERNAME
     assert loaded.proxy_password == PASSWORD
     assert loaded.runtime_proxy_url() == f"http://{USERNAME}:{PASSWORD}@proxy.local:8080"
     assert PASSWORD not in caplog.text
     assert USERNAME not in caplog.text
+
+    reloaded = SettingsStore(path, credential_store=_FailingProxyStore()).load()
+    assert reloaded.proxy_password == "" and reloaded.proxy_username == ""
+    assert reloaded.proxy_url == "http://proxy.local:8080"
 
 
 def test_invalid_or_unreadable_stored_proxy_credentials_are_ignored(tmp_path: Path, caplog) -> None:

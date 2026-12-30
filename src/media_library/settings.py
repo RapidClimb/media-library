@@ -423,11 +423,18 @@ class SettingsStore:
             except CredentialError, OSError:
                 logger.warning(
                     "Could not migrate proxy credentials to Windows Credential Manager; "
-                    "keeping the legacy settings value for this session"
+                    "stripping legacy userinfo from settings on disk for future sessions"
                 )
+                raw["proxy_url"] = proxy_url
+                candidate = dict(raw)
+                try:
+                    write_json_atomic(self.path, candidate)
+                except OSError:
+                    logger.warning("Could not strip legacy proxy userinfo from settings on disk")
                 return inline_username, inline_password
             candidate = dict(raw)
             candidate["proxy_url"] = proxy_url
+            raw["proxy_url"] = proxy_url
             try:
                 write_json_atomic(self.path, candidate)
             except OSError:
@@ -475,14 +482,26 @@ class SettingsStore:
             except CredentialError, OSError:
                 logger.warning(
                     "Could not migrate the TMDB credential to Windows Credential Manager; "
-                    "keeping the existing settings value for this session"
+                    "stripping plaintext tmdb_api_key from settings on disk for future sessions"
                 )
+                candidate = dict(raw)
+                candidate.pop("tmdb_api_key", None)
+                candidate["schema_version"] = SETTINGS_SCHEMA_VERSION
+                candidate["online_metadata_sources"] = list(online_sources)
+                raw.pop("tmdb_api_key", None)
+                raw["schema_version"] = SETTINGS_SCHEMA_VERSION
+                raw["online_metadata_sources"] = list(online_sources)
+                try:
+                    write_json_atomic(self.path, candidate)
+                except OSError:
+                    logger.warning("Could not strip plaintext tmdb_api_key from settings on disk")
                 return migrated_value
         if field_present:
             candidate = dict(raw)
             candidate.pop("tmdb_api_key", None)
             candidate["schema_version"] = SETTINGS_SCHEMA_VERSION
             candidate["online_metadata_sources"] = list(online_sources)
+            raw.pop("tmdb_api_key", None)
             try:
                 write_json_atomic(self.path, candidate)
             except OSError:
