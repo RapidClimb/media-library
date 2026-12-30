@@ -1322,7 +1322,7 @@ class BackupService:
         write_json_atomic(
             self.active_restore_marker_path,
             {
-                "version": 1,
+                "version": _RESTORE_MARKER_VERSION,
                 "kind": kind,
                 "operation_key": operation_key,
                 "rollback_root": str(rollback_root.resolve()),
@@ -1330,6 +1330,17 @@ class BackupService:
                 "status": "ready",
             },
         )
+
+    def _mark_restore_marker_applied(self) -> None:
+        """Atomically record that apply committed before the Journal is finalized."""
+        try:
+            raw = json.loads(self.active_restore_marker_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            raw["status"] = "applied"
+            write_json_atomic(self.active_restore_marker_path, raw)
+        except OSError, ValueError:
+            logger.warning("Could not advance restore recovery marker to applied")
 
     def _clear_restore_marker(self) -> None:
         try:
@@ -1360,6 +1371,36 @@ class BackupService:
         except OSError:
             logger.warning("Could not scan for orphan rollback snapshots")
 
+    def _restore_already_completed(self, marker: dict[str, Any], operation_key: str) -> bool:
+        """Return True when apply committed and only post-commit cleanup remained."""
+        if marker.get("status") == "applied":
+            return True
+        try:
+            current = self.journal.get_by_key(operation_key)
+        except Exception:
+            logger.warning("Could not query restore Journal state during startup recovery")
+            return False
+        return current is not None and current.state == "done"
+
+    def _finalize_completed_restore(self, operation_key: str) -> None:
+        """Keep applied data and ensure the Journal reflects the completed commit."""
+        try:
+            current = self.journal.get_by_key(operation_key)
+            if current is not None and current.state != "done":
+                self.journal.mark_done(current.id)
+        except Exception:
+            logger.exception("Could not finalize completed restore Journal during recovery")
+
+    def _discard_restore_artifacts(self, rollback_root: Path) -> None:
+        self._clear_restore_marker()
+        shutil.rmtree(rollback_root, ignore_errors=True)
+        try:
+            store = self.restore_rollback_dir
+            if store.is_dir() and not any(store.iterdir()):
+                store.rmdir()
+        except OSError:
+            pass
+
     def recover_interrupted_restore(self, *, specs: Sequence[UserDataSpec] | None = None) -> bool:
         """Roll back an interrupted restore using its persisted marker and snapshot.
 
@@ -1377,7 +1418,7 @@ class BackupService:
                 "The interrupted-restore marker is unreadable; refusing to start. "
                 "Inspect the backups directory and safety backups."
             ) from exc
-        if not isinstance(marker, dict) or marker.get("version") != 1:
+        if not isinstance(marker, dict) or marker.get("version") != _RESTORE_MARKER_VERSION:
             raise BackupError(
                 "The interrupted-restore marker has an unsupported format; refusing to start."
             )
@@ -1400,12 +1441,18 @@ class BackupService:
                 f"recovery from the safety backup is required: {safety}"
             )
         rollback_root = Path(rollback_text)
+        valid_rollback_root = (
+            not rollback_root.is_symlink()
+            and rollback_root.resolve().parent == self.restore_rollback_dir.resolve()
+        )
+        if valid_rollback_root and self._restore_already_completed(marker, operation_key):
+            self._finalize_completed_restore(operation_key)
+            self._discard_restore_artifacts(rollback_root)
+            logger.info("Kept already-completed restore after restart and cleaned recovery state")
+            return False
         failure_detail = ""
         try:
-            if (
-                rollback_root.is_symlink()
-                or rollback_root.resolve().parent != self.restore_rollback_dir.resolve()
-            ):
+            if not valid_rollback_root:
                 raise BackupError("Rollback root is outside the dedicated restore-rollback store.")
             state = self._load_rollback_state(rollback_root, specs=specs)
             ok, failure_detail = self._rollback_full_restore(
@@ -1429,14 +1476,7 @@ class BackupService:
             failure_detail = f"{type(exc).__name__}: {exc}"
             logger.exception("Startup rollback of an interrupted restore failed")
         if ok:
-            self._clear_restore_marker()
-            shutil.rmtree(rollback_root, ignore_errors=True)
-            try:
-                store = self.restore_rollback_dir
-                if store.is_dir() and not any(store.iterdir()):
-                    store.rmdir()
-            except OSError:
-                pass
+            self._discard_restore_artifacts(rollback_root)
             logger.warning(
                 "Recovered an interrupted restore by rolling back to the pre-restore snapshot"
             )
@@ -1836,6 +1876,7 @@ class BackupService:
                             safety,
                         )
                     raise BackupError(outcome_message) from exc
+                self._mark_restore_marker_applied()
                 try:
                     current = self.journal.get_by_key(op_key)
                     if current is not None and current.state != "done":
@@ -2288,6 +2329,7 @@ class BackupService:
                         safety,
                     )
                 raise BackupError(outcome_message) from exc
+            self._mark_restore_marker_applied()
             try:
                 current = self.journal.get_by_key(op_key)
                 if current is not None and current.state != "done":

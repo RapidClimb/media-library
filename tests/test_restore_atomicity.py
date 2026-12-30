@@ -846,3 +846,107 @@ def test_recover_rejects_malformed_rollback_manifests(tmp_path: Path, mutation: 
         service.recover_interrupted_restore()
     marked = json.loads(marker.read_text(encoding="utf-8"))
     assert marked["status"] == "rollback-failed"
+
+
+_CRASH_DONE_RESTORE_SCRIPT = """
+import os
+import sys
+from pathlib import Path
+
+from media_library.app import bootstrap
+
+home, source_path, kind, crash_stage = sys.argv[1:5]
+context = bootstrap(home, console_log=False)
+service = context.backup_service
+
+
+def hard_kill(*args, **kwargs):
+    os._exit(7)
+
+
+if crash_stage == "after_done":
+    # Crash after apply + mark_done, right when cleanup would remove the marker.
+    setattr(service, "_clear_restore_marker", hard_kill)
+else:
+    # Crash after apply (marker already applied) but before mark_done commits.
+    setattr(service.journal, "mark_done", hard_kill)
+
+if kind == "full":
+    service.restore_full_backup(Path(source_path))
+else:
+    service.restore_database(Path(source_path))
+os._exit(99)
+"""
+
+
+def _run_crash_after_commit(
+    home: Path, source_path: Path, kind: str, crash_stage: str
+) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["MEDIA_LIBRARY_HOME"] = str(home)
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _CRASH_DONE_RESTORE_SCRIPT,
+            str(home),
+            str(source_path),
+            kind,
+            crash_stage,
+        ],
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("crash_stage", ["after_done", "before_mark_done"])
+def test_full_restore_kill_after_apply_commit_keeps_restored_data(
+    tmp_path: Path, crash_stage: str
+) -> None:
+    target, package = _fault_target(tmp_path)
+    before_items = _snapshot(target)["items"]
+    home = target.paths.home
+
+    completed = _run_crash_after_commit(home, package, "full", crash_stage)
+    assert completed.returncode == 7, completed.stderr + completed.stdout
+
+    marker_path = target.backup_service.active_restore_marker_path
+    assert marker_path.is_file(), "crash marker must survive a hard kill"
+    applied_items = _snapshot(target)["items"]
+    assert applied_items != before_items, "apply must have committed the new items before kill"
+
+    restarted = bootstrap(home, console_log=False)
+    assert _snapshot(restarted)["items"] == applied_items
+    assert not marker_path.exists()
+    store = target.backup_service.restore_rollback_dir
+    assert not store.exists() or not list(store.iterdir())
+    ops = restarted.backup_service.journal.list_operations(kind="full-restore")
+    assert len(ops) == 1
+    assert ops[0].state == "done" and ops[0].retryable is False
+
+
+def test_database_restore_kill_after_apply_commit_keeps_restored_data(tmp_path: Path) -> None:
+    target, source_db = _database_pair(tmp_path)
+    before_items = _snapshot(target)["items"]
+    home = target.paths.home
+
+    completed = _run_crash_after_commit(home, source_db, "database", "after_done")
+    assert completed.returncode == 7, completed.stderr + completed.stdout
+
+    marker_path = target.backup_service.active_restore_marker_path
+    assert marker_path.is_file(), "database crash marker must survive a hard kill"
+    applied_items = _snapshot(target)["items"]
+    assert applied_items != before_items, "database apply must have committed before kill"
+
+    restarted = bootstrap(home, console_log=False)
+    assert _snapshot(restarted)["items"] == applied_items
+    assert not marker_path.exists()
+    store = target.backup_service.restore_rollback_dir
+    assert not store.exists() or not list(store.iterdir())
+    ops = restarted.backup_service.journal.list_operations(kind="database-restore")
+    assert len(ops) == 1
+    assert ops[0].state == "done" and ops[0].retryable is False
