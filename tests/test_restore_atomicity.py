@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import zipfile
 from contextlib import closing
@@ -295,3 +296,44 @@ def test_full_restore_rollback_verification_failure_sets_needs_attention(
     assert len(operations) == 1
     assert operations[0].state == "needs_attention"
     assert target.paths.settings_path.read_bytes() == b'{"corrupted": true}'
+
+
+def test_rollback_snapshots_use_persistent_store_and_clean_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, package = _fault_target(tmp_path)
+    snapshots: list[Path] = []
+    real_capture = inspect.getattr_static(BackupService, "_capture_restore_rollback")
+
+    def capture_spy(self: Any, *args: Any, **kwargs: Any) -> Any:
+        state = real_capture(self, *args, **kwargs)
+        snapshots.append(Path(state.database_snapshot))
+        return state
+
+    monkeypatch.setattr(BackupService, "_capture_restore_rollback", capture_spy)
+    persistent_root = (target.backup_service.backups_dir / "restore-rollback").resolve()
+
+    target.backup_service.restore_full_backup(package)
+    assert snapshots, "expected a rollback snapshot to be captured"
+    first_snapshot = snapshots[-1].resolve()
+    assert first_snapshot.is_relative_to(persistent_root)
+    assert not first_snapshot.name.startswith(".")
+    assert "ml-full-restore-" not in " ".join(first_snapshot.relative_to(persistent_root).parts)
+    assert "rollback" not in first_snapshot.relative_to(persistent_root).parts[:-1]
+    assert not persistent_root.exists() or not list(persistent_root.iterdir())
+
+    rollback_target, _unused = _fault_target(tmp_path, "persistent-rollback-target")
+    before = _snapshot(rollback_target)
+    _fail_copy_for(monkeypatch, "config.json")
+    snapshots.clear()
+    with pytest.raises(BackupError):
+        rollback_target.backup_service.restore_full_backup(package)
+    assert snapshots
+    rolled_snapshot = snapshots[-1].resolve()
+    assert rolled_snapshot.is_relative_to(
+        (rollback_target.backup_service.backups_dir / "restore-rollback").resolve()
+    )
+    assert first_snapshot.parent.name.startswith("rollback-")
+    rollback_persistent = rollback_target.backup_service.backups_dir / "restore-rollback"
+    assert not rollback_persistent.exists() or not list(rollback_persistent.iterdir())
+    assert _snapshot(rollback_target) == before

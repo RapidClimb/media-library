@@ -1417,67 +1417,77 @@ class BackupService:
                 raise BackupError(
                     f"Could not record the restore operation; nothing was restored. {exc}"
                 ) from exc
+            persistent_store = self.backups_dir / "restore-rollback"
+            rollback_root = persistent_store / f"rollback-{uuid.uuid4().hex}"
             try:
-                rollback_state = self._capture_restore_rollback(
-                    manifest, resolved, Path(tmp) / "rollback"
-                )
-            except Exception as exc:
-                logger.exception(
-                    "Could not capture pre-restore rollback state; nothing was restored"
-                )
-                message = (
-                    "Could not prepare restore rollback state; nothing was restored. "
-                    f"Safety backup: {safety}. Error: {type(exc).__name__}: {exc}"
-                )
                 try:
-                    self.journal.mark_failed(op_id, message, retryable=True)
-                except Exception:
-                    logger.exception("Could not record restore rollback preparation failure")
-                raise BackupError(message) from exc
-            touched: list[str] = []
-            try:
-                self._apply_full_restore(
-                    staging,
-                    manifest,
-                    specs=resolved,
-                    journal=self.journal,
-                    operation_key=op_key,
-                    operation_payload=op_payload,
-                    progress=touched,
-                )
-            except Exception as exc:
-                failure_message = f"{type(exc).__name__}: {exc}"
-                logger.exception(
-                    "Full backup restore failed; attempting rollback (safety backup: %s)",
-                    safety,
-                )
-                rolled_back, outcome_message = self._rollback_full_restore(
-                    rollback_state,
-                    touched,
-                    journal=self.journal,
-                    operation_key=op_key,
-                    operation_payload=op_payload,
-                    safety=safety,
-                    failure_message=failure_message,
-                )
-                if rolled_back:
-                    logger.warning(
-                        "Full backup restore rolled back to the pre-restore state: %s",
-                        failure_message,
+                    rollback_state = self._capture_restore_rollback(
+                        manifest, resolved, rollback_root
                     )
-                else:
-                    logger.error(
-                        "Full backup restore rollback failed; manual recovery from safety "
-                        "backup %s is required",
+                except Exception as exc:
+                    logger.exception(
+                        "Could not capture pre-restore rollback state; nothing was restored"
+                    )
+                    message = (
+                        "Could not prepare restore rollback state; nothing was restored. "
+                        f"Safety backup: {safety}. Error: {type(exc).__name__}: {exc}"
+                    )
+                    try:
+                        self.journal.mark_failed(op_id, message, retryable=True)
+                    except Exception:
+                        logger.exception("Could not record restore rollback preparation failure")
+                    raise BackupError(message) from exc
+                touched: list[str] = []
+                try:
+                    self._apply_full_restore(
+                        staging,
+                        manifest,
+                        specs=resolved,
+                        journal=self.journal,
+                        operation_key=op_key,
+                        operation_payload=op_payload,
+                        progress=touched,
+                    )
+                except Exception as exc:
+                    failure_message = f"{type(exc).__name__}: {exc}"
+                    logger.exception(
+                        "Full backup restore failed; attempting rollback (safety backup: %s)",
                         safety,
                     )
-                raise BackupError(outcome_message) from exc
-            try:
-                current = self.journal.get_by_key(op_key)
-                if current is not None and current.state != "done":
-                    self.journal.mark_done(current.id)
-            except Exception:
-                logger.exception("Could not finalize full restore operation journal")
+                    rolled_back, outcome_message = self._rollback_full_restore(
+                        rollback_state,
+                        touched,
+                        journal=self.journal,
+                        operation_key=op_key,
+                        operation_payload=op_payload,
+                        safety=safety,
+                        failure_message=failure_message,
+                    )
+                    if rolled_back:
+                        logger.warning(
+                            "Full backup restore rolled back to the pre-restore state: %s",
+                            failure_message,
+                        )
+                    else:
+                        logger.error(
+                            "Full backup restore rollback failed; manual recovery from safety "
+                            "backup %s is required",
+                            safety,
+                        )
+                    raise BackupError(outcome_message) from exc
+                try:
+                    current = self.journal.get_by_key(op_key)
+                    if current is not None and current.state != "done":
+                        self.journal.mark_done(current.id)
+                except Exception:
+                    logger.exception("Could not finalize full restore operation journal")
+            finally:
+                shutil.rmtree(rollback_root, ignore_errors=True)
+                try:
+                    if persistent_store.is_dir() and not any(persistent_store.iterdir()):
+                        persistent_store.rmdir()
+                except OSError:
+                    logger.warning("Could not remove empty restore rollback directory")
         logger.info("Full backup restored from %s (safety backup %s)", source_path, safety)
         return FullRestoreResult(
             restored_from=source_path,
