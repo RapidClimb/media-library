@@ -12,9 +12,6 @@
 | [reference/](reference/) | 项目文件地图、性能基准、第三方组件与许可 |
 | [history/](history/) | 阶段历史、压缩前的 CHANGELOG / ROADMAP 完整归档 |
 | [releases/](releases/) | 各正式版本发布说明（历史事实不改写） |
-| [plans/](plans/) | 技术方案、调研与决策记录（状态、复核日期、取代关系） |
-| [workflow/](workflow/) | workflow-kit 入口、标准、AI 协议、采纳记录与模板（套件管理）；本项目选择与例外见 [ADOPTION.md](workflow/ADOPTION.md) |
-| [INTERACTION_SPEC.md](INTERACTION_SPEC.md) | 交互与视觉规范入口；唯一权威内容仍为 [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) |
 | [screenshots/](screenshots/) | README 与发布截图 |
 
 ## 1. 按任务选阅读顺序
@@ -23,7 +20,6 @@
 |---|---|
 | 第一次了解产品 | [../README.md](../README.md) → [STATUS.md](STATUS.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DECISIONS.md](architecture/DECISIONS.md) → [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) |
 | 接手开发 / 改代码 | [../CONTRIBUTING.md](../CONTRIBUTING.md) → [PROJECT_MAP.md](reference/PROJECT_MAP.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DEPENDENCIES.md](architecture/DEPENDENCIES.md) → [ROADMAP.md](ROADMAP.md) 的「当前状态」与里程碑 |
-| 接手 / 按工作流开发 | 先运行 [context.ps1](../scripts/workflow/context.ps1)，再读 [工作流入口](workflow/README.md) → [采纳记录](workflow/ADOPTION.md) → [STATUS.md](STATUS.md) → [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 新增分类 / 扩展名 / 页面 / 命令 / 主题 / 设置 / 迁移 / 备份字段 | [EXTENDING.md](architecture/EXTENDING.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 改 UI / 文案 | [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) → [JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 接元数据 / 在线来源 | [METADATA.md](guides/METADATA.md) → [DECISIONS.md](architecture/DECISIONS.md) §4 |
@@ -40,7 +36,6 @@
 | 规则 | [DECISIONS.md](architecture/DECISIONS.md)、[DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) | 已确认的产品 / 技术边界与界面约定 | 先改约定文档，再改代码 |
 | 现状 | [STATUS.md](STATUS.md)（快速入口）、[ARCHITECTURE.md](architecture/ARCHITECTURE.md) §7、[PROJECT_MAP.md](reference/PROJECT_MAP.md)、[ROADMAP.md](ROADMAP.md)「当前状态」、[CHANGELOG.md](CHANGELOG.md) 顶部、[releases/](releases/) | 当前版本、基线、模块地图、发布说明 | 以 `__version__`、git 历史与实际命令输出为准，发现漂移立即同步；STATUS 是精简入口，详细出处仍按本表 |
 | 专题指南 | [PACKAGING.md](guides/PACKAGING.md)、[METADATA.md](guides/METADATA.md)、[EXTENDING.md](architecture/EXTENDING.md)、[JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md)、[CODE_SIGNING.md](guides/CODE_SIGNING.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md)、[../SECURITY.md](../SECURITY.md)、[THIRD_PARTY.md](reference/THIRD_PARTY.md) | 某一领域的操作说明与边界 | 与 DECISIONS 冲突时以 DECISIONS 为准并修正文档 |
-| 工作流 / AI 协作 | [workflow/README.md](workflow/README.md)、[workflow/ADOPTION.md](workflow/ADOPTION.md)、[../AGENTS.md](../AGENTS.md) | 本项目的 workflow-kit 采纳、等级与例外 | 套件标准与管理文件以套件版本为准；项目差异只写入采纳记录 |
 | 历史归档 | [BENCHMARK.md](reference/BENCHMARK.md) 各次记录、[releases/v1.17.0.md](releases/v1.17.0.md)、[ROADMAP_HISTORY.md](history/ROADMAP_HISTORY.md)（阶段 0–7 已交付明细）、[history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md) 与 [history/ROADMAP_ARCHIVE.md](history/ROADMAP_ARCHIVE.md)（2026-12-27 压缩前快照，已脱敏） | 当时的环境、数字与决策过程 | 只读历史，不改写过去数字；新结论追加 |
 | 内部交接 | `docs/HANDOFF.md`（tracked `.gitignore` 忽略；仅指向 `.local/v1.17.3/execution/HANDOFF.md` 唯一完整交接） | 当前事实速查、红线与接手步骤 | 不提交、不 `git add -f` |
 
@@ -56,7 +51,6 @@
 | 翻译键数 | `src/media_library/locales/{zh_CN,en,ja}.json` | DESIGN_SYSTEM §5、PROJECT_MAP、CONTRIBUTING、ROADMAP「当前状态」、CHANGELOG（当前未发布小节）、HANDOFF |
 | 文件 / 测试计数 | [`scripts/repo_metrics.py`](../scripts/repo_metrics.py) | [STATUS.md](STATUS.md) 的 `repo-metrics` 生成块（`--write` 更新、`--check` 校验）；其他文档只链接该指标，不复制数字 |
 | 当前发布快照 | 本表现有权威来源 + 正式 Release | [STATUS.md](STATUS.md)（精简入口）；每次发布或重要维护后先更新它，再同步详细文档 |
-| 工作流规则与采纳等级 | [workflow/ADOPTION.md](workflow/ADOPTION.md)、当前套件版本 | 修改工作流做法前先更新采纳记录；套件管理文件不手改 |
 
 ## 4. 维护约定
 

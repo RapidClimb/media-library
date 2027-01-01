@@ -2,8 +2,6 @@
 
 感谢你愿意改进这个本地优先的媒体库。项目采用 **GPL-3.0-only**（见 [LICENSE](LICENSE)）；提交贡献即表示同意你的贡献按同一许可证发布。
 
-> 本项目采用 workflow-kit 1.0.0（Tier B，见 [工作流采纳记录](docs/workflow/ADOPTION.md)）。接手先运行 `pwsh -NoProfile -File .\scripts\workflow\context.ps1 -ProjectRoot .`，提交前运行 `pwsh -NoProfile -File .\scripts\workflow\check-workflow.ps1 -ProjectRoot .`（自动调用文档检查）；新项目 / 大改动先按 `docs/plans/` 写方案并等 Owner 接受。
-
 ## 开发环境
 
 - Windows 10/11 x64，Python 3.14+（当前 CI 只验证 3.14）。依赖见 [pyproject.toml](pyproject.toml)。
