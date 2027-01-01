@@ -51,7 +51,6 @@
 ## 当前基线
 
 - 当前开发基线：数据库 schema **v26**（忽略隐藏 `is_ignored` 与操作日志迁移）、设置 schema **v13**、界面状态 schema **v2**；完整备份包格式为 v2（备份包格式版本，不是数据库迁移版本）。
-- 工作流：已接入 workflow-kit 1.0.0（Tier B；PowerShell 维护脚本只使用 `pwsh`），采纳记录与例外见 [工作流采纳记录](workflow/ADOPTION.md)。
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**304**（其中 `ui/`：**169**）
