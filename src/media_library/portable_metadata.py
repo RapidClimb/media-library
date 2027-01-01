@@ -428,7 +428,7 @@ def write_portable_package(
     archive: bool = False,
 ) -> PortableExportResult:
     """Write a portable metadata package to a new directory or ZIP file."""
-    from .backup import BackupError
+    from .errors import BackupError
 
     target = Path(destination)
     if target.exists():

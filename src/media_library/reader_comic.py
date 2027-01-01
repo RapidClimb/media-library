@@ -6,10 +6,10 @@ import posixpath
 import zipfile
 import zlib
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 from .media_files import natural_sort_key
+from .reader_models import _COMIC_HEADER_PROBE_BYTES as _COMIC_HEADER_PROBE_BYTES
 from .reader_models import (
     _MAX_COMIC_PAGE_BYTES,
     COMIC_IMAGE_EXTENSIONS,
@@ -17,42 +17,13 @@ from .reader_models import (
     ReaderError,
     _read_archive_member,
 )
-
-MAX_COMIC_ENTRIES = 4_096
-MAX_COMIC_PAGES = 4_096
-MAX_COMIC_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
-MAX_COMIC_PROBE_PAGES = 1_024
-MAX_COMIC_PROBE_TOTAL_BYTES = 64 * 1024 * 1024
-_COMIC_HEADER_PROBE_BYTES = 262_144
-
-
-@dataclass(frozen=True, slots=True)
-class ComicArchiveLimits:
-    """Bounds for loading, probing, and reading CBZ/ZIP comic archives.
-
-    The probe limits cap cumulative header reads across a whole archive so a
-    compact archive full of large, unrecognizable entries cannot amplify into
-    hundreds of megabytes of decompression.  Reaching a limit leaves the
-    remaining pages with unknown dimensions instead of failing the reader.
-    """
-
-    max_entries: int = MAX_COMIC_ENTRIES
-    max_pages: int = MAX_COMIC_PAGES
-    max_page_bytes: int = _MAX_COMIC_PAGE_BYTES
-    max_total_uncompressed_bytes: int = MAX_COMIC_TOTAL_UNCOMPRESSED_BYTES
-    max_probe_pages: int = MAX_COMIC_PROBE_PAGES
-    max_probe_total_bytes: int = MAX_COMIC_PROBE_TOTAL_BYTES
-    max_probe_header_bytes: int = _COMIC_HEADER_PROBE_BYTES
-
-
-@dataclass(frozen=True, slots=True)
-class ComicProbeResult:
-    """Header-probing outcome plus budget counters for callers and workers."""
-
-    sizes: tuple[tuple[int, int] | None, ...]
-    pages_probed: int = 0
-    bytes_read: int = 0
-    budget_exhausted: bool = False
+from .reader_models import MAX_COMIC_ENTRIES as MAX_COMIC_ENTRIES
+from .reader_models import MAX_COMIC_PAGES as MAX_COMIC_PAGES
+from .reader_models import MAX_COMIC_PROBE_PAGES as MAX_COMIC_PROBE_PAGES
+from .reader_models import MAX_COMIC_PROBE_TOTAL_BYTES as MAX_COMIC_PROBE_TOTAL_BYTES
+from .reader_models import MAX_COMIC_TOTAL_UNCOMPRESSED_BYTES as MAX_COMIC_TOTAL_UNCOMPRESSED_BYTES
+from .reader_models import ComicArchiveLimits as ComicArchiveLimits
+from .reader_models import ComicProbeResult as ComicProbeResult
 
 
 def _resolved_limits(limits: ComicArchiveLimits | None) -> ComicArchiveLimits:

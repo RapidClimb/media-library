@@ -5,8 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .media_worker_client import MediaWorkerClient, default_worker_client, shutdown_default_worker
-from .reader_comic import ComicArchiveLimits, ComicProbeResult
-from .reader_models import BookContent
+from .reader_models import BookContent, ComicArchiveLimits, ComicProbeResult
 
 
 def load_book_isolated(path: Path | str, *, timeout: float | None = None) -> BookContent:

@@ -21,13 +21,11 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from .errors import AppError
+from typing import Any
 
 from . import __version__
 from .database import MIGRATIONS, Database, apply_migrations
+from .errors import BackupError as BackupError
 from .filesystem import directory_stat, regular_file_stat
 from .json_store import write_json_atomic
 from .operation_journal import OperationJournal
@@ -134,20 +132,6 @@ _EXPORT_TABLES = (
     "maintenance_history",
     "root_scan_rules",
 )
-
-
-class BackupError(RuntimeError):
-    """A backup / restore / export operation could not be completed safely."""
-
-    def __init__(self, message: str = "", *, code: str | None = None) -> None:
-        super().__init__(message)
-        self.code = code
-
-    def to_app_error(self) -> AppError:
-        """Adapt this legacy failure into the unified typed error contract."""
-        from .errors import to_app_error
-
-        return to_app_error(self)
 
 
 @dataclass(frozen=True, slots=True)

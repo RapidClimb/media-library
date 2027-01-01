@@ -74,7 +74,7 @@ def _file_key(path: Path) -> tuple[str, int, int] | None:
 
 
 def _pdf_issue(path: Path) -> str | None:
-    from .duplicate_pages import (
+    from .pdf_issue import (
         ISSUE_ENCRYPTED,
         ISSUE_UNREADABLE,
         _FileIssue,

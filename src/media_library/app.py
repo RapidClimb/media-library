@@ -1,18 +1,14 @@
-"""Application bootstrap and GUI entry point."""
+"""Headless composition root: bootstrap the application and wire its services."""
 
 from __future__ import annotations
 
 import logging
 import os
 import sqlite3
-import sys
 import time
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-
-from PySide6.QtCore import QLockFile
-from PySide6.QtWidgets import QApplication, QMessageBox
+from typing import TYPE_CHECKING
 
 from . import __version__
 from .backup import BackupService
@@ -57,10 +53,11 @@ from .storage import (
 from .tagging import TagService
 from .text_index import FullTextIndex
 from .thumbnails import ThumbnailCache
-from .ui.main_window import MainWindow
-from .ui.theme import apply_app_style
 from .undo import UndoService
 from .update_check import UpdateChecker
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QLockFile
 
 logger = logging.getLogger(__name__)
 # Local-only startup timing anchor (no telemetry); UI logs the segment splits.
@@ -187,6 +184,8 @@ def _wire_core(
     paths = AppPaths.for_home(home) if home is not None else AppPaths.discover()
     paths.ensure_writable()
     if single_instance:
+        from PySide6.QtCore import QLockFile
+
         lock = QLockFile(str(paths.data_dir / ".instance.lock"))
         if not lock.tryLock(100):
             raise AppInstanceError(
@@ -430,60 +429,8 @@ def bootstrap(
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Start the desktop application and return its exit code."""
-    qt_argv = list(sys.argv if argv is None else argv)
-    if "--media-worker" in qt_argv:
-        from .media_worker import main as worker_main
-
-        return worker_main()
-    if "--self-check" in qt_argv:
-        from .selfcheck import run_self_check
-
-        return run_self_check()
-    app = QApplication(qt_argv)
-    app.setApplicationName("MediaLibrary")
-    app.setOrganizationName("MediaLibrary")
-    app.setApplicationVersion(__version__)
-    apply_app_style(app)
-
-    try:
-        context = bootstrap(single_instance=True)
-    except AppInstanceError as exc:
-        QMessageBox.information(None, "Media Library", str(exc))
-        return 1
-    except OSError as exc:
-        logging.getLogger(__name__).exception("Application startup failed (writable folder)")
-        QMessageBox.critical(
-            None,
-            "Media Library",
-            "Media Library could not write its runtime data.\n\n"
-            "无法写入运行数据目录。请把程序放到本机可写文件夹，或把 "
-            "MEDIA_LIBRARY_HOME 指向可写目录；不要使用 Program Files、"
-            "只读网络位置或受保护的系统目录。\n\n"
-            f"{exc}",
-        )
-        return 1
-    except Exception as exc:
-        logging.getLogger(__name__).exception("Application startup failed")
-        QMessageBox.critical(
-            None,
-            "Media Library",
-            f"Media Library could not start.\n\n无法启动媒体库。\n\n{exc}",
-        )
-        return 1
-
-    apply_app_style(app, context.settings.theme, context.settings.language)
-    window = MainWindow(context)
-    window.show()
-    exit_code = app.exec()
-    release_instance_lock()
-    logger.info("Media Library exited with code %s", exit_code)
-    return exit_code
-
-
 def release_instance_lock() -> None:
-    """Release the GUI single-instance lock (used by ``main`` and tests)."""
+    """Release the GUI single-instance lock (used by ``gui.main`` and tests)."""
     global _APP_INSTANCE_LOCK
     lock = _APP_INSTANCE_LOCK
     _APP_INSTANCE_LOCK = None

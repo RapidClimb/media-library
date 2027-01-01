@@ -281,3 +281,59 @@ def test_architecture_guard_keeps_rendering_layer_widget_and_service_free(tmp_pa
     assert not any("clean.py" in item for item in violations)
     assert any("bad_widget.py" in item and "QtWidgets" in item for item in violations)
     assert any("bad_service.py" in item and "services" in item for item in violations)
+
+
+def test_architecture_guard_enforces_import_acyclicity_and_core_ui_boundary(
+    tmp_path: Path,
+) -> None:
+    guard = _load_guard()
+    package = tmp_path / "src" / "media_library"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "errors.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (package / "search_sql.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (package / "database.py").write_text("from .search_sql import VALUE\n", encoding="utf-8")
+    (package / "gui.py").write_text("from .ui.widget import Widget\n", encoding="utf-8")
+    (package / "ui").mkdir()
+    (package / "ui" / "__init__.py").write_text("", encoding="utf-8")
+    (package / "ui" / "widget.py").write_text("class Widget:\n    pass\n", encoding="utf-8")
+    assert guard.dependency_layer_violations(package) == []
+
+    (package / "service.py").write_text(
+        "from .ui.widget import Widget\n\n\ndef make():\n    return Widget()\n",
+        encoding="utf-8",
+    )
+    (package / "lazy_service.py").write_text(
+        "def load():\n    from .ui.widget import Widget\n    return Widget\n",
+        encoding="utf-8",
+    )
+    (package / "loop_a.py").write_text("from .loop_b import B\n", encoding="utf-8")
+    (package / "loop_b.py").write_text("from .loop_a import A\n", encoding="utf-8")
+    (package / "lazy_a.py").write_text(
+        "def load():\n    from .lazy_b import B\n    return B\n", encoding="utf-8"
+    )
+    (package / "lazy_b.py").write_text("from .lazy_a import load\n", encoding="utf-8")
+    (package / "errors.py").write_text("from .service import make\n", encoding="utf-8")
+    (package / "database.py").write_text("from .service import make\n", encoding="utf-8")
+    violations = guard.dependency_layer_violations(package)
+    joined = "\n".join(violations)
+    assert "service.py" in joined and "UI layer" in joined
+    assert "lazy_service.py" in joined and "UI layer" in joined
+    assert "runtime import cycle detected" in joined and "loop_a" in joined
+    assert "lazy_a" not in joined
+    assert "errors.py" in joined and "stay a leaf" in joined
+    assert "database.py" in joined and "stay a leaf" in joined
+    assert not any(item.startswith("gui.py:") for item in violations)
+
+    for name in (
+        "service.py",
+        "lazy_service.py",
+        "loop_a.py",
+        "loop_b.py",
+        "lazy_a.py",
+        "lazy_b.py",
+    ):
+        (package / name).unlink()
+    (package / "errors.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (package / "database.py").write_text("from .search_sql import VALUE\n", encoding="utf-8")
+    assert guard.dependency_layer_violations(package) == []

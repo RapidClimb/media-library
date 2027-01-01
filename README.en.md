@@ -82,7 +82,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 ## Documentation
 
 - [Current status and release snapshot](docs/STATUS.md) · [Documentation index](docs/README.md)
-- [Architecture](docs/architecture/ARCHITECTURE.md) · [Design system](docs/architecture/DESIGN_SYSTEM.md) · [Source extension guide](docs/architecture/EXTENDING.md) · [Product and technical decisions](docs/architecture/DECISIONS.md) · [Security model and trust boundaries](docs/architecture/SECURITY_MODEL.md)
+- [Architecture](docs/architecture/ARCHITECTURE.md) · [Module dependencies and layering](docs/architecture/DEPENDENCIES.md) · [Design system](docs/architecture/DESIGN_SYSTEM.md) · [Source extension guide](docs/architecture/EXTENDING.md) · [Product and technical decisions](docs/architecture/DECISIONS.md) · [Security model and trust boundaries](docs/architecture/SECURITY_MODEL.md)
 - [Project map](docs/reference/PROJECT_MAP.md) · [Benchmarks](docs/reference/BENCHMARK.md) · [Third-party components](docs/reference/THIRD_PARTY.md)
 - [Metadata guide](docs/guides/METADATA.md) · [Packaging and self-checks](docs/guides/PACKAGING.md) · [Code-signing assessment](docs/guides/CODE_SIGNING.md)
 - [Contributing guide](CONTRIBUTING.md) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Japanese UI terminology](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)

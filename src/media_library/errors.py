@@ -1,10 +1,12 @@
 """Typed application error contract shared by services, tasks, and UI.
 
 Legacy domain exceptions (``BackupError``, ``MoveError``, ``ReaderError`` and
-friends) remain the exceptions services raise.  :func:`to_app_error` adapts
-them, plus common OS/network failures, into a stable :class:`AppError` carrying
-a machine code, localization key/parameters, sanitized technical detail, a
-``retryable`` hint, and the original cause.
+friends) are defined here as part of the leaf error contract and re-exported
+by their former service modules, so existing import paths and exception types
+stay compatible without the contract importing domain services.
+:func:`to_app_error` adapts them, plus common OS/network failures, into a
+stable :class:`AppError` carrying a machine code, localization key/parameters,
+sanitized technical detail, a ``retryable`` hint, and the original cause.
 
 The module is deliberately UI-free: it imports no Qt objects so worker threads
 and model tests can use it without an application instance.  Paths, URL
@@ -361,15 +363,6 @@ def _classify_legacy_error(
     error: BaseException,
 ) -> tuple[str, str, dict[str, object], str, bool]:
     """Return (code, message_key, params, detail, retryable) for legacy errors."""
-    from .backup import BackupError
-    from .import_models import ImportPreviewCancelled, ImportPreviewError
-    from .library.models import LibraryError
-    from .maintenance_common import MaintenanceError
-    from .moving import MoveError
-    from .operation_journal import OperationJournalError
-    from .reader_models import ReaderError
-    from .update_check import UpdateCheckError
-
     raw_detail = str(error)
     detail = sanitize_error_detail(raw_detail)
     if isinstance(error, UpdateCheckError):
@@ -460,12 +453,87 @@ def to_app_error(
     )
 
 
+class LibraryError(RuntimeError):
+    """A user-facing library configuration or scanning problem."""
+
+
+class ImportPreviewError(LibraryError):
+    """Invalid import-preview input (bad source folder, category or selection)."""
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        return to_app_error(self)
+
+
+class ImportPreviewCancelled(ImportPreviewError):
+    """The preview was stopped by the caller's optional ``cancel`` callback."""
+
+
+class BackupError(RuntimeError):
+    """A backup / restore / export operation could not be completed safely."""
+
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        return to_app_error(self)
+
+
+class MoveError(RuntimeError):
+    """A safe-move precondition or filesystem operation failed."""
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        return to_app_error(self)
+
+
+class MaintenanceError(RuntimeError):
+    """A user-facing maintenance problem (invalid target, conflict, undo, ...)."""
+
+
+class OperationJournalError(RuntimeError):
+    """An operation journal transition or payload was rejected."""
+
+
+class ReaderError(Exception):
+    """Raised when a book or comic archive cannot be opened or parsed."""
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        return to_app_error(self)
+
+
+class UpdateCheckError(RuntimeError):
+    """A manual update check failed with a stable, localizable reason code."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        self.code = code
+        self.detail = detail
+        message = f"{code}: {detail}" if detail else code
+        super().__init__(message)
+
+    def to_app_error(self) -> AppError:
+        """Adapt this legacy failure into the unified typed error contract."""
+        return to_app_error(self)
+
+
 __all__ = [
     "APP_ERROR_MESSAGE_KEYS",
     "ERROR_MESSAGE_KEYS",
     "MAX_ERROR_DETAIL",
     "AppError",
+    "BackupError",
     "ErrorInfo",
+    "ImportPreviewCancelled",
+    "ImportPreviewError",
+    "LibraryError",
+    "MaintenanceError",
+    "MoveError",
+    "OperationJournalError",
+    "ReaderError",
+    "UpdateCheckError",
     "format_error_for_user",
     "sanitize_error_detail",
     "to_app_error",

@@ -13,12 +13,16 @@ from pathlib import Path
 from typing import Any
 
 from .image_decode import ImageTooLargeError
-from .media_worker import deserialize_book
-from .reader_comic import ComicArchiveLimits, ComicProbeResult
-from .reader_models import BookContent, ReaderError
+from .reader_models import (
+    BookContent,
+    ComicArchiveLimits,
+    ComicProbeResult,
+    ReaderError,
+)
 from .text_sources import SourceTooLarge, SourceUnsupported
 from .worker_lanes import LaneError, WorkerLanePool
 from .worker_pdf import PdfProbeResult, PdfRenderResult
+from .worker_results import deserialize_book
 
 logger = logging.getLogger(__name__)
 

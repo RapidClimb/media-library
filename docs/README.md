@@ -7,7 +7,7 @@
 | 位置 | 内容 |
 |---|---|
 | 入口与当前状态（[../README.md](../README.md)、[../README.en.md](../README.en.md)、[STATUS.md](STATUS.md)、[ROADMAP.md](ROADMAP.md)、[CHANGELOG.md](CHANGELOG.md)） | 面向用户的发布说明、当前状态、路线图、当前更新日志 |
-| [architecture/](architecture/) | 架构、产品决策、设计系统、源码级扩展指南、日语 UI 术语、安全模型与信任边界、schema v25 / v26 设计 |
+| [architecture/](architecture/) | 架构、模块依赖与分层解耦、产品决策、设计系统、源码级扩展指南、日语 UI 术语、安全模型与信任边界、schema v25 / v26 设计 |
 | [guides/](guides/) | 打包与发布、元数据、代码签名评估 |
 | [reference/](reference/) | 项目文件地图、性能基准、第三方组件与许可 |
 | [history/](history/) | 阶段历史、压缩前的 CHANGELOG / ROADMAP 完整归档 |
@@ -19,7 +19,7 @@
 | 目的 | 建议顺序 |
 |---|---|
 | 第一次了解产品 | [../README.md](../README.md) → [STATUS.md](STATUS.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DECISIONS.md](architecture/DECISIONS.md) → [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) |
-| 接手开发 / 改代码 | [../CONTRIBUTING.md](../CONTRIBUTING.md) → [PROJECT_MAP.md](reference/PROJECT_MAP.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [ROADMAP.md](ROADMAP.md) 的「当前状态」与里程碑 |
+| 接手开发 / 改代码 | [../CONTRIBUTING.md](../CONTRIBUTING.md) → [PROJECT_MAP.md](reference/PROJECT_MAP.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DEPENDENCIES.md](architecture/DEPENDENCIES.md) → [ROADMAP.md](ROADMAP.md) 的「当前状态」与里程碑 |
 | 新增分类 / 扩展名 / 页面 / 命令 / 主题 / 设置 / 迁移 / 备份字段 | [EXTENDING.md](architecture/EXTENDING.md) → [ARCHITECTURE.md](architecture/ARCHITECTURE.md) → [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 改 UI / 文案 | [DESIGN_SYSTEM.md](architecture/DESIGN_SYSTEM.md) → [JAPANESE_UI_TERMINOLOGY.md](architecture/JAPANESE_UI_TERMINOLOGY.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 接元数据 / 在线来源 | [METADATA.md](guides/METADATA.md) → [DECISIONS.md](architecture/DECISIONS.md) §4 |

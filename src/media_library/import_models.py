@@ -5,15 +5,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from .library import (
-    LibraryError,
-    RootScanResult,
-)
-
-if TYPE_CHECKING:
-    from .errors import AppError
+from .errors import ImportPreviewCancelled as ImportPreviewCancelled
+from .errors import ImportPreviewError as ImportPreviewError
+from .library import RootScanResult
 
 
 def _path_key(path: Path | str) -> str:
@@ -109,20 +104,6 @@ _HELPER_EXE_NAMES = frozenset(
 # when an Electron-style folder has nothing else to launch (many Electron /
 # NW.js games ship only ``nw.exe`` or ``electron.exe`` at the top level).
 _RUNTIME_HOST_EXES = frozenset({"nw.exe", "electron.exe"})
-
-
-class ImportPreviewError(LibraryError):
-    """Invalid import-preview input (bad source folder, category or selection)."""
-
-    def to_app_error(self) -> AppError:
-        """Adapt this legacy failure into the unified typed error contract."""
-        from .errors import to_app_error
-
-        return to_app_error(self)
-
-
-class ImportPreviewCancelled(ImportPreviewError):
-    """The preview was stopped by the caller's optional ``cancel`` callback."""
 
 
 # --------------------------------------------------------------------------- data structures

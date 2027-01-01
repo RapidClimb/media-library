@@ -10,9 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-
-class MaintenanceError(RuntimeError):
-    """A user-facing maintenance problem (invalid target, conflict, undo, ...)."""
+from .errors import MaintenanceError as MaintenanceError
 
 
 @dataclass(frozen=True, slots=True)

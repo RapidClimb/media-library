@@ -25,10 +25,10 @@ from .filesystem import directory_stat, regular_file_stat, walk_without_links
 from .library.models import IGNORED_NAMES, item_is_missing
 from .search_index import (
     TEXT_SHORT_TABLE,
-    bigram_tokens,
     ensure_text_short_index,
     query_plan,
 )
+from .search_sql import bigram_tokens
 from .text_sources import (
     MAX_SOURCES_PER_ITEM,
     SourceTooLarge,

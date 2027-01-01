@@ -31,7 +31,7 @@ build = [
 ]
 
 [project.scripts]
-media-library = "media_library.app:main"
+media-library = "media_library.gui:main"
 
 [project.urls]
 Homepage = "https://github.com/RapidClimb/media-library"

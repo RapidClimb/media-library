@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .database import Database
+from .errors import OperationJournalError as OperationJournalError
 
 logger = logging.getLogger(__name__)
 
@@ -47,10 +48,6 @@ _SECRET_TEXT_PATTERN = re.compile(
     r"(\s*[:=]\s*)(\S+)"
 )
 _URL_CREDENTIAL_PATTERN = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")
-
-
-class OperationJournalError(RuntimeError):
-    """An operation journal transition or payload was rejected."""
 
 
 @dataclass(frozen=True, slots=True)

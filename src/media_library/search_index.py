@@ -23,6 +23,10 @@ from dataclasses import dataclass
 
 from .cache_contract import METADATA_SEARCH_CACHE_VERSION, METADATA_SEARCH_SHORT_CACHE_VERSION
 from .database import Database
+from .search_sql import BIGRAM_SQL_FUNCTION as BIGRAM_SQL_FUNCTION
+from .search_sql import bigram_tokens as bigram_tokens
+from .search_sql import is_cjk_bigram
+from .search_sql import register_sql_functions as register_sql_functions
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +146,6 @@ TEXT_SHORT_VERSION = METADATA_SEARCH_SHORT_CACHE_VERSION
 TEXT_SHORT_VERSION_KEY = "library_text_search_short_version"
 SHORT_TABLE = "library_search_short"
 TEXT_SHORT_TABLE = "library_text_search_short"
-_BIGRAM_SQL_FUNCTION = "ml_search_bigrams"
 
 _CREATE_SHORT_TABLE_SQL = (
     f"CREATE VIRTUAL TABLE IF NOT EXISTS {SHORT_TABLE} USING fts5("
@@ -157,44 +160,6 @@ class SearchPlan:
 
     trigram: str | None
     short_tokens: tuple[str, ...]
-
-
-def _is_cjk_char(char: str) -> bool:
-    code = ord(char)
-    return (
-        0x3005 <= code <= 0x3007  # 々 〆 〇
-        or 0x3040 <= code <= 0x30FF  # hiragana + katakana
-        or 0x3400 <= code <= 0x4DBF  # CJK extension A
-        or 0x4E00 <= code <= 0x9FFF  # CJK unified ideographs
-        or 0xF900 <= code <= 0xFAFF  # CJK compatibility ideographs
-    )
-
-
-def _is_cjk_bigram(token: str) -> bool:
-    return len(token) == 2 and all(_is_cjk_char(char) for char in token)
-
-
-def bigram_tokens(text: str) -> str:
-    """Return space separated overlapping bigrams of CJK runs in *text*."""
-    if not text:
-        return ""
-    tokens: list[str] = []
-    run: list[str] = []
-    for char in text.casefold():
-        if _is_cjk_char(char):
-            run.append(char)
-            continue
-        if len(run) >= 2:
-            tokens.extend(run[index] + run[index + 1] for index in range(len(run) - 1))
-        run.clear()
-    if len(run) >= 2:
-        tokens.extend(run[index] + run[index + 1] for index in range(len(run) - 1))
-    return " ".join(tokens)
-
-
-def register_sql_functions(connection: sqlite3.Connection) -> None:
-    """Register the bigram SQL helper once per :class:`Database` connection."""
-    connection.create_function(_BIGRAM_SQL_FUNCTION, 1, bigram_tokens, deterministic=True)
 
 
 def _create_short_table(connection: sqlite3.Connection) -> None:
@@ -241,7 +206,7 @@ def _rebuild_short_table(connection: sqlite3.Connection) -> None:
     connection.execute(f"DELETE FROM {SHORT_TABLE}")
     connection.execute(
         f"INSERT INTO {SHORT_TABLE}(entity_type, entity_id, tokens) "
-        f"SELECT entity_type, entity_id, {_BIGRAM_SQL_FUNCTION}(text) FROM library_search"
+        f"SELECT entity_type, entity_id, {BIGRAM_SQL_FUNCTION}(text) FROM library_search"
     )
 
 
@@ -289,7 +254,7 @@ def _sync_short_entities(
             )
         connection.execute(
             f"INSERT INTO {SHORT_TABLE}(entity_type, entity_id, tokens) "
-            f"SELECT entity_type, entity_id, {_BIGRAM_SQL_FUNCTION}(text) "
+            f"SELECT entity_type, entity_id, {BIGRAM_SQL_FUNCTION}(text) "
             f"FROM library_search WHERE entity_type = ? AND entity_id IN ({placeholders})",
             [entity_type, *ids],
         )
@@ -432,7 +397,7 @@ def rebuild_text_short_index(connection: sqlite3.Connection) -> None:
     connection.execute(f"DELETE FROM {TEXT_SHORT_TABLE}")
     connection.execute(
         f"INSERT INTO {TEXT_SHORT_TABLE}(source_id, item_id, chunk_rowid, tokens) "
-        f"SELECT source_id, item_id, rowid, {_BIGRAM_SQL_FUNCTION}(text) "
+        f"SELECT source_id, item_id, rowid, {BIGRAM_SQL_FUNCTION}(text) "
         f"FROM library_text_search"
     )
     mark_text_short_index_ready(connection)
@@ -502,7 +467,7 @@ def query_plan(text: str) -> SearchPlan | None:
     for token in tokens:
         if len(token) >= 3:
             long_tokens.append(token)
-        elif _is_cjk_bigram(token):
+        elif is_cjk_bigram(token):
             short_tokens.append(token.casefold())
         else:
             return None

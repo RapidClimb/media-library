@@ -1,6 +1,6 @@
 # 已确认的产品与技术决策
 
-> 记录已经与已确认的范围与技术边界，后续迭代不应悄然偏离。更新于 2026-12-25（补充 N-13 重复 / 相似图片成对决策流落地口径与 N-12 游戏包落地口径；2026-12-24 记录 N-04 / N-12 会话内撤销白名单扩展与发布图范围拍板；2026-12-23：v1.17.1 已发布并包含 N-01 图片查看器；代码签名决定不签名；UI 信息架构与体验工程约定修订）。
+> 记录已经与已确认的范围与技术边界，后续迭代不应悄然偏离。更新于 2026-12-25（补充 N-13 重复 / 相似图片成对决策流落地口径与 N-12 游戏包落地口径；2026-12-24 记录 N-04 / N-12 会话内撤销白名单扩展与发布图范围拍板；2026-12-23：v1.17.1 已发布并包含 N-01 图片查看器；代码签名决定不签名；UI 信息架构与体验工程约定修订）；2027-01-01 补充 §33 分层解耦与依赖守卫。
 
 ## 1. 产品范围
 
@@ -246,7 +246,7 @@
 ## 30. 全屏运行态徽标与独立解析 worker（2026-12-29，F-16 / W1）
 
 - **F-16（`cabfd2a`）**：`GameFullscreenCard` 运行中徽标背景取 `selected_bg`、前景取 `title_selected`，非运行态取 `offline_bg` / `offline_text`，消除原 active / inactive 同色分支；保留 `active` 构造参数与 `set_active()`、状态文本、几何、焦点 / 点击逻辑与无障碍名称。`test_game_fullscreen.py` 新增浅 / 深主题 active 与非 active 徽标背景像素断言。
-- **W1 进程模型与协议**：新增 `media_worker.py`（独立子进程，`sys.executable -m media_library.media_worker`；冻结态经 `app.main` 识别 `--media-worker` 使用同一可执行文件）、`media_worker_client.py`（`MediaWorkerClient` 长生命周期子进程、互斥请求、版本化 4 字节长度前缀 JSON 帧、请求 1 MiB / 响应 16 MiB 上限、30s 可覆盖超时、超时 / 退出 kill 并在下一次请求重启、Windows `CREATE_NO_WINDOW`、白名单环境变量不含代理 / 凭据）与 `media_parse.py`（窄门面与默认客户端关闭钩子）。worker 只接受允许操作（`ping` / `load_book` / `extract_source` / `read_comic_page` / `probe_comic_pages` / `render_thumbnail` / `parse_local_media`）与绝对存在的媒体路径，不写文件、不联网、不读配置 / 凭据；错误映射回 `ReaderError` / `SourceTooLarge` / `SourceUnsupported` 等既有类型。
+- **W1 进程模型与协议**：新增 `media_worker.py`（独立子进程，`sys.executable -m media_library.media_worker`；冻结态经 `gui.main` 识别 `--media-worker` 使用同一可执行文件；原 `app.main`，2027-01-01 拆出 Qt 入口，见 §33）、`media_worker_client.py`（`MediaWorkerClient` 长生命周期子进程、互斥请求、版本化 4 字节长度前缀 JSON 帧、请求 1 MiB / 响应 16 MiB 上限、30s 可覆盖超时、超时 / 退出 kill 并在下一次请求重启、Windows `CREATE_NO_WINDOW`、白名单环境变量不含代理 / 凭据）与 `media_parse.py`（窄门面与默认客户端关闭钩子）。worker 只接受允许操作（`ping` / `load_book` / `extract_source` / `read_comic_page` / `probe_comic_pages` / `render_thumbnail` / `parse_local_media`）与绝对存在的媒体路径，不写文件、不联网、不读配置 / 凭据；错误映射回 `ReaderError` / `SourceTooLarge` / `SourceUnsupported` 等既有类型。
 - **W1 接入与边界**：`ReaderDialog` 首次书籍加载与 `text_index` 文本抽取走隔离门面（保留 `text_index.extract_source` 显式测试补丁 seam）；`ThumbnailCache` 缩略图生成改为 worker 返回有界 JPEG 字节后由父进程写缓存；`LocalMetadataService` 的漫画归档 / EPUB / 音频文件候选解析走 worker；漫画页读取与探测 helper 提供隔离 API。`packaging/media_library.spec` 增加 worker 隐藏导入。进程隔离用于崩溃 / 卡死 / 内存回收，不是权限沙箱；剩余直接解析入口（图片查看 / 对比直接 Decode、QtPdf 视图与重复页扫描、主进程内已受限的 NFO / ComicInfo / LRC 字节解析）与理由记录于 `SECURITY.md` 与 `SECURITY_MODEL.md`，R-17 继续跟踪该边界。新增 `tests/test_media_worker.py` 8 项覆盖帧校验、未知 op / 版本、绝对路径校验、解析一致性、并发、worker 被杀重启、超时 kill、启动失败、缩略图与冻结入口；不改 schema / locale / 源码版本。（初始实现边界；后续补完与残余入口审计见 §31。）
 - **验证与边界**：定向 worker / 阅读器 / 索引 / 本地元数据 / 缩略图相关测试通过（`-W error`、离屏）；Ruff / mypy / `repo_metrics` / 架构 / release / version / hygiene 通过；未 push / tag / Release，既有风险状态不变。
 
@@ -264,3 +264,19 @@
 - **Worker 协议与进程池**：协议已升级为 v2 JSON 控制头 + 二进制尾帧（业务预算与传输控制头分离，透明通道统一无损 PNG 回传，不再使用 §30 初始实现的 16 MiB 一刀切响应帧与白底 JPEG 回退）；进程池采用 2 槽 worker lane（独立写锁、按 request_id 分发、协作取消与分槽超时重启），stdin 关闭与帧写入互斥。
 - **恢复与凭据状态**：R-01、R-03～R-06、R-13、R-15、R-16 已修复关闭（本地提交未 push）——持久回滚快照与启动中断自动回滚、全表内容摘要核验、单库恢复 Journal、导出对账、对话框任务迁 `TaskScope`、凭据失败迁移立即剥离磁盘明文均生效；已 `done` 恢复增加 `applied` 标记幂等保护不被重启误回滚，恢复入口加跨进程互斥锁防多实例并发交叉操作。
 - **Actions 引用策略更新**：覆盖 N3（2026-12-28）“Actions 维持 major tag”的当时策略——GitHub Actions 现全部按 40 位 commit SHA 固定并保留 `# v7` 注释供 Dependabot 周检（R-16 closed）。当前 `accepted` 仅剩 R-02、R-11，`open` 仅 R-10、R-27（绑定 V2～V4）。
+
+## 33. 分层解耦与依赖守卫（2027-01-01）
+
+- **入口分层**：新增 `gui.py` 作为唯一 Qt 桌面入口，承载 `main()` 与 `--media-worker` / `--self-check` 分发；`app.py` 改为无 UI 的组合根（`bootstrap()` / `AppContext` / 五段 wiring / `release_instance_lock()`），单实例锁的 `QLockFile` 仅在 `bootstrap(single_instance=True)` 时按需导入。`__main__.py`、`pyproject.toml` 的 console script、`packaging/entry.py` 与 worker 入口测试改指 `gui.main`。核心 `playback/` 不再携带开发用验证窗口：原 `playback/lab.py` 迁至 `scripts/playback_lab.py`，核心包与安装包不包含该手工 UI，`format_clock` 文本测试改从 `ui.formatting` 导入。
+
+- **错误合同叶子**：`LibraryError`、`ImportPreviewError`、`ImportPreviewCancelled`、`BackupError`、`MoveError`、`MaintenanceError`、`OperationJournalError`、`ReaderError`、`UpdateCheckError` 统一在 `errors.py` 定义，原领域模块（`library.models`、`import_models`、`backup`、`moving`、`maintenance_common`、`operation_journal`、`reader_models`、`update_check`）保留名称重导出；`errors._classify_legacy_error` 移除 8 个领域模块的函数内导入，旧异常类型、字符串与 `.to_app_error()` 保持兼容。
+
+- **基础设施与搜索叶子**：新增 `search_sql.py` 承载 CJK bigram SQL 函数与连接注册，`database.py` 直接导入该叶子，不再延迟导入 `search_index`；`search_index.py` 保留 `bigram_tokens` / `register_sql_functions` 重导出，`text_index.py` 直接使用叶子。`portable_metadata.py` 的 `BackupError` 改从 `errors` 导入，解除与 `backup` 的双向引用。
+
+- **worker / reader 边界**：新增 `worker_results.py` 承载 `deserialize_book` 纯解码，`media_worker_client` 不再导入 `media_worker`，`media_worker` 保留兼容重导出；`ComicArchiveLimits`、`ComicProbeResult` 及归档预算常量移入共享 `reader_models.py`（`reader_comic.py` 与 `reader.py` 重导出旧路径），客户端与 `media_parse` 不再导入漫画实现；新增 `pdf_issue.py` 叶子承载 PDF 加密标记检测与 issue 原语，`worker_pdf` 不再导入 `duplicate_pages`。`backup` 仍可调用 `portable_metadata` 与 `search_index`，方向保持单向。
+
+- **守卫与文档**：`scripts/check_architecture.py --check` 新增 `dependency_layer_violations`，强制导入时依赖无环、仅 `ui/**` 与 `gui.py` 可导入 UI（含延迟 / 类型导入）、仅 `__main__.py` 可导入 `gui`、`errors` / `pdf_issue` / `search_sql` / `worker_results` / `database` 叶子合同与 worker 边界；`tests/test_architecture_guard.py` 新增正负例覆盖。依赖规则、解耦清单与剩余 UI 内部环记录于 [DEPENDENCIES.md](DEPENDENCIES.md)，并在 ARCHITECTURE / PROJECT_MAP / EXTENDING / 根 README / 文档索引中链接。
+
+- **结果**：模块导入时运行时 SCC 保持 0；完整图（含 `TYPE_CHECKING` 与函数内延迟导入）非 UI SCC 由 3 个（96 混合、26 核心、2 `database`/`search_index`）降为 **0**，剩余 5 个 SCC 全部在 `ui/` 内（7 / 4 / 3 / 2 / 2 模块）；非 UI 模块对 UI 的直接导入边由 7 条（`app.py` 2、`playback/lab.py` 5）降为 **2 条，且仅来自 `gui.py`**；`errors` 对领域模块的反向导入由 8 个降为 0。`ui/` 中仍存在 33 个模块仅在 `TYPE_CHECKING` 下引用 `app.AppContext`，为有意保留的类型耦合。
+
+- **验证与边界**：4 分片全量 **2251 executed / 2247 passed / 4 skipped / 0 failed**（`-W error`，249.0 秒，分支覆盖率 **86.7790%**；固定 4 skip 为 symlink / POSIX FIFO 环境项），`coverage_trend.py --require-all-services` exit 0；Ruff check / format（582 files）、mypy（304 source files）、repo_metrics（304 / 169 / 208）、架构守卫、发布元数据 1.17.3、仓库卫生（627 tracked）、文档与契约测试 59 passed；无头 `import media_library.app` 不加载 `ui` / `PySide6.QtWidgets`，`scripts/playback_lab.py --help` 冒烟通过。定向回归含错误合同、短词索引、worker（含 `--self-check` 分发）、漫画预算、重复页、便携元数据、引导与新增架构守卫负例测试。证据在 `.local/v1.17.3/ad/` 与 `.local/v1.17.3/evidence/architecture-2027-01-01/`（未提交）。不改数据库 schema、设置 / 界面状态 schema、locale、版本号、CI 必需 job 或公开导入路径；未 push / tag / Release，未重建冻结产物。既有冻结资产仍不对应当前 HEAD，**R-38 继续 open**，须另行授权重建并重跑完整 V3。

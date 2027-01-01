@@ -82,7 +82,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 ## 项目文档
 
 - [当前状态与发布快照](docs/STATUS.md) · [文档总索引](docs/README.md)
-- [项目架构](docs/architecture/ARCHITECTURE.md) · [设计系统](docs/architecture/DESIGN_SYSTEM.md) · [源码扩展指南](docs/architecture/EXTENDING.md) · [产品与技术决策](docs/architecture/DECISIONS.md) · [安全模型与信任边界](docs/architecture/SECURITY_MODEL.md)
+- [项目架构](docs/architecture/ARCHITECTURE.md) · [模块依赖与分层解耦](docs/architecture/DEPENDENCIES.md) · [设计系统](docs/architecture/DESIGN_SYSTEM.md) · [源码扩展指南](docs/architecture/EXTENDING.md) · [产品与技术决策](docs/architecture/DECISIONS.md) · [安全模型与信任边界](docs/architecture/SECURITY_MODEL.md)
 - [项目文件地图](docs/reference/PROJECT_MAP.md) · [性能基准](docs/reference/BENCHMARK.md) · [第三方组件与许可](docs/reference/THIRD_PARTY.md)
 - [元数据指南](docs/guides/METADATA.md) · [打包与自检](docs/guides/PACKAGING.md) · [代码签名评估](docs/guides/CODE_SIGNING.md)
 - [开发与贡献指南](CONTRIBUTING.md) · [更新日志](docs/CHANGELOG.md) · [路线图](docs/ROADMAP.md) · [日语 UI 术语](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)

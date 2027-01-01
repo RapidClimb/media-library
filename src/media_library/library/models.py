@@ -8,16 +8,13 @@ from pathlib import Path
 from ..categories import CATEGORY_FOLDER_NAMES as CATEGORY_FOLDER_NAMES
 from ..categories import CATEGORY_ORDER as CATEGORY_ORDER
 from ..categories import FOLDER_CATEGORIES as FOLDER_CATEGORIES
+from ..errors import LibraryError as LibraryError
 from ..path_identity import extension_key
 
 IGNORED_NAMES = frozenset({"thumbs.db", "desktop.ini", "system volume information", "$recycle.bin"})
 IGNORED_SIDECAR_EXTENSIONS = frozenset(
     {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".lrc"}
 )
-
-
-class LibraryError(RuntimeError):
-    """A user-facing library configuration or scanning problem."""
 
 
 class LibraryScanCancelled(LibraryError):

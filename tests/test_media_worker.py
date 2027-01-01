@@ -438,7 +438,7 @@ while True:
 def test_w902_thumbnail_and_frozen_entry_contract(tmp_path: Path) -> None:
     from PIL import Image
 
-    from media_library.app import main as app_main
+    from media_library.gui import main as gui_main
     from media_library.thumbnails import ThumbnailCache
 
     source = tmp_path / "cover.png"
@@ -465,10 +465,20 @@ def test_w902_thumbnail_and_frozen_entry_contract(tmp_path: Path) -> None:
     original = worker_module.main
     worker_module.main = lambda argv=None: calls.append(argv) or 7
     try:
-        assert app_main(["--media-worker"]) == 7
+        assert gui_main(["--media-worker"]) == 7
     finally:
         worker_module.main = original
     assert calls == [None]
+
+
+def test_frozen_self_check_entry_dispatches_before_qt(monkeypatch) -> None:
+    from media_library import selfcheck
+    from media_library.gui import main as gui_main
+
+    calls: list[str] = []
+    monkeypatch.setattr(selfcheck, "run_self_check", lambda: calls.append("self-check") or 5)
+    assert gui_main(["--self-check"]) == 5
+    assert calls == ["self-check"]
 
 
 def test_public_client_rejects_terminal_reparse_path(tmp_path: Path) -> None:

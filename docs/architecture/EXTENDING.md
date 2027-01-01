@@ -4,7 +4,7 @@
 
 > **不提供插件系统。** 本项目不加载第三方插件包，也没有公开的插件入口点。所有扩展都通过修改仓库源码、测试与三语文案完成，并服从现有质量门禁。
 
-先读：[ARCHITECTURE.md](ARCHITECTURE.md)、[DECISIONS.md](DECISIONS.md)、[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)、[TASK_BOUNDARY.md](TASK_BOUNDARY.md)、[SECURITY_MODEL.md](SECURITY_MODEL.md)、[SCHEMA_V26.md](SCHEMA_V26.md) 与 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+先读：[ARCHITECTURE.md](ARCHITECTURE.md)、[DEPENDENCIES.md](DEPENDENCIES.md)、[DECISIONS.md](DECISIONS.md)、[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)、[TASK_BOUNDARY.md](TASK_BOUNDARY.md)、[SECURITY_MODEL.md](SECURITY_MODEL.md)、[SCHEMA_V26.md](SCHEMA_V26.md) 与 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
 ## 0. 当前基线
 
@@ -18,7 +18,8 @@
   - `ui/features/shell/chrome_model.py` 与 `app_shell.py`：不可变 `ChromeAction` / `ChromeModel` 与 `AppShell`（`render_model()`、动作 / 命令转发、重译与主题刷新；U1 试点页面 `UnavailablePage` / `ImageBrowserWidget` 可注入 `chrome_shell_factory`）。
   - `ui/dialog_base.py`：`CenteredDialog` 统一对话框生命周期（`register_cleanup` / `register_timer` / `register_task`，`accept` / `reject` / `done` / `closeEvent` / `finished` / `destroyed` 幂等 LIFO 清理，单个回调失败只记日志不阻断其余清理；U4）。
 - `ui/features/common/decode_runtime.py`：应用级具名解码 `QThreadPool`（`decode_pool("image_view" | "image_compare" | "comic")` / `active_decode_threads(...)`），对话框只持取消令牌与桥，不拥有运行中的池；`ui/fulltext_search_dialog.py` 的 `_BodySearchRuntime` 以应用级池运行可取消的全文搜索任务（F-02/F-08）。
-  - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）。
+  - `errors.py` 与 `boundary_contracts.py`：`AppError` / `ErrorInfo` / `to_app_error` / `format_error_for_user` 与冻结边界 DTO（B5）；`errors.py` 同时是旧领域异常类的叶子定义处（原领域模块保留重导出）。
+  - 模块导入规则：[DEPENDENCIES.md](DEPENDENCIES.md) —— 入口分层、UI 边界、叶子合同与 worker 边界由 `scripts/check_architecture.py --check` 强制；新增模块不得让 `app.py` / 服务导入 UI；`ui/` 对 `AppContext` 的引用维持仅 `TYPE_CHECKING` 类型导入，不得新增非 UI 循环。
   - `user_data.py`：`UserDataSpec` / `USER_DATA_SPECS` 持久资产唯一清单。
   - `ui/features/theme/spec.py` / `manager.py`：不可变 `ThemeSpec` / `ThemeRegistry` / `DEFAULT_THEME_REGISTRY` / `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`，以及 U10 的 `LayoutSpec` / `BreakpointSpec` / `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 与 U12 `ThemeManager`（单一切换入口、弱引用注册 / 注销、缓存失效）；`ui/endfield.py`、`ui/theme.py`、`ui/paint_kit.py`、`ui/endfield_style.py` 保留旧主题 token 与字体 / 间距读取 API，名称统一经注册表解析，迁移模块的布局常量由 `DEFAULT_LAYOUT_SPEC` / `DEFAULT_BREAKPOINTS` 派生。
   - `tests/support/`：`TestWorld` / `AppContextBuilder` 与 `FakeExtensionFactory`（B7）；假分类 / 假 Surface / 假命令 / 假主题 / 假 error / 假服务只存在于测试支持代码，不注册生产。`tests/support/page_driver.py` 提供仅测试用的 `PageDriver` / `PageActionView` / `PageDriverError`（U2）：通过公开 `view_snapshot()` / `view_state()` 语义快照、公开 `chrome_shell` 文本 / 按钮接口、公开页面方法与公开信号驱动 / 观察页面，不暴露页面内部控件；已迁移 `test_shell_chrome.py` 的两个 U1 试点页面与新增 `test_page_driver.py`。
@@ -98,7 +99,7 @@ U1 已在 `ui/features/shell/chrome_model.py` 与 `app_shell.py` 提供不可变
 
 - `src/media_library/ui/main_window_chrome.py` / `ui/main_window_commands.py` / `ui/main_window.py`：只保留 registry 派生与兼容层，不为单个新页面增加硬编码分支或特判；跨 mixin 的新调用在 `ui/main_window_base.py` 的仅类型共享面声明。
 - 新页面模块自身（构造参数 `context, parent`，实现可选的 `SurfacePageContract` 钩子）、对应三语 × 双主题布局审计测试。
-- `app.py`（仅在需要新增服务装配时，保持 `_wire_*` 有序 wiring 与 `AppContext` 兼容）、`ui/catalog_controller.py`（复用馆藏行为时）、`docs/architecture/ARCHITECTURE.md` / `PROJECT_MAP.md` / `CHANGELOG.md`。
+- `app.py`（仅在需要新增服务装配时，保持 `_wire_*` 有序 wiring 与 `AppContext` 兼容）、`gui.py`（仅桌面入口适配，不承载服务装配）、`ui/catalog_controller.py`（复用馆藏行为时）、`docs/architecture/ARCHITECTURE.md` / `DEPENDENCIES.md` / `PROJECT_MAP.md` / `CHANGELOG.md`。
 
 **禁止**
 
@@ -339,6 +340,6 @@ git add <变更文件>
   1. 在 `media_worker.ALLOWED_OPS` 与 `handle_request` 增加白名单操作，只接受绝对路径 / 受限基本类型，校验路径长度、页名、上限值与输出大小；不得接受任意代码、表达式、URL 或写文件路径。
   2. 在 `MediaWorkerClient` 增加带结果校验的公开方法，并在 `media_parse.py` 暴露门面；错误保留 `ReaderError` / `SourceTooLarge` / `SourceUnsupported` 等既有类型，父进程负责脱敏与 UI 反馈。
   3. 协议是 4 字节大端长度前缀 + UTF-8 JSON（请求 ≤ 1 MiB、响应 ≤ 16 MiB），带 `protocol_version`、`request_id`、`op`、`params`；不要回传无上限 blob，临时文件只能由父进程写入其缓存目录。
-  4. 冻结入口：开发态 `python -m media_library.media_worker`，冻结态 `MediaLibrary --media-worker`（`app.main` 在创建 QApplication 前识别）；新增模块必须加入 `packaging/media_library.spec` hiddenimports。
+  4. 冻结入口：开发态 `python -m media_library.media_worker`，冻结态 `MediaLibrary --media-worker`（`gui.main` 在创建 QApplication 前识别；原 `app.main` 已拆出为独立 Qt 入口）；新增模块必须加入 `packaging/media_library.spec` hiddenimports。
   5. 测试：协议 / 版本 / 未知 op / 超限 / 路径校验、超时 kill 与崩溃后重启、并发、输出预算、与直调解析结果一致性；worker 是崩溃 / 资源隔离边界，不是 OS 权限沙箱，不得宣称安全沙箱。现有白名单操作：`ping` / `load_book` / `extract_source` / `read_comic_page` / `probe_comic_pages` / `render_thumbnail` / `parse_local_media` / `decode_image` / `image_dhash` / `scan_pages` / `pdf_probe` / `pdf_render_page` / `normalize_cover` / `bookmark_icon` / `read_lrc`；`parse_local_media` 支持 `nfo_file` / `comicinfo_file` / `lrc_file` 等 kind。
   6. 不迁移范围：仅用户不可信媒体走 worker；网络提供方响应字节、自检合成内置资源、派生缓存读取与应用自有备份 / 导出 ZIP 可留在主进程，但须在 `SECURITY.md` 写明理由与输入上限。

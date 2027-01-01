@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from media_library.playback.lab import format_clock
+from media_library.ui.formatting import format_clock
 
 
 def test_format_clock() -> None:

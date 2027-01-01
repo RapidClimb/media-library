@@ -1,9 +1,12 @@
-"""B7 architecture guard: UI boundaries, mixins, private refs, contracts, categories.
+"""B7 architecture guard: UI boundaries, mixins, private refs, contracts, dependencies.
 
 Run with ``--check`` in CI and locally.  ``--write-baseline`` serializes the
 current readable baseline to ``scripts/architecture_baseline.json``; the
 baseline may only shrink over time.  Private test references are stored in this
-single baseline file so U11 can reuse the same source of truth.
+single baseline file so U11 can reuse the same source of truth.  Dependency
+checks keep the import-time graph acyclic, keep UI imports behind ``ui/`` and
+``gui.py``, and pin the shared leaf contracts described in
+``docs/architecture/DEPENDENCIES.md``.
 """
 
 from __future__ import annotations
@@ -453,6 +456,260 @@ def rendering_layer_violations(ui_dir: Path) -> list[str]:
     return violations
 
 
+def _package_modules(package_dir: Path) -> dict[str, Path]:
+    """Map fully qualified module names under *package_dir* to their files."""
+    package = package_dir.name
+    modules: dict[str, Path] = {}
+    for path in sorted(package_dir.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        parts = list(path.relative_to(package_dir).with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        name = ".".join([package, *parts]) if parts else package
+        modules[name] = path
+    return modules
+
+
+def _is_type_checking_test(node: ast.expr) -> bool:
+    return (isinstance(node, ast.Name) and node.id == "TYPE_CHECKING") or (
+        isinstance(node, ast.Attribute) and node.attr == "TYPE_CHECKING"
+    )
+
+
+def _runtime_import_nodes(tree: ast.Module) -> list[ast.Import | ast.ImportFrom]:
+    """Imports executed while a module is imported, excluding lazy/type-only ones."""
+    found: list[ast.Import | ast.ImportFrom] = []
+
+    def visit(statements: Sequence[ast.stmt]) -> None:
+        for statement in statements:
+            if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                found.append(statement)
+                continue
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if isinstance(statement, ast.If):
+                if _is_type_checking_test(statement.test):
+                    visit(statement.orelse)
+                else:
+                    visit(statement.body)
+                    visit(statement.orelse)
+                continue
+            if isinstance(statement, ast.ClassDef):
+                visit(statement.body)
+                continue
+            if isinstance(statement, (ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)):
+                visit(statement.body)
+                visit(statement.orelse)
+                continue
+            if isinstance(statement, ast.Try):
+                visit(statement.body)
+                visit(statement.orelse)
+                visit(statement.finalbody)
+                for handler in statement.handlers:
+                    visit(handler.body)
+                continue
+            if isinstance(statement, ast.Match):
+                for case in statement.cases:
+                    visit(case.body)
+
+    visit(tree.body)
+    return found
+
+
+def _import_targets(
+    module_name: str,
+    *,
+    is_package: bool,
+    node: ast.Import | ast.ImportFrom,
+    package: str,
+) -> list[str]:
+    """Return absolute module names referenced by *node*, including from-import children."""
+    targets: list[str] = []
+    if isinstance(node, ast.Import):
+        targets.extend(
+            alias.name
+            for alias in node.names
+            if alias.name == package or alias.name.startswith(package + ".")
+        )
+        return targets
+    if node.level:
+        base = module_name if is_package else module_name.rsplit(".", 1)[0]
+        parts = base.split(".")
+        upward = node.level - 1
+        if upward > len(parts):
+            return targets
+        if upward:
+            parts = parts[:-upward]
+        root = ".".join(parts)
+        if not root:
+            return targets
+        if node.module:
+            targets.append(f"{root}.{node.module}")
+        else:
+            targets.extend(f"{root}.{alias.name}" for alias in node.names if alias.name != "*")
+            return targets
+    elif node.module and (node.module == package or node.module.startswith(package + ".")):
+        targets.append(node.module)
+    else:
+        return targets
+    if node.module:
+        targets.extend(
+            f"{target}.{alias.name}"
+            for target in list(targets)
+            for alias in node.names
+            if alias.name != "*"
+        )
+    return targets
+
+
+def _longest_module_prefix(target: str, known: set[str]) -> str | None:
+    parts = target.split(".")
+    while parts:
+        candidate = ".".join(parts)
+        if candidate in known:
+            return candidate
+        parts.pop()
+    return None
+
+
+def _cyclic_components(graph: Mapping[str, set[str]]) -> list[list[str]]:
+    index: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    components: list[list[str]] = []
+    next_index = 0
+
+    def connect(node: str) -> None:
+        nonlocal next_index
+        index[node] = lowlink[node] = next_index
+        next_index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for target in sorted(graph.get(node, set())):
+            if target not in index:
+                connect(target)
+                lowlink[node] = min(lowlink[node], lowlink[target])
+            elif target in on_stack:
+                lowlink[node] = min(lowlink[node], index[target])
+        if lowlink[node] != index[node]:
+            return
+        component: list[str] = []
+        while True:
+            member = stack.pop()
+            on_stack.remove(member)
+            component.append(member)
+            if member == node:
+                break
+        if len(component) > 1 or node in graph.get(node, set()):
+            components.append(sorted(component))
+
+    for module in sorted(graph):
+        if module not in index:
+            connect(module)
+    return components
+
+
+def dependency_layer_violations(package_dir: Path) -> list[str]:
+    """Enforce import-time acyclicity and the core/UI boundary.
+
+    * Module-level/runtime imports (excluding ``TYPE_CHECKING`` and local imports)
+      must form a DAG.
+    * Only ``ui/`` and the ``gui`` launcher may import ``media_library.ui``;
+      the headless composition root and every service stay UI-free, even for
+      lazy and type-only imports.  Only ``__main__`` may import ``gui``.
+    * ``errors``, ``pdf_issue`` and ``search_sql`` are leaf contracts (stdlib
+      only); ``worker_results`` may only use ``reader_models``; ``database``
+      may depend only on ``schema_migrations`` and ``search_sql``.
+    * The parent-side worker client and PDF worker helpers may not import the
+      worker process entry or higher-level page services.
+    """
+    violations: list[str] = []
+    if not package_dir.is_dir():
+        return [f"missing source package: {package_dir}"]
+    package = package_dir.name
+    modules = _package_modules(package_dir)
+    known = set(modules)
+    graph: dict[str, set[str]] = {name: set() for name in modules}
+    ui_prefix = f"{package}.ui"
+    leaf_rules: dict[str, set[str]] = {
+        f"{package}.errors": set(),
+        f"{package}.pdf_issue": set(),
+        f"{package}.search_sql": set(),
+        f"{package}.worker_results": {f"{package}.reader_models"},
+        f"{package}.database": {
+            f"{package}.schema_migrations",
+            f"{package}.search_sql",
+        },
+    }
+    forbidden_internal: dict[str, set[str]] = {
+        f"{package}.media_worker_client": {
+            f"{package}.media_worker",
+            f"{package}.reader_comic",
+        },
+        f"{package}.worker_pdf": {f"{package}.duplicate_pages"},
+    }
+    gui_module = f"{package}.gui"
+    main_module = f"{package}.__main__"
+
+    for module_name, path in modules.items():
+        try:
+            tree = _parse_tree(path)
+        except (OSError, SyntaxError) as exc:
+            violations.append(f"{path.name}: could not parse: {exc}")
+            continue
+        is_package = path.name == "__init__.py"
+        relative = path.relative_to(package_dir).as_posix()
+        all_targets: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                all_targets.extend(
+                    _import_targets(module_name, is_package=is_package, node=node, package=package)
+                )
+        is_ui_module = module_name == ui_prefix or module_name.startswith(ui_prefix + ".")
+        launcher = f"{package}.gui"
+        if not is_ui_module and module_name != launcher:
+            for target in sorted(set(all_targets)):
+                if target == ui_prefix or target.startswith(ui_prefix + "."):
+                    violations.append(
+                        f"{relative}: only ui/ and gui.py may import the UI layer: {target}"
+                    )
+        if module_name != main_module:
+            for target in sorted(set(all_targets)):
+                if _longest_module_prefix(target, known) == gui_module:
+                    violations.append(
+                        f"{relative}: only __main__.py may import the desktop launcher gui"
+                    )
+        allowed_leaf = leaf_rules.get(module_name)
+        if allowed_leaf is not None:
+            for target in sorted(set(all_targets)):
+                resolved = _longest_module_prefix(target, known)
+                if resolved and resolved != module_name and resolved not in allowed_leaf:
+                    violations.append(
+                        f"{relative}: {module_name.rsplit('.', 1)[-1]} must stay a leaf; "
+                        f"unexpected internal import: {resolved}"
+                    )
+        forbidden = forbidden_internal.get(module_name)
+        if forbidden:
+            for target in sorted(set(all_targets)):
+                resolved = _longest_module_prefix(target, known)
+                if resolved in forbidden:
+                    violations.append(f"{relative}: forbidden internal dependency: {resolved}")
+        for node in _runtime_import_nodes(tree):
+            for target in _import_targets(
+                module_name, is_package=is_package, node=node, package=package
+            ):
+                resolved = _longest_module_prefix(target, known)
+                if resolved and resolved != module_name:
+                    graph[module_name].add(resolved)
+
+    for component in _cyclic_components(graph):
+        names = ", ".join(component[:8]) + (" …" if len(component) > 8 else "")
+        violations.append(f"runtime import cycle detected ({len(component)} modules): {names}")
+    return violations
+
+
 def contract_violations(src_dir: Path) -> list[str]:
     """Public error/DTO modules must stay Qt-free with frozen/slots dataclasses."""
     violations: list[str] = []
@@ -662,6 +919,7 @@ def check_architecture(
     violations.extend(controller_layer_violations(ui_dir))
     violations.extend(feature_slice_violations(ui_dir))
     violations.extend(rendering_layer_violations(ui_dir))
+    violations.extend(dependency_layer_violations(src_dir))
     violations.extend(contract_violations(src_dir))
     violations.extend(category_violations(root))
     return violations

@@ -27,6 +27,10 @@ from .image_plugins import register_image_plugins
 from .library import LibraryService
 from .media_files import IMAGE_EXTENSIONS
 from .path_identity import extension_key, natural_key
+from .pdf_issue import ISSUE_ENCRYPTED as ISSUE_ENCRYPTED
+from .pdf_issue import ISSUE_UNREADABLE as ISSUE_UNREADABLE
+from .pdf_issue import _FileIssue as _FileIssue
+from .pdf_issue import _pdf_contains_encrypt_marker as _pdf_contains_encrypt_marker
 from .reader import COMIC_EXTENSIONS, PDF_EXTENSIONS, discover_readable_files
 
 logger = logging.getLogger(__name__)
@@ -36,11 +40,9 @@ PAGE_FORMAT_PDF = "pdf"
 
 ISSUE_CORRUPT = "corrupt"
 ISSUE_EMPTY = "empty"
-ISSUE_ENCRYPTED = "encrypted"
 ISSUE_LIMIT = "limit"
 ISSUE_TOO_LARGE = "too_large"
 ISSUE_UNAVAILABLE = "unavailable"
-ISSUE_UNREADABLE = "unreadable"
 
 THUMB_SIZE = 16
 HASH_SIZE = 8
@@ -154,14 +156,6 @@ class _FileScan:
     pages: list[_ScannedPage]
     blank_pages: int
     issues: list[DuplicatePageIssue]
-
-
-class _FileIssue(Exception):
-    """A file-level problem that is reported instead of aborting the scan."""
-
-    def __init__(self, kind: str) -> None:
-        super().__init__(kind)
-        self.kind = kind
 
 
 class _ScanCancelled(Exception):
@@ -691,22 +685,6 @@ def _dedupe_issues(issues: list[DuplicatePageIssue]) -> list[DuplicatePageIssue]
         seen.add(key)
         result.append(issue)
     return result
-
-
-def _pdf_contains_encrypt_marker(path: Path) -> bool:
-    overlap = b""
-    try:
-        with path.open("rb") as handle:
-            while True:
-                chunk = handle.read(1024 * 1024)
-                if not chunk:
-                    return False
-                data = overlap + chunk
-                if b"/Encrypt" in data:
-                    return True
-                overlap = data[-16:]
-    except OSError:
-        raise _FileIssue(ISSUE_UNREADABLE) from None
 
 
 def _pdf_render_size(width_pt: float, height_pt: float) -> tuple[int, int]:
