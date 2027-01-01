@@ -938,7 +938,24 @@ class MainWindow(
     def close_after_restore(self) -> None:
         """Close after a completed restore without recording pre-restore sessions."""
         self._restore_restart_requested = True
+        timer = getattr(self, "_restore_quit_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._force_quit_after_restore)
+            self._restore_quit_timer = timer
+        # A cooperative shutdown should finish quickly; do not leave the stale
+        # session running forever if a background task refuses to stop.
+        timer.start(1500)
         self.close()
+
+    def _force_quit_after_restore(self) -> None:
+        if not self._restore_restart_requested or not self.isVisible():
+            return
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            logger.warning("Quitting after restore because background tasks did not stop")
+            app.quit()
 
     def _retry_close_after_tasks(self) -> None:
         """Retry closing after cooperative background work had time to stop."""

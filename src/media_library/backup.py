@@ -1773,17 +1773,15 @@ class BackupService:
         self._validate_database(snapshot)
         source_connection = sqlite3.connect(str(snapshot))
         try:
-            # The live file may be a failed restore of an older schema whose
-            # migration is exactly what failed.  Database.connect() would run
-            # that migration again and prevent us from overwriting the file
-            # with the pre-restore snapshot that still needs to win.
+            # Restore the exact pre-restore schema.  Startup initialization
+            # runs migrations after recovery; doing them here would make an
+            # older valid snapshot impossible to verify against its own copy.
             destination = sqlite3.connect(str(self.database.path), timeout=5.0)
             try:
                 destination.row_factory = sqlite3.Row
                 destination.execute("PRAGMA foreign_keys = ON")
                 destination.execute("PRAGMA busy_timeout = 5000")
                 source_connection.backup(destination)
-                apply_migrations(destination, MIGRATIONS)
             finally:
                 destination.close()
         finally:
@@ -1830,12 +1828,16 @@ class BackupService:
             self._validate_database(live)
             if self._schema_version(live) != self._schema_version(snapshot):
                 return False
-            live_connection = self.database.connect()
+            # Raw connections on both sides: Database.connect() would migrate
+            # an older-than-current restored snapshot before the digest check.
+            live_connection = sqlite3.connect(str(live), timeout=5.0)
+            live_connection.row_factory = sqlite3.Row
             try:
                 live_digest = _connection_logical_digest(live_connection)
             finally:
                 live_connection.close()
             snapshot_connection = sqlite3.connect(str(snapshot))
+            snapshot_connection.row_factory = sqlite3.Row
             try:
                 snapshot_digest = _connection_logical_digest(snapshot_connection)
             finally:

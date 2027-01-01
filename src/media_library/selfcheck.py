@@ -6,12 +6,12 @@ import json
 import platform
 import sys
 import traceback
+from collections.abc import Callable
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 
 from . import __version__
-from .app import AppInstanceError, bootstrap, release_instance_lock
 from .image_decode import open_image_bounded
 from .image_plugins import register_image_plugins
 
@@ -49,17 +49,22 @@ def run_self_check() -> int:
     }
     paths = None
     lock_acquired = False
+    release_lock: Callable[[], None] | None = None
     checks: dict[str, object] = {}
     try:
-        from .i18n import SUPPORTED_LANGUAGES, Translator, load_catalogs
         from .paths import AppPaths
+
+        paths = AppPaths.discover()
+        paths.ensure_writable()
+        from .app import AppInstanceError, bootstrap, release_instance_lock
+
+        release_lock = release_instance_lock
+        from .i18n import SUPPORTED_LANGUAGES, Translator, load_catalogs
         from .playback import runtime
         from .settings import SETTINGS_SCHEMA_VERSION
         from .tasks import PendingTaskStore
         from .user_data import USER_DATA_SPECS, user_data_spec, validate_user_data_specs
 
-        paths = AppPaths.discover()
-        paths.ensure_writable()
         try:
             context = bootstrap(paths.home, console_log=False, single_instance=True)
         except AppInstanceError:
@@ -182,19 +187,20 @@ def run_self_check() -> int:
         report["traceback"] = traceback.format_exc()
         checks["exception"] = report["error"]
         report["checks"] = checks
+    try:
+        report_path: Path | None = None
+        if paths is not None:
+            report_path = paths.data_dir / "self-check.json"
+            try:
+                report_path.write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError as exc:
+                report["report_write_error"] = str(exc)
+                report["ok"] = False
+        report["report_path"] = str(report_path) if report_path is not None else None
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report.get("ok") else 1
     finally:
-        if lock_acquired:
-            release_instance_lock()
-    report_path: Path | None = None
-    if paths is not None:
-        report_path = paths.data_dir / "self-check.json"
-        try:
-            report_path.write_text(
-                json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-        except OSError as exc:
-            report["report_write_error"] = str(exc)
-            report["ok"] = False
-    report["report_path"] = str(report_path) if report_path is not None else None
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report.get("ok") else 1
+        if lock_acquired and release_lock is not None:
+            release_lock()

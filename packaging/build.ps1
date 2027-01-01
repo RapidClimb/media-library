@@ -64,6 +64,8 @@ $workDir = Join-Path $projectRoot 'build\pyinstaller'
 $appDir = Join-Path $distDir 'MediaLibrary'
 $installerDir = Join-Path $distDir 'installer'
 $spec = Join-Path $PSScriptRoot 'media_library.spec'
+$portableZip = $null
+$installer = $null
 
 $env:MEDIA_LIBRARY_PROJECT_ROOT = $projectRoot
 
@@ -124,7 +126,7 @@ foreach ($licenseSpec in @(
     $sourceDirty = 'true'
     if ($sourceCommitExit -eq 0 -and $sourceCommit -match '^[0-9a-f]{40}$') {
         $dirtyLines = @(
-            & git -C $projectRoot status --porcelain --untracked-files=no 2>$null |
+            & git -C $projectRoot status --porcelain --untracked-files=all 2>$null |
                 Where-Object { $_ }
         )
         if ($LASTEXITCODE -eq 0) {
@@ -207,4 +209,32 @@ if (-not $SkipInstaller) {
     Write-Host "Installer: $installer"
 }
 
+$manifest = [ordered]@{
+    schema = 1
+    version = $version
+    source_commit = $sourceCommit
+    source_dirty = ($sourceDirty -eq 'true')
+    built_at = $builtAt
+    python = $pythonVersion
+    pyside6 = $pyside6Version
+}
+foreach ($artifact in @(
+    @{ Key = 'installer'; Path = $installer },
+    @{ Key = 'portable'; Path = $portableZip }
+)) {
+    if ($null -eq $artifact.Path) { continue }
+    $artifactItem = Get-Item -LiteralPath $artifact.Path
+    $manifest[$artifact.Key] = [ordered]@{
+        size = [int64]$artifactItem.Length
+        sha256 = (Get-FileHash -LiteralPath $artifact.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+$manifestPath = Join-Path $distDir 'build-manifest.json'
+$utf8NoBom = [Text.UTF8Encoding]::new($false)
+[IO.File]::WriteAllText(
+    $manifestPath,
+    (($manifest | ConvertTo-Json -Depth 4) + "`n"),
+    $utf8NoBom
+)
+Write-Host "Build manifest: $manifestPath"
 Write-Host "Built app folder: $appDir"

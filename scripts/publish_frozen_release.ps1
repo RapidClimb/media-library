@@ -157,6 +157,11 @@ if (
 }
 Assert-BuildProvenance -ProjectRoot $projectRoot -Record $portableRecord `
     -Version $Version -Head $head | Out-Null
+Assert-BuildManifestBinding -DistDir $DistDir -Version $Version -Provenance @{
+    version = $Version
+    source_commit = $sourceCommit
+    source_dirty = 'false'
+} | Out-Null
 
 # ---------- remote refs / CI via GitHub API ----------
 $credential = @("protocol=https`nhost=github.com`n`n" | & git credential fill 2>$null)

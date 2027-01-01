@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -64,12 +65,28 @@ def test_selfcheck_shares_gui_single_instance_lock(
     assert "already running" in report["error"].lower()
 
 
+def test_selfcheck_writes_report_when_app_import_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "self-check-home"
+    monkeypatch.setenv(ENV_HOME, str(home))
+    monkeypatch.setitem(sys.modules, "media_library.app", None)
+
+    assert run_self_check() == 1
+
+    report = json.loads((home / "data" / "self-check.json").read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert "ModuleNotFoundError" in report["error"]
+
+
 def test_build_marker_records_source_provenance() -> None:
     script = _read("packaging/build.ps1")
     assert "source_commit=$sourceCommit" in script
     assert "source_dirty=$sourceDirty" in script
     assert "rev-parse HEAD" in script
     assert "status --porcelain" in script
+    assert "--untracked-files=all" in script
+    assert "build-manifest.json" in script
 
 
 def test_publish_preflight_checks_build_provenance() -> None:
@@ -78,6 +95,7 @@ def test_publish_preflight_checks_build_provenance() -> None:
     assert "Assert-BuildProvenance" in script
     assert ".media-library-install" in script
     assert "System.IO.Compression.FileSystem" in script
+    assert "Assert-BuildManifestBinding" in script
 
 
 def test_build_requires_inno_setup_7() -> None:
@@ -217,3 +235,77 @@ def test_build_provenance_helper_accepts_docs_only_followups(tmp_path: Path) -> 
     dirty = run(docs_commit)
     assert dirty.returncode == 9, dirty.stdout + dirty.stderr
     assert "dirty" in dirty.stdout.lower()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell helper")
+def test_build_manifest_binds_installer_and_portable_hashes(tmp_path: Path) -> None:
+    helper = PROJECT_ROOT / "scripts" / "build_provenance.ps1"
+    assert helper.is_file()
+    dist = tmp_path / "dist"
+    (dist / "installer").mkdir(parents=True)
+    installer = dist / "installer" / "MediaLibrary-Setup-1.17.3.exe"
+    portable = dist / "MediaLibrary-1.17.3-portable.zip"
+    installer.write_bytes(b"installer-bytes")
+    portable.write_bytes(b"portable-bytes")
+    commit = "a" * 40
+    manifest = {
+        "schema": 1,
+        "version": "1.17.3",
+        "source_commit": commit,
+        "source_dirty": False,
+        "installer": {
+            "size": installer.stat().st_size,
+            "sha256": hashlib.sha256(installer.read_bytes()).hexdigest(),
+        },
+        "portable": {
+            "size": portable.stat().st_size,
+            "sha256": hashlib.sha256(portable.read_bytes()).hexdigest(),
+        },
+    }
+    (dist / "build-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        command = (
+            "$ErrorActionPreference='Stop'; . $env:ML_HELPER; "
+            "$record=@{ version='1.17.3'; source_commit=$env:ML_COMMIT; "
+            "source_dirty='false' }; "
+            "try { Assert-BuildManifestBinding -DistDir $env:ML_DIST "
+            "-Provenance $record -Version '1.17.3' | Out-Null; "
+            "Write-Output 'OK' } catch { "
+            "Write-Output ('REJECTED: ' + $_.Exception.Message); exit 9 }"
+        )
+        env = os.environ.copy()
+        env.update(
+            {
+                "ML_HELPER": str(helper),
+                "ML_DIST": str(dist),
+                "ML_COMMIT": commit,
+            }
+        )
+        return subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                command,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=60,
+            check=False,
+        )
+
+    accepted = run()
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    assert "OK" in accepted.stdout
+
+    installer.write_bytes(b"installer-bytes-CHANGED")
+    rejected = run()
+    assert rejected.returncode == 9, rejected.stdout + rejected.stderr
+    assert "REJECTED" in rejected.stdout

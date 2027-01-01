@@ -11,7 +11,10 @@ from junction_support import create_junction
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from media_library.app import bootstrap
-from media_library.backup import BackupError
+from media_library.backup import BackupError, BackupService
+from media_library.database import Database, apply_migrations
+from media_library.paths import AppPaths
+from media_library.schema_migrations import MIGRATIONS
 from media_library.ui.main_window import MainWindow
 
 
@@ -25,6 +28,15 @@ def _link_empty_asset_dir(directory: Path, outside: Path) -> None:
         assert not any(directory.iterdir()), f"expected an empty asset directory: {directory}"
         directory.rmdir()
     create_junction(outside, directory)
+
+
+def _create_database(path: Path, migrations: list[Any]) -> None:
+    connection = sqlite3.connect(str(path))
+    connection.row_factory = sqlite3.Row
+    try:
+        apply_migrations(connection, migrations)
+    finally:
+        connection.close()
 
 
 def test_full_restore_refuses_junction_asset_directory(tmp_path: Path) -> None:
@@ -82,6 +94,29 @@ def test_database_rollback_does_not_use_migrating_connect(
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
         connection.close()
+
+
+def test_database_rollback_verifies_old_schema_before_startup_migration(tmp_path: Path) -> None:
+    snapshot = tmp_path / "snapshot-v25.db"
+    live = tmp_path / "live-v26.db"
+    _create_database(snapshot, [migration for migration in MIGRATIONS if migration.version <= 25])
+    _create_database(live, list(MIGRATIONS))
+    service = BackupService(Database(live), AppPaths.for_home(tmp_path / "home"))
+    restore = _attr(service, "_restore_database_old")
+    verify = _attr(service, "_verify_database_old")
+
+    restore(snapshot)
+
+    connection = sqlite3.connect(str(live))
+    try:
+        restored_version = connection.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert restored_version == 25
+    assert verify(snapshot) is True
+    assert Database(live).initialize() == 26
 
 
 def test_restore_maintenance_pauses_game_timer_until_released(
@@ -151,6 +186,9 @@ def test_close_after_restore_skips_game_prompt_and_discards_sessions(
         assert recorded == []
         assert closed_tracking == [True]
         assert active_games == {}
+        quit_timer = getattr(window, "_restore_quit_timer", None)
+        assert quit_timer is not None and quit_timer.isActive()
+        assert quit_timer.interval() == 1500
     finally:
         active_games.clear()
         _attr(window, "_game_timer").stop()

@@ -93,6 +93,7 @@ class WorkerLane:
         self._pending: dict[int, _Pending] = {}
         self._control_ids: set[int] = set()
         self._cancelled: dict[int, _Cancelled] = {}
+        self._timed_out: dict[int, _Cancelled] = {}
         self._next_request_id = 1
         self._process: subprocess.Popen[bytes] | None = None
         self._generation = 0
@@ -228,8 +229,10 @@ class WorkerLane:
         finally:
             self._close_streams(process, stdin_timeout=1.0)
 
-    def _detach_current(self, *, fail_code: str) -> None:
+    def _detach_current(self, *, fail_code: str, expected_generation: int | None = None) -> None:
         with self._state_lock:
+            if expected_generation is not None and self._generation != expected_generation:
+                return
             process = self._process
             generation = self._generation
             self._process = None
@@ -253,12 +256,20 @@ class WorkerLane:
             ]
             for request_id in cancelled_ids:
                 self._cancelled.pop(request_id, None)
+            timed_out_ids = [
+                request_id
+                for request_id, marker in self._timed_out.items()
+                if marker.generation == generation
+            ]
+            for request_id in timed_out_ids:
+                self._timed_out.pop(request_id, None)
 
     def _fail_all_pending(self, error: LaneError) -> None:
         with self._pending_lock:
             items = list(self._pending.values())
             self._pending.clear()
             self._cancelled.clear()
+            self._timed_out.clear()
             for item in items:
                 item.error = error
                 item.event.set()
@@ -293,6 +304,42 @@ class WorkerLane:
             process.kill()
         except OSError:
             pass
+
+    def _write_guarded(
+        self,
+        process: subprocess.Popen[bytes],
+        generation: int,
+        frame: bytes,
+        *,
+        timeout: float,
+    ) -> None:
+        """Write one frame while a watchdog can kill a stalled worker.
+
+        The caller must hold ``_write_lock``.  The watchdog is cancelled as soon
+        as the write returns or fails.
+        """
+        stdin = process.stdin
+        if stdin is None:
+            raise ValueError("worker stdin is unavailable")
+        token = object()
+        with self._write_guard_lock:
+            self._active_write = (token, process, generation)
+        watchdog = threading.Timer(
+            max(0.01, float(timeout)),
+            self._abort_stalled_write,
+            args=(token, process, generation),
+        )
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            stdin.write(frame)
+            stdin.flush()
+        finally:
+            watchdog.cancel()
+            with self._write_guard_lock:
+                active = self._active_write
+                if active is not None and active[0] is token:
+                    self._active_write = None
 
     def _reader_loop(self, process: subprocess.Popen[bytes], generation: int) -> None:
         assert process.stdout is not None
@@ -352,6 +399,9 @@ class WorkerLane:
                 cancelled = self._cancelled.get(request_id)
                 if cancelled is not None:
                     return cancelled.op
+                timed_out = self._timed_out.get(request_id)
+                if timed_out is not None:
+                    return timed_out.op
         return ""
 
     def _dispatch(
@@ -368,15 +418,19 @@ class WorkerLane:
         with self._pending_lock:
             control = request_id in self._control_ids
             cancelled = request_id in self._cancelled
+            timed_out = request_id in self._timed_out
             if control:
                 self._control_ids.discard(request_id)
                 pending = None
             elif cancelled:
                 self._cancelled.pop(request_id, None)
                 pending = None
+            elif timed_out:
+                self._timed_out.pop(request_id, None)
+                pending = None
             else:
                 pending = self._pending.get(request_id)
-        if control or cancelled:
+        if control or cancelled or timed_out:
             return True
         if pending is None:
             with self._state_lock:
@@ -468,29 +522,13 @@ class WorkerLane:
                 raise LaneError("media worker was restarted", code="worker_restarted")
             with self._pending_lock:
                 self._pending[request_id] = pending
-            token = object()
-            with self._write_guard_lock:
-                self._active_write = (token, process, generation)
             write_budget = max(0.01, deadline - time.monotonic())
-            watchdog = threading.Timer(
-                write_budget, self._abort_stalled_write, args=(token, process, generation)
-            )
-            watchdog.daemon = True
-            watchdog.start()
             try:
-                try:
-                    process.stdin.write(frame)
-                    process.stdin.flush()
-                except (OSError, ValueError) as exc:
-                    with self._pending_lock:
-                        self._pending.pop(request_id, None)
-                    write_error = exc
-            finally:
-                watchdog.cancel()
-                with self._write_guard_lock:
-                    active = self._active_write
-                    if active is not None and active[0] is token:
-                        self._active_write = None
+                self._write_guarded(process, generation, frame, timeout=write_budget)
+            except (OSError, ValueError) as exc:
+                with self._pending_lock:
+                    self._pending.pop(request_id, None)
+                write_error = exc
 
         if write_error is not None:
             self._on_reader_exit(process, generation, "media worker pipe closed")
@@ -503,10 +541,19 @@ class WorkerLane:
         if not pending.event.wait(timeout):
             with self._pending_lock:
                 still = self._pending.pop(request_id, None)
+                if still is not None:
+                    self._timed_out[request_id] = _Cancelled(pending.generation, pending.op)
             if still is not None:
-                self._detach_current(fail_code="worker_restarted")
+                try:
+                    self._detach_current(
+                        fail_code="worker_restarted",
+                        expected_generation=pending.generation,
+                    )
+                finally:
+                    with self._pending_lock:
+                        self._timed_out.pop(request_id, None)
                 raise LaneError("media worker request timed out", code="timeout")
-            # The response arrived just after the timeout expired.
+            # The response or failure was published while the timeout expired.
         if pending.error is not None:
             raise pending.error
         if pending.response is None:
@@ -521,41 +568,66 @@ class WorkerLane:
             self._cancelled[request_id] = _Cancelled(pending.generation, pending.op)
             pending.error = LaneError("media worker request cancelled", code="cancelled")
             pending.event.set()
-        self._send_cancel_notice(request_id)
         if self._cancel_grace > 0:
             timer = threading.Timer(
                 self._cancel_grace, self._force_cancel, args=(request_id, pending.generation)
             )
             timer.daemon = True
             timer.start()
+            self._send_cancel_notice(request_id)
         else:
             self._force_cancel(request_id, pending.generation)
         return True
 
     def _send_cancel_notice(self, target_id: int) -> None:
+        grace = self._cancel_grace
+        if grace <= 0:
+            return
+        deadline = time.monotonic() + grace
         with self._state_lock:
             process = self._process
             if process is None or process.poll() is not None or process.stdin is None:
                 return
-            with self._pending_lock:
-                notice_id = self._next_request_id
-                self._next_request_id += 1
-                self._control_ids.add(notice_id)
-            frame = encode_packet(
-                {
-                    "protocol_version": PROTOCOL_VERSION,
-                    "request_id": notice_id,
-                    "op": "cancel",
-                    "params": {"request_id": target_id},
-                }
-            )
+            generation = self._generation
+        with self._pending_lock:
+            notice_id = self._next_request_id
+            self._next_request_id += 1
+        frame = encode_packet(
+            {
+                "protocol_version": PROTOCOL_VERSION,
+                "request_id": notice_id,
+                "op": "cancel",
+                "params": {"request_id": target_id},
+            }
+        )
+        with self._pending_lock:
+            self._control_ids.add(notice_id)
+        discard = True
         try:
-            with self._write_lock:
-                process.stdin.write(frame)
-                process.stdin.flush()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not self._write_lock.acquire(timeout=remaining):
+                return
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                with self._state_lock:
+                    if (
+                        self._process is not process
+                        or self._generation != generation
+                        or process.poll() is not None
+                    ):
+                        return
+                self._write_guarded(process, generation, frame, timeout=remaining)
+                discard = False
+            finally:
+                self._write_lock.release()
         except OSError, ValueError:
-            with self._pending_lock:
-                self._control_ids.discard(notice_id)
+            discard = True
+        finally:
+            if discard:
+                with self._pending_lock:
+                    self._control_ids.discard(notice_id)
 
     def _force_cancel(self, request_id: int, generation: int) -> None:
         with self._pending_lock:
