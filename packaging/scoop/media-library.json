@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/RapidClimb/media-library/releases/download/v1.17.3/MediaLibrary-1.17.3-portable.zip",
-      "hash": "30d575c7e7fb9fdcca97db9f24d32324ec1033a7716efcfd08b024ef82b34265",
+      "hash": "a93f020c0b6fecdbc3c855468b0b1c3a7fe829112658ac97a4633dc857cf8e26",
       "extract_dir": "app"
     }
   },

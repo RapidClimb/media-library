@@ -3,7 +3,7 @@
 ## 支持的版本
 
 - 公开正式发布仍为 **v1.17.2**（2026-12-26，未签名，Windows 10 / 11 x64）；安全修复以最新开发线与已发布的最新支持版本为准，更旧版本不再单独维护。
-- 当前候选版本为 **1.17.3**（2026-12-31 安全守卫收尾后本地重建与验证，未签名），**尚未公开发布、未打 v1.17.3 tag、未创建 GitHub Release**；本地候选的加固不能视为已对外发布。本地全量测试、覆盖率趋势与冻结产物验证已于 2026-12-31 重新完成；公开发布仍需单独授权，并在发布时同步版本与哈希文档。
+- 当前候选版本为 **1.17.3**（2027-01-01 审阅修复后本地重建与验证，未签名），**尚未公开发布、未打 v1.17.3 tag、未创建 GitHub Release**；本地候选的加固不能视为已对外发布。本地全量测试、覆盖率趋势、冻结构建、自检 / worker IPC 与隔离安装验证已于 2027-01-01 重新完成；公开发布仍需单独授权，并在发布时同步版本与哈希文档。
 - `v1.17.2` 的 tag、Release、资产与发布说明属于历史事实，不因未发布开发改动而改写。
 
 ## 报告漏洞
@@ -27,12 +27,13 @@
 ## 依赖与供应链
 
 - 依赖审计（2026-12-28，独立 Python 3.14.11 `release-env`，`pip-audit 2.10.1`）：除下述 Pillow 项外无已知漏洞。**Pillow 13.0.0** 命中 `CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9`（`ImageMath` 整数除 / 模的 `INT32_MIN / -1` 崩溃）；PyPI 当前无修复版，应用源码不使用 `ImageMath`，因此安全审计 workflow 仅保留这一条带复查日期与移除条件的显式忽略。上游发布修复版后必须升级 Pillow 并移除忽略。
-- 发布构建输入：官方 Python 3.14.11 安装包按固定 SHA-256 校验后才安装（`scripts/bootstrap_release_env.ps1`）；正式发布 libmpv 使用本地已审核固定 DLL SHA-256，由 `packaging/build.ps1` 默认强制校验；CI 冒烟辅助脚本 `scripts/fetch_ci_libmpv.py` 经统一 URL 策略限制 GitHub API / 资产 / CDN 主机，校验资产 digest 或显式 `--sha256`，并限制归档与解压成员大小。运行时与构建依赖均精确固定版本；CI 工作流权限保持 `contents: read`，GitHub Actions 按完整 commit SHA 固定（保留 `# v7` 版本注释供 Dependabot 每周跟踪更新）。
+- 发布构建输入：官方 Python 3.14.11 安装包按固定 SHA-256 校验后才安装（`scripts/bootstrap_release_env.ps1`）；正式发布 libmpv 使用本地已审核固定 DLL SHA-256，由 `packaging/build.ps1` 默认强制校验；CI 冒烟辅助脚本 `scripts/fetch_ci_libmpv.py` 经统一 URL 策略限制 GitHub API / 资产 / CDN 主机，校验资产 digest 或显式 `--sha256`，并限制归档与解压成员大小。运行时依赖、测试工具与 PyInstaller 精确固定，构建后端 `setuptools` 固定为 84.2.1；Inno Setup 由构建脚本要求为 7.x（本轮以 7.1.1 验收）；CI 工作流权限保持 `contents: read`，GitHub Actions 按完整 commit SHA 固定（保留 `# v7` 版本注释供 Dependabot 每周跟踪更新）。
+- 发布来源：`packaging/build.ps1` 在冻结目录的 `.media-library-install` 记录 `version`、`source_commit`、`source_dirty`、`built_at`、`python` 与 `pyside6`；`scripts/publish_frozen_release.ps1` 只接受干净构建，要求源提交为发布 HEAD 的祖先、冻结构建输入在后续文档回填中未变化，并比对便携包内的同源标记。旧产物缺少这些字段时预检直接拒绝。
 
 ## 数据与完整备份范围
 
 - **完整备份**（`.mlfull.zip`，manifest v1 / v2）包含：`library.db`、脱敏后的 `config.json`（不含 TMDB Key、代理凭据或旧内联 userinfo）、`playback_volumes.json`、`covers/`、v2 起的 `bookmark_icons/`。**不包含**媒体文件、日志、活动 / 引导 / 待办 / 自检状态与 Windows 凭据管理器内容。设置快照在备份边界再次移除历史明文 `tmdb_api_key` 并剥离 / 丢弃畸形代理 URL 中的 userinfo，即使旧配置迁移尚未完成也不会进入备份包。
-- 完整备份创建只用不跟随符号链接 / junction / 未知重解析点的快照；恢复前校验 manifest 白名单路径、Windows 保留设备名与非法字符、条目 / 大小 / SHA-256 上限，并先创建安全备份、失败回滚。备份包不加密，请存放在受保护的用户目录，不要公开分享。
+- 完整备份创建只用不跟随符号链接 / junction / 未知重解析点的快照；恢复前校验 manifest 白名单路径、Windows 保留设备名与非法字符、条目 / 大小 / SHA-256 上限，并先创建安全备份、失败回滚。恢复与回滚替换 `covers/`、`bookmark_icons/` 前要求数据目录与目标为真实目录，拒绝符号链接 / junction / 未知重解析点；数据库回滚覆盖使用不自动迁移的原始连接。备份包不加密，请存放在受保护的用户目录，不要公开分享。
 - 元数据 JSON 导出 / 导入仅含元数据、标签、书签、合集与播放 / 阅读状态，不含媒体文件或凭据；导入受 32 MiB 文件、表 / 行 / 字段 / 字符串长度与嵌套深度上限约束，导入过程保持数据库与全文索引事务一致。
 - 便携元数据包只导出选中条目的元数据与可选 XMP 侧车，不改写源媒体文件。`config.json` 与数据库本身也未加密；同账户本地用户可直接读取，这是本机应用的信任边界。
 

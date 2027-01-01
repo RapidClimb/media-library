@@ -1,14 +1,16 @@
 # 更新日志
 
-> 当前源码版本为 **1.17.3**（2026-12-31 安全守卫收尾后重建候选，尚未公开，未签名）；公开最新正式版仍为 **1.17.2**（2026-12-26 已发布、未签名）。当前事实速查见 [STATUS.md](STATUS.md)，发布说明见 [releases/](releases/)。
+> 当前源码版本为 **1.17.3**（2027-01-01 审阅修复后本地重建候选，尚未公开，未签名）；公开最新正式版仍为 **1.17.2**（2026-12-26 已发布、未签名）。当前事实速查见 [STATUS.md](STATUS.md)，发布说明见 [releases/](releases/)。
 >
 > 本页只保留未发布维护、当前版本与最近两个版本的摘要；逐项实现记录与历史验证日志在 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。
 
-## v1.17.3（2026-12-31，本地候选，尚未公开，未签名）
+## v1.17.3（2027-01-01，本地候选，尚未公开，未签名）
 
 ### v1.17.3 维护与安全加固
 
 本版本聚焦数据可靠性、安全边界、后台任务生命周期与架构稳定；完整说明见 [releases/v1.17.3.md](releases/v1.17.3.md)。
+
+- 审阅修复与候选重建（2027-01-01，本地提交 `4a362be`，未 push）：完整恢复 / 回滚替换 `covers/`、`bookmark_icons/` 前拒绝符号链接 / junction / 未知重解析点，数据库回滚改用不自动迁移的原始 SQLite 连接；恢复成功后强制退出且不记录旧游戏会话，维护模式暂停游戏计时器，回滚失败后关闭设置对话框即退出；`--self-check` 共享 GUI 单实例锁，`gui.py` 仅在实际启动桌面入口时加载 Qt / UI；WorkerLane 写入受请求超时约束、关闭不再等待阻塞写锁，响应与失败在 pending 锁内发布；安装验证固定 `MEDIA_LIBRARY_HOME`、校验报告 `home` 并为路径参数加引号；构建产物记录 `source_commit` / `source_dirty` / 工具链，发布预检强制校验来源与冻结输入未变化，`release.ps1` 支持 `-Python`，构建后端固定 `setuptools==84.2.1`、Inno 要求 7.x。验证：4 分片全量 **2267 executed / 2263 passed / 4 skipped / 0 failed**（`-W error`，310.1 秒，分支覆盖率 **86.7994%**），覆盖率趋势通过；Ruff / mypy（304 files）/ 架构 / 发布 1.17.3 / 仓库指标（304 / 169 / 211）/ 卫生通过；冻结构建 exit 0（构建源码 `4a362be`，`source_dirty=false`）、冻结自检与 worker IPC 通过、唯一 AppId 变体隔离安装 / 升级 / 卸载 `INSTALL VERIFY: PASS`、`winget validate` 通过；R-38 关闭，R-10 仍待远端 CI / tag / Release。产物与证据见 [releases/v1.17.3.md](releases/v1.17.3.md) 与 `.local/v1.17.3/review-fixes/`。
 
 - 分层解耦与依赖守卫（2027-01-01，本地提交未 push）：拆分唯一 Qt 桌面入口 `gui.py`（`app.py` 成为无 UI 组合根，`__main__.py`、`pyproject.toml` console script、`packaging/entry.py` 与 worker 入口测试改指 `gui.main`）；旧领域异常类集中到 `errors.py` 叶子并由原领域模块重导出；新增 `search_sql.py`、`pdf_issue.py`、`worker_results.py` 叶子，漫画限额 / 探测 DTO 迁至 `reader_models.py`（旧路径重导出），移除 `database↔search_index`、`errors↔领域`、`media_worker_client↔media_worker/reader_comic`、`worker_pdf↔duplicate_pages`、`backup↔portable_metadata` 等反流与完整图核心环；开发用 `playback/lab.py` 迁至 `scripts/playback_lab.py`；`scripts/check_architecture.py` 新增导入时无环、UI 边界（仅 `ui/` 与 `gui.py` 可导入 UI、仅 `__main__.py` 可导入 `gui`）、叶子合同与 worker 边界守卫及负例测试，规则见 `docs/architecture/DEPENDENCIES.md`。验证：4 分片全量 **2251 executed / 2247 passed / 4 skipped / 0 failed**（`-W error`，249.0 秒，含分支覆盖率 **86.7790%**），`coverage_trend.py --require-all-services` exit 0；Ruff check / format（582 files）、mypy（304 source files）、repo_metrics（304 / 169 / 208）、架构 / 发布 1.17.3 / 卫生（627 tracked）、文档与契约测试 59 passed；无头 `import media_library.app` 不加载 `ui` / `PySide6.QtWidgets`。未 push / 打 tag / Release，未重建冻结产物；既有冻结资产（R1 `093ba47` 构建 / R2 `f05da3b` 回填）仍不对应当前 HEAD，**R-38 继续 open**。
 

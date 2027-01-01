@@ -6,8 +6,8 @@
 
 | 项目 | 值 |
 |---|---|
-| 源码版本 | **1.17.3**（2026-12-31 安全守卫收尾后重建候选） |
-| 状态 | V2 版本文档、安全守卫收尾与 V3 重建验证已完成（本地；构建源码 `093ba47`；哈希回填提交仅更新文档与外部清单；旧 H1/H2 证据归档于 `.local/v1.17.3/history/`）；**未 push、未打 v1.17.3 tag、未创建 GitHub Release** |
+| 源码版本 | **1.17.3**（2027-01-01 审阅修复后本地重建候选） |
+| 状态 | V2 版本文档、2027-01-01 审阅修复与完整重建验证已完成（本地；构建源码 `4a362be`；后续哈希回填只更新文档与外部清单；R-38 旧产物归档于 `.local/v1.17.3/history/r38-final-dist-release-20270101/`）；**未 push、未打 v1.17.3 tag、未创建 GitHub Release** |
 | 公开最新版本 | 仍为 **v1.17.2**（见下方「公开正式发布」） |
 | 平台 / 签名 | Windows 10 / 11 x64；每用户安装；无自动更新；**未签名**（`NotSigned`） |
 | 数据库 / 设置 / 界面状态 schema | **v26 / v13 / v2** |
@@ -16,15 +16,15 @@
 | 发布说明 | [releases/v1.17.3.md](releases/v1.17.3.md) |
 | 构建与验证记录 | [PACKAGING.md](guides/PACKAGING.md) §6；产物目录 `.local/v1.17.3/final-dist-release/` |
 
-1.17.3 候选的本地全量门禁（构建源码 `093ba47`，2026-12-31）：4 分片 **2244 executed / 2240 passed / 4 skipped / 0 failed**（`-W error`，262.3 秒），含分支覆盖率 **86.2698%**，13 个关键服务覆盖率趋势通过；Ruff check / format、mypy（301 个源码文件）、架构守卫、发布元数据、仓库指标与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC 与隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）通过，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
+1.17.3 候选的本地全量门禁（构建源码 `4a362be`，2027-01-01）：4 分片 **2267 executed / 2263 passed / 4 skipped / 0 failed**（`-W error`，310.1 秒），含分支覆盖率 **86.7994%**，13 个关键服务覆盖率趋势通过；Ruff check / format（585 files）、mypy（304 个源码文件）、架构守卫、发布元数据、仓库指标（304 / 169 / 211）与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC、隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）与构建来源预检通过，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
 
-本地候选冻结产物（2026-12-31 重建，未发布，仅本地验证）：
+本地候选冻结产物（2027-01-01 重建，未发布，仅本地验证）：
 
 | 文件 | 大小（字节） | SHA-256 |
 |---|---:|---|
-| `MediaLibrary-Setup-1.17.3.exe` | 96,255,638 | `5950d85e2bc6e7c5a33a790fd08493d019564d97d61037b1862469a10846c13e` |
-| `MediaLibrary-1.17.3-portable.zip` | 136,425,008 | `30d575c7e7fb9fdcca97db9f24d32324ec1033a7716efcfd08b024ef82b34265` |
-| `SHA256SUMS.txt` | 195 | `a0e7f7638c6741e069754d649cb9ae8e28467bdd08475f1c74a6b2c1fbe3a7bb` |
+| `MediaLibrary-Setup-1.17.3.exe` | 96,265,183 | `16b1a896b90a63501e2dd1ccfe0fe02ba150399cb7fc6a350cd23f24c58bd933` |
+| `MediaLibrary-1.17.3-portable.zip` | 136,431,831 | `a93f020c0b6fecdbc3c855468b0b1c3a7fe829112658ac97a4633dc857cf8e26` |
+| `SHA256SUMS.txt` | 195 | `8dd0633d8d7f5ae7bde5cdbb04257716229a55118ce9f98cf0079c6a0930539d` |
 
 ## 公开正式发布（仍是 1.17.2）
 
@@ -68,6 +68,7 @@
 - 本地状态与任务生命周期：播放音量 / 活动记录 / 界面布局 JSON 损坏或不可读时先保留 `.corrupt-*` 备份；设置页存储任务运行期间阻止关闭；主窗口关闭等待 `TaskCenter.shutdown()` 成功；扫描逐根 / 逐条协作取消；PDF 排队旧任务跳过。
 - 架构与解析边界：不可变分类注册表、页面 / 表面契约、组合根与窄 Protocol、统一错误与缓存合同、UserDataSpec、Test World；用户媒体解析进入 worker 进程并受协议预算约束；PDF / 文档 / 图片批量处理保留资源上限。
 - 测试与架构门禁：新增回归测试，私有控件引用基线不增加；4 分片全量测试、覆盖率趋势、架构守卫、仓库卫生与发布事实校验持续运行。
+- 2027-01-01 审阅修复：完整恢复 / 回滚拒绝目录链接目标；恢复成功后强制关闭且不记录旧游戏会话；维护模式暂停游戏计时器，回滚失败后关闭设置对话框即退出；数据库回滚使用原始 SQLite 连接；`--self-check` 共享 GUI 单实例锁；`gui.py` 延迟加载 Qt / UI；WorkerLane 写入超时与响应发布竞态修复；安装验证固定 `MEDIA_LIBRARY_HOME`、校验报告 home 与路径引号；构建 marker 记录来源提交，发布预检校验冻结输入，`release.ps1` 支持 `-Python`。
 - 维护脚本安全边界：维护脚本的递归删除统一经 `SafeRemoval.ps1` 守卫（Python 经 `safe_removal.py` 桥接）；构建、安装验证、环境引导、worker 验证、UI 审计与基准脚本不再直接递归清理调用方目录，并新增守卫回归测试。
 
 ## 仍需关注（不阻塞 1.17.2 使用）
@@ -76,4 +77,4 @@
 - DNS 重绑定不是完全防御范围；实际使用代理时目标解析由代理完成。
 - 第二台干净 Windows 机器验证按既有决定暂缓。
 - 不要使用含固定哈希正文的 `release.ps1 -Publish` 发布；使用冻结发布脚本并检查 `docs/releases/` 与 `SHA256SUMS.txt` 一致。
-- 未关闭风险仅 **R-10**（V4 远端 CI / tag / Release 与全链路验证）；**R-27** 已随 V2/V3 关闭，**R-37** 已随 2026-12-31 安全守卫收尾后的重建验证关闭；`accepted` 延期风险仅剩 **R-02**（真实 ACL / 磁盘满原生故障注入环境限制）与 **R-11**（真实 OneDrive / WOF / DEDUP 样本限制），须在发布说明中披露。
+- 未关闭风险仅 **R-10**（V4 远端 CI / tag / Release 与全链路验证）；**R-38** 已随 2027-01-01 审阅修复后的当前 HEAD 重建与 V3 复验关闭；**R-27** 已随 V2/V3 关闭，**R-37** 已随 2026-12-31 安全守卫收尾后的重建验证关闭；`accepted` 延期风险仅剩 **R-02**（真实 ACL / 磁盘满原生故障注入环境限制）与 **R-11**（真实 OneDrive / WOF / DEDUP 样本限制），须在发布说明中披露。
