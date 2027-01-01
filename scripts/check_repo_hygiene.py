@@ -138,9 +138,7 @@ def content_issues(root: Path, relative: str) -> list[str]:
     if has_bom and suffix not in BOM_ALLOWED_SUFFIXES:
         issues.append(f"{relative}: unexpected UTF-8 BOM")
     if suffix in BOM_REQUIRED_SUFFIXES and not has_bom and any(byte > 127 for byte in data):
-        issues.append(
-            f"{relative}: non-ASCII installer script requires a UTF-8 BOM for Inno Setup"
-        )
+        issues.append(f"{relative}: non-ASCII installer script requires a UTF-8 BOM for Inno Setup")
     return issues
 
 
