@@ -30,6 +30,10 @@ with -Publish.
 .PARAMETER Repository
 GitHub repository in owner/name form.
 
+.PARAMETER Python
+Python interpreter for checks and the build. Defaults to
+MEDIA_LIBRARY_PYTHON, then .venv\Scripts\python.exe.
+
 .EXAMPLE
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1
 
@@ -43,7 +47,8 @@ param(
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')]
-    [string]$Repository = 'RapidClimb/media-library'
+    [string]$Repository = 'RapidClimb/media-library',
+    [string]$Python = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,9 +62,15 @@ try {
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location -LiteralPath $projectRoot
-$python = Join-Path $projectRoot '.venv\Scripts\python.exe'
+$python = $Python
+if ([string]::IsNullOrWhiteSpace($python)) {
+    $python = $env:MEDIA_LIBRARY_PYTHON
+}
+if ([string]::IsNullOrWhiteSpace($python)) {
+    $python = Join-Path $projectRoot '.venv\Scripts\python.exe'
+}
 if (-not (Test-Path -LiteralPath $python)) {
-    throw "Python venv not found: $python. Create it and install '.[dev]' first."
+    throw "Python interpreter not found: $python. Pass -Python <path> or set MEDIA_LIBRARY_PYTHON."
 }
 
 if ($Publish -and ($AllowDirty -or $SkipTests -or $SkipBuild)) {
@@ -135,7 +146,7 @@ if (-not $SkipTests) {
 # ---------------------------------------------------------------- build
 if (-not $SkipBuild) {
     Write-Host '== Build installer and portable zip =='
-    & (Join-Path $projectRoot 'packaging\build.ps1')
+    & (Join-Path $projectRoot 'packaging\build.ps1') -Python $python
     if ($LASTEXITCODE -ne 0) { throw 'packaging/build.ps1 failed.' }
 } else {
     Write-Warning 'Reusing existing dist artifacts (-SkipBuild).'

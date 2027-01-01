@@ -127,11 +127,32 @@ class SettingsStorageMixin(QDialog):
                 pass
             if host is not None:
                 try:
-                    host.close()
+                    close_restore = getattr(host, "close_after_restore", None)
+                    if callable(close_restore):
+                        close_restore()
+                    else:
+                        host.close()
                 except RuntimeError:
                     pass
 
         QTimer.singleShot(0, close_app)
+
+    def _on_restore_dialog_finished(self, _result: int = 0) -> None:
+        """If a restore rollback failed, closing the dialog must close the app."""
+        if not getattr(self, "_restore_rollback_failed", False):
+            return
+        self._restore_rollback_failed = False
+        host = getattr(self, "_host", None)
+        if host is None:
+            return
+        close_restore = getattr(host, "close_after_restore", None)
+        try:
+            if callable(close_restore):
+                close_restore()
+            else:
+                host.close()
+        except RuntimeError:
+            pass
 
     def _submit_storage_task(
         self,
@@ -198,11 +219,12 @@ class SettingsStorageMixin(QDialog):
                 message_key="error.app.unexpected",
                 detail=sanitize_error_detail(info),
             )
-        if (
-            operation in ("restore_database", "restore_full_backup")
-            and info.code != "restore_rollback_failed"
-        ):
+        is_restore = operation in ("restore_database", "restore_full_backup")
+        rollback_failed = is_restore and info.code == "restore_rollback_failed"
+        if is_restore and not rollback_failed:
             self._leave_restore_maintenance()
+        if rollback_failed:
+            self._restore_rollback_failed = True
         logger.error(
             "Settings storage task %s failed (%s): %s",
             operation,
@@ -552,8 +574,11 @@ class SettingsStorageMixin(QDialog):
         try:
             result = self._context.backup_service.restore_full_backup(path)
         except Exception as exc:
-            if maintenance_started and getattr(exc, "code", "") != "restore_rollback_failed":
+            rollback_failed = getattr(exc, "code", "") == "restore_rollback_failed"
+            if maintenance_started and not rollback_failed:
                 self._leave_restore_maintenance()
+            if rollback_failed:
+                self._restore_rollback_failed = True
             logger.exception("Could not restore full backup package")
             ErrorPresenter(self._t).present(
                 exc,
@@ -764,8 +789,11 @@ class SettingsStorageMixin(QDialog):
         try:
             result = self._context.backup_service.restore_database(path)
         except Exception as exc:
-            if maintenance_started and getattr(exc, "code", "") != "restore_rollback_failed":
+            rollback_failed = getattr(exc, "code", "") == "restore_rollback_failed"
+            if maintenance_started and not rollback_failed:
                 self._leave_restore_maintenance()
+            if rollback_failed:
+                self._restore_rollback_failed = True
             logger.exception("Could not restore database backup")
             ErrorPresenter(self._t).present(
                 exc,

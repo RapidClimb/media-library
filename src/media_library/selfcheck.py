@@ -11,6 +11,7 @@ from io import BytesIO
 from pathlib import Path
 
 from . import __version__
+from .app import AppInstanceError, bootstrap, release_instance_lock
 from .image_decode import open_image_bounded
 from .image_plugins import register_image_plugins
 
@@ -47,9 +48,9 @@ def run_self_check() -> int:
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     paths = None
+    lock_acquired = False
     checks: dict[str, object] = {}
     try:
-        from .app import bootstrap
         from .i18n import SUPPORTED_LANGUAGES, Translator, load_catalogs
         from .paths import AppPaths
         from .playback import runtime
@@ -59,7 +60,16 @@ def run_self_check() -> int:
 
         paths = AppPaths.discover()
         paths.ensure_writable()
-        context = bootstrap(paths.home, console_log=False)
+        try:
+            context = bootstrap(paths.home, console_log=False, single_instance=True)
+        except AppInstanceError:
+            # The GUI or another instance owns the lock; do not release it.
+            raise
+        except Exception:
+            # bootstrap may have acquired the lock before failing later.
+            release_instance_lock()
+            raise
+        lock_acquired = True
         plugin_status = register_image_plugins()
         checks["image_avif"] = bool(plugin_status.get("avif")) and _image_format_round_trip("AVIF")
         checks["image_heif"] = bool(plugin_status.get("heif")) and _image_format_round_trip("HEIF")
@@ -172,6 +182,9 @@ def run_self_check() -> int:
         report["traceback"] = traceback.format_exc()
         checks["exception"] = report["error"]
         report["checks"] = checks
+    finally:
+        if lock_acquired:
+            release_instance_lock()
     report_path: Path | None = None
     if paths is not None:
         report_path = paths.data_dir / "self-check.json"

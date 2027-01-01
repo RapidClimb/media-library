@@ -53,7 +53,7 @@
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**304**（其中 `ui/`：**169**）
-- `tests/test_*.py` 测试文件：**208**
+- `tests/test_*.py` 测试文件：**211**
 <!-- repo-metrics:end -->
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
 - Ruff check / format、mypy、架构守卫、仓库指标、发布元数据与仓库卫生通过；V1 口径的全量 4 分片、覆盖率趋势与关键 UI 门禁在 1.17.2 基线已验收，1.17.3 候选继续使用相同门禁与固定 4 个环境跳过。

@@ -238,6 +238,7 @@ class MainWindow(
         self._category_counts: dict[str, int] | None = None
         self._stats_dirty = True
         self._active_games: dict[int, _ActiveGame] = {}
+        self._restore_restart_requested = False
         self._model = LibraryListModel(self)
         self._delegate = LibraryCardDelegate(self)
         self._delegate.thumbnails = getattr(context, "thumbnails", None)
@@ -882,22 +883,32 @@ class MainWindow(
 
     def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         if self._active_games:
-            answer = QMessageBox.question(
-                self,
-                self._t("game.close.confirm_title"),
-                self._t("game.close.confirm_message", count=len(self._active_games)),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
-            now_mono = time.monotonic()
-            now_dt = datetime.now(UTC)
-            for active in list(self._active_games.values()):
-                self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
-            self._game_timer.stop()
-            self._update_game_status_label()
+            if self._restore_restart_requested:
+                self._game_timer.stop()
+                for active in list(self._active_games.values()):
+                    try:
+                        active.process.close_tracking()
+                    except Exception:
+                        logger.exception("Could not close game tracking after restore")
+                self._active_games.clear()
+                self._update_game_status_label()
+            else:
+                answer = QMessageBox.question(
+                    self,
+                    self._t("game.close.confirm_title"),
+                    self._t("game.close.confirm_message", count=len(self._active_games)),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    event.ignore()
+                    return
+                now_mono = time.monotonic()
+                now_dt = datetime.now(UTC)
+                for active in list(self._active_games.values()):
+                    self._finish_game_session(active, now_monotonic=now_mono, now_utc=now_dt)
+                self._game_timer.stop()
+                self._update_game_status_label()
         self._close_onboarding_wizard()
         self._startup_timer.stop()
         self._unavailable_timer.stop()
@@ -923,6 +934,11 @@ class MainWindow(
         self._dispose_theme_listener()
         self._dispose_surface_pages()
         super().closeEvent(event)
+
+    def close_after_restore(self) -> None:
+        """Close after a completed restore without recording pre-restore sessions."""
+        self._restore_restart_requested = True
+        self.close()
 
     def _retry_close_after_tasks(self) -> None:
         """Retry closing after cooperative background work had time to stop."""

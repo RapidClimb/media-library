@@ -74,6 +74,11 @@ function Fail([string]$Message) { throw $Message }
 function Get-Sha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+$provenanceHelper = Join-Path $projectRoot 'scripts\build_provenance.ps1'
+if (-not (Test-Path -LiteralPath $provenanceHelper -PathType Leaf)) {
+    Fail "Missing build provenance helper: $provenanceHelper"
+}
+. $provenanceHelper
 
 # ---------- local preflight ----------
 $branch = "$(& git rev-parse --abbrev-ref HEAD)".Trim()
@@ -117,6 +122,41 @@ $notes = [IO.File]::ReadAllText($notesPath, $utf8)
 foreach ($hash in @($installerHash, $portableHash, $sumsHash)) {
     if (-not $notes.Contains($hash)) { Fail 'Release notes are missing one or more final artifact SHA-256 values.' }
 }
+
+# ---------- build provenance ----------
+$appDir = Join-Path $DistDir 'MediaLibrary'
+$markerPath = Join-Path $appDir '.media-library-install'
+$sourceCommit = Assert-BuildProvenance -ProjectRoot $projectRoot `
+    -MarkerPath $markerPath -Version $Version -Head $head
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$portableArchive = [System.IO.Compression.ZipFile]::OpenRead($portable)
+try {
+    $portableEntry = @(
+        $portableArchive.Entries |
+            Where-Object { ($_.FullName -replace '\\', '/') -eq 'app/.media-library-install' }
+    ) | Select-Object -First 1
+    if ($null -eq $portableEntry) {
+        Fail 'Portable package is missing app/.media-library-install build provenance.'
+    }
+    $reader = New-Object System.IO.StreamReader($portableEntry.Open(), [Text.Encoding]::UTF8)
+    try {
+        $portableText = $reader.ReadToEnd()
+    } finally {
+        $reader.Dispose()
+    }
+} finally {
+    $portableArchive.Dispose()
+}
+$portableRecord = Read-BuildProvenanceText -Text $portableText
+if (
+    [string]$portableRecord['version'] -ne $Version -or
+    [string]$portableRecord['source_commit'] -ne $sourceCommit -or
+    [string]$portableRecord['source_dirty'] -ne 'false'
+) {
+    Fail 'Portable package build provenance does not match the release build.'
+}
+Assert-BuildProvenance -ProjectRoot $projectRoot -Record $portableRecord `
+    -Version $Version -Head $head | Out-Null
 
 # ---------- remote refs / CI via GitHub API ----------
 $credential = @("protocol=https`nhost=github.com`n`n" | & git credential fill 2>$null)
@@ -190,6 +230,7 @@ if ($null -ne $existing) {
 
 Write-Host "PREFLIGHT PASSED"
 Write-Host "version=$Version head=$head tag=$tag"
+Write-Host "source_commit=$sourceCommit"
 Write-Host "ci_run=$($ciRun.id) $($ciRun.html_url)"
 Write-Host "installer=$installer ($((Get-Item -LiteralPath $installer).Length) B, $installerHash)"
 Write-Host "portable=$portable ($((Get-Item -LiteralPath $portable).Length) B, $portableHash)"

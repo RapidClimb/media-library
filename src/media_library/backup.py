@@ -1128,6 +1128,28 @@ class BackupService:
         except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, ValueError) as exc:
             raise BackupError(f"Not a readable full backup package: {exc}") from exc
 
+    def _require_regular_restore_directory(self, path: Path, label: str) -> bool:
+        """Return whether *path* exists as a real directory; reject links.
+
+        Restore substitutes whole directories only after this check.  Opening
+        a junction or symlink here would make ``iterdir``/``unlink``/copy
+        operations retarget files outside the application's data directory.
+        Transparent storage reparse points remain allowed through
+        :func:`media_library.filesystem.directory_stat`.
+        """
+        data_dir = self.paths.data_dir
+        if os.path.lexists(data_dir) and directory_stat(data_dir) is None:
+            raise BackupError(
+                f"Restore data directory is not a regular directory or link: {data_dir}"
+            )
+        if directory_stat(path) is not None:
+            return True
+        if os.path.lexists(path):
+            raise BackupError(
+                f"Restore target is not a regular directory (link or non-directory): {label}"
+            )
+        return False
+
     @staticmethod
     def _copy_atomic(source: Path, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1191,7 +1213,7 @@ class BackupService:
                 and spec.restore_policy is RestorePolicy.REPLACE_DIRECTORY
             ):
                 destination = spec.path_for(self.paths)
-                existed = destination.is_dir()
+                existed = self._require_regular_restore_directory(destination, spec.relative_path)
                 captured: dict[str, tuple[Path, str, int]] = {}
                 if existed:
                     for asset in sorted(destination.iterdir()):
@@ -1727,14 +1749,15 @@ class BackupService:
 
     def _restore_directory_old(self, entry: _RollbackDirectory) -> None:
         destination = entry.destination
-        if destination.is_dir():
+        exists_as_directory = self._require_regular_restore_directory(
+            destination, entry.relative_path
+        )
+        if exists_as_directory:
             for existing in sorted(destination.iterdir()):
                 if existing.is_file() and not existing.name.startswith("."):
                     existing.unlink()
-        elif destination.exists():
-            raise BackupError(f"Rollback target is not a directory: {entry.relative_path}")
         if not entry.existed:
-            if destination.is_dir():
+            if exists_as_directory:
                 try:
                     if not any(destination.iterdir()):
                         destination.rmdir()
@@ -1750,8 +1773,15 @@ class BackupService:
         self._validate_database(snapshot)
         source_connection = sqlite3.connect(str(snapshot))
         try:
-            destination = self.database.connect()
+            # The live file may be a failed restore of an older schema whose
+            # migration is exactly what failed.  Database.connect() would run
+            # that migration again and prevent us from overwriting the file
+            # with the pre-restore snapshot that still needs to win.
+            destination = sqlite3.connect(str(self.database.path), timeout=5.0)
             try:
+                destination.row_factory = sqlite3.Row
+                destination.execute("PRAGMA foreign_keys = ON")
+                destination.execute("PRAGMA busy_timeout = 5000")
                 source_connection.backup(destination)
                 apply_migrations(destination, MIGRATIONS)
             finally:
@@ -1975,6 +2005,7 @@ class BackupService:
                 if progress is not None:
                     progress.append(spec.id)
                 asset_dir = spec.path_for(self.paths)
+                self._require_regular_restore_directory(asset_dir, spec.relative_path)
                 asset_dir.mkdir(parents=True, exist_ok=True)
                 for existing in sorted(asset_dir.iterdir()):
                     if existing.is_file() and not existing.name.startswith("."):

@@ -4,8 +4,9 @@ Build the portable app folder, portable zip, and Inno Setup installer.
 
 .DESCRIPTION
 Run from any directory; paths are resolved from this script's location.
-Requires the project .venv with PyInstaller, .local\libmpv\libmpv-2.dll, and
-Inno Setup 7 (ISCC.exe). Use -SkipInstaller to build only the portable folder.
+Requires a Python environment with PyInstaller (pass -Python or set
+MEDIA_LIBRARY_PYTHON), .local\libmpv\libmpv-2.dll, and Inno Setup 7
+(ISCC.exe). Use -SkipInstaller to build only the portable folder.
 #>
 [CmdletBinding()]
 param(
@@ -118,11 +119,34 @@ foreach ($licenseSpec in @(
         }
     }
 }
-$markerText = @(
-    'Managed by Media Library installer. This app folder may be replaced on upgrade.',
-    'Do not store user data here; data and media folders live one level above app.',
-    "version=$version"
-) -join "`n"
+    $sourceCommit = "$(& git -C $projectRoot rev-parse HEAD 2>$null)".Trim()
+    $sourceCommitExit = $LASTEXITCODE
+    $sourceDirty = 'true'
+    if ($sourceCommitExit -eq 0 -and $sourceCommit -match '^[0-9a-f]{40}$') {
+        $dirtyLines = @(
+            & git -C $projectRoot status --porcelain --untracked-files=no 2>$null |
+                Where-Object { $_ }
+        )
+        if ($LASTEXITCODE -eq 0) {
+            $sourceDirty = if ($dirtyLines.Count -gt 0) { 'true' } else { 'false' }
+        }
+    } else {
+        $sourceCommit = 'unavailable'
+        $sourceDirty = 'true'
+    }
+    $builtAt = (Get-Date).ToUniversalTime().ToString('o')
+    $pythonVersion = "$(& $python --version 2>&1)".Trim()
+    $pyside6Version = "$(& $python -c "import PySide6; print(PySide6.__version__)" 2>$null)".Trim()
+    $markerText = @(
+        'Managed by Media Library installer. This app folder may be replaced on upgrade.',
+        'Do not store user data here; data and media folders live one level above app.',
+        "version=$version"
+        "source_commit=$sourceCommit"
+        "source_dirty=$sourceDirty"
+        "built_at=$builtAt"
+        "python=$pythonVersion"
+        "pyside6=$pyside6Version"
+    ) -join "`n"
 Set-Content -LiteralPath (Join-Path $appDir '.media-library-install') -Value $markerText -Encoding Ascii
 $builtHash = (Get-FileHash -LiteralPath (Join-Path $runtimeDir 'libmpv-2.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($builtHash -ne $actualHash) { throw 'Copied libmpv runtime hash mismatch.' }
@@ -170,6 +194,10 @@ if (-not $SkipInstaller) {
     }
     if ([string]::IsNullOrWhiteSpace($iscc) -or -not (Test-Path -LiteralPath $iscc)) {
         throw 'ISCC.exe (Inno Setup) not found. Install Inno Setup 7, pass -InnoCompiler <path>, or use -SkipInstaller. See docs\guides\PACKAGING.md.'
+    }
+    $isccHelp = @(& $iscc /? 2>&1 | Select-Object -First 1)
+    if ([string]::IsNullOrWhiteSpace("$isccHelp") -or "$isccHelp" -notmatch '^Inno Setup 7\b') {
+        throw "Inno Setup 7 is required (found: $iscc)."
     }
     $iss = Join-Path $PSScriptRoot 'MediaLibrary.iss'
     & $iscc "/DAppVersion=$version" "/DSourceDir=$appDir" "/DOutputDir=$installerDir" $iss

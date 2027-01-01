@@ -189,6 +189,7 @@ class ScanMixin(MainWindowMixinBase):
         self._cancel_catalog_query()
         if hasattr(self, "_watcher"):
             self._watcher.set_enabled(False, [], force=True)
+        self._game_timer.stop()
         return True
 
     @property
@@ -199,6 +200,8 @@ class ScanMixin(MainWindowMixinBase):
         """Resume background writers when a restore failed before committing."""
         self._task_center.end_maintenance()
         self._sync_library_watcher(force=True)
+        if self._active_games and not self._game_timer.isActive():
+            self._game_timer.start()
 
     def _start_scan(self) -> None:
         if not self._scan_ctl.request_scan():

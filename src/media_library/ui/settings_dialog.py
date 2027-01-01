@@ -99,6 +99,7 @@ class SettingsDialog(
         signal = getattr(host, "text_index_changed", None)
         if signal is not None:
             signal.connect(self._on_text_index_changed)
+        self.finished.connect(self._on_restore_dialog_finished)
         self.register_cleanup(self._detach_translator, name="settings.detach_translator")
         self.register_cleanup(self._shutdown_storage_tasks, name="settings.storage_tasks")
         self.register_cleanup(self._disk_usage_panel.shutdown, name="settings.disk_usage")

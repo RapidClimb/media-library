@@ -12,12 +12,7 @@ import logging
 import sys
 from collections.abc import Sequence
 
-from PySide6.QtWidgets import QApplication, QMessageBox
-
 from . import __version__
-from .app import AppInstanceError, bootstrap, release_instance_lock
-from .ui.main_window import MainWindow
-from .ui.theme import apply_app_style
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +28,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .selfcheck import run_self_check
 
         return run_self_check()
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from .app import AppInstanceError, bootstrap, release_instance_lock
+    from .ui.main_window import MainWindow
+    from .ui.theme import apply_app_style
+
     app = QApplication(qt_argv)
     app.setApplicationName("MediaLibrary")
     app.setOrganizationName("MediaLibrary")

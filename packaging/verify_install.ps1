@@ -82,10 +82,26 @@ Remove-SafeTree -Path $TestRoot -AllowedRoot $localRoot
 New-Item -ItemType Directory -Path $TestRoot -Force | Out-Null
 
 function Invoke-Setup([string]$Installer, [string]$Destination, [string]$LogName) {
-    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$Destination", "/LOG=$Destination\$LogName")
+    $arguments = @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
+        "/DIR=`"$Destination`"", "/LOG=`"$Destination\$LogName`""
+    )
     $process = Start-Process -FilePath $Installer -ArgumentList $arguments -PassThru -Wait
     Write-Host "setup exit=$($process.ExitCode) log=$Destination\$LogName"
     return $process.ExitCode
+}
+
+function Invoke-InstalledSelfCheck([string]$Exe, [string]$HomeRoot) {
+    # --self-check honours MEDIA_LIBRARY_HOME ahead of its own install root, so
+    # the verification must pin it to the isolated home instead of inheriting
+    # a stale value from the caller's shell.
+    $previous = [Environment]::GetEnvironmentVariable('MEDIA_LIBRARY_HOME', 'Process')
+    [Environment]::SetEnvironmentVariable('MEDIA_LIBRARY_HOME', $HomeRoot, 'Process')
+    try {
+        return Start-Process -FilePath $Exe -ArgumentList '--self-check' -WorkingDirectory $HomeRoot -PassThru -Wait
+    } finally {
+        [Environment]::SetEnvironmentVariable('MEDIA_LIBRARY_HOME', $previous, 'Process')
+    }
 }
 
 Write-Host "Installer: $installer"
@@ -120,7 +136,7 @@ $sentinelApp = Join-Path $TestRoot 'app\leftover-from-old-version.tmp'
 $dataHash = (Get-FileHash -LiteralPath $sentinelData -Algorithm SHA256).Hash
 $videoHash = (Get-FileHash -LiteralPath $sentinelVideo -Algorithm SHA256).Hash
 
-$selfCheck = Start-Process -FilePath $appExe -ArgumentList '--self-check' -WorkingDirectory $TestRoot -PassThru -Wait
+$selfCheck = Invoke-InstalledSelfCheck $appExe $TestRoot
 Write-Host "self-check exit=$($selfCheck.ExitCode)"
 if ($selfCheck.ExitCode -ne 0) { $failures.Add("Installed self-check exit $($selfCheck.ExitCode)") }
 $reportPath = Join-Path $TestRoot 'data\self-check.json'
@@ -129,6 +145,11 @@ if (Test-Path -LiteralPath $reportPath) {
     Write-Host "self-check ok=$($report.ok) frozen=$($report.frozen) libmpv=$($report.checks.libmpv_loaded) home=$($report.home)"
     if (-not $report.ok) { $failures.Add('self-check report not ok') }
     if (-not $report.frozen) { $failures.Add('self-check did not run from frozen exe') }
+    $reportHome = [string]$report.home
+    $expectedHome = [IO.Path]::GetFullPath($TestRoot)
+    if ([string]::IsNullOrWhiteSpace($reportHome) -or [IO.Path]::GetFullPath($reportHome) -ne $expectedHome) {
+        $failures.Add("Self-check report home mismatch: expected $expectedHome, got $reportHome")
+    }
     if (-not $report.checks.libmpv_loaded) { $failures.Add('self-check libmpv not loaded') }
     foreach ($pluginCheck in @('image_avif', 'image_heif')) {
         if (-not $report.checks.$pluginCheck) { $failures.Add("self-check $pluginCheck not ok") }
@@ -151,7 +172,7 @@ if ((Test-Path -LiteralPath $sentinelData) -and ((Get-FileHash -LiteralPath $sen
 if ((Test-Path -LiteralPath $sentinelVideo) -and ((Get-FileHash -LiteralPath $sentinelVideo -Algorithm SHA256).Hash -ne $videoHash)) {
     $failures.Add('Video sentinel content changed by upgrade')
 }
-$selfCheck = Start-Process -FilePath $appExe -ArgumentList '--self-check' -WorkingDirectory $TestRoot -PassThru -Wait
+$selfCheck = Invoke-InstalledSelfCheck $appExe $TestRoot
 if ($selfCheck.ExitCode -ne 0) { $failures.Add("Self-check after upgrade exit $($selfCheck.ExitCode)") }
 
 Write-Host '== Silent uninstall =='

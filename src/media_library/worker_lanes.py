@@ -87,6 +87,8 @@ class WorkerLane:
         self._cancel_grace = max(0.0, float(cancel_grace_seconds))
         self._state_lock = threading.RLock()
         self._write_lock = threading.Lock()
+        self._write_guard_lock = threading.Lock()
+        self._active_write: tuple[object, subprocess.Popen[bytes], int] | None = None
         self._pending_lock = threading.Lock()
         self._pending: dict[int, _Pending] = {}
         self._control_ids: set[int] = set()
@@ -164,18 +166,30 @@ class WorkerLane:
             process.wait(timeout=0.5)
         except OSError, subprocess.TimeoutExpired:
             pass
-        self._close_streams(process)
+        self._close_streams(process, stdin_timeout=1.0)
 
-    def _close_stdin(self, process: subprocess.Popen[bytes]) -> None:
-        with self._write_lock:
+    def _close_stdin(
+        self, process: subprocess.Popen[bytes], *, timeout: float | None = None
+    ) -> bool:
+        acquired = self._write_lock.acquire(
+            timeout=-1 if timeout is None else max(0.0, float(timeout))
+        )
+        if not acquired:
+            return False
+        try:
             if process.stdin is not None and not process.stdin.closed:
                 try:
                     process.stdin.close()
                 except OSError, ValueError:
                     pass
+            return True
+        finally:
+            self._write_lock.release()
 
-    def _close_streams(self, process: subprocess.Popen[bytes]) -> None:
-        self._close_stdin(process)
+    def _close_streams(
+        self, process: subprocess.Popen[bytes], *, stdin_timeout: float | None = None
+    ) -> None:
+        self._close_stdin(process, timeout=stdin_timeout)
         if process.stdout is not None:
             try:
                 process.stdout.close()
@@ -187,10 +201,16 @@ class WorkerLane:
             return
         try:
             if process.poll() is None:
-                self._close_stdin(process)
-                try:
-                    process.wait(timeout=grace)
-                except subprocess.TimeoutExpired:
+                # Never wait indefinitely for an in-flight stdin writer.  If
+                # the pipe is blocked, kill the process so the writer fails
+                # instead of letting timeout/close paths hang on _write_lock.
+                self._close_stdin(process, timeout=min(0.05, max(0.0, grace)))
+                if grace > 0:
+                    try:
+                        process.wait(timeout=grace)
+                    except subprocess.TimeoutExpired:
+                        pass
+                if process.poll() is None:
                     process.terminate()
                     try:
                         process.wait(timeout=0.4)
@@ -206,7 +226,7 @@ class WorkerLane:
             except OSError:
                 pass
         finally:
-            self._close_streams(process)
+            self._close_streams(process, stdin_timeout=1.0)
 
     def _detach_current(self, *, fail_code: str) -> None:
         with self._state_lock:
@@ -224,6 +244,8 @@ class WorkerLane:
             items = [item for item in self._pending.values() if item.generation == generation]
             for item in items:
                 self._pending.pop(item.request_id, None)
+                item.error = error
+                item.event.set()
             cancelled_ids = [
                 request_id
                 for request_id, cancelled in self._cancelled.items()
@@ -231,18 +253,15 @@ class WorkerLane:
             ]
             for request_id in cancelled_ids:
                 self._cancelled.pop(request_id, None)
-        for item in items:
-            item.error = error
-            item.event.set()
 
     def _fail_all_pending(self, error: LaneError) -> None:
         with self._pending_lock:
             items = list(self._pending.values())
             self._pending.clear()
             self._cancelled.clear()
-        for item in items:
-            item.error = error
-            item.event.set()
+            for item in items:
+                item.error = error
+                item.event.set()
 
     def _protocol_fail(self, message: str, code: str = "protocol_error") -> None:
         with self._state_lock:
@@ -252,6 +271,28 @@ class WorkerLane:
             self._generation += 1
         self._fail_pending_generation(generation, LaneError(message, code=code))
         self._terminate_current(process, grace=0.05)
+
+    def _abort_stalled_write(
+        self, token: object, process: subprocess.Popen[bytes], generation: int
+    ) -> None:
+        """Kill a worker whose stdin pipe accepted no further bytes in budget."""
+        with self._write_guard_lock:
+            active = self._active_write
+            if active is None or active[0] is not token:
+                return
+            self._active_write = None
+        with self._state_lock:
+            if self._process is not process or self._generation != generation:
+                return
+            self._process = None
+            self._generation += 1
+        self._fail_pending_generation(
+            generation, LaneError("media worker stdin write stalled", code="worker_exited")
+        )
+        try:
+            process.kill()
+        except OSError:
+            pass
 
     def _reader_loop(self, process: subprocess.Popen[bytes], generation: int) -> None:
         assert process.stdout is not None
@@ -348,8 +389,8 @@ class WorkerLane:
             with self._pending_lock:
                 if self._pending.get(request_id) is pending:
                     self._pending.pop(request_id, None)
-            pending.error = LaneError("media worker was restarted", code="worker_restarted")
-            pending.event.set()
+                pending.error = LaneError("media worker was restarted", code="worker_restarted")
+                pending.event.set()
             return True
         if response.get("protocol_version") != PROTOCOL_VERSION:
             self._on_reader_protocol_error(process, generation, "worker protocol version mismatch")
@@ -358,9 +399,9 @@ class WorkerLane:
             if self._pending.get(request_id) is not pending or request_id in self._cancelled:
                 return True
             self._pending.pop(request_id, None)
-        pending.response = response
-        pending.binary = binary
-        pending.event.set()
+            pending.response = response
+            pending.binary = binary
+            pending.event.set()
         return True
 
     def _on_reader_exit(
@@ -390,6 +431,7 @@ class WorkerLane:
         timeout: float,
         on_request_id: Any = None,
     ) -> tuple[dict[str, Any], bytes]:
+        deadline = time.monotonic() + max(0.0, float(timeout))
         process, generation = self._ensure_started()
         with self._pending_lock:
             if self._closed:
@@ -426,13 +468,29 @@ class WorkerLane:
                 raise LaneError("media worker was restarted", code="worker_restarted")
             with self._pending_lock:
                 self._pending[request_id] = pending
+            token = object()
+            with self._write_guard_lock:
+                self._active_write = (token, process, generation)
+            write_budget = max(0.01, deadline - time.monotonic())
+            watchdog = threading.Timer(
+                write_budget, self._abort_stalled_write, args=(token, process, generation)
+            )
+            watchdog.daemon = True
+            watchdog.start()
             try:
-                process.stdin.write(frame)
-                process.stdin.flush()
-            except (OSError, ValueError) as exc:
-                with self._pending_lock:
-                    self._pending.pop(request_id, None)
-                write_error = exc
+                try:
+                    process.stdin.write(frame)
+                    process.stdin.flush()
+                except (OSError, ValueError) as exc:
+                    with self._pending_lock:
+                        self._pending.pop(request_id, None)
+                    write_error = exc
+            finally:
+                watchdog.cancel()
+                with self._write_guard_lock:
+                    active = self._active_write
+                    if active is not None and active[0] is token:
+                        self._active_write = None
 
         if write_error is not None:
             self._on_reader_exit(process, generation, "media worker pipe closed")
@@ -461,8 +519,8 @@ class WorkerLane:
             if pending is None:
                 return False
             self._cancelled[request_id] = _Cancelled(pending.generation, pending.op)
-        pending.error = LaneError("media worker request cancelled", code="cancelled")
-        pending.event.set()
+            pending.error = LaneError("media worker request cancelled", code="cancelled")
+            pending.event.set()
         self._send_cancel_notice(request_id)
         if self._cancel_grace > 0:
             timer = threading.Timer(

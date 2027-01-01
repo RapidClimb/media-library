@@ -464,6 +464,16 @@ def test_restore_rollback_failure_keeps_settings_content_locked(
         assert not _attr(dialog, "_nav_buttons")["interface"].isEnabled()
         assert not _attr(dialog, "_section_frames")["interface"].isEnabled()
         assert _attr(dialog, "_close_button").isEnabled()
+        restart_calls: list[bool] = []
+        monkeypatch.setattr(
+            window,
+            "close_after_restore",
+            lambda: restart_calls.append(True),
+            raising=False,
+        )
+        dialog.close()
+        qapp.processEvents()
+        assert restart_calls == [True]
     finally:
         release.set()
         dialog.close()
