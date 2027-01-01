@@ -41,8 +41,12 @@ REQUIRED = ("libmpv-2.dll", "LICENSE.LGPL", "build-details.md")
 MAX_RELEASE_BYTES = 2 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 4096
-MAX_MEMBER_BYTES = 128 * 1024 * 1024
-MAX_TOTAL_EXTRACTED_BYTES = 128 * 1024 * 1024
+# The rolling x86_64-w64-mingw32-lgpl dev asset can grow between CI runs.
+# On 2027-01-01 its libmpv-2.dll member was 134,719,488 bytes (about 128.5 MiB),
+# which exceeded the previous 128 MiB budget. Keep bounded headroom above the
+# observed runtime; only the three required files are extracted.
+MAX_MEMBER_BYTES = 192 * 1024 * 1024
+MAX_TOTAL_EXTRACTED_BYTES = 192 * 1024 * 1024
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 

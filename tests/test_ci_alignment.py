@@ -87,6 +87,9 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     # successful coverage export. Sharded tests already write coverage.json, so
     # the trend step verifies that artifact directly and never re-exports it.
     trend_start = coverage_block.index("- name: Export coverage and check trend")
+    run_block = coverage_block[:trend_start]
+    assert "Get-ChildItem -LiteralPath .local\\test-shards" in run_block
+    assert "Get-Content -LiteralPath $_.FullName -Tail 120" in run_block
     trend_block = coverage_block[trend_start:]
     assert "python -m coverage json" not in trend_block
     assert "Test-Path -LiteralPath coverage.json" in trend_block

@@ -68,8 +68,19 @@ jobs:
       - name: Release metadata check
         run: python scripts/check_release.py
       - name: Run tests with coverage
+        shell: pwsh
         run: |
           python scripts/run_test_shards.py --workers 4 --coverage-json coverage.json
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-ChildItem -LiteralPath .local\test-shards -Recurse -Filter pytest.log -ErrorAction SilentlyContinue |
+              Sort-Object FullName |
+              ForEach-Object {
+                Write-Host "===== $($_.FullName) ====="
+                Get-Content -LiteralPath $_.FullName -Tail 120
+              }
+          }
+          exit $code
       - name: Export coverage and check trend
         shell: pwsh
         run: |

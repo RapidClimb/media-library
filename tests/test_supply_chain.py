@@ -142,6 +142,11 @@ def test_fetch_ci_libmpv_bounds_archive_and_member_extraction(monkeypatch, tmp_p
     _configure_fake_transport(
         monkeypatch, module, archive, _release_payload(digest=f"sha256:{digest}")
     )
+    # 2027-01-01 rolling x86_64-w64-mingw32-lgpl asset: libmpv-2.dll was
+    # 134,719,488 bytes (60,152,343 bytes compressed). The old 128 MiB budget
+    # rejected the current upstream dev runtime before extraction.
+    assert module.MAX_MEMBER_BYTES >= 134_719_488
+    assert module.MAX_TOTAL_EXTRACTED_BYTES >= 134_719_488
 
     monkeypatch.setattr(module, "MAX_MEMBER_BYTES", 4, raising=False)
     with pytest.raises(RuntimeError, match="(?i)large|limit|exceed"):
