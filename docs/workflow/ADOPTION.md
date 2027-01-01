@@ -18,7 +18,7 @@
 | 通用标准版本 | v1.0 |
 | 目标等级 | Tier B |
 | 当前类型配置 | minimal |
-| 当前阶段 / 迁移状态 | Owner 已确认 WF-01–WF-03；PR #19 已创建，`Workflow check` 已设为 `main` 必需检查；未获授权合并或发布 |
+| 当前阶段 / 迁移状态 | Owner 已确认 WF-01–WF-03；PR #19 已合并（merge commit `ce6553c`）；`Workflow check` 已设为 `main` 必需检查；未发布 |
 | 下次复查日期 | 2027-01-08 |
 
 ## 2. 文档与单一事实来源
@@ -122,7 +122,7 @@
 
 ## 9. Owner 确认
 
-- 结论 / 备注：Owner 已确认本采纳记录与 WF-01–WF-03；本地接入与验证已完成，PR #19 已创建，`Workflow check` 已配置为 `main` 必需检查；本轮未合并、未发布。
+- 结论 / 备注：Owner 已确认本采纳记录与 WF-01–WF-03；本地接入与验证已完成，PR #19 已合并（merge commit `ce6553c`）；`Workflow check` 已配置为 `main` 必需检查；未发布。
 - 签名（姓名即可）：RapidClimb
 - 日期：2027-01-02
 
