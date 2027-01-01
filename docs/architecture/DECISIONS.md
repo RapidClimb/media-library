@@ -288,3 +288,11 @@
 - **自检、worker 与入口**：`--self-check` 使用与 GUI 相同的单实例锁；`gui.py` 在 `--media-worker` / `--self-check` 分发后才导入 Qt / UI；WorkerLane 的 stdin 写入受请求超时约束，终止 / 关闭路径不再等待阻塞写锁，响应与失败结果在 pending 锁内发布；安装验证固定 `MEDIA_LIBRARY_HOME`、校验报告 `home` 并为 `/DIR`、`/LOG` 加引号。
 - **发布来源与工具**：`packaging/build.ps1` 在 `.media-library-install` 记录 `source_commit` / `source_dirty` / `built_at` / `python` / `pyside6`；`scripts/build_provenance.ps1` 与 `publish_frozen_release.ps1` 要求干净构建、源提交为 HEAD 祖先、冻结输入在后续文档回填中未变化，并复核便携包标记；`release.ps1` 支持 `-Python` / `MEDIA_LIBRARY_PYTHON`，构建后端固定 `setuptools==84.2.1`，Inno Setup 检查 7.x。
 - **验证与边界**：本地提交 `4a362be` 上全量 **2267 executed / 2263 passed / 4 skipped / 0 failed**（`-W error`，310.1 秒，分支覆盖率 **86.7994%**）；Ruff / format 585 files、mypy 304、架构 / 发布 1.17.3 / 仓库指标 304-169-211 / 卫生通过；构建源码提交 `4a362be`、`source_dirty=false`，安装器 / 便携包哈希见 [PACKAGING.md](../guides/PACKAGING.md) §6，冻结自检 / worker IPC / 隔离安装验证通过，**R-38 关闭**。未 push、未打 v1.17.3 tag、未创建 GitHub Release；剩余 R-10 为远端 CI / tag / Release 门。
+
+## 35. 第二轮复审修复：跨版本回滚、资产来源与 worker 生命周期（2027-01-01）
+
+- **跨版本回滚**：数据库回滚按快照原始 schema 恢复，不在覆盖阶段执行迁移；校验使用独立的原始 `sqlite3` 连接比较 schema 与全表逻辑摘要，成功后再由启动初始化统一迁移到 v26，避免旧 schema 快照在恢复阶段被误判失败。
+- **构建与发布绑定**：`packaging/build.ps1` 的 dirty 检测纳入未跟踪（非忽略）文件，并在发行目录根写入 `build-manifest.json`（版本、来源提交、干净状态、工具链以及实际构建的 installer / portable 大小与 SHA-256；跳过的资产不写入条目）。`scripts/build_provenance.ps1` 新增 `Assert-BuildManifestBinding` 并接入 `publish_frozen_release.ps1`，把安装器和便携包完整字节绑定到同一来源提交；清单缺失、来源不符或任一资产大小 / 哈希不符都会拒绝发布。
+- **Worker 取消与超时**：`cancel()` 先启动 grace 强制取消计时，再在相同截止时间内尝试取得写锁并写入取消控制帧；控制帧与请求帧共用 watchdog 写入路径，超时或放弃时清理 control id。请求超时在 pending 锁内登记 `_timed_out` 标记，迟到响应被丢弃；`_detach_current` 仅在 generation 匹配时接管，避免超时线程终止新 worker。
+- **自检与强制退出**：`--self-check` 延迟导入 `.app`，先解析路径并验证可写，持有单实例锁直到报告写完与打印完成；`.app` 导入失败时仍输出结构化失败报告。恢复成功后的关闭启动 1.5 秒兜底计时器，仅在窗口仍可见时调用 `QApplication.quit()`，避免隐藏窗口测试或已关闭窗口被误退出。
+- **验证与边界**：本地提交 `6d5f021` 上 4 分片全量 **2272 executed / 2268 passed / 4 skipped / 0 failed**（`-W error`，247.7 秒，分支覆盖率 **86.7819%**）；Ruff / format 585 files、mypy 304、架构 / 发布 1.17.3 / 仓库指标 304-169-211 / 卫生 631 tracked 通过；构建源码 `6d5f021`、`source_dirty=false`，`build-manifest.json` 626 B 绑定安装器与便携包，后续文档回填后来源预检仍通过；冻结自检、worker IPC、单实例锁探针、唯一 AppId 变体隔离安装验证与 `winget validate` 通过。最终正式 AppId 安装器未直接安装验证（与变体使用同一 app 构建目录，字节由清单绑定）；未 push、未打 tag、未创建 GitHub Release，剩余 R-10 为远端发布门。

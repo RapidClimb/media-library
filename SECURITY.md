@@ -28,7 +28,7 @@
 
 - 依赖审计（2026-12-28，独立 Python 3.14.11 `release-env`，`pip-audit 2.10.1`）：除下述 Pillow 项外无已知漏洞。**Pillow 13.0.0** 命中 `CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9`（`ImageMath` 整数除 / 模的 `INT32_MIN / -1` 崩溃）；PyPI 当前无修复版，应用源码不使用 `ImageMath`，因此安全审计 workflow 仅保留这一条带复查日期与移除条件的显式忽略。上游发布修复版后必须升级 Pillow 并移除忽略。
 - 发布构建输入：官方 Python 3.14.11 安装包按固定 SHA-256 校验后才安装（`scripts/bootstrap_release_env.ps1`）；正式发布 libmpv 使用本地已审核固定 DLL SHA-256，由 `packaging/build.ps1` 默认强制校验；CI 冒烟辅助脚本 `scripts/fetch_ci_libmpv.py` 经统一 URL 策略限制 GitHub API / 资产 / CDN 主机，校验资产 digest 或显式 `--sha256`，并限制归档与解压成员大小。运行时依赖、测试工具与 PyInstaller 精确固定，构建后端 `setuptools` 固定为 84.2.1；Inno Setup 由构建脚本要求为 7.x（本轮以 7.1.1 验收）；CI 工作流权限保持 `contents: read`，GitHub Actions 按完整 commit SHA 固定（保留 `# v7` 版本注释供 Dependabot 每周跟踪更新）。
-- 发布来源：`packaging/build.ps1` 在冻结目录的 `.media-library-install` 记录 `version`、`source_commit`、`source_dirty`、`built_at`、`python` 与 `pyside6`；`scripts/publish_frozen_release.ps1` 只接受干净构建，要求源提交为发布 HEAD 的祖先、冻结构建输入在后续文档回填中未变化，并比对便携包内的同源标记。旧产物缺少这些字段时预检直接拒绝。
+- 发布来源：`packaging/build.ps1` 在冻结目录的 `.media-library-install` 记录 `version`、`source_commit`、`source_dirty`、`built_at`、`python` 与 `pyside6`，并额外写出 `build-manifest.json` 绑定本次实际构建的安装器与便携包大小 / SHA-256；未跟踪（非忽略）文件也会使 `source_dirty=true`。`scripts/publish_frozen_release.ps1` 只接受干净构建，要求源提交为发布 HEAD 的祖先、冻结构建输入在后续文档回填中未变化、便携包标记同源，并复核构建清单与两个资产的实际大小 / 哈希。旧产物缺少来源字段或构建清单时预检直接拒绝。
 
 ## 数据与完整备份范围
 

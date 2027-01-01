@@ -6,8 +6,8 @@
 
 | 项目 | 值 |
 |---|---|
-| 源码版本 | **1.17.3**（2027-01-01 审阅修复后本地重建候选） |
-| 状态 | V2 版本文档、2027-01-01 审阅修复与完整重建验证已完成（本地；构建源码 `4a362be`；后续哈希回填只更新文档与外部清单；R-38 旧产物归档于 `.local/v1.17.3/history/r38-final-dist-release-20270101/`）；**未 push、未打 v1.17.3 tag、未创建 GitHub Release** |
+| 源码版本 | **1.17.3**（2027-01-01 第二轮复审问题修复后本地重建候选） |
+| 状态 | 第二轮复审问题修复、完整重建验证与文档 / 清单回填已完成（本地；构建源码 `6d5f021`；后续文档只更新非冻结输入；上一轮 4a362be 候选归档于 `.local/v1.17.3/history/review1-4a362be-final-dist-release-20270101/`）；**未 push、未打 v1.17.3 tag、未创建 GitHub Release** |
 | 公开最新版本 | 仍为 **v1.17.2**（见下方「公开正式发布」） |
 | 平台 / 签名 | Windows 10 / 11 x64；每用户安装；无自动更新；**未签名**（`NotSigned`） |
 | 数据库 / 设置 / 界面状态 schema | **v26 / v13 / v2** |
@@ -16,15 +16,15 @@
 | 发布说明 | [releases/v1.17.3.md](releases/v1.17.3.md) |
 | 构建与验证记录 | [PACKAGING.md](guides/PACKAGING.md) §6；产物目录 `.local/v1.17.3/final-dist-release/` |
 
-1.17.3 候选的本地全量门禁（构建源码 `4a362be`，2027-01-01）：4 分片 **2267 executed / 2263 passed / 4 skipped / 0 failed**（`-W error`，310.1 秒），含分支覆盖率 **86.7994%**，13 个关键服务覆盖率趋势通过；Ruff check / format（585 files）、mypy（304 个源码文件）、架构守卫、发布元数据、仓库指标（304 / 169 / 211）与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC、隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）与构建来源预检通过，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
+1.17.3 候选的本地全量门禁（构建源码 `6d5f021`，2027-01-01）：4 分片 **2272 executed / 2268 passed / 4 skipped / 0 failed**（`-W error`，247.7 秒），含分支覆盖率 **86.7819%**，13 个关键服务覆盖率趋势通过；Ruff check / format（585 files）、mypy（304 个源码文件）、架构守卫、发布元数据、仓库指标（304 / 169 / 211）与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC、隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）与构建来源预检通过，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
 
 本地候选冻结产物（2027-01-01 重建，未发布，仅本地验证）：
 
 | 文件 | 大小（字节） | SHA-256 |
 |---|---:|---|
-| `MediaLibrary-Setup-1.17.3.exe` | 96,265,183 | `16b1a896b90a63501e2dd1ccfe0fe02ba150399cb7fc6a350cd23f24c58bd933` |
-| `MediaLibrary-1.17.3-portable.zip` | 136,431,831 | `a93f020c0b6fecdbc3c855468b0b1c3a7fe829112658ac97a4633dc857cf8e26` |
-| `SHA256SUMS.txt` | 195 | `8dd0633d8d7f5ae7bde5cdbb04257716229a55118ce9f98cf0079c6a0930539d` |
+| `MediaLibrary-Setup-1.17.3.exe` | 96,267,941 | `c99223637be8de44fae7fcccd28e4bc2ae40477cbc14823f1f2d30fbf9cfd77b` |
+| `MediaLibrary-1.17.3-portable.zip` | 136,431,464 | `9ee7070f4e081b9f3a8ddce72f41207d2d17223f44338f0d726d5b4a899f0211` |
+| `SHA256SUMS.txt` | 195 | `31422af8ff17b04870f1840432cb3add44ae54c5d32cec4b09fb025160f61fc7` |
 
 ## 公开正式发布（仍是 1.17.2）
 
@@ -69,6 +69,7 @@
 - 架构与解析边界：不可变分类注册表、页面 / 表面契约、组合根与窄 Protocol、统一错误与缓存合同、UserDataSpec、Test World；用户媒体解析进入 worker 进程并受协议预算约束；PDF / 文档 / 图片批量处理保留资源上限。
 - 测试与架构门禁：新增回归测试，私有控件引用基线不增加；4 分片全量测试、覆盖率趋势、架构守卫、仓库卫生与发布事实校验持续运行。
 - 2027-01-01 审阅修复：完整恢复 / 回滚拒绝目录链接目标；恢复成功后强制关闭且不记录旧游戏会话；维护模式暂停游戏计时器，回滚失败后关闭设置对话框即退出；数据库回滚使用原始 SQLite 连接；`--self-check` 共享 GUI 单实例锁；`gui.py` 延迟加载 Qt / UI；WorkerLane 写入超时与响应发布竞态修复；安装验证固定 `MEDIA_LIBRARY_HOME`、校验报告 home 与路径引号；构建 marker 记录来源提交，发布预检校验冻结输入，`release.ps1` 支持 `-Python`。
+- 2027-01-01 第二轮复审修复：跨版本回滚按快照原始 schema 恢复并校验后再由启动迁移；构建清单绑定安装器与便携包实际字节，未跟踪文件计入 dirty；worker 取消控制帧有界写入、超时请求标记与 generation 安全 detach；自检持锁写报告并容忍 `app` 导入失败；恢复后关闭增加 1.5 秒可见窗口兜底退出。
 - 维护脚本安全边界：维护脚本的递归删除统一经 `SafeRemoval.ps1` 守卫（Python 经 `safe_removal.py` 桥接）；构建、安装验证、环境引导、worker 验证、UI 审计与基准脚本不再直接递归清理调用方目录，并新增守卫回归测试。
 
 ## 仍需关注（不阻塞 1.17.2 使用）

@@ -12,6 +12,6 @@ UpgradeBehavior: install
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/RapidClimb/media-library/releases/download/v1.17.3/MediaLibrary-Setup-1.17.3.exe
-    InstallerSha256: 16B1A896B90A63501E2DD1CCFE0FE02BA150399CB7FC6A350CD23F24C58BD933
+    InstallerSha256: C99223637BE8DE44FAE7FCCCD28E4BC2AE40477CBC14823F1F2D30FBF9CFD77B
 ManifestType: installer
 ManifestVersion: 1.12.0
