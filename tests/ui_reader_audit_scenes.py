@@ -561,9 +561,12 @@ def audit_scene_gate(app: QApplication, dialog: Any, scene_name: str) -> list[st
         # Anchor page 0 at the top of the viewport for deterministic sampling.
         view.scroll_to_page(0)
         audit_scene_sizes(app, dialog, (scene.sizes[0],))
-        pump(app, 0.04)
-        pixel_problems = webtoon_quadrant_pixel_findings(dialog, 0)
-        problems.extend(f"{scene_name} pixels: {item}" for item in pixel_problems)
+        if wait_webtoon_pages_loaded(dialog, app, (0,)):
+            pump(app, 0.04)
+            pixel_problems = webtoon_quadrant_pixel_findings(dialog, 0)
+            problems.extend(f"{scene_name} pixels: {item}" for item in pixel_problems)
+        else:
+            problems.append(f"{scene_name} page 0 not loaded")
         # Width-fit Webtoon must fit the wide quad page too, without horizontal overflow.
         if dialog._comic_fit != "width":
             problems.append(f"{scene_name} webtoon fit is {dialog._comic_fit!r}, expected 'width'")
