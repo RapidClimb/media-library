@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "coverage==7.18.0",
+  "coverage==7.18.1",
   "imageio-ffmpeg==0.8.2",
   "mypy==2.5.0",
   "pytest==9.2.0",
