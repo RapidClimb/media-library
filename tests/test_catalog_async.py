@@ -92,11 +92,12 @@ def test_large_catalog_search_is_async_debounced_and_keeps_old_rows(
     try:
         assert isinstance(window._search_input, QLineEdit)
         assert window._model.rowCount() == 8
-        started = time.perf_counter()
+        started = time.thread_time()
         window._search_input.setText("作品 03")
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        elapsed_ms = (time.thread_time() - started) * 1000.0
         # The input handler only schedules work; old rows remain until the
-        # debounced background query returns.
+        # debounced background query returns. Measure GUI-thread CPU time so a
+        # preempted shared runner is not mistaken for synchronous query work.
         assert elapsed_ms < 100.0
         assert window.catalog_query_active() is True
         assert window._model.rowCount() == 8

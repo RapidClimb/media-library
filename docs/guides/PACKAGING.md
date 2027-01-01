@@ -1,6 +1,6 @@
 # 打包、安装、自检与发布
 
-本文是 Windows 发行版的当前操作说明（当前发布候选 **v1.17.3，2027-01-01 第二轮复审修复后重建，未公开发布，未签名**；公开正式发布仍为 **v1.17.2，2026-12-26**；上一正式发布 v1.17.1，再早 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
+本文是 Windows 发行版的当前操作说明（当前公开正式发布 **v1.17.3，2027-01-01，已发布，未签名**；上一正式发布 **v1.17.2，2026-12-26**；再早 v1.17.1、v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
 
 ## 1. 安装布局
 
@@ -120,15 +120,16 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 5. v1.17.2 发布验证再次使用新的唯一 AppId（`Media Library 1172 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.2/final-verify-variant/`，安装器由该目录的 `.iss` 基于最终 `final-dist-release/MediaLibrary` 编译；测试根 `.local/v1.17.2/install-verify-release/`，日志 `.local/v1.17.2/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装、冻结自检、同根重装 / 升级与静默卸载，`data` 与分类目录保留；脚本同时校验 app_version 1.17.2、schema 25、PDF 与 2,371 keys）。
 6. v1.17.3 当前候选（2027-01-01 第二轮复审修复后重建）使用唯一 AppId（`Media Library 1173 Review Verify`）变体，脚本位于 `.local/v1.17.3/review-verify-variant/`，本次变体安装器编译到 `.local/v1.17.3/review-fixes-2/variant-installer/`；测试根 `.local/v1.17.3/install-verify-review-2/`，日志 `.local/v1.17.3/review-fixes-2/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装、冻结自检、同根重装 / 升级与静默卸载，`data` 与分类目录保留）。最终正式 AppId 安装器未直接安装验证；其字节由 `build-manifest.json` 绑定到同一个 app 构建目录。该变体与 `packaging/verify_install.ps1` 均会强制把 `MEDIA_LIBRARY_HOME` 指向隔离测试根、校验报告中 `home` 值，并为含空格的安装路径参数加引号。
 
-## 6. 当前发布（v1.17.2，2026-12-26，已发布，未签名）
+## 6. 当前发布（v1.17.3，2027-01-01，已发布，未签名）
 
-### v1.17.3 发布候选（2027-01-01 第二轮复审修复后重建，未公开发布，未签名）
+### v1.17.3 正式发布（2027-01-01，已发布，未签名）
 
-- **状态**：源码版本 **1.17.3** 的发布候选；最终发布字节已冻结，第二轮复审问题修复与完整重建验证已完成（构建源码提交 `6d5f021`；后续文档 / 清单回填只更新非冻结输入；上一轮 4a362be 候选与更早 093ba47 的 R-38 产物归档于 `.local/v1.17.3/history/`），发布前文档已定稿，等待 GitHub 发布授权；未 push、未打 v1.17.3 tag、未创建 GitHub Release；公开最新版本仍为 v1.17.2。
+- **状态**：源码版本 **1.17.3** 已正式发布（2027-01-01，未签名）；annotated tag `v1.17.3` → `e3c4d92`，[v1.17.3 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.3) 已上传安装器、便携包与 `SHA256SUMS.txt` 并设为 Latest；GitHub Actions CI run `53119026288` 的测试与冻结打包两个必需 job 通过。构建源码提交 `6d5f021`；上一轮 4a362be 候选与更早 093ba47 的 R-38 产物归档于 `.local/v1.17.3/history/`；R-38 与 R-10 关闭。
 - **构建环境**：官方 Python 3.14.11 独立环境 `.local/v1.17.2/release-env`（`include-system-site-packages=false`）、PySide6 6.12.1、PyInstaller 6.22.3、固定哈希的 libmpv 1.0.8、Inno Setup 7.1.1（脚本检查 7.x）与构建后端 `setuptools==84.2.1`；产物目录 `.local/v1.17.3/final-dist-release/`。
-- **分发范围**：安装器 `MediaLibrary-Setup-1.17.3.exe`、便携包 `MediaLibrary-1.17.3-portable.zip` 与 `SHA256SUMS.txt`；安装器与 `MediaLibrary.exe` 均未签名；正式发布授权前这些文件仅用于本地验证，不代表已公开发布。
+- **分发范围**：安装器 `MediaLibrary-Setup-1.17.3.exe`、便携包 `MediaLibrary-1.17.3-portable.zip` 与 `SHA256SUMS.txt`；安装器与 `MediaLibrary.exe` 均未签名；发布资产已原样上传至 v1.17.3 Release。
 - **构建与来源**：构建 exit 0（约 131.1 秒；日志 `.local/v1.17.3/review-fixes-2/build.log`）。冻结目录与便携包内的 `.media-library-install` 记录 `source_commit=6d5f0213126daa6f5c25432d044d8495e01f720f`、`source_dirty=false`、`built_at=2027-01-01T07:41:44.1714921Z`、`python=Python 3.14.11`、`pyside6=6.12.1`，两处记录一致。安装器 `installer/MediaLibrary-Setup-1.17.3.exe` **96,267,941 B** / `c99223637be8de44fae7fcccd28e4bc2ae40477cbc14823f1f2d30fbf9cfd77b`；便携包 `MediaLibrary-1.17.3-portable.zip` **136,431,464 B** / `9ee7070f4e081b9f3a8ddce72f41207d2d17223f44338f0d726d5b4a899f0211`（含 `app/MediaLibrary.exe`、`app/libmpv/libmpv-2.dll`、`.media-library-install` 与 `README-PORTABLE.txt`）；`SHA256SUMS.txt` **195 B** / `31422af8ff17b04870f1840432cb3add44ae54c5d32cec4b09fb025160f61fc7`（两行标准格式，回读与资产逐一一致）；`build-manifest.json` **626 B** / `dd933d0f12fda48269c1aecb378f9dbd7c97a82c77e7cf38859a90b8e7f284cf`，绑定上述安装器与便携包，且在后续文档回填后通过来源预检；安装器与 `MediaLibrary.exe` 均为 `NotSigned`。
 - **冻结 / 隔离验证**：冻结 `--self-check`（隔离 `MEDIA_LIBRARY_HOME`）`ok=true`、`frozen=true`、`app_version=1.17.3`、schema 26、settings 13、2,401 keys、libmpv / AVIF / HEIF / PDF / 数据库完整性正常（`.local/v1.17.3/review-fixes-2/frozen-selfcheck.json`）；在隔离单实例锁被占用时自检退出码为 1 并写出 `AppInstanceError`；`scripts/verify_frozen_worker.py --exe` 通过（命令、exe、工作目录与退出码记录在 `.local/v1.17.3/review-fixes-2/frozen-worker-verify.log`）；隔离安装 / 升级 / 卸载验证使用唯一 AppId 变体 `Media Library 1173 Review Verify`（`.local/v1.17.3/review-verify-variant/`），本次变体安装器位于 `.local/v1.17.3/review-fixes-2/variant-installer/`，测试根 `.local/v1.17.3/install-verify-review-2/`，日志 `.local/v1.17.3/review-fixes-2/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装 → 冻结自检 → 同根重装 / 升级 → 静默卸载，`data` 与分类目录保留；脚本校验 app_version 1.17.3、schema 26、PDF、2,401 keys 与 `home` 一致性）；`winget validate` 通过。源码全量 4 分片 **2272 executed / 2268 passed / 4 skipped / 0 failed**（247.7 秒，含分支覆盖率 86.7819%），快速门禁全过（见 `docs/STATUS.md`）。最终资产必须与 `.local/v1.17.3/final-dist-release/SHA256SUMS.txt` 回读一致；最终正式 AppId 安装器未直接安装验证。
+- **发布与回查**：2027-01-01 发布前只读预检通过；`-Publish` 上传后回查 tag、`releases/latest = v1.17.3`、三个资产名称 / 大小 / SHA-256 digest 与本地一致，并保存证据于 `.local/release-evidence/v1.17.3/` 与 `.local/v1.17.3/release-prep/`；v1.17.2 历史发布未改动。
 
 ### v1.17.2 正式发布（2026-12-26，已发布，未签名）
 

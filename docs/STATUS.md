@@ -2,13 +2,15 @@
 
 > 这是项目当前状态的快速入口。版本号以 `src/media_library/__init__.py` 为准，发布细节见对应 `releases/` 文档；本页只保留当前快照，逐项变更与历史验证记录见 [CHANGELOG.md](CHANGELOG.md)、[DECISIONS.md](architecture/DECISIONS.md) 与本地 `.local/v1.17.3/` 证据。
 
-## 当前候选：1.17.3（本地构建，未公开发布，未签名）
+## 当前正式发布：1.17.3（2027-01-01 已发布，未签名）
 
 | 项目 | 值 |
 |---|---|
-| 源码版本 | **1.17.3**（2027-01-01 第二轮复审问题修复后发布候选） |
-| 状态 | 第二轮复审问题修复、完整重建验证与文档 / 清单回填已完成，最终发布字节已冻结（构建源码 `6d5f021`；发布前文档已定稿）；等待 GitHub 发布授权，**未 push、未打 v1.17.3 tag、未创建 GitHub Release** |
-| 公开最新版本 | 仍为 **v1.17.2**（见下方「公开正式发布」） |
+| 源码版本 | **1.17.3**（2027-01-01 发布） |
+| 状态 | **已发布**（2027-01-01，未签名）；R-10 随发布与回查关闭 |
+| 发布页 | [v1.17.3 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.3) |
+| GitHub Latest | `v1.17.3` |
+| Annotated tag | `v1.17.3` → `e3c4d929f181ac07edb19f4d7742903c73bae69d` |
 | 平台 / 签名 | Windows 10 / 11 x64；每用户安装；无自动更新；**未签名**（`NotSigned`） |
 | 数据库 / 设置 / 界面状态 schema | **v26 / v13 / v2** |
 | 完整备份格式 | **v2**（兼容读取 v1）；不是数据库迁移版本 |
@@ -16,9 +18,9 @@
 | 发布说明 | [releases/v1.17.3.md](releases/v1.17.3.md) |
 | 构建与验证记录 | [PACKAGING.md](guides/PACKAGING.md) §6；产物目录 `.local/v1.17.3/final-dist-release/` |
 
-1.17.3 发布候选的全量门禁（构建源码 `6d5f021`，2027-01-01）：4 分片 **2272 executed / 2268 passed / 4 skipped / 0 failed**（`-W error`，247.7 秒），含分支覆盖率 **86.7819%**，13 个关键服务覆盖率趋势通过；Ruff check / format（585 files）、mypy（304 个源码文件）、架构守卫、发布元数据、仓库指标（304 / 169 / 211）与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC、隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）与构建来源预检通过，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
+1.17.3 正式发布的本地门禁（构建源码 `6d5f021`，2027-01-01）：4 分片 **2272 executed / 2268 passed / 4 skipped / 0 failed**（`-W error`，247.7 秒；最终代码 HEAD `33d45f5` 复跑 270.5 秒），含分支覆盖率 **86.7819%**，13 个关键服务覆盖率趋势通过；Ruff check / format（585 files）、mypy（304 个源码文件）、架构守卫、发布元数据、仓库指标（304 / 169 / 211）与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC、隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）与构建来源预检通过。发布提交 `e3c4d92` 的 GitHub Actions CI run [`53119026288`](https://github.com/RapidClimb/media-library/actions/runs/53119026288) 两个必需 job 均成功；发布后 GitHub API 回查 `releases/latest = v1.17.3`，三个资产的名称 / 大小 / SHA-256 digest 与本地一致，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
 
-发布候选冻结产物（2027-01-01 重建，等待发布授权，未发布）：
+已上传至 v1.17.3 Release 的冻结产物（2027-01-01 重建）：
 
 | 文件 | 大小（字节） | SHA-256 |
 |---|---:|---|
@@ -26,13 +28,12 @@
 | `MediaLibrary-1.17.3-portable.zip` | 136,431,464 | `9ee7070f4e081b9f3a8ddce72f41207d2d17223f44338f0d726d5b4a899f0211` |
 | `SHA256SUMS.txt` | 195 | `31422af8ff17b04870f1840432cb3add44ae54c5d32cec4b09fb025160f61fc7` |
 
-## 公开正式发布（仍是 1.17.2）
+## 上一正式发布（v1.17.2，2026-12-26，未签名）
 
 | 项目 | 值 |
 |---|---|
-| 版本 | **1.17.2**（2026-12-26 发布） |
+| 版本 | **1.17.2**（2026-12-26 发布；已被 v1.17.3 取代，历史记录不改写） |
 | 发布页 | https://github.com/RapidClimb/media-library/releases/tag/v1.17.2 |
-| GitHub Latest | `v1.17.2` |
 | Annotated tag | `v1.17.2` → `a4ff250e1e875cd93a7368a739421453cd76943e` |
 | 签名状态 | **未签名**（`NotSigned`） |
 | 平台 | Windows 10 / 11 x64；每用户安装；无自动更新 |
@@ -56,12 +57,12 @@
 - `tests/test_*.py` 测试文件：**211**
 <!-- repo-metrics:end -->
 - 运行时依赖：**Python 3.14+**（`requires-python = ">=3.14"`；当前 CI 只验证 3.14）；冻结构建使用官方 Python 3.14.11、PySide6 6.12.1、libmpv 1.0.8（固定 `libmpv-2.dll` 哈希 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`）。
-- Ruff check / format、mypy、架构守卫、仓库指标、发布元数据与仓库卫生通过；V1 口径的全量 4 分片、覆盖率趋势与关键 UI 门禁在 1.17.2 基线已验收，1.17.3 候选继续使用相同门禁与固定 4 个环境跳过。
+- Ruff check / format、mypy、架构守卫、仓库指标、发布元数据与仓库卫生通过；V1 口径的全量 4 分片、覆盖率趋势与关键 UI 门禁在 1.17.3 正式发布继续使用相同门禁与固定 4 个环境跳过。
 - 1.17.2 正式发布本地干净环境全量 pytest：**1706 passed / 4 skipped**（`-W error`，661.42s）；总体分支覆盖率 **86.61%**，13 个关键服务回退均在 1.0 个百分点阈值内。
 - 1.17.2 的 GitHub Actions：发布提交 `a4ff250` 的 tag 触发 CI run `51930491116`；发布后文档提交 `ee08e04` 的 CI run `51934953468` 均通过。
 - 1.17.2 的 `SHA256SUMS.txt`、GitHub Release 资产 digest、冻结自检与隔离安装 / 升级 / 卸载验证均已回查一致。
 
-## 1.17.3 候选重点
+## 1.17.3 更新重点
 
 - 数据安全与恢复：Operation Journal、完整恢复 / 单库恢复持久回滚快照、启动自动 rollback、相对路径恢复标记与 `applied` / `rolled-back` 终态、Journal `apply-complete` / `rollback` 幂等证据；备份 / 恢复 / 迁移前备份 / 启动恢复共用跨进程锁；GUI 单实例锁与应用级维护模式；恢复成功后自动关闭重启。
 - 凭据与隐私：代理凭据与 TMDB Key 存入 Windows 凭据管理器；普通设置保存不再误删凭据；网络页保留同账号已存密码，凭据库不可读时拒绝空密码覆盖；完整备份边界剥离历史明文 TMDB Key 与代理 userinfo。
@@ -72,10 +73,10 @@
 - 2027-01-01 第二轮复审修复：跨版本回滚按快照原始 schema 恢复并校验后再由启动迁移；构建清单绑定安装器与便携包实际字节，未跟踪文件计入 dirty；worker 取消控制帧有界写入、超时请求标记与 generation 安全 detach；自检持锁写报告并容忍 `app` 导入失败；恢复后关闭增加 1.5 秒可见窗口兜底退出。
 - 维护脚本安全边界：维护脚本的递归删除统一经 `SafeRemoval.ps1` 守卫（Python 经 `safe_removal.py` 桥接）；构建、安装验证、环境引导、worker 验证、UI 审计与基准脚本不再直接递归清理调用方目录，并新增守卫回归测试。
 
-## 仍需关注（不阻塞 1.17.2 使用）
+## 仍需关注（不阻塞 1.17.3 使用）
 
 - **Pillow Dependabot #44（中危）**：`GHSA-rr9w-vmjp-9cg9` / `CVE-2026-137940`，Pillow 13.0.0 的 `ImageMath` 可触发硬件异常；当前代码不使用 `ImageMath`，PyPI 暂无修复版。安全审计 workflow 保留显式忽略，上游修复后升级 Pillow 并移除忽略。
 - DNS 重绑定不是完全防御范围；实际使用代理时目标解析由代理完成。
 - 第二台干净 Windows 机器验证按既有决定暂缓。
 - 不要使用含固定哈希正文的 `release.ps1 -Publish` 发布；使用冻结发布脚本并检查 `docs/releases/` 与 `SHA256SUMS.txt` 一致。
-- 未关闭风险仅 **R-10**（V4 远端 CI / tag / Release 与全链路验证）；**R-38** 已随 2027-01-01 审阅修复后的当前 HEAD 重建与 V3 复验关闭；**R-27** 已随 V2/V3 关闭，**R-37** 已随 2026-12-31 安全守卫收尾后的重建验证关闭；`accepted` 延期风险仅剩 **R-02**（真实 ACL / 磁盘满原生故障注入环境限制）与 **R-11**（真实 OneDrive / WOF / DEDUP 样本限制），须在发布说明中披露。
+- **已无未关闭的 `open` 风险**：**R-10**（V4 远端 CI / tag / Release 与全链路验证）已随 1.17.3 发布、Latest 与资产 digest 回查关闭；**R-38** 已随 2027-01-01 候选重建与 V3 复验关闭；**R-27** 已随 V2/V3 关闭，**R-37** 已随 2026-12-31 安全守卫收尾后的重建验证关闭；`accepted` 延期风险仅剩 **R-02**（真实 ACL / 磁盘满原生故障注入环境限制）与 **R-11**（真实 OneDrive / WOF / DEDUP 样本限制），须在发布说明中披露。
