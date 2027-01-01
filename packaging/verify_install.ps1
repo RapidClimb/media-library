@@ -36,6 +36,10 @@ if ([string]::IsNullOrWhiteSpace($TestRoot)) {
 $TestRoot = [IO.Path]::GetFullPath($TestRoot)
 $localRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.local'))
 $TestRoot = Resolve-SafeRemovalTarget -Path $TestRoot -AllowedRoot $localRoot
+$testRootLeaf = Split-Path -Leaf $TestRoot
+if ($testRootLeaf -notlike 'install-verify*') {
+    throw "Refusing to use a non-dedicated test root (leaf must start with 'install-verify'): $TestRoot"
+}
 
 # Safety: never touch registry entries / shortcuts of an existing real installation.
 $existingInstalls = New-Object System.Collections.Generic.List[string]

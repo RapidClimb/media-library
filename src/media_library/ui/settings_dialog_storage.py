@@ -62,6 +62,23 @@ class SettingsStorageMixin(QDialog):
         )
         return tuple(button for name in names if (button := getattr(self, name, None)) is not None)
 
+    def _restore_lock_active(self) -> bool:
+        if getattr(self, "_restore_maintenance_active", False):
+            return True
+        host = getattr(self, "_host", None)
+        active = getattr(host, "restore_maintenance_active", False)
+        if callable(active):
+            active = active()
+        return bool(active)
+
+    def _sync_restore_interaction_lock(self) -> None:
+        """Disable every settings control while a restore owns the data folder."""
+        locked = self._restore_lock_active()
+        for button in getattr(self, "_nav_buttons", {}).values():
+            button.setEnabled(not locked)
+        for frame in getattr(self, "_section_frames", {}).values():
+            frame.setEnabled(not locked)
+
     def _set_storage_busy(self, busy: bool) -> None:
         self._storage_busy = busy
         for button in self._storage_action_buttons():
@@ -69,6 +86,7 @@ class SettingsStorageMixin(QDialog):
         close_button = getattr(self, "_close_button", None)
         if close_button is not None:
             close_button.setEnabled(not busy)
+        self._sync_restore_interaction_lock()
 
     def _begin_restore_maintenance(self, operation: str) -> tuple[bool, bool]:
         host = getattr(self, "_host", None)
@@ -85,6 +103,7 @@ class SettingsStorageMixin(QDialog):
         if callable(enter) and not enter():
             return False, False
         self._restore_maintenance_active = True
+        self._sync_restore_interaction_lock()
         return True, True
 
     def _leave_restore_maintenance(self) -> None:
@@ -95,6 +114,7 @@ class SettingsStorageMixin(QDialog):
         leave = getattr(host, "leave_restore_maintenance", None)
         if callable(leave):
             leave()
+        self._sync_restore_interaction_lock()
 
     def _request_app_restart(self) -> None:
         """Close the restored session so stale UI state cannot write again."""

@@ -93,6 +93,7 @@ class SettingsDialog(
         self._retranslate()
         self._sync_controls()
         self._show_section("interface")
+        self._sync_restore_interaction_lock()
         fit_dialog_to_screen(self)
         context.translator.language_changed.connect(self._on_external_language)
         signal = getattr(host, "text_index_changed", None)

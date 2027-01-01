@@ -73,7 +73,7 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     worker_block = workflow[worker_step:]
     assert "scripts/verify_frozen_worker.py" in worker_block
     assert "--exe .local\\ci-dist\\MediaLibrary\\MediaLibrary.exe" in worker_block
-    assert "--work-dir .local\\ci-worker-verify" in worker_block
+    assert "--work-dir .local\\worker-verify\\ci" in worker_block
     assert "if ($LASTEXITCODE -ne 0)" in worker_block
     coverage_start = workflow.index("- name: Run tests with coverage")
     coverage_end = workflow.index("- name: Upload coverage data", coverage_start)

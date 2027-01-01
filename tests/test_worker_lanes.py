@@ -47,6 +47,18 @@ while True:
     if op == 'cancel':
         send({'request_id': rid, 'ok': True, 'result': {'cancelled': True}})
         continue
+    if params.get('bad_protocol'):
+        bad = {
+            'request_id': rid,
+            'ok': True,
+            'result': {'pong': True},
+            'protocol_version': 1,
+            'binary_length': 0,
+        }
+        raw = json.dumps(bad).encode('utf-8')
+        sys.stdout.buffer.write(struct.pack('>I', len(raw)) + raw)
+        sys.stdout.buffer.flush()
+        continue
     if op == 'decode_image' and params.get('slow'):
         try:
             marker.write_text(str(os.getpid()), encoding='utf-8')
@@ -142,6 +154,21 @@ def test_slow_request_does_not_block_ping_or_close(tmp_path: Path) -> None:
         assert time.monotonic() - started < 1.0
         thread.join(2.0)
         assert errors and isinstance(errors[0], MediaWorkerError)
+    finally:
+        client.close()
+
+
+def test_protocol_version_mismatch_fails_immediately_with_protocol_error(
+    tmp_path: Path,
+) -> None:
+    client, _marker = _make_client(tmp_path, pool_size=1, timeout=3.0)
+    try:
+        started = time.monotonic()
+        with pytest.raises(MediaWorkerError) as exc_info:
+            client.request("ping", {"bad_protocol": True}, timeout=3.0)
+        elapsed = time.monotonic() - started
+        assert exc_info.value.code == "protocol_error"
+        assert elapsed < 2.0, f"protocol mismatch waited for the timeout ({elapsed:.2f}s)"
     finally:
         client.close()
 

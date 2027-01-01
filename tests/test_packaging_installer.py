@@ -6,10 +6,15 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _attr(obj: object, name: str) -> Any:
+    return getattr(obj, name)
 
 
 def test_installer_defaults_to_first_non_system_fixed_drive() -> None:
@@ -137,11 +142,15 @@ def test_maintenance_scripts_use_one_guarded_recursive_removal_path() -> None:
     bridge = (PROJECT_ROOT / "scripts" / "safe_removal.py").read_text(encoding="utf-8")
     assert "SafeRemoval.ps1" in bridge
     assert "Remove-SafeTree" in bridge
-    offenders = [
-        path.name
-        for path in (PROJECT_ROOT / "scripts").glob("*.py")
-        if "shutil.rmtree" in path.read_text(encoding="utf-8")
-    ]
+    offenders: list[str] = []
+    for path in (PROJECT_ROOT / "scripts").glob("*.py"):
+        if path.name == "safe_removal.py":
+            continue
+        source = path.read_text(encoding="utf-8")
+        if "shutil.rmtree" in source or "TemporaryDirectory" in source:
+            offenders.append(path.name)
+        if "mkdtemp" in source and ("remove_safe_tree" not in source or "dir=" not in source):
+            offenders.append(path.name)
     assert offenders == []
 
 
@@ -213,7 +222,7 @@ Write-Output 'SAFE_REMOVAL_GUARD_OK'
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell bridge check")
-def test_python_safe_removal_bridge_uses_the_same_guard(tmp_path: Path) -> None:
+def test_python_safe_removal_bridge_uses_the_same_guard(tmp_path: Path, monkeypatch) -> None:
     spec = importlib.util.spec_from_file_location(
         "safe_removal_bridge", PROJECT_ROOT / "scripts" / "safe_removal.py"
     )
@@ -237,6 +246,75 @@ def test_python_safe_removal_bridge_uses_the_same_guard(tmp_path: Path) -> None:
     assert sentinel.read_text(encoding="utf-8") == "must survive\n"
     with pytest.raises(ValueError, match="--work-dir"):
         bridge.require_managed_descendant(PROJECT_ROOT, PROJECT_ROOT / ".local", "--work-dir")
+
+    monkeypatch.setattr(bridge, "LOCAL_ROOT", tmp_path)
+    parent = tmp_path / "temp-holder"
+    created: Path | None = None
+    with bridge.temporary_managed_dir(parent, "run-") as run_dir:
+        created = run_dir
+        assert run_dir.is_dir()
+        assert run_dir.parent == parent.resolve()
+        (run_dir / "data.txt").write_text("disposable\n", encoding="utf-8")
+    assert created is not None and not created.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path guard check")
+def test_verify_frozen_worker_work_dir_must_be_fresh_and_dedicated(
+    tmp_path: Path, monkeypatch
+) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "verify_frozen_worker_for_test",
+        PROJECT_ROOT / "scripts" / "verify_frozen_worker.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    work_root = tmp_path / "worker-verify"
+    monkeypatch.setattr(module, "WORK_ROOT", work_root)
+    prepare_work_dir = _attr(module, "_prepare_work_dir")
+
+    with pytest.raises(ValueError):
+        prepare_work_dir(str(PROJECT_ROOT / ".local" / "v1.17.3"))
+
+    existing = work_root / "existing"
+    existing.mkdir(parents=True)
+    sentinel = existing / "keep.txt"
+    sentinel.write_text("keep\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="already exists"):
+        prepare_work_dir(str(existing))
+    assert sentinel.read_text(encoding="utf-8") == "keep\n"
+
+    fresh = work_root / "fresh"
+    prepared, owned = prepare_work_dir(str(fresh))
+    assert prepared == fresh.resolve()
+    assert owned is True
+    assert prepared.is_dir()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell guard check")
+def test_verify_install_rejects_non_dedicated_test_root() -> None:
+    result = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(PROJECT_ROOT / "packaging" / "verify_install.ps1"),
+            "-InstallerPath",
+            str(PROJECT_ROOT / "README.md"),
+            "-TestRoot",
+            str(PROJECT_ROOT / ".local" / "evidence-not-a-test-root"),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert result.returncode != 0
+    assert "install-verify" in (result.stdout + result.stderr)
+    assert not (PROJECT_ROOT / ".local" / "evidence-not-a-test-root").exists()
 
 
 def test_frozen_publish_script_requires_the_actual_ci_job_names() -> None:

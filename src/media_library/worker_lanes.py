@@ -334,7 +334,7 @@ class WorkerLane:
                 self._cancelled.pop(request_id, None)
                 pending = None
             else:
-                pending = self._pending.pop(request_id, None)
+                pending = self._pending.get(request_id)
         if control or cancelled:
             return True
         if pending is None:
@@ -345,10 +345,19 @@ class WorkerLane:
             self._on_reader_protocol_error(process, generation, "worker response id mismatch")
             return False
         if pending.generation != generation:
+            with self._pending_lock:
+                if self._pending.get(request_id) is pending:
+                    self._pending.pop(request_id, None)
+            pending.error = LaneError("media worker was restarted", code="worker_restarted")
+            pending.event.set()
             return True
         if response.get("protocol_version") != PROTOCOL_VERSION:
             self._on_reader_protocol_error(process, generation, "worker protocol version mismatch")
             return False
+        with self._pending_lock:
+            if self._pending.get(request_id) is not pending or request_id in self._cancelled:
+                return True
+            self._pending.pop(request_id, None)
         pending.response = response
         pending.binary = binary
         pending.event.set()

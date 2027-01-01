@@ -11,13 +11,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import tempfile
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from media_library.app import bootstrap
 from media_library.path_identity import natural_key
+
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from safe_removal import temporary_managed_dir  # noqa: E402
 
 
 def _best[T](repeat: int, function: Callable[[], T]) -> tuple[T, float]:
@@ -34,8 +40,9 @@ def _best[T](repeat: int, function: Callable[[], T]) -> tuple[T, float]:
 
 def run_case(mixed_files: int, images: int, folders: int, repeat: int = 3) -> dict[str, object]:
     repeat = max(1, repeat)
-    with tempfile.TemporaryDirectory(prefix="ml-bench-1168-", ignore_cleanup_errors=True) as tmp:
-        home = Path(tmp) / "home"
+    bench_root = Path(__file__).resolve().parent.parent / ".local" / "bench-v1168"
+    with temporary_managed_dir(bench_root, "run-") as tmp:
+        home = tmp / "home"
         context = bootstrap(home, console_log=False)
         mixed_root = context.mixed.ensure_root()
         per_folder = max(1, mixed_files // max(1, folders))

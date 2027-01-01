@@ -14,6 +14,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from media_library.app import bootstrap
+from media_library.backup import BackupError
 from media_library.tasks.boundary import (
     LONG_OPERATIONS,
     TaskScope,
@@ -36,6 +37,10 @@ def _pump_until(qapp: QApplication, predicate, timeout: float = 4.0) -> bool:
         time.sleep(0.01)
     qapp.processEvents()
     return predicate()
+
+
+def _attr(obj: object, name: str) -> Any:
+    return getattr(obj, name)
 
 
 def test_ui_thread_guard_and_long_operation_inventory(qapp: QApplication) -> None:
@@ -343,6 +348,126 @@ def test_settings_close_is_blocked_until_storage_task_completes(
         assert scope.closed is True
     finally:
         release.set()
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_restore_locks_settings_controls_until_failed_restore_is_rolled_back(
+    qapp: QApplication, tmp_path: Path, monkeypatch
+) -> None:
+    context = bootstrap(tmp_path / "home", console_log=False)
+    window = MainWindow(context)
+    dialog = SettingsDialog(context, window)
+    dialog.show()
+    _attr(dialog, "_show_section")("storage")
+    qapp.processEvents()
+    started = threading.Event()
+    release = threading.Event()
+
+    def failing_restore(_path: Path):
+        started.set()
+        release.wait(timeout=3.0)
+        raise OSError("restore failed")
+
+    monkeypatch.setattr(context.backup_service, "restore_database", failing_restore)
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: (str(tmp_path / "sample.db"), ""),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    try:
+        nav_buttons = _attr(dialog, "_nav_buttons")
+        section_frames = _attr(dialog, "_section_frames")
+        language_combo = _attr(dialog, "_language_combo")
+        close_button = _attr(dialog, "_close_button")
+        _attr(dialog, "_restore_button").click()
+        assert started.wait(timeout=2.0)
+        assert window.restore_maintenance_active is True
+        assert _attr(dialog, "_restore_maintenance_active") is True
+        assert _attr(dialog, "_storage_busy") is True
+        assert not nav_buttons["interface"].isEnabled()
+        assert not section_frames["interface"].isEnabled()
+        assert not language_combo.isEnabled()
+        assert not _attr(dialog, "_save_network_button").isEnabled()
+        assert not _attr(dialog, "_fulltext_clear_button").isEnabled()
+        assert not close_button.isEnabled()
+        theme_before = context.settings.theme
+        nav_buttons["interface"].click()
+        theme_buttons = _attr(dialog, "_theme_buttons")
+        theme_buttons[next(key for key in theme_buttons if key != theme_before)].click()
+        qapp.processEvents()
+        assert _attr(dialog, "_current_section") == "storage"
+        assert context.settings.theme == theme_before
+        release.set()
+        assert _pump_until(
+            qapp,
+            lambda: (
+                not _attr(dialog, "_storage_busy")
+                and not _attr(dialog, "_restore_maintenance_active")
+            ),
+        )
+        assert window.restore_maintenance_active is False
+        assert nav_buttons["interface"].isEnabled()
+        assert section_frames["interface"].isEnabled()
+        assert language_combo.isEnabled()
+        assert _attr(dialog, "_backup_button").isEnabled()
+        assert close_button.isEnabled()
+    finally:
+        release.set()
+        dialog.close()
+        dialog.deleteLater()
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_restore_rollback_failure_keeps_settings_content_locked(
+    qapp: QApplication, tmp_path: Path, monkeypatch
+) -> None:
+    context = bootstrap(tmp_path / "home", console_log=False)
+    window = MainWindow(context)
+    dialog = SettingsDialog(context, window)
+    dialog.show()
+    _attr(dialog, "_show_section")("storage")
+    qapp.processEvents()
+    started = threading.Event()
+    release = threading.Event()
+
+    def rollback_failed(_path: Path):
+        started.set()
+        release.wait(timeout=3.0)
+        raise BackupError("rollback failed", code="restore_rollback_failed")
+
+    monkeypatch.setattr(context.backup_service, "restore_database", rollback_failed)
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: (str(tmp_path / "sample.db"), ""),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    try:
+        _attr(dialog, "_restore_button").click()
+        assert started.wait(timeout=2.0)
+        release.set()
+        assert _pump_until(qapp, lambda: not _attr(dialog, "_storage_busy"))
+        assert window.restore_maintenance_active is True
+        assert not _attr(dialog, "_nav_buttons")["interface"].isEnabled()
+        assert not _attr(dialog, "_section_frames")["interface"].isEnabled()
+        assert _attr(dialog, "_close_button").isEnabled()
+    finally:
+        release.set()
+        dialog.close()
+        dialog.deleteLater()
         window.close()
         window.deleteLater()
         qapp.processEvents()

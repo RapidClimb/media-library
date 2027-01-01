@@ -27,6 +27,7 @@ from media_library.media_worker_client import MediaWorkerClient  # noqa: E402
 from media_library.worker_protocol import PROTOCOL_VERSION  # noqa: E402
 
 LOCAL_ROOT = ROOT / ".local"
+WORK_ROOT = LOCAL_ROOT / "worker-verify"
 
 
 def _pid_alive(pid: int) -> bool:
@@ -114,13 +115,17 @@ def _build_command(args: argparse.Namespace) -> list[str]:
 
 
 def _prepare_work_dir(raw: str | None) -> tuple[Path, bool]:
-    LOCAL_ROOT.mkdir(parents=True, exist_ok=True)
+    WORK_ROOT.mkdir(parents=True, exist_ok=True)
     if raw:
-        work_dir = require_managed_descendant(Path(raw), LOCAL_ROOT, "--work-dir")
-        remove_safe_tree(work_dir, LOCAL_ROOT)
+        work_dir = require_managed_descendant(Path(raw), WORK_ROOT, "--work-dir")
+        if work_dir.exists():
+            raise ValueError(
+                f"--work-dir already exists; choose a fresh directory instead of deleting it: "
+                f"{work_dir}"
+            )
         work_dir.mkdir(parents=True)
         return work_dir, True
-    return Path(tempfile.mkdtemp(prefix="media-library-worker-verify-", dir=LOCAL_ROOT)), True
+    return Path(tempfile.mkdtemp(prefix="worker-verify-", dir=WORK_ROOT)), True
 
 
 def run_verification(args: argparse.Namespace) -> list[str]:
@@ -247,14 +252,17 @@ def run_verification(args: argparse.Namespace) -> list[str]:
             os.environ.pop("PYTHONPATH", None)
         else:
             os.environ["PYTHONPATH"] = previous_pythonpath
-        remove_safe_tree(work_dir, LOCAL_ROOT)
+        remove_safe_tree(work_dir, WORK_ROOT)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", help="frozen MediaLibrary.exe path")
     parser.add_argument("--python", help="Python interpreter for source mode")
-    parser.add_argument("--work-dir", help="isolated temporary work directory")
+    parser.add_argument(
+        "--work-dir",
+        help="fresh temporary work directory inside .local/worker-verify (removed after the run)",
+    )
     args = parser.parse_args(argv)
     try:
         checks = run_verification(args)
