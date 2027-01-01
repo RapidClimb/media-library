@@ -1,16 +1,17 @@
 # 更新日志
 
-> 当前源码版本为 **1.17.3**（2027-01-01 第二轮复审问题修复后发布候选，尚未发布，未签名）；公开最新正式版仍为 **1.17.2**（2026-12-26 已发布、未签名）。当前事实速查见 [STATUS.md](STATUS.md)，发布说明见 [releases/](releases/)。
+> 当前源码版本与公开最新正式版为 **1.17.3**（2027-01-01 已发布，未签名）；上一正式发布为 **1.17.2**（2026-12-26 已发布、未签名）。当前事实速查见 [STATUS.md](STATUS.md)，发布说明见 [releases/](releases/)。
 >
-> 本页只保留未发布维护、当前版本与最近两个版本的摘要；逐项实现记录与历史验证日志在 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。
+> 本页只保留当前版本与最近两个版本的摘要；逐项实现记录与历史验证日志在 [history/CHANGELOG_ARCHIVE.md](history/CHANGELOG_ARCHIVE.md)。
 
-## v1.17.3（2027-01-01，发布候选，尚未发布，未签名）
+## v1.17.3（2027-01-01，已发布，未签名）
 
 ### v1.17.3 维护与安全加固
 
 本版本聚焦数据可靠性、安全边界、后台任务生命周期与架构稳定；完整说明见 [releases/v1.17.3.md](releases/v1.17.3.md)。
 
-- 第二轮复审修复与发布候选构建（2027-01-01，本地提交 `6d5f021`，未 push）：跨版本回滚按快照原始 schema 恢复并校验后再由启动迁移；`--self-check` 持锁写报告并延迟导入 `app`，导入失败仍写失败报告；恢复成功后的关闭增加 1.5 秒可见窗口兜底退出；WorkerLane 取消控制帧有界写入且先启动强制取消计时，超时请求保留迟到响应标记并以 generation 保护 detach；构建把未跟踪文件计入 dirty，新增 `build-manifest.json` 绑定安装器与便携包大小 / SHA-256，发布预检复核清单。验证：4 分片全量 **2272 executed / 2268 passed / 4 skipped / 0 failed**（`-W error`，247.7 秒，分支覆盖率 **86.7819%**），覆盖率趋势与静态门禁通过；构建 exit 0（构建源码 `6d5f021`，`source_dirty=false`，约 131.1 秒），冻结自检 / worker IPC / 锁探针 / 唯一 AppId 变体隔离安装验证与 `winget validate` 通过；R-38 关闭，R-10 仍待远端 CI / tag / Release。产物与证据见 [releases/v1.17.3.md](releases/v1.17.3.md) 与 `.local/v1.17.3/review-fixes-2/`。
+- 正式发布（2027-01-01）：annotated tag `v1.17.3` → `e3c4d92`；[v1.17.3 Release](https://github.com/RapidClimb/media-library/releases/tag/v1.17.3) 已上传安装器、便携包与 `SHA256SUMS.txt` 并设为 GitHub Latest，三个资产名称 / 大小 / SHA-256 digest 已回查一致；发布提交 `e3c4d92` 的 GitHub Actions CI run `53119026288` 两个必需 job 成功；R-38 与 R-10 关闭。
+- 第二轮复审修复与发布构建（2027-01-01，本地提交 `6d5f021`，最终随 v1.17.3 发布）：跨版本回滚按快照原始 schema 恢复并校验后再由启动迁移；`--self-check` 持锁写报告并延迟导入 `app`，导入失败仍写失败报告；恢复成功后的关闭增加 1.5 秒可见窗口兜底退出；WorkerLane 取消控制帧有界写入且先启动强制取消计时，超时请求保留迟到响应标记并以 generation 保护 detach；构建把未跟踪文件计入 dirty，新增 `build-manifest.json` 绑定安装器与便携包大小 / SHA-256，发布预检复核清单。验证：4 分片全量 **2272 executed / 2268 passed / 4 skipped / 0 failed**（`-W error`，247.7 秒，分支覆盖率 **86.7819%**），覆盖率趋势与静态门禁通过；构建 exit 0（构建源码 `6d5f021`，`source_dirty=false`，约 131.1 秒），冻结自检 / worker IPC / 锁探针 / 唯一 AppId 变体隔离安装验证与 `winget validate` 通过；R-38 关闭。产物与证据见 [releases/v1.17.3.md](releases/v1.17.3.md) 与 `.local/v1.17.3/review-fixes-2/`。
 
 - 审阅修复与候选重建（2027-01-01，本地提交 `4a362be`，未 push）：完整恢复 / 回滚替换 `covers/`、`bookmark_icons/` 前拒绝符号链接 / junction / 未知重解析点，数据库回滚改用不自动迁移的原始 SQLite 连接；恢复成功后强制退出且不记录旧游戏会话，维护模式暂停游戏计时器，回滚失败后关闭设置对话框即退出；`--self-check` 共享 GUI 单实例锁，`gui.py` 仅在实际启动桌面入口时加载 Qt / UI；WorkerLane 写入受请求超时约束、关闭不再等待阻塞写锁，响应与失败在 pending 锁内发布；安装验证固定 `MEDIA_LIBRARY_HOME`、校验报告 `home` 并为路径参数加引号；构建产物记录 `source_commit` / `source_dirty` / 工具链，发布预检强制校验来源与冻结输入未变化，`release.ps1` 支持 `-Python`，构建后端固定 `setuptools==84.2.1`、Inno 要求 7.x。验证：4 分片全量 **2267 executed / 2263 passed / 4 skipped / 0 failed**（`-W error`，310.1 秒，分支覆盖率 **86.7994%**），覆盖率趋势通过；Ruff / mypy（304 files）/ 架构 / 发布 1.17.3 / 仓库指标（304 / 169 / 211）/ 卫生通过；冻结构建 exit 0（构建源码 `4a362be`，`source_dirty=false`）、冻结自检与 worker IPC 通过、唯一 AppId 变体隔离安装 / 升级 / 卸载 `INSTALL VERIFY: PASS`、`winget validate` 通过；R-38 关闭，R-10 仍待远端 CI / tag / Release。产物与证据见 [releases/v1.17.3.md](releases/v1.17.3.md) 与 `.local/v1.17.3/review-fixes/`。
 
