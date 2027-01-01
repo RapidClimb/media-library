@@ -33,7 +33,7 @@ def require_managed_descendant(path: Path, allowed_root: Path, label: str) -> Pa
 def remove_safe_tree(path: Path, allowed_root: Path) -> None:
     """Remove one tree only after scripts/SafeRemoval.ps1 accepts the target."""
     if os.name != "nt":
-        raise RuntimeError("The project SafeRemoval guard requires Windows PowerShell.")
+        raise RuntimeError("The project SafeRemoval guard requires PowerShell 7 (pwsh) on Windows.")
     if not _HELPER.is_file():
         raise RuntimeError(f"Missing project safety helper: {_HELPER}")
     env = os.environ.copy()
@@ -42,11 +42,9 @@ def remove_safe_tree(path: Path, allowed_root: Path) -> None:
     env["MEDIA_LIBRARY_SAFE_ROOT"] = str(allowed_root.resolve())
     completed = subprocess.run(
         [
-            "powershell.exe",
+            "pwsh",
             "-NoProfile",
             "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
             "-Command",
             _COMMAND,
         ],

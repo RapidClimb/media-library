@@ -125,7 +125,7 @@ def test_verify_install_isolates_home_and_quotes_setup_paths() -> None:
     assert r'''"/LOG=`"$Destination\$LogName`""''' in script
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell helper")
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 7 helper")
 def test_build_provenance_helper_accepts_docs_only_followups(tmp_path: Path) -> None:
     helper = PROJECT_ROOT / "scripts" / "build_provenance.ps1"
     assert helper.is_file()
@@ -204,11 +204,9 @@ def test_build_provenance_helper_accepts_docs_only_followups(tmp_path: Path) -> 
         )
         return subprocess.run(
             [
-                "powershell.exe",
+                "pwsh",
                 "-NoProfile",
                 "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
                 "-Command",
                 command,
             ],
@@ -237,7 +235,7 @@ def test_build_provenance_helper_accepts_docs_only_followups(tmp_path: Path) -> 
     assert "dirty" in dirty.stdout.lower()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell helper")
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 7 helper")
 def test_build_manifest_binds_installer_and_portable_hashes(tmp_path: Path) -> None:
     helper = PROJECT_ROOT / "scripts" / "build_provenance.ps1"
     assert helper.is_file()
@@ -284,11 +282,9 @@ def test_build_manifest_binds_installer_and_portable_hashes(tmp_path: Path) -> N
         )
         return subprocess.run(
             [
-                "powershell.exe",
+                "pwsh",
                 "-NoProfile",
                 "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
                 "-Command",
                 command,
             ],

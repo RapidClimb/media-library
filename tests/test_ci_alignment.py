@@ -107,6 +107,23 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     assert "workflow_dispatch:" in audit_workflow
 
 
+def test_powershell_automation_is_powershell_7_only() -> None:
+    for workflow_file in sorted((PROJECT_ROOT / ".github" / "workflows").glob("*.yml")):
+        workflow = workflow_file.read_text(encoding="utf-8").lower()
+        assert "shell: powershell" not in workflow, workflow_file.name
+        assert "powershell.exe" not in workflow, workflow_file.name
+    scripts = sorted(
+        [*(PROJECT_ROOT / "scripts").glob("*.ps1"), *(PROJECT_ROOT / "packaging").glob("*.ps1")]
+    )
+    assert scripts
+    for script_path in scripts:
+        script = script_path.read_text(encoding="utf-8-sig")
+        assert "#requires -Version 7.0" in script, script_path.relative_to(PROJECT_ROOT)
+    bridge = (PROJECT_ROOT / "scripts" / "safe_removal.py").read_text(encoding="utf-8")
+    assert '"pwsh"' in bridge
+    assert "powershell.exe" not in bridge.lower()
+
+
 def test_repository_hygiene_scanner_contract(tmp_path: Path) -> None:
     module = _load_script("check_repo_hygiene")
     assert any(
@@ -135,9 +152,14 @@ def test_repository_hygiene_scanner_contract(tmp_path: Path) -> None:
     assert any("BOM" in item for item in module.content_issues(tmp_path, "bom.md"))
     ps1 = tmp_path / "sample.ps1"
     ps1.write_bytes("Write-Host '中文'\n".encode())
-    assert any("UTF-8 BOM" in item for item in module.content_issues(tmp_path, "sample.ps1"))
+    assert module.content_issues(tmp_path, "sample.ps1") == []
     ps1.write_bytes(b"\xef\xbb\xbf" + "Write-Host '中文'\n".encode())
     assert module.content_issues(tmp_path, "sample.ps1") == []
+    iss = tmp_path / "sample.iss"
+    iss.write_bytes("AppName=中文\n".encode())
+    assert any("UTF-8 BOM" in item for item in module.content_issues(tmp_path, "sample.iss"))
+    iss.write_bytes(b"\xef\xbb\xbf" + "AppName=中文\n".encode())
+    assert module.content_issues(tmp_path, "sample.iss") == []
 
     attributes = (PROJECT_ROOT / ".gitattributes").read_text(encoding="utf-8")
     assert "* text=auto eol=lf" in attributes

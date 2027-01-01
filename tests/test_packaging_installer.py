@@ -19,7 +19,7 @@ def _attr(obj: object, name: str) -> Any:
 
 def test_installer_defaults_to_first_non_system_fixed_drive() -> None:
     raw = (PROJECT_ROOT / "packaging" / "MediaLibrary.iss").read_bytes()
-    # Windows PowerShell 5.1 and ISCC need the BOM to read the Chinese messages.
+    # ISCC needs the BOM to read the Chinese messages.
     assert raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
 
@@ -78,8 +78,7 @@ def test_release_script_defaults_to_local_build_and_requires_publish_flag() -> N
     assert "publish_frozen_release.ps1" in script
     assert "contain pinned artifact hashes" in script
     assert "run_test_shards.py --workers 4" in script
-    # Keep the script runnable with the stock Windows PowerShell 5.1.
-    assert "-SkipHttpErrorCheck" not in script
+    assert "#requires -Version 7.0" in script
     frozen = (PROJECT_ROOT / "scripts" / "publish_frozen_release.ps1").read_text(encoding="utf-8")
     assert "[switch]$Publish" in frozen
     assert "Get-FileHash" in frozen
@@ -100,24 +99,27 @@ def test_release_script_defaults_to_local_build_and_requires_publish_flag() -> N
     assert "-e '.[dev,build]'" in bootstrap
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell parser check")
-def test_release_script_parses_under_windows_powershell() -> None:
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 7 parser check")
+def test_powershell_scripts_parse_under_powershell_7() -> None:
     for relative in (
         "scripts/release.ps1",
         "scripts/publish_frozen_release.ps1",
         "scripts/bootstrap_release_env.ps1",
+        "scripts/build_provenance.ps1",
         "scripts/SafeRemoval.ps1",
         "packaging/build.ps1",
         "packaging/verify_install.ps1",
     ):
         path = PROJECT_ROOT / relative
+        script_text = path.read_text(encoding="utf-8-sig")
+        assert "#requires -Version 7.0" in script_text
         command = (
             "$t=$null;$e=$null;"
             f"[void][System.Management.Automation.Language.Parser]::ParseFile('{path}',[ref]$t,[ref]$e);"
             "if($e -and $e.Count){ $e | ForEach-Object { $_.Message }; exit 1 }"
         )
         result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-Command", command],
+            ["pwsh", "-NoProfile", "-Command", command],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -154,7 +156,7 @@ def test_maintenance_scripts_use_one_guarded_recursive_removal_path() -> None:
     assert offenders == []
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell guard check")
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 7 guard check")
 def test_safe_removal_guard_refuses_outside_and_protected_targets(tmp_path: Path) -> None:
     managed = tmp_path / "managed"
     victim = managed / "victim" / "nested"
@@ -201,11 +203,9 @@ Write-Output 'SAFE_REMOVAL_GUARD_OK'
     )
     result = subprocess.run(
         [
-            "powershell.exe",
+            "pwsh",
             "-NoProfile",
             "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
             "-Command",
             command,
         ],
@@ -221,7 +221,7 @@ Write-Output 'SAFE_REMOVAL_GUARD_OK'
     assert sentinel.read_text(encoding="utf-8") == "must survive\n"
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell bridge check")
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 7 bridge check")
 def test_python_safe_removal_bridge_uses_the_same_guard(tmp_path: Path, monkeypatch) -> None:
     spec = importlib.util.spec_from_file_location(
         "safe_removal_bridge", PROJECT_ROOT / "scripts" / "safe_removal.py"
@@ -291,15 +291,13 @@ def test_verify_frozen_worker_work_dir_must_be_fresh_and_dedicated(
     assert prepared.is_dir()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell guard check")
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 7 guard check")
 def test_verify_install_rejects_non_dedicated_test_root() -> None:
     result = subprocess.run(
         [
-            "powershell.exe",
+            "pwsh",
             "-NoProfile",
             "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
             "-File",
             str(PROJECT_ROOT / "packaging" / "verify_install.ps1"),
             "-InstallerPath",

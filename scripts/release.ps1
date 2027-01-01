@@ -13,7 +13,7 @@ points at HEAD and matches origin/main, push that tag if it is not on origin
 upload the two artifacts and SHA256SUMS.txt, then publish the release. Existing
 releases, assets and tags are never modified or replaced.
 
-Works with Windows PowerShell 5.1 and PowerShell 7. GitHub authentication
+Requires PowerShell 7 (pwsh). GitHub authentication
 comes from Git Credential Manager via `git credential fill`; the token is
 never printed.
 
@@ -35,11 +35,12 @@ Python interpreter for checks and the build. Defaults to
 MEDIA_LIBRARY_PYTHON, then .venv\Scripts\python.exe.
 
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1
+pwsh -NoProfile -File .\scripts\release.ps1
 
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Publish
+pwsh -NoProfile -File .\scripts\release.ps1 -Publish
 #>
+#requires -Version 7.0
 [CmdletBinding()]
 param(
     [switch]$Publish,

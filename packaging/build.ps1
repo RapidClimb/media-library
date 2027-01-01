@@ -8,6 +8,7 @@ Requires a Python environment with PyInstaller (pass -Python or set
 MEDIA_LIBRARY_PYTHON), .local\libmpv\libmpv-2.dll, and Inno Setup 7
 (ISCC.exe). Use -SkipInstaller to build only the portable folder.
 #>
+#requires -Version 7.0
 [CmdletBinding()]
 param(
     [switch]$SkipInstaller,

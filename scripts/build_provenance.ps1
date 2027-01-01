@@ -9,6 +9,7 @@ inputs are identical to that source commit. Docs-only hash backfills may follow
 a build; source, packaging, dependency and bundled-document changes may not.
 #>
 
+#requires -Version 7.0
 Set-StrictMode -Version Latest
 
 $script:FrozenBuildPaths = @(

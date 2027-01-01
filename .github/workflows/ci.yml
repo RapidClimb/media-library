@@ -120,7 +120,7 @@ jobs:
         shell: pwsh
         run: |
           $python = (python -c "import sys; print(sys.executable)").Trim()
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
+          pwsh -NoProfile -File .\packaging\build.ps1 `
             -DistDir .local\ci-dist -SkipInstaller -SkipPortable -SkipLibmpvHashCheck -Python $python
       - name: Frozen --self-check smoke
         shell: pwsh

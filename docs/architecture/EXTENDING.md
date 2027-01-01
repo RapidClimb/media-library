@@ -30,14 +30,14 @@
 ## 通用验证环境（PowerShell）
 
 ```powershell
-Set-Location 'D:\Projects\media-library'
+Set-Location '<repo-root>'
 $py = '.\.local\v1.17.2\release-env\Scripts\python.exe'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONPATH = 'src;tests'
 $env:QT_QPA_PLATFORM = 'offscreen'
-$fonts = '.local\v1.17.2\ci-fonts'
+$fonts = '<local-evidence>\v1.17.2\ci-fonts'
 if (Test-Path -LiteralPath $fonts) { $env:QT_QPA_FONTDIR = (Resolve-Path -LiteralPath $fonts).Path }
-else { $env:QT_QPA_FONTDIR = 'C:\Windows\Fonts' }
+else { $env:QT_QPA_FONTDIR = "$env:WINDIR\Fonts" }
 $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE = '1'
 ```
 
