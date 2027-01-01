@@ -52,7 +52,7 @@ def _env(tmp_path: Path, resolver_class) -> SimpleNamespace:
     paths = AppPaths.for_home(tmp_path / "home")
     paths.ensure_runtime_dirs()
     database = Database(paths.database_path)
-    assert database.initialize() == 25
+    assert database.initialize() == 26
     resolver = resolver_class({"VOL1": drive_a, "VOL2": drive_b})
     library = LibraryService(database, paths, resolver)
     collections = CollectionService(database)

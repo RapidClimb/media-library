@@ -5,27 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..categories import CATEGORY_FOLDER_NAMES as CATEGORY_FOLDER_NAMES
+from ..categories import CATEGORY_ORDER as CATEGORY_ORDER
+from ..categories import FOLDER_CATEGORIES as FOLDER_CATEGORIES
+from ..errors import LibraryError as LibraryError
 from ..path_identity import extension_key
 
-FOLDER_CATEGORIES: tuple[str, ...] = ("games", "anime", "videos", "images", "voice")
-CATEGORY_ORDER: dict[str, int] = {
-    category: index for index, category in enumerate(FOLDER_CATEGORIES)
-}
-CATEGORY_FOLDER_NAMES: dict[str, str] = {
-    "games": "游戏",
-    "anime": "番剧",
-    "videos": "视频",
-    "images": "图片",
-    "voice": "音声",
-}
 IGNORED_NAMES = frozenset({"thumbs.db", "desktop.ini", "system volume information", "$recycle.bin"})
 IGNORED_SIDECAR_EXTENSIONS = frozenset(
     {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".lrc"}
 )
 
 
-class LibraryError(RuntimeError):
-    """A user-facing library configuration or scanning problem."""
+class LibraryScanCancelled(LibraryError):
+    """A library scan stopped cooperatively before committing its current root."""
 
 
 def is_ignored_name(name: str) -> bool:

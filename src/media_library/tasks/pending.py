@@ -51,11 +51,16 @@ class PendingTaskStore:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
-            logger.warning("Could not read pending tasks at %s", self.path, exc_info=True)
+            logger.warning("Could not read pending tasks")
             return ()
         if not isinstance(raw, dict) or not isinstance(raw.get("metadata_failures", []), list):
             self.last_error = "pending tasks file has an unexpected structure"
-            logger.warning("Ignoring pending tasks file with unexpected structure: %s", self.path)
+            logger.warning("Ignoring pending tasks file with unexpected structure")
+            return ()
+        version = raw.get("version")
+        if isinstance(version, bool) or not isinstance(version, int) or version != _VERSION:
+            self.last_error = f"pending tasks file has unsupported version: {version!r}"
+            logger.warning("Ignoring pending tasks file with unsupported version")
             return ()
         tasks: list[PendingMetadataTask] = []
         problems: list[str] = []
@@ -63,9 +68,12 @@ class PendingTaskStore:
             try:
                 if not isinstance(entry, dict):
                     raise TypeError("entry is not an object")
+                raw_item_id = entry["item_id"]
+                if isinstance(raw_item_id, bool):
+                    raise TypeError("item_id must be an integer")
                 tasks.append(
                     PendingMetadataTask(
-                        item_id=int(entry["item_id"]),
+                        item_id=int(raw_item_id),
                         rj_code=str(entry["rj_code"]),
                         category=str(entry["category"]),
                         code=str(entry.get("code", "error")),
@@ -73,15 +81,11 @@ class PendingTaskStore:
                         failed_at=str(entry.get("failed_at", "")),
                     )
                 )
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 problems.append(f"entry {index}: {exc}")
         if problems:
             self.last_error = "; ".join(problems)
-            logger.warning(
-                "Skipped %s malformed pending task entries in %s",
-                len(problems),
-                self.path,
-            )
+            logger.warning("Skipped %s malformed pending task entries", len(problems))
         return tuple(tasks)
 
     def is_readable(self) -> bool:
@@ -111,7 +115,7 @@ class PendingTaskStore:
         if self.last_error is not None:
             # Never replace an unreadable file with a partial list: keeping the
             # original bytes lets the user (or self-check) recover the tasks.
-            logger.warning("Pending task file is unreadable; not overwriting %s", self.path)
+            logger.warning("Pending task file is unreadable; not overwriting it")
             return
         kept = [task for task in loaded if task.item_id not in touched]
         self.replace_metadata_failures([*kept, *failures])

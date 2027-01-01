@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
+from junction_support import create_junction
 from PIL import Image
 
 from media_library.app import bootstrap
@@ -29,6 +31,23 @@ def _env(tmp_path: Path):
     page = MixedCollectionsPage(context)
     page.show()
     return context, page
+
+
+def test_mixed_managed_media_discovery_does_not_follow_directory_junctions(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.mp4").write_bytes(b"video")
+    folder = tmp_path / "member"
+    folder.mkdir()
+    (folder / "own.mp4").write_bytes(b"video")
+    create_junction(outside, folder / "linked")
+    member = SimpleNamespace(full_path=str(folder), category="videos")
+
+    files = MixedCollectionsPage._discover_managed_files(None, member)
+
+    assert [media.relative_path for media in files] == ["own.mp4"]
 
 
 def test_mixed_page_root_collection_filter_and_nested_folder(qapp, tmp_path: Path) -> None:

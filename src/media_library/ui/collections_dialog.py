@@ -337,7 +337,7 @@ class CollectionsDialog(CenteredDialog):
         self._status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         set_text_tone(self._status_label, "muted")
         root.addWidget(self._status_label)
-        root.addSpacing(4 if embedded else 4)
+        root.addSpacing(4)
         self._hint_label = QLabel(t("collections.hint"), self)
         self._hint_label.setObjectName("dialogHint")
         self._hint_label.setWordWrap(True)

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QGuiApplication, QShowEvent
+from PySide6.QtGui import QCloseEvent, QGuiApplication, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -26,6 +28,8 @@ from .list_rows import apply_two_line_row
 
 if TYPE_CHECKING:
     from ..app import AppContext
+
+logger = logging.getLogger(__name__)
 
 _DIALOG_SCREEN_MARGIN = 24
 _DIALOG_SCREEN_EDGE = 8
@@ -81,8 +85,144 @@ def fit_dialog_to_screen(
 
 
 class CenteredDialog(QDialog):
-    """QDialog with the shared parent-centering helper."""
+    """QDialog with parent-centering and a single idempotent cleanup lifecycle.
 
+    Dialogs register cleanup callbacks (and timers / tasks) once during
+    construction.  The base runs them exactly once no matter how the dialog
+    exits: ``accept`` / ``done`` / ``reject`` / Escape / close button /
+    ``finished`` / ``destroyed``.  Callbacks run in reverse registration order
+    (dependents before their owners); one failing callback is logged and never
+    prevents the remaining callbacks from running.  Registering a callback
+    after cleanup has already happened invokes it immediately so late-created
+    resources cannot outlive the dialog.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._lifecycle_entries: list[tuple[str, Callable[[], object]]] = []
+        self._lifecycle_cleaned = False
+        self.finished.connect(self._on_dialog_finished)
+        self.destroyed.connect(lambda *_args, owner=self: owner._on_dialog_destroyed())
+
+    # ------------------------------------------------------------------ lifecycle API
+    def register_cleanup(
+        self,
+        callback: Callable[[], object],
+        *,
+        name: str | None = None,
+    ) -> Callable[[], None]:
+        """Register *callback* to run once when the dialog closes.
+
+        Returns a disposer that removes the callback if it has not run yet.
+        Duplicate registrations of the same callback are coalesced.
+        """
+        if not callable(callback):
+            raise TypeError("Dialog cleanup callback must be callable.")
+        label = name or getattr(callback, "__name__", "") or "cleanup"
+        for existing_name, existing in self._lifecycle_entries:
+            if existing == callback:
+                return self._make_cleanup_disposer(existing_name, existing)
+        if self._lifecycle_cleaned:
+            self._lifecycle_entries.append((label, callback))
+            self._invoke_cleanup(label, callback, reason="late register")
+            return lambda: None
+        self._lifecycle_entries.append((label, callback))
+        return self._make_cleanup_disposer(label, callback)
+
+    def register_timer(self, timer: Any, *, name: str | None = None) -> Any:
+        """Stop *timer* during dialog cleanup and return it for chaining."""
+        stop = getattr(timer, "stop", None)
+        if not callable(stop):
+            raise TypeError("Registered timer must provide stop().")
+        timer_name = name or (getattr(timer, "objectName", lambda: "")() or "timer")
+        self.register_cleanup(stop, name=f"timer:{timer_name}")
+        return timer
+
+    def register_task(self, task: Any, *, name: str | None = None) -> Any:
+        """Cancel/stop a non-blocking task during dialog cleanup.
+
+        Long-lived threads or pools must not use this as a substitute for a
+        safe ownership model; this helper is for cooperative cancel/stop
+        handles whose owner keeps them alive independently.
+        """
+        action = None
+        for attr in ("cancel", "shutdown", "stop"):
+            candidate = getattr(task, attr, None)
+            if callable(candidate):
+                action = candidate
+                break
+        if action is None:
+            raise TypeError("Registered task must provide cancel(), shutdown() or stop().")
+        task_name = name or getattr(task, "name", "") or "task"
+        self.register_cleanup(action, name=f"task:{task_name}")
+        return task
+
+    def cleanup_names(self) -> tuple[str, ...]:
+        """Return registered cleanup names in registration order."""
+        return tuple(name for name, _callback in self._lifecycle_entries)
+
+    @property
+    def cleanup_done(self) -> bool:
+        return self._lifecycle_cleaned
+
+    def _make_cleanup_disposer(
+        self,
+        name: str,
+        callback: Callable[[], object],
+    ) -> Callable[[], None]:
+        def dispose() -> None:
+            self._lifecycle_entries = [
+                entry
+                for entry in self._lifecycle_entries
+                if not (entry[0] == name and entry[1] == callback)
+            ]
+
+        return dispose
+
+    def _on_dialog_finished(self, _result: int = 0) -> None:
+        self._run_lifecycle_cleanups("finished")
+
+    def _on_dialog_destroyed(self, *_args: object) -> None:
+        self._run_lifecycle_cleanups("destroyed")
+
+    def _invoke_cleanup(
+        self,
+        name: str,
+        callback: Callable[[], object],
+        *,
+        reason: str,
+    ) -> None:
+        try:
+            callback()
+        except Exception:
+            logger.exception("Dialog cleanup %r failed (%s)", name, reason)
+
+    def _run_lifecycle_cleanups(self, reason: str = "done") -> None:
+        if self._lifecycle_cleaned:
+            return
+        self._lifecycle_cleaned = True
+        entries = list(self._lifecycle_entries)
+        for name, callback in reversed(entries):
+            self._invoke_cleanup(name, callback, reason=reason)
+
+    # ------------------------------------------------------------------ Qt exit paths
+    def accept(self) -> None:  # Qt override
+        self._run_lifecycle_cleanups("accept")
+        super().accept()
+
+    def reject(self) -> None:  # Qt override
+        self._run_lifecycle_cleanups("reject")
+        super().reject()
+
+    def done(self, result: int) -> None:  # Qt override
+        self._run_lifecycle_cleanups("done")
+        super().done(result)
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
+        self._run_lifecycle_cleanups("closeEvent")
+        super().closeEvent(event)
+
+    # ------------------------------------------------------------------ helpers
     def _center_on_parent(self, parent: QWidget | None) -> None:
         if parent is not None:
             geometry = self.frameGeometry()

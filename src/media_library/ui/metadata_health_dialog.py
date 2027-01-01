@@ -9,7 +9,6 @@ from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -20,11 +19,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..categories import category_cover_key
 from ..metadata_health import (
     HEALTH_ISSUES,
     MetadataHealthRecord,
     collect_metadata_health,
 )
+from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader
 from .dialog_utils import exec_and_release
 from .endfield_polish import polish_endfield
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class MetadataHealthDialog(QDialog):
+class MetadataHealthDialog(CenteredDialog):
     """List incomplete metadata records, open their editor and run DLsite sync."""
 
     fetch_new_requested = Signal()
@@ -58,6 +59,7 @@ class MetadataHealthDialog(QDialog):
         self._sync_host = sync_host
         self._records: list[MetadataHealthRecord] = []
         self._visible: list[MetadataHealthRecord] = []
+        self._sync_connections: list[tuple[Any, Any]] = []
         self.setObjectName("metadataHealthDialog")
         self.setWindowTitle(self._t("health.title"))
         self.setModal(True)
@@ -67,6 +69,7 @@ class MetadataHealthDialog(QDialog):
         polish_endfield(self)
         self._reload_records()
         self._connect_sync()
+        self.register_cleanup(self._detach_sync, name="metadata_health.sync_signals")
         self.refresh_sync()
 
     def _connect_sync(self) -> None:
@@ -84,6 +87,16 @@ class MetadataHealthDialog(QDialog):
             signal = getattr(ctl, signal_name, None)
             if signal is not None:
                 signal.connect(handler)
+                self._sync_connections.append((signal, handler))
+
+    def _detach_sync(self) -> None:
+        connections = list(self._sync_connections)
+        self._sync_connections.clear()
+        for signal, handler in connections:
+            try:
+                signal.disconnect(handler)
+            except RuntimeError, TypeError:
+                pass
 
     def refresh_sync(self, *_args) -> None:
         """Mirror the window's DLsite sync availability, counts and progress."""
@@ -304,7 +317,7 @@ class MetadataHealthDialog(QDialog):
         else:
             for record in self._visible:
                 issues = " / ".join(t(f"health.issue.{issue}") for issue in record.missing)
-                category_key = f"library.cover.{record.item.category}"
+                category_key = category_cover_key(record.item.category)
                 category_label = t(category_key)
                 if category_label == category_key:
                     category_label = record.item.category

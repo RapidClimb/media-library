@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..categories import category_label_key
 from ..i18n import Translator
 from ..library import FOLDER_CATEGORIES, LibraryError, LibraryService
 from .dialog_scaffold import DialogHeader
@@ -98,7 +99,7 @@ class RootsDialog(QDialog):
         self._category_combo.setObjectName("categoryCombo")
         self._category_combo.setMinimumWidth(190)
         for category in FOLDER_CATEGORIES:
-            self._category_combo.addItem(t(f"nav.{category}"), category)
+            self._category_combo.addItem(t(category_label_key(category)), category)
         self._category_combo.currentIndexChanged.connect(self._on_category_changed)
         selector_row.addWidget(category_label)
         selector_row.addWidget(self._category_combo)

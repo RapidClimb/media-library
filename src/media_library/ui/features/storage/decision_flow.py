@@ -38,6 +38,7 @@ from ....storage.decisions import (
     DecisionSession,
 )
 from ....tasks.jobs import JobEvent, JobManager, JobSpec
+from ...dialog_base import CenteredDialog
 from ...dialog_scaffold import DialogHeader, EmptyState
 from ...dialog_utils import exec_and_release
 from ...endfield_polish import polish_endfield, set_text_tone
@@ -477,7 +478,7 @@ class DecisionToolbar(QWidget):
         self.list_button.setEnabled(True)
 
 
-class DecisionDialogBase(QDialog):
+class DecisionDialogBase(CenteredDialog):
     """Shared scan / report / per-group decision flow for both review dialogs."""
 
     I18N_PREFIX: str
@@ -508,6 +509,7 @@ class DecisionDialogBase(QDialog):
         self.resize(1020, 720)
         self.setMinimumSize(840, 580)
         self._build_ui()
+        self.register_cleanup(self._shutdown_jobs, name="decision.jobs")
         polish_endfield(self)
 
     # ------------------------------------------------------------------ properties
@@ -913,10 +915,5 @@ class DecisionDialogBase(QDialog):
         super().resizeEvent(event)
         self._refresh_item_heights()
 
-    def closeEvent(self, event) -> None:  # Qt override
+    def _shutdown_jobs(self) -> None:
         self._jobs.shutdown(500)
-        super().closeEvent(event)
-
-    def done(self, result: int) -> None:
-        self._jobs.shutdown(500)
-        super().done(result)

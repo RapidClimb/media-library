@@ -21,6 +21,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QLineEdit, QWidget
 
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .paint_kit import (
     cut_path as _cut_path,
 )
@@ -50,17 +51,17 @@ class ToneFrame(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = _cut_path(rect, 8.0)
+        path = _cut_path(rect, LAYOUT.cut_control_large)
         painter.fillPath(path, QColor(_widget_token(self, "chip")))
         if self._alert:
             painter.save()
             painter.setClipPath(path)
             painter.fillRect(
-                QRectF(rect.left(), rect.top(), 4, rect.height()),
+                QRectF(rect.left(), rect.top(), LAYOUT.active_bar_width, rect.height()),
                 QColor(_widget_token(self, "signal")),
             )
             painter.restore()
-        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), LAYOUT.border_width))
         painter.drawPath(path)
         painter.end()
 
@@ -246,7 +247,9 @@ class CommandRail(QFrame):
         painter.save()
         band = QRectF(0, rect.height() - 132, rect.width(), 132)
         painter.setClipRect(band)
-        painter.setPen(QPen(QColor(237, 237, 237, 13), 1.0))
+        hatch = QColor(_widget_token(self, "command_text"))
+        hatch.setAlpha(13)
+        painter.setPen(QPen(hatch, 1.0))
         for offset in range(-int(band.height()), int(band.width() + band.height()), 9):
             painter.drawLine(
                 QPointF(offset, band.bottom()),
@@ -307,9 +310,9 @@ class TechBackdrop(QWidget):
 class CornerPanel(QFrame):
     """A flat paper/panel surface with one cut corner and thin border."""
 
-    def __init__(self, parent: QWidget | None = None, *, cut: float = 14.0) -> None:
+    def __init__(self, parent: QWidget | None = None, *, cut: float | None = None) -> None:
         super().__init__(parent)
-        self._cut = cut
+        self._cut = LAYOUT.cut_panel if cut is None else cut
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
@@ -319,7 +322,7 @@ class CornerPanel(QFrame):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = _cut_path(rect, self._cut, corner="bottom-right")
         painter.fillPath(path, QColor(_widget_token(self, "panel")))
-        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), LAYOUT.border_width))
         painter.drawPath(path)
         if self.objectName() == "itemDetailPanel":
             # heavy tab rule along the top edge (does not cross the cut corner)
@@ -352,9 +355,9 @@ class EmptyCanvas(QFrame):
         if rect.width() <= 8 or rect.height() <= 8:
             painter.end()
             return
-        path = _cut_path(rect, 22.0)
+        path = _cut_path(rect, LAYOUT.cut_canvas)
         painter.fillPath(path, QColor(_widget_token(self, "panel")))
-        painter.setPen(QPen(QColor(_widget_token(self, "rule")), 1.0))
+        painter.setPen(QPen(QColor(_widget_token(self, "rule")), LAYOUT.border_width))
         painter.drawPath(path)
 
         painter.save()
@@ -415,7 +418,7 @@ class RailNote(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = _cut_path(rect, 9.0, corner="bottom-right")
+        path = _cut_path(rect, LAYOUT.cut_note, corner="bottom-right")
         painter.fillPath(path, QColor(_widget_token(self, "command_hover")))
         painter.save()
         painter.setClipPath(path)

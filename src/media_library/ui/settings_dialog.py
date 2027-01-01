@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
-    QDialog,
     QLabel,
     QWidget,
 )
@@ -17,7 +18,7 @@ from ..settings import (
     PROXY_MODES,
     SETTINGS_SCHEMA_VERSION,
 )
-from .dialog_base import fit_dialog_to_screen
+from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .settings_dialog_actions import SettingsActionsMixin
@@ -26,6 +27,7 @@ from .settings_dialog_common import _SECTION_ORDER
 from .settings_dialog_storage import SettingsStorageMixin
 from .settings_dialog_widgets import SettingsWidgetsMixin
 from .status_feedback import announce_status
+from .theme import theme_manager
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +41,15 @@ if TYPE_CHECKING:
 
 
 class SettingsDialog(
-    SettingsBuildMixin, SettingsWidgetsMixin, SettingsActionsMixin, SettingsStorageMixin, QDialog
+    SettingsBuildMixin,
+    SettingsWidgetsMixin,
+    SettingsActionsMixin,
+    SettingsStorageMixin,
+    CenteredDialog,
 ):
     """Settings page opened from the main window's top-right button."""
+
+    metadataImported = Signal(object)
 
     _language_title: QLabel
     _language_hint: QLabel
@@ -85,12 +93,46 @@ class SettingsDialog(
         self._retranslate()
         self._sync_controls()
         self._show_section("interface")
+        self._sync_restore_interaction_lock()
         fit_dialog_to_screen(self)
         context.translator.language_changed.connect(self._on_external_language)
         signal = getattr(host, "text_index_changed", None)
         if signal is not None:
             signal.connect(self._on_text_index_changed)
-        self.finished.connect(self._detach_translator)
+        self.finished.connect(self._on_restore_dialog_finished)
+        self.register_cleanup(self._detach_translator, name="settings.detach_translator")
+        self.register_cleanup(self._shutdown_storage_tasks, name="settings.storage_tasks")
+        self.register_cleanup(self._disk_usage_panel.shutdown, name="settings.disk_usage")
+        self._theme_disposer: Callable[[], None] | None = theme_manager.register(
+            self, self._apply_dialog_theme
+        )
+        self.register_cleanup(self._detach_theme, name="settings.detach_theme")
+
+    def _storage_close_blocked(self) -> bool:
+        """A storage operation owns its result; do not detach while it runs."""
+        return bool(getattr(self, "_storage_busy", False))
+
+    def reject(self) -> None:
+        if self._storage_close_blocked():
+            return
+        super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._storage_close_blocked():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def _apply_dialog_theme(self) -> None:
+        polish_endfield(self)
+        for widget in self.findChildren(QWidget):
+            widget.update()
+
+    def _detach_theme(self) -> None:
+        disposer = getattr(self, "_theme_disposer", None)
+        self._theme_disposer = None
+        if disposer is not None:
+            disposer()
 
     def _retranslate(self) -> None:
         t = self._t
@@ -129,6 +171,13 @@ class SettingsDialog(
         self._proxy_url_label.setText(t("settings.network.proxy_url"))
         self._proxy_url_edit.setPlaceholderText(t("settings.network.proxy_placeholder"))
         self._proxy_url_edit.setAccessibleName(t("settings.network.proxy_url"))
+        self._proxy_username_label.setText(t("settings.network.proxy_username"))
+        self._proxy_username_edit.setAccessibleName(t("settings.network.proxy_username"))
+        self._proxy_password_label.setText(t("settings.network.proxy_password"))
+        self._proxy_password_edit.setPlaceholderText(
+            t("settings.network.proxy_password_placeholder")
+        )
+        self._proxy_password_edit.setAccessibleName(t("settings.network.proxy_password"))
         self._proxy_mode_combo.setAccessibleName(t("settings.network.proxy_mode"))
         self._test_connection_button.setText(t("settings.network.test"))
         self._save_network_button.setText(t("settings.network.save"))
@@ -209,11 +258,6 @@ class SettingsDialog(
     def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._detach_translator()
-        self._disk_usage_panel.shutdown()
-        super().closeEvent(event)
 
     def _detach_translator(self, _result: int = 0) -> None:
         """Disconnect the translator on close, accept, reject and destruction."""

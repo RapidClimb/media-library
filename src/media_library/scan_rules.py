@@ -122,7 +122,7 @@ class ScanRules:
         if not isinstance(data, Mapping):
             raise ScanRulesError("Scan rules must be a JSON object.")
         version = data.get("version", RULES_VERSION)
-        if version != RULES_VERSION:
+        if isinstance(version, bool) or not isinstance(version, int) or version != RULES_VERSION:
             raise ScanRulesError(f"Unsupported scan rules version: {version!r}")
         ignore_names = _clean_names(data.get("ignore_names"), label="ignore_names")
         ignore_extensions = _clean_extensions(data.get("ignore_extensions"))

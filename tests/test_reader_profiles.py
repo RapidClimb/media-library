@@ -27,7 +27,7 @@ DEFAULTS = {
 
 def _database(tmp_path: Path) -> Database:
     database = Database(tmp_path / "library.db")
-    assert database.initialize() == 25
+    assert database.initialize() == 26
     with database.connection() as connection:
         connection.execute(
             """

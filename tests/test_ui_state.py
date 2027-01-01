@@ -79,6 +79,10 @@ def test_ui_state_rejects_corrupt_unknown_and_invalid_files(tmp_path: Path) -> N
     path.write_text("{not json", encoding="utf-8")
     assert store.load() is None
     assert store.last_error == "read"
+    assert store.save(_state()) is True
+    backups = list(tmp_path.glob("ui_state.json.corrupt-*"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "{not json"
     path.write_text('{"schema_version": 99, "window": {}}', encoding="utf-8")
     assert store.load() is None
     assert store.last_error == "version"

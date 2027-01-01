@@ -35,13 +35,7 @@ from .command_registry import (
 from .dialog_utils import exec_and_release
 from .endfield_menu import EndfieldMenu
 from .main_window_base import MainWindowMixinBase
-from .main_window_chrome import (
-    BOOKMARKS,
-    MIXED_VIEW,
-    NAV_ENTRIES,
-    NAV_LABEL_KEYS,
-    TOOLS_GROUPS,
-)
+from .main_window_chrome import BOOKMARKS, MIXED_VIEW, TOOLS_GROUPS
 
 logger = logging.getLogger(__name__)
 
@@ -140,34 +134,28 @@ class CommandMixin(MainWindowMixinBase):
         registry = CommandRegistry(self._translator.tr)
         self._commands = registry
 
-        for index, category in enumerate(NAV_ENTRIES, start=1):
-            title_key = NAV_LABEL_KEYS.get(category, f"nav.{category}")
+        nav_index = 0
+        for surface in self._surfaces.command_surfaces():
+            if surface.group is not None:
+                nav_index += 1
+                shortcut = surface.shortcut or (f"Ctrl+{nav_index}" if nav_index <= 9 else "")
+            else:
+                shortcut = surface.shortcut
 
-            def navigate(_ctx: CommandContext, value: str = category) -> None:
-                self._on_category_clicked(value)
+            def navigate(_ctx: CommandContext, value: str = surface.key) -> None:
+                self.activate_surface(value)
 
             registry.register(
                 CommandSpec(
-                    id=f"nav.{category}",
-                    title_key=title_key,
+                    id=f"nav.{surface.key}",
+                    title_key=surface.title_key,
                     group="navigation",
                     action=navigate,
-                    shortcut=f"Ctrl+{index}",
+                    shortcut=shortcut,
                     keyword_keys=("command.keyword.navigation",),
-                    surfaces=frozenset({SURFACE_NAV, SURFACE_PALETTE, SURFACE_HELP}),
+                    surfaces=surface.command_surfaces,
                 )
             )
-
-        registry.register(
-            CommandSpec(
-                id="nav.unavailable",
-                title_key="nav.unavailable",
-                group="navigation",
-                action=lambda _ctx: self._open_unavailable_view(),
-                keyword_keys=("command.keyword.navigation",),
-                surfaces=frozenset({SURFACE_PALETTE}),
-            )
-        )
         registry.register(
             CommandSpec(
                 id="nav.focus_search",
@@ -390,7 +378,7 @@ class CommandMixin(MainWindowMixinBase):
         else:
             workspace.open_virtual(initial_collection_id)
 
-    def _update_workspace_chrome(self) -> None:
+    def _update_workspace_chrome(self, *_args: object) -> None:
         """Keep the results caption in sync with the active collections tab."""
         if self._current_category != MIXED_VIEW or not hasattr(self, "_results_label"):
             return

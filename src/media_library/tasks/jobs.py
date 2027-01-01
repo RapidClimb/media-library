@@ -10,6 +10,8 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
+from ..errors import ErrorInfo, to_app_error
+
 logger = logging.getLogger(__name__)
 
 
@@ -116,6 +118,26 @@ class JobEvent:
     message: str = ""
     result: Any = None
     error: str | None = None
+    error_info: ErrorInfo | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-safe event payload with sanitized error info."""
+        if self.result is None or isinstance(self.result, (bool, int, float, str)):
+            result: object = self.result
+        else:
+            result = type(self.result).__name__
+        return {
+            "key": self.key,
+            "kind": self.kind,
+            "event": self.event,
+            "group": self.group,
+            "done": self.done,
+            "total": self.total,
+            "message": self.message,
+            "result": result,
+            "error": self.error,
+            "error_info": self.error_info.to_dict() if self.error_info is not None else None,
+        }
 
 
 class _JobSignals(QObject):
@@ -176,8 +198,10 @@ class _JobRunnable(QRunnable):
         try:
             result = self._spec.runner(context)
         except Exception as exc:
+            app_error = to_app_error(exc)
+            safe_detail = app_error.detail or type(exc).__name__
             if self._token.is_cancelled() and not self._spec.preserve_result_on_cancel:
-                logger.info("Job %s stopped after cancellation: %s", self._spec.key, exc)
+                logger.info("Job %s stopped after cancellation: %s", self._spec.key, safe_detail)
                 event = JobEvent(
                     key=self._spec.key,
                     kind=self._spec.kind,
@@ -185,13 +209,19 @@ class _JobRunnable(QRunnable):
                     group=self._spec.group,
                 )
             else:
-                logger.exception("Background job %s failed", self._spec.key)
+                logger.exception(
+                    "Background job %s failed (%s): %s",
+                    self._spec.key,
+                    app_error.code,
+                    safe_detail,
+                )
                 event = JobEvent(
                     key=self._spec.key,
                     kind=self._spec.kind,
                     event="failed",
                     group=self._spec.group,
-                    error=str(exc) or type(exc).__name__,
+                    error=safe_detail,
+                    error_info=app_error.info,
                 )
             self._emit(event)
             return
@@ -357,6 +387,19 @@ class JobManager(QObject):
             if spec.group == group:
                 self.cancel(spec.key)
 
+    def cancel_all(self) -> None:
+        """Cancel every pending and running job without permanently shutting down."""
+        for key in list(self._running):
+            self.cancel(key)
+        for spec in list(self._pending):
+            self.cancel(spec.key)
+
+    def wait_for_done(self, timeout_ms: int = 1500) -> bool:
+        """Wait for currently running runnables; return whether they finished."""
+        if not self._running:
+            return True
+        return bool(QThreadPool.globalInstance().waitForDone(max(0, int(timeout_ms))))
+
     def set_group_limit(self, group: str, limit: int) -> None:
         self._group_limits[group] = max(1, int(limit))
         self._pump()
@@ -364,7 +407,9 @@ class JobManager(QObject):
     def group_limits(self) -> Mapping[str, int]:
         return dict(self._group_limits)
 
-    def shutdown(self, timeout_ms: int = 1500) -> None:
+    def shutdown(self, timeout_ms: int = 1500) -> bool:
+        if self._shutting_down:
+            return self.wait_for_done(timeout_ms)
         self._shutting_down = True
         for spec in self._pending:
             self.event.emit(
@@ -378,8 +423,7 @@ class JobManager(QObject):
         self._pending.clear()
         for running in list(self._running.values()):
             running.token.cancel()
-        if self._running:
-            QThreadPool.globalInstance().waitForDone(timeout_ms)
+        return self.wait_for_done(timeout_ms)
 
 
 __all__ = [

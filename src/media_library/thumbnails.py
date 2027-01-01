@@ -8,15 +8,17 @@ import os
 import threading
 from pathlib import Path
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
-from .image_plugins import register_image_plugins
+from .cache_contract import THUMBNAIL_CACHE_VERSION
+from .image_decode import ImageTooLargeError, open_image_bounded
+from .media_worker_client import MediaWorkerError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_THUMBNAIL_WIDTH = 480
 DEFAULT_THUMBNAIL_HEIGHT = 270
-_THUMBNAIL_VERSION = 1
+_THUMBNAIL_VERSION = THUMBNAIL_CACHE_VERSION
 
 
 class ThumbnailCache:
@@ -49,7 +51,13 @@ class ThumbnailCache:
         name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".jpg"
         target = self.directory / name
         if target.is_file():
-            return target
+            if self._is_valid_thumbnail(target):
+                return target
+            logger.warning("Discarding corrupt thumbnail cache entry %s", target)
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove corrupt thumbnail %s", target)
         target_key = str(target)
         with self._inflight_lock:
             inflight = self._inflight.get(target_key)
@@ -66,17 +74,22 @@ class ThumbnailCache:
             return target if target.is_file() else None
         temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            register_image_plugins()
-            with Image.open(source) as source_image:
-                image = ImageOps.exif_transpose(source_image).convert("RGB")
-                image.thumbnail(
-                    (max(1, max_width), max(1, max_height)),
-                    Image.Resampling.LANCZOS,
-                )
-                self.directory.mkdir(parents=True, exist_ok=True)
-                image.save(temporary, "JPEG", quality=84, optimize=True)
+            from .media_parse import render_thumbnail_isolated
+
+            data = render_thumbnail_isolated(
+                source, max_width=max(1, max_width), max_height=max(1, max_height)
+            )
+            self.directory.mkdir(parents=True, exist_ok=True)
+            temporary.write_bytes(data)
             os.replace(temporary, target)
-        except Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError:
+        except (
+            ImageTooLargeError,
+            Image.DecompressionBombError,
+            UnidentifiedImageError,
+            MediaWorkerError,
+            OSError,
+            ValueError,
+        ):
             logger.warning("Could not create a thumbnail for %s", source, exc_info=True)
             try:
                 temporary.unlink(missing_ok=True)
@@ -88,6 +101,21 @@ class ThumbnailCache:
                 self._inflight.pop(target_key, None)
             inflight.set()
         return target
+
+    @staticmethod
+    def _is_valid_thumbnail(path: Path) -> bool:
+        try:
+            with open_image_bounded(path) as cached:
+                cached.load()
+                return cached.format == "JPEG"
+        except (
+            ImageTooLargeError,
+            Image.DecompressionBombError,
+            UnidentifiedImageError,
+            OSError,
+            ValueError,
+        ):
+            return False
 
     def clear(self) -> int:
         """Delete generated thumbnails only; source covers remain untouched."""

@@ -19,8 +19,8 @@ jobs:
       QT_QPA_FONTDIR: ${{ github.workspace }}/.local/ci-fonts
       MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE: "1"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: pip
@@ -29,15 +29,24 @@ jobs:
         run: |
           $fontDir = Join-Path $env:GITHUB_WORKSPACE '.local\ci-fonts'
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+          $fontRef = '2894aab31764f10f29c421bdfd2340d3b382d384'
           $fonts = @{
-            'NotoSansSC-VF.ttf' = 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'
-            'NotoSansJP-VF.ttf' = 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf'
+            'NotoSansSC-VF.ttf' = "https://raw.githubusercontent.com/google/fonts/$fontRef/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf"
+            'NotoSansJP-VF.ttf' = "https://raw.githubusercontent.com/google/fonts/$fontRef/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
+          }
+          $fontHashes = @{
+            'NotoSansSC-VF.ttf' = 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da'
+            'NotoSansJP-VF.ttf' = 'c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f'
           }
           foreach ($entry in $fonts.GetEnumerator()) {
             $target = Join-Path $fontDir $entry.Key
             curl.exe -sS -L --fail --retry 3 --retry-delay 2 --max-time 120 -o $target $entry.Value
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $target) -or (Get-Item -LiteralPath $target).Length -lt 1000000) {
               throw "Failed to download layout-test font $($entry.Key)"
+            }
+            $actualHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $fontHashes[$entry.Key]) {
+              throw "Layout-test font SHA-256 mismatch for $($entry.Key): $actualHash"
             }
             Write-Host "Added $($entry.Key) ($((Get-Item -LiteralPath $target).Length) bytes)"
           }
@@ -50,23 +59,39 @@ jobs:
         run: python -m ruff format --check .
       - name: Repository hygiene
         run: python scripts/check_repo_hygiene.py
+      - name: Repository metrics
+        run: python scripts/repo_metrics.py --check
+      - name: Architecture guard
+        run: python scripts/check_architecture.py --check
       - name: Type check
         run: python -m mypy --ignore-missing-imports src\media_library
       - name: Release metadata check
         run: python scripts/check_release.py
       - name: Run tests with coverage
+        shell: pwsh
         run: |
-          python -m coverage run --branch --source=src/media_library -m pytest -q -W error
+          python scripts/run_test_shards.py --workers 4 --coverage-json coverage.json
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-ChildItem -LiteralPath .local\test-shards -Recurse -Filter pytest.log -ErrorAction SilentlyContinue |
+              Sort-Object FullName |
+              ForEach-Object {
+                Write-Host "===== $($_.FullName) ====="
+                Get-Content -LiteralPath $_.FullName -Tail 120
+              }
+          }
+          exit $code
       - name: Export coverage and check trend
         shell: pwsh
         run: |
-          python -m coverage json -o coverage.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json --summary "$env:GITHUB_STEP_SUMMARY"
+          if (-not (Test-Path -LiteralPath coverage.json) -or (Get-Item -LiteralPath coverage.json).Length -le 0) {
+            throw "coverage.json was not produced by run_test_shards.py"
+          }
+          python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json --require-all-services --summary "$env:GITHUB_STEP_SUMMARY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload coverage data
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-py314
           path: coverage.json
@@ -80,8 +105,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: pip
@@ -110,3 +135,9 @@ jobs:
           if (-not $json.ok) { throw "Frozen self-check failed: $(Get-Content -LiteralPath $report -Raw)" }
           if (-not $json.frozen) { throw "Frozen self-check did not report frozen=true" }
           Write-Host "Frozen self-check OK: version=$($json.app_version) schema=$($json.checks.schema)"
+      - name: Frozen media worker IPC smoke
+        shell: pwsh
+        run: |
+          $python = (python -c "import sys; print(sys.executable)").Trim()
+          & $python scripts/verify_frozen_worker.py --exe .local\ci-dist\MediaLibrary\MediaLibrary.exe --work-dir .local\worker-verify\ci
+          if ($LASTEXITCODE -ne 0) { throw "Frozen media worker IPC smoke failed with exit code $LASTEXITCODE" }

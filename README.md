@@ -19,7 +19,7 @@
 
 [English README](README.en.md) · [功能](#功能) · [下载](#下载与安装) · [快速开始](#快速开始) · [项目文档](#项目文档) · [参与与反馈](#参与与反馈) · [已知限制](#已知限制)
 
-> **版本说明**：当前正式版为 **1.17.2**（2026-12-26 发布）。Windows 10 / 11 x64 安装包与便携包见 [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest)，请用 Release 中的 `SHA256SUMS.txt` 核对下载。
+> **版本说明**：**1.17.3 发布候选**已完成最终构建与验证（2027-01-01 第二轮复审问题修复后重建，未签名），等待 GitHub 发布授权；公开最新正式版仍为 **1.17.2**（2026-12-26 发布）。1.17.3 安装包与便携包已在本地完成冻结验证（`INSTALL VERIFY: PASS`）与构建来源校验，尚未在 GitHub Release 发布；公开下载请使用 [GitHub Releases](https://github.com/RapidClimb/media-library/releases/latest) 中的 v1.17.2 并用 `SHA256SUMS.txt` 核对。
 
 Media Library 不会要求你改名、搬移或导入文件。它直接为已有目录建立索引，把散落在不同硬盘里的收藏汇入同一个界面：能找、能看、能听、能读，也能在确认之后安全整理。无需账号、无遥测；除你主动发起的在线元数据查询和手动检查更新外，可完全离线使用。
 
@@ -38,6 +38,7 @@ Media Library 不会要求你改名、搬移或导入文件。它直接为已有
 - **元数据**：读取 NFO / ComicInfo / EPUB / 音频标签与同目录封面，并提供可编辑的文件名正则派生规则；在线来源支持 Steam、Bangumi、VNDB、可选 TMDB，以及通过公开只读 API 手动获取的 DLsite。
 - **整理与维护**：导入前预览；按目录设置忽略规则；馆藏体检、目录重定位与按内容指纹归位；可撤销的整理移动；只读的磁盘统计、重复文件查找与相似图片分组。
 - **备份与自检**：数据库备份 / 恢复、可读的元数据 JSON 导出、`--self-check` 与脱敏诊断包；TMDB 凭据保存在 Windows 凭据管理器。
+- **1.17.3 更新重点**：数据可靠性、安全与生命周期加固——恢复 / 备份互斥与回滚终态、代理凭据迁入凭据管理器、历史明文凭据剥离、不可信解析 worker 隔离、资源预算、恢复成功自动重启、损坏状态文件备份、关闭时等待后台任务、扫描取消与崩溃 / 并发回归、维护脚本递归删除安全守卫。2027-01-01 两轮审阅修复进一步阻断恢复 / 回滚的目录链接目标，确保恢复成功后强制退出且旧会话不写库，暂停恢复期间的作业与游戏计时写入，让自检共享单实例锁、持锁写报告并在 app 导入失败时仍生成报告，约束 worker 写入与取消控制帧，修复旧 schema 回滚校验与超时 generation 竞态，并通过构建清单把来源提交绑定到安装器和便携包字节。
 - **1.17.2 新增**：漫画阅读模式与按条目 / 系列记忆、有序阅读 / 观看队列、智能合集、标签包含 / 排除与拖拽打标、搜索预览、多图对比、便携元数据导出、游戏完成状态与大屏模式、首次启动向导、暂不可用缓冲区与重复页检测。
 
 ## 下载与安装
@@ -81,11 +82,11 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 ## 项目文档
 
 - [当前状态与发布快照](docs/STATUS.md) · [文档总索引](docs/README.md)
-- [项目架构](docs/architecture/ARCHITECTURE.md) · [设计系统](docs/architecture/DESIGN_SYSTEM.md) · [产品与技术决策](docs/architecture/DECISIONS.md)
+- [项目架构](docs/architecture/ARCHITECTURE.md) · [模块依赖与分层解耦](docs/architecture/DEPENDENCIES.md) · [设计系统](docs/architecture/DESIGN_SYSTEM.md) · [源码扩展指南](docs/architecture/EXTENDING.md) · [产品与技术决策](docs/architecture/DECISIONS.md) · [安全模型与信任边界](docs/architecture/SECURITY_MODEL.md)
 - [项目文件地图](docs/reference/PROJECT_MAP.md) · [性能基准](docs/reference/BENCHMARK.md) · [第三方组件与许可](docs/reference/THIRD_PARTY.md)
 - [元数据指南](docs/guides/METADATA.md) · [打包与自检](docs/guides/PACKAGING.md) · [代码签名评估](docs/guides/CODE_SIGNING.md)
 - [开发与贡献指南](CONTRIBUTING.md) · [更新日志](docs/CHANGELOG.md) · [路线图](docs/ROADMAP.md) · [日语 UI 术语](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)
-- [v1.17.2 发布说明](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
+- [v1.17.3 发布说明](docs/releases/v1.17.3.md) · [v1.17.2](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
 - [历史归档目录](docs/history/)（历史文档与已脱敏压缩前归档）
 
 ## 参与与反馈
@@ -100,6 +101,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - 构建未签名、无自动更新；安装器与便携包尚未在第二台干净机器上验收。
 - 阅读器不支持 CBR / RAR、DRM EPUB、MOBI / AZW3、旧版 `.doc` 或 `.odt`。DOCX 第一版以重排文本读取，不保留原始字体 / 颜色 / 图片 / 批注 / 修订 / 宏；PDF 为只读查看，不支持编辑、批注、表单、JavaScript 或全文搜索；DOCX / PDF 暂未纳入全文索引与站内搜索。
 - 全文搜索只读取有上限的本地文本；少于 3 个字符的关键词回退 `LIKE`，大库上可能较慢。字幕 / LRC / NFO 命中只展示只读片段，不定位到播放时间轴。
+- 图片解码统一上限为 **48 MP（48,000,000 像素）**；超过上限的缩略图、封面、书签图标、漫画页、相似图片、图片查看与自检输入会在解码前被拒绝（错误信息包含像素上限），不会因压缩炸弹占满内存。
 - 大型基准来自合成数据与服务层，不代表真实馆藏、真实磁盘 I/O 或桌面绘制性能。
 - 插件系统、通用自定义字段、商店 / 模拟器配置尚未实现。
 

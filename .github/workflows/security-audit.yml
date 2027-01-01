@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: pip
@@ -24,6 +24,9 @@ jobs:
           python -m pip install -e ".[dev]"
           python -m pip install "pip-audit==2.10.1"
       - name: Audit installed dependencies
-        # Pillow 13.0.0 has no fixed release yet for GHSA-rr9w-vmjp-9cg9; the app
-        # does not call ImageMath. Remove this ignore as soon as Pillow ships a fix.
+        # Reviewed 2026-12-28: Pillow 13.0.0 has no fixed release yet for
+        # GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (ImageMath INT32_MIN / -1).
+        # The application does not import or call ImageMath (guarded by
+        # tests/test_supply_chain.py). Remove this ignore and upgrade Pillow as
+        # soon as a fixed release ships.
         run: python -m pip_audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9

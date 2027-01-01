@@ -6,11 +6,13 @@ import json
 import platform
 import sys
 import traceback
+from collections.abc import Callable
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 
 from . import __version__
+from .image_decode import open_image_bounded
 from .image_plugins import register_image_plugins
 
 
@@ -22,7 +24,7 @@ def _image_format_round_trip(image_format: str) -> bool:
         buffer = BytesIO()
         Image.new("RGB", (16, 16), (40, 120, 200)).save(buffer, format=image_format)
         buffer.seek(0)
-        with Image.open(buffer) as decoded:
+        with open_image_bounded(buffer) as decoded:
             decoded.load()
             return decoded.size == (16, 16)
     except Exception:
@@ -46,18 +48,33 @@ def run_self_check() -> int:
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     paths = None
+    lock_acquired = False
+    release_lock: Callable[[], None] | None = None
     checks: dict[str, object] = {}
     try:
-        from .app import bootstrap
-        from .i18n import SUPPORTED_LANGUAGES, Translator, load_catalogs
         from .paths import AppPaths
-        from .playback import runtime
-        from .settings import SETTINGS_SCHEMA_VERSION
-        from .tasks import PendingTaskStore
 
         paths = AppPaths.discover()
         paths.ensure_writable()
-        context = bootstrap(paths.home, console_log=False)
+        from .app import AppInstanceError, bootstrap, release_instance_lock
+
+        release_lock = release_instance_lock
+        from .i18n import SUPPORTED_LANGUAGES, Translator, load_catalogs
+        from .playback import runtime
+        from .settings import SETTINGS_SCHEMA_VERSION
+        from .tasks import PendingTaskStore
+        from .user_data import USER_DATA_SPECS, user_data_spec, validate_user_data_specs
+
+        try:
+            context = bootstrap(paths.home, console_log=False, single_instance=True)
+        except AppInstanceError:
+            # The GUI or another instance owns the lock; do not release it.
+            raise
+        except Exception:
+            # bootstrap may have acquired the lock before failing later.
+            release_instance_lock()
+            raise
+        lock_acquired = True
         plugin_status = register_image_plugins()
         checks["image_avif"] = bool(plugin_status.get("avif")) and _image_format_round_trip("AVIF")
         checks["image_heif"] = bool(plugin_status.get("heif")) and _image_format_round_trip("HEIF")
@@ -73,6 +90,7 @@ def run_self_check() -> int:
         checks["schema_at_least_17"] = context.schema_version >= 17
         checks["schema_at_least_18"] = context.schema_version >= 18
         checks["schema_at_least_19"] = context.schema_version >= 19
+        checks["schema_at_least_26"] = context.schema_version >= 26
         checks["settings_schema"] = SETTINGS_SCHEMA_VERSION
         checks["settings_schema_at_least_13"] = SETTINGS_SCHEMA_VERSION >= 13
         settings = context.settings
@@ -81,7 +99,12 @@ def run_self_check() -> int:
         checks["watch_folders"] = settings.watch_folders
         checks["auto_build_fingerprints"] = settings.auto_build_fingerprints
         checks["data_writable"] = True
-        checks["thumbs_dir_ready"] = paths.thumbs_dir.is_dir()
+        checks["thumbs_dir_ready"] = user_data_spec("thumbs").path_for(paths).is_dir()
+        try:
+            validate_user_data_specs(USER_DATA_SPECS)
+            checks["user_data_manifest_valid"] = True
+        except ValueError:
+            checks["user_data_manifest_valid"] = False
         catalogs = load_catalogs()
         key_sets = [set(catalog) for catalog in catalogs.values()]
         checks["translations_complete"] = (
@@ -105,6 +128,7 @@ def run_self_check() -> int:
                     JOIN library_roots AS active_root
                         ON active_root.id = library_items.root_id
                         AND active_root.removed_at IS NULL
+                        AND library_items.is_ignored = 0
                     """
                 ).fetchone()[0]
             )
@@ -141,6 +165,7 @@ def run_self_check() -> int:
         report["home"] = str(paths.home)
         required = (
             "schema_at_least_18",
+            "schema_at_least_26",
             "settings_schema_at_least_13",
             "database_integrity_ok",
             "translations_complete",
@@ -151,6 +176,7 @@ def run_self_check() -> int:
             "pdf_available",
             "data_writable",
             "thumbs_dir_ready",
+            "user_data_manifest_valid",
             "pending_tasks_readable",
         )
         report["ok"] = all(checks.get(key) is True for key in required) and all(
@@ -161,16 +187,20 @@ def run_self_check() -> int:
         report["traceback"] = traceback.format_exc()
         checks["exception"] = report["error"]
         report["checks"] = checks
-    report_path: Path | None = None
-    if paths is not None:
-        report_path = paths.data_dir / "self-check.json"
-        try:
-            report_path.write_text(
-                json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-        except OSError as exc:
-            report["report_write_error"] = str(exc)
-            report["ok"] = False
-    report["report_path"] = str(report_path) if report_path is not None else None
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report.get("ok") else 1
+    try:
+        report_path: Path | None = None
+        if paths is not None:
+            report_path = paths.data_dir / "self-check.json"
+            try:
+                report_path.write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError as exc:
+                report["report_write_error"] = str(exc)
+                report["ok"] = False
+        report["report_path"] = str(report_path) if report_path is not None else None
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report.get("ok") else 1
+    finally:
+        if lock_acquired and release_lock is not None:
+            release_lock()

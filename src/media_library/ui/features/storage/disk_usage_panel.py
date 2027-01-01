@@ -41,6 +41,7 @@ class DiskUsagePanel(QWidget):
         self._status_key = "disk.inline_idle"
         self._status_kwargs: dict[str, object] = {}
         self._status_tone = "muted"
+        self._shut_down = False
         self.setObjectName("diskUsagePanel")
         self._build_ui()
         self._load_cached()
@@ -81,13 +82,13 @@ class DiskUsagePanel(QWidget):
             self._set_status("disk.inline_idle")
 
     def ensure_refreshed(self) -> None:
-        if self._refresh_requested or self._jobs.is_active("disk:usage"):
+        if self._shut_down or self._refresh_requested or self._jobs.is_active("disk:usage"):
             return
         self._refresh_requested = True
         self.refresh()
 
     def refresh(self) -> None:
-        if self._jobs.is_active("disk:usage"):
+        if self._shut_down or self._jobs.is_active("disk:usage"):
             return
         self._refresh_requested = True
         self.progress.setVisible(True)
@@ -283,4 +284,12 @@ class DiskUsagePanel(QWidget):
         polish_endfield(self)
 
     def shutdown(self) -> None:
+        if self._shut_down:
+            return
+        self._shut_down = True
+        try:
+            self._jobs.event.disconnect(self._on_job_event)
+        except RuntimeError, TypeError:
+            pass
+        self._jobs.cancel("disk:usage")
         self._jobs.shutdown(500)

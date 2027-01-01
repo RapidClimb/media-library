@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from media_library import media_parse
 from media_library.app import bootstrap
 from media_library.thumbnails import ThumbnailCache
 
@@ -58,7 +59,7 @@ def test_thumbnail_cache_handles_missing_or_bad_sources_and_clear(
         raise Image.DecompressionBombError("too many pixels")
 
     with monkeypatch.context() as patched:
-        patched.setattr(Image, "open", _bomb)
+        patched.setattr(media_parse, "render_thumbnail_isolated", _bomb)
         assert cache.get_or_create(huge) is None
 
     good = tmp_path / "good.jpg"
@@ -93,23 +94,21 @@ def test_task_center_no_longer_prefetches_thumbnails(qapp, tmp_path: Path) -> No
 def test_thumbnail_cache_single_flights_concurrent_requests(monkeypatch, tmp_path: Path) -> None:
     import threading
 
-    from media_library import thumbnails as thumbnails_module
-
     source = tmp_path / "cover.jpg"
     _cover(source)
     cache = ThumbnailCache(tmp_path / "thumbs")
     opened = 0
     lock = threading.Lock()
-    original_open = thumbnails_module.Image.open
+    original_render = media_parse.render_thumbnail_isolated
 
-    def counting_open(*args, **kwargs):
+    def counting_render(*args, **kwargs):
         nonlocal opened
         with lock:
             opened += 1
         time.sleep(0.05)
-        return original_open(*args, **kwargs)
+        return original_render(*args, **kwargs)
 
-    monkeypatch.setattr(thumbnails_module.Image, "open", counting_open)
+    monkeypatch.setattr(media_parse, "render_thumbnail_isolated", counting_render)
     results: list[Path | None] = []
     errors: list[BaseException] = []
 

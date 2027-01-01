@@ -14,6 +14,8 @@ from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
+from .errors import ReaderError as ReaderError
+
 logger = logging.getLogger(__name__)
 
 # ``utf-8-sig`` also accepts plain UTF-8 (and strips a BOM), so no separate
@@ -77,10 +79,41 @@ _MAX_DOCX_TOTAL_UNCOMPRESSED = 128 * 1024 * 1024
 _MAX_DOCX_XML_BYTES = 32 * 1024 * 1024
 _MAX_DOCX_TEXT_CHARS = 2_000_000
 _MAX_COMIC_PAGE_BYTES = 64 * 1024 * 1024
+MAX_COMIC_ENTRIES = 4_096
+MAX_COMIC_PAGES = 4_096
+MAX_COMIC_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_COMIC_PROBE_PAGES = 1_024
+MAX_COMIC_PROBE_TOTAL_BYTES = 64 * 1024 * 1024
+_COMIC_HEADER_PROBE_BYTES = 262_144
 
 
-class ReaderError(Exception):
-    """Raised when a book or comic archive cannot be opened or parsed."""
+@dataclass(frozen=True, slots=True)
+class ComicArchiveLimits:
+    """Bounds for loading, probing, and reading CBZ/ZIP comic archives.
+
+    The probe limits cap cumulative header reads across a whole archive so a
+    compact archive full of large, unrecognizable entries cannot amplify into
+    hundreds of megabytes of decompression.  Reaching a limit leaves the
+    remaining pages with unknown dimensions instead of failing the reader.
+    """
+
+    max_entries: int = MAX_COMIC_ENTRIES
+    max_pages: int = MAX_COMIC_PAGES
+    max_page_bytes: int = _MAX_COMIC_PAGE_BYTES
+    max_total_uncompressed_bytes: int = MAX_COMIC_TOTAL_UNCOMPRESSED_BYTES
+    max_probe_pages: int = MAX_COMIC_PROBE_PAGES
+    max_probe_total_bytes: int = MAX_COMIC_PROBE_TOTAL_BYTES
+    max_probe_header_bytes: int = _COMIC_HEADER_PROBE_BYTES
+
+
+@dataclass(frozen=True, slots=True)
+class ComicProbeResult:
+    """Header-probing outcome plus budget counters for callers and workers."""
+
+    sizes: tuple[tuple[int, int] | None, ...]
+    pages_probed: int = 0
+    bytes_read: int = 0
+    budget_exhausted: bool = False
 
 
 @dataclass(frozen=True, slots=True)

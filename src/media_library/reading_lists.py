@@ -161,7 +161,7 @@ _LIST_SELECT = """
     SELECT q.id, q.name, q.created_at, q.updated_at,
            (SELECT COUNT(*) FROM reading_list_items AS member
             JOIN library_items AS item ON item.id = member.item_id
-            WHERE member.list_id = q.id) AS item_count
+            WHERE member.list_id = q.id AND item.is_ignored = 0) AS item_count
     FROM reading_lists AS q
 """
 
@@ -182,7 +182,7 @@ _MEMBER_SELECT = """
            (SELECT 1 FROM playback_completion AS pc
             WHERE pc.item_id = m.item_id) AS manual_completed
     FROM reading_list_items AS m
-    JOIN library_items AS li ON li.id = m.item_id
+    JOIN library_items AS li ON li.id = m.item_id AND li.is_ignored = 0
 """
 
 

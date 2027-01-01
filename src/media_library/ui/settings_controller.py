@@ -17,10 +17,11 @@ from ..settings import (
     normalize_api_key,
     normalize_online_metadata_sources,
     normalize_proxy_url,
+    split_proxy_url_credentials,
 )
 
 if TYPE_CHECKING:
-    from ..app import AppContext
+    from .service_contracts import SettingsContext
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ class SettingsController(QObject):
 
     theme_changed = Signal(str)
 
-    def __init__(self, context: AppContext, parent: QObject | None = None) -> None:
+    def __init__(self, context: SettingsContext, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._context = context
         self.store = context.settings_store
@@ -41,10 +42,25 @@ class SettingsController(QObject):
     def settings(self) -> AppSettings:
         return self._settings
 
-    def _save(self, candidate: AppSettings, error_key: str) -> bool:
+    def _save(
+        self,
+        candidate: AppSettings,
+        error_key: str,
+        *,
+        delete_missing_proxy_credentials: bool = False,
+        delete_missing_tmdb_credential: bool = False,
+    ) -> bool:
         self.last_error_key = None
         try:
-            self.store.save(candidate)
+            clear_options: dict[str, bool] = {}
+            if delete_missing_proxy_credentials:
+                clear_options["delete_missing_proxy_credentials"] = True
+            if delete_missing_tmdb_credential:
+                clear_options["delete_missing_tmdb_credential"] = True
+            if clear_options:
+                self.store.save(candidate, **clear_options)
+            else:
+                self.store.save(candidate)
         except OSError, ValueError:
             logger.exception("Could not save settings (%s)", error_key)
             self.last_error_key = error_key
@@ -79,19 +95,76 @@ class SettingsController(QObject):
         logger.info("Interface theme changed to %s", theme)
         return True
 
-    def set_network_settings(self, proxy_mode: str, proxy_url: str = "") -> bool:
+    def set_network_settings(
+        self,
+        proxy_mode: str,
+        proxy_url: str = "",
+        *,
+        proxy_username: str | None = None,
+        proxy_password: str | None = None,
+    ) -> bool:
         if proxy_mode not in PROXY_MODES:
             raise ValueError(f"Unsupported proxy mode: {proxy_mode}")
+        old_settings = self._settings
         raw_url = proxy_url.strip()
         normalized_url = normalize_proxy_url(raw_url) if proxy_mode == "custom" or raw_url else ""
-        candidate = replace(self._settings, proxy_mode=proxy_mode, proxy_url=normalized_url)
-        old_settings = self._settings
-        if candidate != self._settings and not self._save(candidate, "error.save_network"):
+        sanitized_url = ""
+        inline_username = ""
+        inline_password = ""
+        if normalized_url:
+            sanitized_url, inline_username, inline_password = split_proxy_url_credentials(
+                normalized_url
+            )
+        same_endpoint = bool(sanitized_url) and sanitized_url == old_settings.proxy_url
+        if inline_username or inline_password:
+            username, password = inline_username, inline_password
+        else:
+            if proxy_username is None:
+                username = old_settings.proxy_username if same_endpoint else ""
+            else:
+                username = proxy_username
+            if proxy_password:
+                password = proxy_password
+            elif same_endpoint and username == old_settings.proxy_username:
+                # Leaving the password field blank keeps the stored secret only
+                # when the endpoint and account did not change.
+                password = old_settings.proxy_password
+            else:
+                password = ""
+        if sanitized_url and username and not password:
+            # A previous credential-store read may have failed (for example at
+            # startup).  Recover the matching saved password before building
+            # the candidate so both the live session and persisted settings get
+            # the same secret instead of an empty password.
+            read_stored = getattr(self.store, "stored_proxy_credentials", None)
+            if callable(read_stored):
+                try:
+                    stored_username, stored_password = read_stored()
+                except OSError:
+                    stored_username, stored_password = "", ""
+                if stored_password and stored_username == username:
+                    password = stored_password
+        if not sanitized_url:
+            username, password = "", ""
+        candidate = replace(
+            self._settings,
+            proxy_mode=proxy_mode,
+            proxy_url=sanitized_url,
+            proxy_username=username,
+            proxy_password=password,
+        )
+        if candidate != self._settings and not self._save(
+            candidate,
+            "error.save_network",
+            delete_missing_proxy_credentials=not (
+                candidate.proxy_username or candidate.proxy_password
+            ),
+        ):
             return False
         sync = self._context.dlsite_sync
         if sync is not None:
             try:
-                sync.set_network(proxy_mode, normalized_url)
+                sync.set_network(proxy_mode, candidate.runtime_proxy_url())
             except Exception:
                 logger.exception("Could not apply metadata network settings")
                 self.last_error_key = "error.apply_network"
@@ -99,9 +172,12 @@ class SettingsController(QObject):
                 self._settings = old_settings
                 self._context.settings = old_settings
                 try:
-                    self.store.save(old_settings)
+                    if old_settings.proxy_username or old_settings.proxy_password:
+                        self.store.save(old_settings)
+                    else:
+                        self.store.save(old_settings, delete_missing_proxy_credentials=True)
                     if old_settings != candidate:
-                        sync.set_network(old_settings.proxy_mode, old_settings.proxy_url)
+                        sync.set_network(old_settings.proxy_mode, old_settings.runtime_proxy_url())
                 except Exception:
                     logger.exception("Could not roll back metadata network settings")
                 return False
@@ -218,7 +294,11 @@ class SettingsController(QObject):
         if candidate == self._settings:
             self.last_error_key = None
             return True
-        if not self._save(candidate, "error.save_metadata_sources"):
+        if not self._save(
+            candidate,
+            "error.save_metadata_sources",
+            delete_missing_tmdb_credential=bool(self._settings.tmdb_api_key) and not api_key,
+        ):
             return False
         logger.info("Online metadata sources changed: %s", ",".join(sources) or "none")
         return True

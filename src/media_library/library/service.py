@@ -5,14 +5,17 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import stat
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from ..database import Database
+from ..filesystem import entry_lstat, is_link_or_reparse
 from ..metadata.local_sources import discover_local_cover
 from ..paths import AppPaths
+from ..progress_rekey import rekey_single_file_progress
 from ..scan_rules import ScanRules, ScanRulesError
 from ..search_index import insert_items, remove_items, sync_items
 from .models import (
@@ -20,6 +23,7 @@ from .models import (
     CATEGORY_ORDER,
     FOLDER_CATEGORIES,
     LibraryError,
+    LibraryScanCancelled,
     RootRecord,
     RootScanResult,
     ScanReport,
@@ -349,8 +353,12 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
         self,
         categories: Sequence[str] | None = None,
         root_ids: Sequence[int] | None = None,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> ScanReport:
         """Refresh top-level entries for selected roots; keep offline history."""
+        if is_cancelled is not None and is_cancelled():
+            raise LibraryScanCancelled("Library scan was cancelled before it started.")
         if categories is None:
             selected_categories = set(FOLDER_CATEGORIES)
         else:
@@ -371,7 +379,11 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                 and (selected_ids is None or int(row["id"]) in selected_ids)
             ]
             targets.sort(key=lambda row: (CATEGORY_ORDER.get(str(row["category"]), 99), row["id"]))
-            results = [self._scan_root(connection, row) for row in targets]
+            results = []
+            for row in targets:
+                if is_cancelled is not None and is_cancelled():
+                    raise LibraryScanCancelled("Library scan was cancelled between roots.")
+                results.append(self._scan_root(connection, row, is_cancelled=is_cancelled))
         # Search metadata rows are synchronised per added/changed item inside
         # each root scan, so an unchanged scan does not rebuild the whole index.
         report = ScanReport(tuple(results))
@@ -384,7 +396,13 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
         )
         return report
 
-    def _scan_root(self, connection: sqlite3.Connection, row: sqlite3.Row) -> RootScanResult:
+    def _scan_root(
+        self,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> RootScanResult:
         root_id = int(row["id"])
         category = str(row["category"])
         now = _utc_now()
@@ -404,11 +422,13 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
 
         try:
             entries = list(os.scandir(root_dir))
+            if is_cancelled is not None and is_cancelled():
+                raise LibraryScanCancelled("Library scan was cancelled before updating a root.")
             connection.execute("BEGIN IMMEDIATE")
             old_rows = connection.execute(
                 """
                 SELECT li.id, li.relative_path, li.name, li.title, li.kind, li.category,
-                       li.size_bytes, li.modified_ns, li.is_missing,
+                       li.size_bytes, li.modified_ns, li.is_missing, li.is_ignored,
                        lc.relative_path AS local_cover_relative
                 FROM library_items AS li
                 LEFT JOIN item_local_covers AS lc ON lc.item_id = li.id
@@ -427,12 +447,24 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                     existing[relative.casefold()] = old_row
             new_item_ids: list[int] = []
             changed_search_ids: list[int] = []
-            removed_ids: list[int] = []
+            # Search rows are removed when an item becomes ignored and
+            # reinserted when it becomes visible again.  Catalog rows and all
+            # related data are kept: ignoring only changes visibility.
+            removed_search_ids: list[int] = []
             for old_row in old_rows:
-                if ignored(str(old_row["relative_path"])):
-                    old_id = int(old_row["id"])
-                    removed_ids.append(old_id)
-                    connection.execute("DELETE FROM library_items WHERE id = ?", (old_id,))
+                old_id = int(old_row["id"])
+                relative = str(old_row["relative_path"])
+                if ignored(relative):
+                    if not bool(old_row["is_ignored"]):
+                        connection.execute(
+                            "UPDATE library_items SET is_ignored = 1 WHERE id = ?", (old_id,)
+                        )
+                        removed_search_ids.append(old_id)
+                elif bool(old_row["is_ignored"]):
+                    connection.execute(
+                        "UPDATE library_items SET is_ignored = 0 WHERE id = ?", (old_id,)
+                    )
+                    changed_search_ids.append(old_id)
             indexed = 0
             added = 0
             updated = 0
@@ -441,32 +473,45 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             seen_item_ids: set[int] = set()
             cover_listing_cache: dict[Path, dict[str, str]] = {}
             for entry in entries:
+                if is_cancelled is not None and is_cancelled():
+                    raise LibraryScanCancelled("Library scan was cancelled while reading a root.")
                 if ignored(entry.name):
                     skipped += 1
                     continue
-                try:
-                    is_directory = entry.is_dir()
-                    stat = entry.stat()
-                except OSError:
+                info = entry_lstat(entry)
+                if info is None:
                     failed += 1
                     logger.warning(
-                        "Skipping unreadable top-level entry %s", entry.path, exc_info=True
+                        "Skipping unreadable top-level entry %s in root %s",
+                        entry.name,
+                        root_id,
                     )
                     continue
+                if is_link_or_reparse(info):
+                    skipped += 1
+                    logger.warning(
+                        "Skipping linked or reparse top-level entry %s in root %s",
+                        entry.name,
+                        root_id,
+                    )
+                    continue
+                is_directory = stat.S_ISDIR(info.st_mode)
                 name = entry.name
                 kind = (
                     "folder" if is_directory else (Path(name).suffix.lower().lstrip(".") or "file")
                 )
                 title = name if is_directory else (Path(name).stem or name)
-                size_bytes = None if is_directory else int(stat.st_size)
-                modified_ns = int(stat.st_mtime_ns)
+                size_bytes = None if is_directory else int(info.st_size)
+                modified_ns = int(info.st_mtime_ns)
                 match = existing.get(name.casefold())
                 if match is not None:
                     item_id = int(match["id"])
                     seen_item_ids.add(item_id)
                     was_missing = bool(match["is_missing"])
+                    was_ignored = bool(match["is_ignored"])
                     search_changed = (
-                        str(match["relative_path"]) != name
+                        was_ignored
+                        or str(match["relative_path"]) != name
                         or str(match["name"]) != name
                         or str(match["title"]) != title
                         or str(match["kind"]) != kind
@@ -485,7 +530,7 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                             UPDATE library_items SET
                                 relative_path = ?, name = ?, title = ?, category = ?, kind = ?,
                                 size_bytes = ?, modified_ns = ?, is_missing = 0,
-                                missing_at = NULL, indexed_at = ?
+                                missing_at = NULL, is_ignored = 0, indexed_at = ?
                             WHERE id = ?
                             """,
                             (
@@ -500,6 +545,18 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                                 item_id,
                             ),
                         )
+                        if (
+                            str(match["kind"]) != "folder"
+                            and kind != "folder"
+                            and str(match["relative_path"]) != name
+                        ):
+                            rekey_single_file_progress(
+                                connection,
+                                item_id,
+                                new_relative_path=name,
+                                new_full_path=Path(entry.path),
+                                strict=False,
+                            )
                     else:
                         skipped += 1
                     if search_changed:
@@ -510,6 +567,7 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                     folder_unchanged = (
                         is_directory
                         and not was_missing
+                        and not was_ignored
                         and int(match["modified_ns"] or 0) == modified_ns
                     )
                     if not folder_unchanged:
@@ -560,10 +618,10 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             # Search metadata rows are synchronised in batches: deleted rows
             # are dropped once, changed titles refreshed together and brand-new
             # items inserted in bulk (no per-row FTS scan on large imports).
-            if removed_ids:
-                remove_items(connection, removed_ids)
+            if removed_search_ids:
+                remove_items(connection, removed_search_ids)
             if changed_search_ids:
-                sync_items(connection, changed_search_ids)
+                sync_items(connection, list(dict.fromkeys(changed_search_ids)))
             if new_item_ids:
                 insert_items(connection, new_item_ids)
             # Mark only entries that disappeared as missing (no blanket
@@ -584,14 +642,13 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
             # A routine scan refreshes indexed_at for every present item in one
             # statement instead of rewriting all columns row by row.
             connection.execute(
-                "UPDATE library_items SET indexed_at = ? WHERE root_id = ? AND "
-                + "NOT "
-                + missing_item_predicate("library_items"),
+                "UPDATE library_items SET indexed_at = ? WHERE root_id = ? "
+                "AND is_ignored = 0 AND " + "NOT " + missing_item_predicate("library_items"),
                 (now, root_id),
             )
             missing_row = connection.execute(
-                "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? AND "
-                + missing_item_predicate(),
+                "SELECT COUNT(*) AS count FROM library_items WHERE root_id = ? "
+                "AND is_ignored = 0 AND " + missing_item_predicate(),
                 (root_id,),
             ).fetchone()
             missing_count = int(missing_row["count"]) if missing_row else 0
@@ -599,6 +656,8 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                 "UPDATE library_roots SET last_scan_at = ?, last_scan_error = NULL WHERE id = ?",
                 (now, root_id),
             )
+            if is_cancelled is not None and is_cancelled():
+                raise LibraryScanCancelled("Library scan was cancelled before committing a root.")
             connection.commit()
             return RootScanResult(
                 root_id,
@@ -613,6 +672,9 @@ class LibraryService(LibraryQueryMixin, LibraryRowsMixin):
                 skipped=skipped,
                 failed=failed,
             )
+        except LibraryScanCancelled:
+            connection.rollback()
+            raise
         except Exception as exc:
             connection.rollback()
             message = f"{type(exc).__name__}: {exc}"[:600]

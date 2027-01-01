@@ -26,8 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..inbox import INBOX_CATEGORY
-from ..library import FOLDER_CATEGORIES
+from ..categories import DEFAULT_CATEGORY_REGISTRY, CategoryRegistry, category_label_key
 from .branding import BRAND_MARK_SIZE, BrandMark
 from .detail_panel import build_detail_panel
 from .dialog_scaffold import WrappedLabel
@@ -47,10 +46,25 @@ from .endfield_widgets import (
     ToneFrame,
     elide_middle,
 )
+from .features.shell.surfaces import (
+    ALL_VIEW,
+    BOOKMARKS,
+    DEFAULT_SURFACE_REGISTRY,
+    MIXED_VIEW,
+    # N-14 unavailable buffer view: not a sidebar rail entry (keeps NAV_ENTRIES
+    # and its Ctrl+1..9 shortcuts untouched); reached from the info-row entry,
+    # the command palette and automatic recovery.
+    UNAVAILABLE_VIEW,
+    build_surface_registry,
+)
+
+__all__ = ["ALL_VIEW", "BOOKMARKS", "MIXED_VIEW", "UNAVAILABLE_VIEW"]
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .filter_chips import FilterChipsBar
 from .library_view import CELL_HEIGHT, CELL_WIDTH, LibraryGridView, LibraryTableView
 from .main_window_base import MainWindowMixinBase
 from .paint_kit import SPACE_SCALE as S
+from .paint_kit import TYPE_SCALE as T
 from .paint_kit import text_width, ui_font
 from .receipt_bar import ReceiptBar
 from .scan_receipt import ScanReceiptBar
@@ -63,25 +77,44 @@ if TYPE_CHECKING:
 
     from .library_view import LibraryCardDelegate, LibraryListModel
 
-ALL_VIEW = "all"
-BOOKMARKS = "bookmarks"
-MIXED_VIEW = "mixed"
-#: N-14 unavailable buffer view: not a sidebar rail entry (keeps NAV_ENTRIES
-#: and its Ctrl+1..9 shortcuts untouched); reached from the info-row entry,
-#: the command palette and automatic recovery.
-UNAVAILABLE_VIEW = "unavailable"
-NAV_BROWSE: tuple[str, ...] = (ALL_VIEW, *FOLDER_CATEGORIES, BOOKMARKS)
-NAV_ORGANIZE: tuple[str, ...] = (MIXED_VIEW, INBOX_CATEGORY)
-NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("browse", NAV_BROWSE),
-    ("organize", NAV_ORGANIZE),
-)
+
+def build_nav_groups(
+    registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Build sidebar groups from the surface registry (kept for compatibility)."""
+    surface_registry = (
+        DEFAULT_SURFACE_REGISTRY
+        if registry is DEFAULT_CATEGORY_REGISTRY
+        else build_surface_registry(registry)
+    )
+    return tuple(
+        (group, tuple(surface.key for surface in surfaces))
+        for group, surfaces in surface_registry.nav_groups()
+    )
+
+
+def build_cover_keys(registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY) -> dict[str, str]:
+    """Return folder-category cover placeholder keys for one registry."""
+    return registry.cover_keys()
+
+
+def nav_label_key(category: str, registry: CategoryRegistry = DEFAULT_CATEGORY_REGISTRY) -> str:
+    """Return a navigation label key, including surface-only overrides."""
+    if registry is DEFAULT_CATEGORY_REGISTRY:
+        surface = DEFAULT_SURFACE_REGISTRY.get(category)
+        if surface is not None:
+            return surface.title_key
+    return NAV_LABEL_KEYS.get(category, category_label_key(category, registry=registry))
+
+
+NAV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = build_nav_groups()
+NAV_BROWSE: tuple[str, ...] = NAV_GROUPS[0][1]
+NAV_ORGANIZE: tuple[str, ...] = NAV_GROUPS[1][1]
 NAV_ENTRIES: tuple[str, ...] = NAV_BROWSE + NAV_ORGANIZE
 # Collections now own a workspace with virtual / mixed tabs; its label stays
 # in the navigation registry while legacy category keys remain unchanged.
 NAV_LABEL_KEYS: dict[str, str] = {
-    MIXED_VIEW: "nav.collections",
-    UNAVAILABLE_VIEW: "nav.unavailable",
+    key: DEFAULT_SURFACE_REGISTRY.require(key).title_key for key in (MIXED_VIEW, UNAVAILABLE_VIEW)
 }
 TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ingest", ("manage", "import_preview")),
@@ -91,11 +124,11 @@ TOOLS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("reader", "fulltext_search", "duplicates", "similar_images", "duplicate_pages"),
     ),
 )
-COVER_KEYS = {category: f"library.cover.{category}" for category in FOLDER_CATEGORIES}
+COVER_KEYS = build_cover_keys()
 # Reserved heading width (covers the longest localized category title at the
 # page-title font). Keeping it fixed stops the telemetry band from moving when
-# the category changes.
-HEADER_TITLE_WIDTH = 288
+# the category changes. U10: values derive from LayoutSpec.
+HEADER_TITLE_WIDTH = LAYOUT.header_title_width
 # Fixed heading height covers eyebrow (15) + gap (4) + page title (51) = 70.
 # With the compact inline telemetry row (28 px) this is the header row height,
 # so it cannot vary with the title's font fallback or the readout.
@@ -103,15 +136,15 @@ HEADER_TITLE_WIDTH = 288
 # CJK fallback) = 81px.  70px looked fine only when a probe missed the
 # app font bootstrap and measured a 51px title line box; RV-17's label-fit
 # guard caught the 49px title column squeezing the title in all languages.
-HEADER_TITLE_HEIGHT = 82
-SIDEBAR_WIDTH = 248
+HEADER_TITLE_HEIGHT = LAYOUT.header_title_height
+SIDEBAR_WIDTH = LAYOUT.sidebar_width
 # Text column left of the brand tile: width - horizontal margins - tile - gap.
 SIDEBAR_BRAND_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - BRAND_MARK_SIZE - S["md"]
 # Copy area inside RailNote: width - horizontal margins - note padding.
 SIDEBAR_NOTE_TEXT_WIDTH = SIDEBAR_WIDTH - 2 * S["xl"] - S["lg"] - S["md"]
 # Brand title sizes tried, largest first, when the localized name is too wide
 # for the 140 px column (ja "メディアライブラリ" is 162 px at 18 px).
-BRAND_TITLE_SIZES = (18, 15, 13, 11)
+BRAND_TITLE_SIZES = (T["heading"], T["body"], T["small"], T["micro"])
 
 
 class _EmptyRootsLabel(ElidedLabel):
@@ -345,7 +378,7 @@ class MainWindowChromeMixin(MainWindowMixinBase):
 
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
-        for group_key, entries in NAV_GROUPS:
+        for group_key, surfaces in self._surfaces.nav_groups():
             if group_key != "browse":
                 layout.addSpacing(S["sm"])
                 organize_label = QLabel(sidebar)
@@ -353,7 +386,8 @@ class MainWindowChromeMixin(MainWindowMixinBase):
                 self._sidebar_group_labels[group_key] = organize_label
                 layout.addWidget(organize_label)
                 layout.addSpacing(S["xs"])
-            for category in entries:
+            for surface in surfaces:
+                category = surface.key
                 button = ChamferButton(sidebar)
                 button.setObjectName("navButton")
                 button.setCheckable(True)

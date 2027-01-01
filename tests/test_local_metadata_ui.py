@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -59,6 +61,17 @@ def _item(context, stem: str):
     return next(item for item in context.library.list_items("voice") if item.name == f"{stem}.mp3")
 
 
+def _wait_probe(qapp, dialog, timeout: float = 4.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if getattr(dialog, "_probe_ready", False):
+            return
+        time.sleep(0.01)
+    qapp.processEvents()
+    assert getattr(dialog, "_probe_ready", False) is True
+
+
 def test_metadata_dialog_local_button_cover_and_apply(qapp, local_window) -> None:
     _win, context, _home, voice, stem = local_window
     item = _item(context, stem)
@@ -66,6 +79,7 @@ def test_metadata_dialog_local_button_cover_and_apply(qapp, local_window) -> Non
     assert Path(str(item.cover_path)) == voice / f"{stem}.png"
 
     dialog = MetadataDialog(context, item)
+    assert dialog._local_probe is None
     dialog.show()
     qapp.processEvents()
     try:
@@ -73,11 +87,13 @@ def test_metadata_dialog_local_button_cover_and_apply(qapp, local_window) -> Non
         assert "候选字段" in dialog._local_button.toolTip()
         assert dialog._cover_button.text() == "封面：本地…"
         assert "只读" in dialog._cover_button.toolTip()
+        _wait_probe(qapp, dialog)
         assert len(dialog._local_probe.candidates) >= 2
 
         local = LocalMetadataDialog(context, item)
         local.show()
         qapp.processEvents()
+        _wait_probe(qapp, local)
         assert local._stack.currentWidget() is local._content_page
         assert local._candidate_list.count() == len(dialog._local_probe.candidates)
         assert "本地封面" in local._summary_label.text()
@@ -101,6 +117,73 @@ def test_metadata_dialog_local_button_cover_and_apply(qapp, local_window) -> Non
         qapp.processEvents()
 
 
+def test_local_metadata_probe_runs_in_background_with_loading_state(
+    qapp, local_window, monkeypatch
+) -> None:
+    _win, context, _home, _voice, stem = local_window
+    item = _item(context, stem)
+    main_ident = threading.get_ident()
+    gate = threading.Event()
+    seen_idents: list[int] = []
+    real_probe = context.local_metadata.probe
+
+    def gated_probe(target):
+        seen_idents.append(threading.get_ident())
+        assert gate.wait(timeout=3.0)
+        return real_probe(target)
+
+    monkeypatch.setattr(context.local_metadata, "probe", gated_probe)
+    local = LocalMetadataDialog(context, item)
+    meta = MetadataDialog(context, item)
+    local.show()
+    meta.show()
+    qapp.processEvents()
+    try:
+        assert local._probe_ready is False
+        assert local._stack.currentWidget() is local._empty_state
+        assert "正在读取本地元数据" in local._empty_state.text()
+        assert meta._local_probe is None
+        assert meta._probe_ready is False
+        gate.set()
+        _wait_probe(qapp, local)
+        _wait_probe(qapp, meta)
+        assert seen_idents and all(ident != main_ident for ident in seen_idents)
+        assert local._candidate_list.count() >= 2
+        assert meta._local_probe is not None
+        assert len(meta._local_probe.candidates) >= 2
+        assert meta._local_button.text().startswith("本地元数据（")
+
+        # Closing before a probe completes cancels and disconnects the scope.
+        late_gate = threading.Event()
+        real_probe2 = context.local_metadata.probe
+
+        def late_probe(target):
+            late_gate.wait(timeout=3.0)
+            return real_probe2(target)
+
+        monkeypatch.setattr(context.local_metadata, "probe", late_probe)
+        closing = LocalMetadataDialog(context, item)
+        closing.show()
+        qapp.processEvents()
+        scope = closing._scope
+        assert scope.active_keys()
+        closing.close()
+        qapp.processEvents()
+        assert scope.closed is True
+        assert scope.active_keys() == ()
+        late_gate.set()
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and scope.manager.active_keys():
+            qapp.processEvents()
+            time.sleep(0.01)
+        assert not scope.manager.active_keys()
+    finally:
+        gate.set()
+        local.close()
+        meta.close()
+        qapp.processEvents()
+
+
 def test_local_dialog_keeps_manual_fields_and_conflict_unchecked(qapp, local_window) -> None:
     _win, context, _home, _voice, stem = local_window
     item = _item(context, stem)
@@ -109,6 +192,7 @@ def test_local_dialog_keeps_manual_fields_and_conflict_unchecked(qapp, local_win
     local = LocalMetadataDialog(context, item)
     local.show()
     qapp.processEvents()
+    _wait_probe(qapp, local)
     try:
         local._candidate_list.setCurrentRow(0)
         qapp.processEvents()
@@ -247,6 +331,7 @@ def test_settings_local_metadata_toggle_disables_reading(qapp, local_window) -> 
         local = LocalMetadataDialog(context, item)
         local.show()
         qapp.processEvents()
+        _wait_probe(qapp, local)
         assert local._stack.currentWidget() is local._empty_state
         assert local._empty_state.text() == "本地元数据读取已关闭"
         assert local._top_level_hint.text() == context.translator.tr(

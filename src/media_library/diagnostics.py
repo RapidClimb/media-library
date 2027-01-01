@@ -15,6 +15,7 @@ import re
 import sqlite3
 import sys
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +24,18 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .credentials import CredentialError
-from .settings import SETTINGS_SCHEMA_VERSION, TMDB_CREDENTIAL_NAME
+from .settings import (
+    PROXY_CREDENTIAL_NAME,
+    SETTINGS_SCHEMA_VERSION,
+    TMDB_CREDENTIAL_NAME,
+    decode_proxy_credentials,
+)
+from .user_data import (
+    Sensitivity,
+    UserDataKind,
+    UserDataSpec,
+    resolve_user_data_specs,
+)
 
 if TYPE_CHECKING:
     from .app import AppContext
@@ -120,10 +132,24 @@ def _credential_secrets(context: AppContext) -> tuple[str, ...]:
         stored = None
     if isinstance(stored, str):
         values.append(stored)
+    values.append(getattr(context.settings, "proxy_username", "") or "")
+    values.append(getattr(context.settings, "proxy_password", "") or "")
     try:
-        proxy_password = urlsplit(getattr(context.settings, "proxy_url", "") or "").password
+        stored_proxy = context.settings_store.credential_store.get(PROXY_CREDENTIAL_NAME)
+    except CredentialError, OSError, AttributeError, ValueError:
+        stored_proxy = None
+    if isinstance(stored_proxy, str):
+        decoded = decode_proxy_credentials(stored_proxy)
+        if decoded is not None:
+            values.extend(decoded)
+    try:
+        parsed_proxy = urlsplit(getattr(context.settings, "proxy_url", "") or "")
+        proxy_username = parsed_proxy.username or ""
+        proxy_password = parsed_proxy.password or ""
     except ValueError:
-        proxy_password = None
+        proxy_username = proxy_password = ""
+    if proxy_username:
+        values.append(proxy_username)
     if proxy_password:
         values.append(proxy_password)
     # Longest first so a shorter secret cannot partially mask a longer one.
@@ -193,12 +219,52 @@ def _settings_section(context: AppContext) -> dict[str, object]:
         "theme": settings.theme,
         "proxy_mode": settings.proxy_mode,
         "custom_proxy_configured": bool(settings.proxy_url),
+        "proxy_credential_configured": bool(
+            getattr(settings, "proxy_username", "") or getattr(settings, "proxy_password", "")
+        ),
         "metadata_cache_ttl_days": settings.metadata_cache_ttl_days,
         "watch_folders": settings.watch_folders,
         "online_metadata_sources": list(settings.online_metadata_sources),
         "tmdb_credential_configured": bool(settings.tmdb_api_key),
         "tmdb_credential_storage": "windows-credential-manager",
     }
+
+
+def _user_data_section(
+    context: AppContext, specs: tuple[UserDataSpec, ...]
+) -> list[dict[str, object]]:
+    """Summarise manifest-declared assets without paths, names or contents.
+
+    Only ``normal`` directory assets expose a file count; ``redacted`` and
+    ``secret`` assets only report presence and policy metadata.
+    """
+    entries: list[dict[str, object]] = []
+    for spec in specs:
+        path = spec.path_for(context.paths)
+        entry: dict[str, object] = {
+            "id": spec.id,
+            "kind": spec.kind.value,
+            "user_asset": spec.is_user_asset,
+            "backup": spec.backup_inclusion.value,
+            "min_backup_version": spec.min_backup_version,
+            "restore_policy": spec.restore_policy.value,
+            "sensitivity": spec.sensitivity.value,
+            "cleanup_owner": spec.cleanup_owner,
+            "present": path.exists(),
+        }
+        if (
+            spec.kind is UserDataKind.DIRECTORY
+            and spec.sensitivity is Sensitivity.NORMAL
+            and path.is_dir()
+        ):
+            try:
+                entry["files"] = sum(
+                    1 for item in path.iterdir() if item.is_file() and not item.name.startswith(".")
+                )
+            except OSError:
+                entry["files"] = None
+        entries.append(entry)
+    return entries
 
 
 def _summary_text(payload: dict[str, object]) -> str:
@@ -220,6 +286,14 @@ def _summary_text(payload: dict[str, object]) -> str:
     if isinstance(settings, dict):
         for key, value in settings.items():
             lines.append(f"settings.{key}: {value}")
+    user_data = payload.get("user_data")
+    if isinstance(user_data, list):
+        for entry in user_data:
+            if isinstance(entry, dict):
+                lines.append(
+                    f"user_data.{entry['id']}: present={entry['present']} "
+                    f"sensitivity={entry['sensitivity']}"
+                )
     return "\n".join(lines) + "\n"
 
 
@@ -252,8 +326,10 @@ def build_diagnostic_bundle(
     now: datetime | None = None,
     max_log_lines: int = DEFAULT_LOG_TAIL_LINES,
     max_log_bytes: int = DEFAULT_LOG_TAIL_BYTES,
+    specs: Iterable[UserDataSpec] | None = None,
 ) -> DiagnosticBundle:
     """Collect whitelisted diagnostics and a sanitised log tail."""
+    resolved_specs = resolve_user_data_specs(specs)
     generated = now or datetime.now(UTC)
     generated_at = generated.astimezone(UTC).isoformat(timespec="seconds")
     payload: dict[str, object] = {
@@ -268,6 +344,7 @@ def build_diagnostic_bundle(
         },
         "database": _database_section(context),
         "settings": _settings_section(context),
+        "user_data": _user_data_section(context, resolved_specs),
     }
     log_path = context.paths.logs_dir / "application.log"
     tail = _log_tail(log_path, max_log_lines, max_log_bytes)

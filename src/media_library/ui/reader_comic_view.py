@@ -43,16 +43,36 @@ from ..comic_layout import (
     normalize_comic_choice,
     visual_page_order,
 )
-from ..reader import ReaderError, comic_locator, probe_comic_page_sizes, read_comic_page
+from ..errors import sanitize_error_detail
+from ..reader import ReaderError, comic_locator
 from .endfield import token_color
 from .endfield_menu import EndfieldMenu
 from .paint_kit import ui_font, widget_token
 from .reader_comic_profile import ReaderComicProfileMixin
 from .reader_comic_webtoon import ComicWebtoonView
 from .reader_comic_webtoon_view import ReaderComicWebtoonMixin
-from .reader_view_base import coerce_index
+from .reader_view_base import coerce_index, coerce_ratio
 
 logger = logging.getLogger(__name__)
+
+
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def read_comic_page(path: Path, name: str) -> bytes:
+    """Return the worker-sanitised lossless PNG page (kept as a test patch seam)."""
+    from ..media_parse import read_comic_page_isolated
+
+    return read_comic_page_isolated(path, name)
+
+
+def probe_comic_page_sizes(
+    path: Path, pages: tuple[str, ...] | list[str]
+) -> tuple[tuple[int, int] | None, ...]:
+    """Probe comic page sizes in the W1 worker (kept as a test patch seam)."""
+    from ..media_parse import probe_comic_pages_isolated
+
+    return probe_comic_pages_isolated(path, pages).sizes
 
 
 class _ComicPageLabel(QLabel):
@@ -195,6 +215,10 @@ class _ComicDecodeTask(QRunnable):
                     data = read_comic_page(self._path, name)
                     if self._token.cancelled:
                         return
+                    # Only Qt-decode the clean PNG re-encoded by the isolated
+                    # worker; raw archive member bytes never reach QImage.
+                    if not data.startswith(_PNG_SIGNATURE):
+                        raise ReaderError(f"invalid comic page payload for {name}")
                     page = QImage.fromData(data)
                     if page.isNull():
                         raise ReaderError(f"invalid image data for {name}")
@@ -263,10 +287,15 @@ class _ComicDecodeTask(QRunnable):
                 self._target,
                 None,
                 original,
-                str(exc),
+                sanitize_error_detail(str(exc)) or type(exc).__name__,
                 failed_name,
             )
-        self._bridge.finished.emit(payload)
+        if self._token.cancelled:
+            return
+        try:
+            self._bridge.finished.emit(payload)
+        except RuntimeError:
+            pass
 
 
 class _OverlayBar(QWidget):
@@ -369,7 +398,11 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
 
     # ------------------------------------------------------------------ loading
 
-    def _setup_comic(self, saved: dict[str, object] | None) -> None:
+    def _setup_comic(
+        self,
+        saved: dict[str, object] | None,
+        page_sizes: tuple[tuple[int, int] | None, ...] | None = None,
+    ) -> None:
         content = self._content
         if content is None or not content.pages:
             self._show_message(self._t("reader.empty"), kind="empty")
@@ -378,7 +411,9 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
         if saved is not None and saved.get("kind") == "comic":
             page_index = min(coerce_index(saved.get("index")), len(content.pages) - 1)
         self._page_index = page_index
-        self._comic_page_sizes = probe_comic_page_sizes(self._path, content.pages)
+        if page_sizes is None:
+            page_sizes = probe_comic_page_sizes(self._path, content.pages)
+        self._comic_page_sizes = tuple(page_sizes)
         self._comic_webtoon_cache: OrderedDict[int, QImage] = OrderedDict()
         self._comic_webtoon_pending: dict[int, _DecodeToken] = {}
         self._comic_webtoon_failed: set[int] = set()
@@ -391,13 +426,9 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
         self._comic_pending_webtoon_ratio: float | None = None
         self._comic_webtoon_last_config: tuple[int, int, str] | None = None
         if saved is not None and saved.get("kind") == "comic":
-            raw_ratio = saved.get("scroll_ratio")
-            if (
-                isinstance(raw_ratio, (int, float))
-                and not isinstance(raw_ratio, bool)
-                and raw_ratio == raw_ratio
-            ):
-                self._comic_pending_webtoon_ratio = max(0.0, min(1.0, float(raw_ratio)))
+            ratio = coerce_ratio(saved.get("scroll_ratio"))
+            if ratio is not None:
+                self._comic_pending_webtoon_ratio = ratio
         self._message_kind = None
         self._title_label.setObjectName("readerComicTitle")
         self._title_label.setFont(ui_font(18, 800))
@@ -702,9 +733,6 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
     def _cancel_comic_decode(self) -> None:
         self._cancel_comic_paged_decode()
         self._cancel_comic_webtoon_decode()
-        pool = getattr(self, "_comic_pool", None)
-        if pool is not None:
-            pool.clear()
 
     def _paged_viewport_size(self) -> QSize:
         scroll = getattr(self, "_comic_scroll", None)
@@ -804,7 +832,9 @@ class ReaderComicViewMixin(ReaderComicProfileMixin, ReaderComicWebtoonMixin):
             if error or scaled is None or not isinstance(scaled, QImage) or scaled.isNull():
                 self._page_pixmap = None
                 self._page_image = None
-                self._page_load_error = str(error) if error else "invalid image data"
+                self._page_load_error = (
+                    sanitize_error_detail(str(error)) if error else "invalid image data"
+                )
                 self._scaled_target = None
                 content = self._content
                 if failed_name:

@@ -41,6 +41,7 @@ from ui_reader_audit_scenes import (
     audit_scene_sizes,
     create_scene_dialog,
     scene_allows_theme,
+    wait_webtoon_pages_loaded,
     webtoon_quadrant_pixel_findings,
 )
 
@@ -192,6 +193,7 @@ def test_webtoon_width_fit_wide_quadrant_and_no_hscroll(scene_env, qapp, monkeyp
                     assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
                     # Anchor wide quad page (index 2, 1800x900) and require full load + 4 colors.
                     view.scroll_to_page(2)
+                    assert wait_webtoon_pages_loaded(dialog, qapp, (2,)) is True
                     audit_scene_sizes(qapp, dialog, ((w, h),), settle_ms=80.0)
                     assert view.horizontalScrollBar().maximum() == 0
                     assert webtoon_quadrant_pixel_findings(dialog, 2) == [], (

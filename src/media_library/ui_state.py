@@ -19,8 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeGuard
 
+from .categories import FOLDER_CATEGORIES
 from .filters import FILTER_SORTS
-from .json_store import write_json_atomic
+from .json_store import preserve_unreadable_json, write_json_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +35,7 @@ MIN_WINDOW_HEIGHT = 680
 #: Navigation categories whose layout is remembered (aligned with NAV_ENTRIES).
 UI_STATE_LAYOUT_CATEGORIES: tuple[str, ...] = (
     "all",
-    "games",
-    "anime",
-    "videos",
-    "images",
-    "voice",
+    *FOLDER_CATEGORIES,
     "bookmarks",
     "mixed",
     "inbox",
@@ -48,6 +45,37 @@ LAYOUT_SORT_KEYS: frozenset[str] = frozenset(FILTER_SORTS)
 UI_STATE_COMPACT_COLUMNS = 7
 _MIN_COLUMN_WIDTH = 16
 _MAX_COLUMN_WIDTH = 4096
+
+#: Stable mapping from legacy navigation / command keys to E1/U surface ids.
+#: U series (surface_id) uses the canonical values; legacy ``nav.*`` keys and
+#: the former collections key keep restoring the same layout state.
+SURFACE_STATE_KEY_ALIASES: dict[str, str] = {
+    "nav.all": "all",
+    "nav.games": "games",
+    "nav.anime": "anime",
+    "nav.videos": "videos",
+    "nav.images": "images",
+    "nav.voice": "voice",
+    "nav.bookmarks": "bookmarks",
+    "nav.mixed": "mixed",
+    "nav.collections": "mixed",
+    "nav.inbox": "inbox",
+    "nav.unavailable": "unavailable",
+    "collections": "mixed",
+}
+
+
+def surface_state_key(surface_id: str) -> str:
+    """Return the canonical stable state key for a surface or legacy nav key."""
+    if not isinstance(surface_id, str) or not surface_id:
+        raise ValueError(f"Invalid surface id: {surface_id!r}")
+    return SURFACE_STATE_KEY_ALIASES.get(surface_id, surface_id)
+
+
+def layout_state_key(surface_id: str) -> str | None:
+    """Return the remembered layout key, or ``None`` for non-layout surfaces."""
+    key = surface_state_key(surface_id)
+    return key if key in UI_STATE_LAYOUT_CATEGORIES else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +164,26 @@ class UiState:
             },
         }
 
+    def layout_for_surface(self, surface_id: str) -> CategoryLayoutState:
+        """Restore layout state by stable surface id / legacy alias."""
+        key = layout_state_key(surface_id)
+        if key is None:
+            return CategoryLayoutState()
+        return self.categories.get(key, CategoryLayoutState())
+
+    def with_surface_layout(self, surface_id: str, layout: CategoryLayoutState) -> UiState:
+        """Return a copy storing layout by surface id; schema stays v2."""
+        key = layout_state_key(surface_id)
+        if key is None:
+            return self
+        categories = dict(self.categories)
+        categories[key] = layout
+        return UiState(
+            window=self.window,
+            detail_panel_collapsed=self.detail_panel_collapsed,
+            categories=categories,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class WindowGeometry:
@@ -189,6 +237,8 @@ class UiStateStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self.last_error: str | None = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
 
     def _parse_window(self, raw: dict[str, object]) -> tuple[WindowState, bool] | None:
         window = raw.get("window")
@@ -228,27 +278,31 @@ class UiStateStore:
 
     def load(self) -> UiState | None:
         self.last_error = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
         if not self.path.exists():
             return None
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
-        except OSError, json.JSONDecodeError:
+        except OSError, UnicodeDecodeError, json.JSONDecodeError:
             self.last_error = "read"
-            logger.warning(
-                "Could not read UI state at %s; using defaults", self.path, exc_info=True
-            )
+            self._unreadable = True
+            self._unreadable_error = "read"
+            logger.warning("Could not read UI state; using defaults")
             return None
         if not isinstance(raw, dict):
             self.last_error = "invalid"
-            logger.warning("Ignoring UI state with unexpected root type: %s", self.path)
+            self._unreadable = True
+            logger.warning("Ignoring UI state with unexpected root type")
             return None
         version = raw.get("schema_version")
         if version == UI_STATE_LEGACY_SCHEMA_VERSION:
             parsed = self._parse_window(raw)
             if parsed is None:
                 self.last_error = "invalid"
-                logger.warning("Ignoring malformed legacy UI state fields: %s", self.path)
+                self._unreadable = True
+                logger.warning("Ignoring malformed legacy UI state fields")
                 return None
             window, collapsed = parsed
             # Schema 1 had one global detail flag; keep it as the fallback for
@@ -258,24 +312,26 @@ class UiStateStore:
                 write_json_atomic(self.path, migrated.to_dict())
             except OSError, ValueError:
                 # A read-only home still loads successfully; the next save retries.
-                logger.warning("Could not migrate legacy UI state at %s", self.path, exc_info=True)
+                logger.warning("Could not migrate legacy UI state")
             return migrated
         if version != UI_STATE_SCHEMA_VERSION:
             self.last_error = "version"
-            logger.warning(
-                "Ignoring UI state with unsupported schema version %r: %s", version, self.path
-            )
+            self._unreadable = True
+            self._unreadable_error = "version"
+            logger.warning("Ignoring UI state with unsupported schema version")
             return None
         parsed = self._parse_window(raw)
         if parsed is None:
             self.last_error = "invalid"
-            logger.warning("Ignoring malformed UI state fields: %s", self.path)
+            self._unreadable = True
+            logger.warning("Ignoring malformed UI state fields")
             return None
         window, collapsed = parsed
         raw_categories = raw.get("categories", {})
         if not isinstance(raw_categories, dict):
             self.last_error = "invalid"
-            logger.warning("Ignoring UI state with malformed categories: %s", self.path)
+            self._unreadable = True
+            logger.warning("Ignoring UI state with malformed categories")
             return None
         categories: dict[str, CategoryLayoutState] = {}
         for category, raw_layout in raw_categories.items():
@@ -287,6 +343,17 @@ class UiStateStore:
         return UiState(window=window, detail_panel_collapsed=collapsed, categories=categories)
 
     def save(self, state: UiState) -> bool:
+        if self._unreadable:
+            try:
+                preserve_unreadable_json(self.path)
+            except OSError as exc:
+                self.last_error = self._unreadable_error
+                logger.warning(
+                    "Could not preserve unreadable UI state; refusing to overwrite: %s", exc
+                )
+                return False
+            self._unreadable = False
+            self._unreadable_error = "invalid"
         self.last_error = None
         try:
             write_json_atomic(self.path, state.to_dict())
@@ -304,4 +371,6 @@ class UiStateStore:
             self.last_error = "clear"
             logger.warning("Could not clear UI state at %s", self.path, exc_info=True)
             return False
+        self._unreadable = False
+        self._unreadable_error = "invalid"
         return True

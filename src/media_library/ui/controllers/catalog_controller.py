@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from ...categories import FOLDER_CATEGORIES
 from ...game_progress import GAME_PROGRESS_STATUSES
+
+if TYPE_CHECKING:
+    from ..service_contracts import CatalogReadContext
 
 logger = logging.getLogger(__name__)
 _GAME_STATUSES = frozenset(GAME_PROGRESS_STATUSES)
@@ -48,7 +52,7 @@ class CatalogPageQuery:
 
 
 class CatalogController:
-    def __init__(self, context: Any) -> None:
+    def __init__(self, context: CatalogReadContext) -> None:
         self._context = context
         self._badge_cache_key: tuple[int | None, int | None] | None = None
         self._badge_cache_value: tuple[set[int], dict[int, int]] | None = None
@@ -118,7 +122,7 @@ class CatalogController:
         return self.items_with_badges(page.items), page.total
 
     def hidden_count(self, category: str) -> int:
-        if category not in ("games", "anime", "videos", "images", "voice"):
+        if category not in FOLDER_CATEGORIES:
             return 0
         try:
             return int(self._context.library.hidden_counts_by_category().get(category, 0))

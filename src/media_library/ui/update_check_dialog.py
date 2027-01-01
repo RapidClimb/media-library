@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import logging
-import threading
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QRect, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QResizeEvent, QShowEvent
+from PySide6.QtCore import QRect, QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -22,25 +21,22 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..errors import ErrorInfo, sanitize_error_detail, to_app_error
+from ..tasks.boundary import TaskScope, require_background_thread
+from ..tasks.jobs import JobContext, JobManager, JobSpec
 from ..update_check import ReleaseAsset, ReleaseInfo, UpdateCheckError
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield
 from .endfield_widgets import ChamferButton as QPushButton
 from .endfield_widgets import Hairline
+from .features.common.error_presenter import ErrorPresenter
 from .formatting import format_local_time, format_size
 
 if TYPE_CHECKING:
     from ..app import AppContext
 
 logger = logging.getLogger(__name__)
-
-
-class _CheckBridge(QObject):
-    """Queues worker-thread results back onto the dialog's UI thread."""
-
-    succeeded = Signal(object)
-    failed = Signal(str, str)
 
 
 class UpdateCheckDialog(CenteredDialog):
@@ -59,10 +55,8 @@ class UpdateCheckDialog(CenteredDialog):
             getattr(context, "update_checker", None) if context is not None else None
         )
         self._t = context.translator.tr if context is not None else (lambda key, **kw: key)
-        self._bridge = _CheckBridge(self)
-        self._bridge.succeeded.connect(self._on_check_succeeded)
-        self._bridge.failed.connect(self._on_check_failed)
-        self.finished.connect(self._on_finished)
+        self._scope = TaskScope(JobManager(self), self)
+        self._scope.succeeded.connect(self._on_scope_succeeded)
         self._checking = False
         self._started = False
         self._closed = False
@@ -83,6 +77,7 @@ class UpdateCheckDialog(CenteredDialog):
         if context is not None:
             context.translator.language_changed.connect(self._on_language_changed)
             self._language_connected = True
+        self.register_cleanup(self._detach, name="update_check.detach")
 
     # ------------------------------------------------------------------ construction
     def _build_ui(self) -> None:
@@ -205,19 +200,13 @@ class UpdateCheckDialog(CenteredDialog):
 
     def _detach(self) -> None:
         self._closed = True
+        self._scope.close(cancel=True)
         if self._context is not None and self._language_connected:
             self._language_connected = False
             try:
                 self._context.translator.language_changed.disconnect(self._on_language_changed)
             except RuntimeError, TypeError:
                 pass
-
-    def _on_finished(self, _result: int) -> None:
-        self._detach()
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._detach()
-        super().closeEvent(event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # Qt override
         super().resizeEvent(event)
@@ -229,8 +218,8 @@ class UpdateCheckDialog(CenteredDialog):
             self._render_state()
 
     def start_check(self) -> None:
-        """Perform one explicit GitHub Releases request in a daemon worker."""
-        if self._checking:
+        """Perform one explicit GitHub Releases request through the task scope."""
+        if self._checking or self._scope.closed:
             return
         self._started = True
         self._checking = True
@@ -246,34 +235,37 @@ class UpdateCheckDialog(CenteredDialog):
             self._render_state()
             return
 
-        def emit_failed(code: str, detail: str) -> None:
-            if self._closed:
-                return
-            try:
-                self._bridge.failed.emit(code, detail)
-            except RuntimeError:
-                pass  # the dialog was already destroyed while the worker ran
-
-        def emit_succeeded(release: object) -> None:
-            if self._closed:
-                return
-            try:
-                self._bridge.succeeded.emit(release)
-            except RuntimeError:
-                pass
-
-        def worker() -> None:
+        def runner(_ctx: JobContext) -> tuple[str, object, str, str]:
+            require_background_thread("update_check")
             try:
                 release = checker.check()
             except UpdateCheckError as exc:
-                emit_failed(exc.code, exc.detail)
+                info = to_app_error(exc).info
+                return "error", None, info.code, info.detail or ""
             except Exception as exc:  # keep worker failures localizable
-                logger.exception("Unexpected update check failure")
-                emit_failed("unexpected", type(exc).__name__)
-            else:
-                emit_succeeded(release)
+                info = to_app_error(exc).info
+                logger.warning(
+                    "Update check worker failed (%s): %s",
+                    info.code,
+                    info.detail or type(exc).__name__,
+                )
+                return "error", None, "unexpected", info.detail or type(exc).__name__
+            return "ok", release, "", ""
 
-        threading.Thread(target=worker, name="update-check", daemon=True).start()
+        if not self._scope.submit(
+            JobSpec("update.check", "update_check", runner, group="metadata")
+        ):
+            self._checking = False
+            self._render_state()
+
+    def _on_scope_succeeded(self, _key: str, result: object) -> None:
+        if self._closed or self._scope.closed or not isinstance(result, tuple) or len(result) != 4:
+            return
+        status, release, code, detail = result
+        if status == "ok":
+            self._on_check_succeeded(release)
+        else:
+            self._on_check_failed(str(code), str(detail))
 
     def _on_check_succeeded(self, release: object) -> None:
         self._checking = False
@@ -291,7 +283,7 @@ class UpdateCheckDialog(CenteredDialog):
             return
         self._release = None
         self._error_code = code or "unexpected"
-        self._error_detail = detail
+        self._error_detail = sanitize_error_detail(detail)
         self._last_copied = ""
         self._render_state()
 
@@ -314,22 +306,34 @@ class UpdateCheckDialog(CenteredDialog):
         self._copy_status_label.setText("")
 
     def _error_text(self) -> str:
-        t = self._t
         code = self._error_code
         detail = self._error_detail
+        params: dict[str, object] = {}
         if code == "network":
-            return t("update.error.network")
-        if code == "timeout":
-            return t("update.error.timeout")
-        if code == "http":
-            return t("update.error.http", status=detail or "?")
-        if code == "invalid_response":
-            return t("update.error.invalid_response", detail=detail or "?")
-        if code == "unsupported_version":
-            return t("update.error.unsupported_version", detail=detail or "?")
-        if code == "unavailable":
-            return t("update.error.unavailable")
-        return t("update.error.unexpected", detail=detail or "?")
+            key = "update.error.network"
+        elif code == "timeout":
+            key = "update.error.timeout"
+        elif code == "http":
+            key = "update.error.http"
+            params["status"] = detail or "?"
+        elif code == "invalid_response":
+            key = "update.error.invalid_response"
+            params["detail"] = detail or "?"
+        elif code == "unsupported_version":
+            key = "update.error.unsupported_version"
+            params["detail"] = detail or "?"
+        elif code == "unavailable":
+            key = "update.error.unavailable"
+        else:
+            key = "update.error.unexpected"
+            params["detail"] = detail or "?"
+        info = ErrorInfo(
+            code=code or "unexpected",
+            message_key=key,
+            message_params=params,
+            detail=detail,
+        )
+        return ErrorPresenter(self._t).describe(info, message_key=key).message
 
     def _render_state(self) -> None:
         t = self._t

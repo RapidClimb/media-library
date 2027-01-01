@@ -16,15 +16,22 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import logging
 import os
 import platform
-import shutil
 import sys
 import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from safe_removal import remove_safe_tree  # noqa: E402
 
 CATEGORY_DIRS: tuple[tuple[str, str], ...] = (
     ("games", "游戏"),
@@ -156,10 +163,12 @@ def _database_size_bytes(database_path: Path) -> int:
 def run_case(items: int, repeat: int = 2) -> dict[str, object]:
     from media_library.app import bootstrap
 
-    tmp = tempfile.mkdtemp(prefix=f"ml-bench-large-{items}-")
+    tmp_parent = ROOT / ".local" / "bench-large"
+    tmp_parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f"ml-bench-large-{items}-", dir=tmp_parent))
     result: dict[str, object] = {"items": items}
     try:
-        home = Path(tmp) / "home"
+        home = tmp / "home"
         fixture = _write_fixtures(home, items)
         result.update(fixture)
         context = bootstrap(home, console_log=False)
@@ -272,7 +281,11 @@ def run_case(items: int, repeat: int = 2) -> dict[str, object]:
         result["memory_before"] = memory_before
         result["memory_after"] = memory_after
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        logger = logging.getLogger("media_library")
+        for handler in tuple(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
+        remove_safe_tree(tmp, tmp_parent)
     return result
 
 

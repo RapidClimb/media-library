@@ -6,10 +6,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .library import (
-    LibraryError,
-    RootScanResult,
-)
+from .errors import ImportPreviewCancelled as ImportPreviewCancelled
+from .errors import ImportPreviewError as ImportPreviewError
+from .library import RootScanResult
 
 
 def _path_key(path: Path | str) -> str:
@@ -105,14 +104,6 @@ _HELPER_EXE_NAMES = frozenset(
 # when an Electron-style folder has nothing else to launch (many Electron /
 # NW.js games ship only ``nw.exe`` or ``electron.exe`` at the top level).
 _RUNTIME_HOST_EXES = frozenset({"nw.exe", "electron.exe"})
-
-
-class ImportPreviewError(LibraryError):
-    """Invalid import-preview input (bad source folder, category or selection)."""
-
-
-class ImportPreviewCancelled(ImportPreviewError):
-    """The preview was stopped by the caller's optional ``cancel`` callback."""
 
 
 # --------------------------------------------------------------------------- data structures

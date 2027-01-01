@@ -17,7 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
-import tempfile
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +25,12 @@ from pathlib import Path
 from media_library.database import Database
 from media_library.paths import AppPaths
 from media_library.search_index import rebuild, search_entity_ids
+
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from safe_removal import temporary_managed_dir  # noqa: E402
 
 DEFAULT_QUERY = "同人"
 
@@ -111,8 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-budget", action="store_true")
     parser.add_argument("--budget-ms", type=float, default=150.0)
     args = parser.parse_args(argv)
-    with tempfile.TemporaryDirectory(prefix="media-library-search-bench-") as tmp:
-        paths = AppPaths.for_home(Path(tmp) / "home")
+    bench_root = Path(__file__).resolve().parent.parent / ".local" / "bench-search"
+    with temporary_managed_dir(bench_root, "search-") as tmp:
+        paths = AppPaths.for_home(tmp / "home")
         paths.ensure_runtime_dirs()
         database = Database(paths.database_path)
         database.initialize()

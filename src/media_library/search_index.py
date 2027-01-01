@@ -18,9 +18,15 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from .cache_contract import METADATA_SEARCH_CACHE_VERSION, METADATA_SEARCH_SHORT_CACHE_VERSION
 from .database import Database
+from .search_sql import BIGRAM_SQL_FUNCTION as BIGRAM_SQL_FUNCTION
+from .search_sql import bigram_tokens as bigram_tokens
+from .search_sql import is_cjk_bigram
+from .search_sql import register_sql_functions as register_sql_functions
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +114,9 @@ _SAVED_FILTER_TEXT = """
 
 _INSERT_ITEM = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
-    "SELECT 'item', CAST(li.id AS TEXT), " + _ITEM_TEXT + " FROM library_items li"
+    "SELECT 'item', CAST(li.id AS TEXT), "
+    + _ITEM_TEXT
+    + " FROM library_items li WHERE li.is_ignored = 0"
 )
 # Freshly scanned rows have no metadata fields, tags or aliases yet, so the
 # bulk import path only needs the library title and name.
@@ -116,7 +124,7 @@ _INSERT_NEW_ITEM = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
     "SELECT 'item', CAST(li.id AS TEXT), "
     "COALESCE(li.title, '') || ' ' || COALESCE(li.name, '') "
-    "FROM library_items li"
+    "FROM library_items li WHERE li.is_ignored = 0"
 )
 _INSERT_BOOKMARK = (
     "INSERT INTO library_search(entity_type, entity_id, text) "
@@ -132,13 +140,12 @@ _INSERT_SAVED_FILTER = (
 )
 ENTITY_TYPES = frozenset({"item", "bookmark", "collection", "saved_filter"})
 
-INDEX_VERSION = "3"
+INDEX_VERSION = METADATA_SEARCH_CACHE_VERSION
 INDEX_VERSION_KEY = "library_search_index_version"
-TEXT_SHORT_VERSION = "1"
+TEXT_SHORT_VERSION = METADATA_SEARCH_SHORT_CACHE_VERSION
 TEXT_SHORT_VERSION_KEY = "library_text_search_short_version"
 SHORT_TABLE = "library_search_short"
 TEXT_SHORT_TABLE = "library_text_search_short"
-_BIGRAM_SQL_FUNCTION = "ml_search_bigrams"
 
 _CREATE_SHORT_TABLE_SQL = (
     f"CREATE VIRTUAL TABLE IF NOT EXISTS {SHORT_TABLE} USING fts5("
@@ -153,44 +160,6 @@ class SearchPlan:
 
     trigram: str | None
     short_tokens: tuple[str, ...]
-
-
-def _is_cjk_char(char: str) -> bool:
-    code = ord(char)
-    return (
-        0x3005 <= code <= 0x3007  # 々 〆 〇
-        or 0x3040 <= code <= 0x30FF  # hiragana + katakana
-        or 0x3400 <= code <= 0x4DBF  # CJK extension A
-        or 0x4E00 <= code <= 0x9FFF  # CJK unified ideographs
-        or 0xF900 <= code <= 0xFAFF  # CJK compatibility ideographs
-    )
-
-
-def _is_cjk_bigram(token: str) -> bool:
-    return len(token) == 2 and all(_is_cjk_char(char) for char in token)
-
-
-def bigram_tokens(text: str) -> str:
-    """Return space separated overlapping bigrams of CJK runs in *text*."""
-    if not text:
-        return ""
-    tokens: list[str] = []
-    run: list[str] = []
-    for char in text.casefold():
-        if _is_cjk_char(char):
-            run.append(char)
-            continue
-        if len(run) >= 2:
-            tokens.extend(run[index] + run[index + 1] for index in range(len(run) - 1))
-        run.clear()
-    if len(run) >= 2:
-        tokens.extend(run[index] + run[index + 1] for index in range(len(run) - 1))
-    return " ".join(tokens)
-
-
-def register_sql_functions(connection: sqlite3.Connection) -> None:
-    """Register the bigram SQL helper once per :class:`Database` connection."""
-    connection.create_function(_BIGRAM_SQL_FUNCTION, 1, bigram_tokens, deterministic=True)
 
 
 def _create_short_table(connection: sqlite3.Connection) -> None:
@@ -219,7 +188,7 @@ def _expected_entity_count(connection: sqlite3.Connection) -> int:
     return int(
         connection.execute(
             """
-            SELECT (SELECT COUNT(*) FROM library_items)
+            SELECT (SELECT COUNT(*) FROM library_items WHERE is_ignored = 0)
                  + (SELECT COUNT(*) FROM bookmarks)
                  + (SELECT COUNT(*) FROM collections)
                  + (SELECT COUNT(*) FROM saved_filters)
@@ -237,7 +206,7 @@ def _rebuild_short_table(connection: sqlite3.Connection) -> None:
     connection.execute(f"DELETE FROM {SHORT_TABLE}")
     connection.execute(
         f"INSERT INTO {SHORT_TABLE}(entity_type, entity_id, tokens) "
-        f"SELECT entity_type, entity_id, {_BIGRAM_SQL_FUNCTION}(text) FROM library_search"
+        f"SELECT entity_type, entity_id, {BIGRAM_SQL_FUNCTION}(text) FROM library_search"
     )
 
 
@@ -261,7 +230,7 @@ def _insert_items_with(connection: sqlite3.Connection, ids: list[int], statement
     for chunk in _id_chunks(ids):
         placeholders = ", ".join("?" for _ in chunk)
         connection.execute(
-            statement + f" WHERE li.id IN ({placeholders})",
+            statement + f" AND li.id IN ({placeholders})",
             chunk,
         )
 
@@ -285,7 +254,7 @@ def _sync_short_entities(
             )
         connection.execute(
             f"INSERT INTO {SHORT_TABLE}(entity_type, entity_id, tokens) "
-            f"SELECT entity_type, entity_id, {_BIGRAM_SQL_FUNCTION}(text) "
+            f"SELECT entity_type, entity_id, {BIGRAM_SQL_FUNCTION}(text) "
             f"FROM library_search WHERE entity_type = ? AND entity_id IN ({placeholders})",
             [entity_type, *ids],
         )
@@ -428,7 +397,7 @@ def rebuild_text_short_index(connection: sqlite3.Connection) -> None:
     connection.execute(f"DELETE FROM {TEXT_SHORT_TABLE}")
     connection.execute(
         f"INSERT INTO {TEXT_SHORT_TABLE}(source_id, item_id, chunk_rowid, tokens) "
-        f"SELECT source_id, item_id, rowid, {_BIGRAM_SQL_FUNCTION}(text) "
+        f"SELECT source_id, item_id, rowid, {BIGRAM_SQL_FUNCTION}(text) "
         f"FROM library_text_search"
     )
     mark_text_short_index_ready(connection)
@@ -442,8 +411,16 @@ def _table_queryable(connection: sqlite3.Connection, table: str) -> bool:
         return False
 
 
-def ensure_text_short_index(connection: sqlite3.Connection) -> bool:
-    """Create or refresh the optional body bigram table; False on SQLite errors."""
+def ensure_text_short_index(
+    connection: sqlite3.Connection,
+    cancel: Callable[[], bool] | None = None,
+) -> bool:
+    """Create or refresh the optional body bigram table; False on SQLite errors.
+
+    When ``cancel`` is supplied and becomes true during a rebuild, the
+    interruption is re-raised so a cancelled search can distinguish itself
+    from an unavailable index.
+    """
     try:
         if _index_version(connection, TEXT_SHORT_VERSION_KEY) == TEXT_SHORT_VERSION and (
             _table_queryable(connection, TEXT_SHORT_TABLE)
@@ -453,11 +430,13 @@ def ensure_text_short_index(connection: sqlite3.Connection) -> bool:
         connection.commit()
         return True
     except sqlite3.Error:
-        logger.exception("Could not prepare the short full-text index")
         try:
             connection.rollback()
         except sqlite3.Error:
             pass
+        if cancel is not None and cancel():
+            raise
+        logger.exception("Could not prepare the short full-text index")
         return False
 
 
@@ -488,7 +467,7 @@ def query_plan(text: str) -> SearchPlan | None:
     for token in tokens:
         if len(token) >= 3:
             long_tokens.append(token)
-        elif _is_cjk_bigram(token):
+        elif is_cjk_bigram(token):
             short_tokens.append(token.casefold())
         else:
             return None
@@ -534,6 +513,9 @@ def _query_trigram_ids(
                 SELECT DISTINCT CAST(library_text_search.item_id AS INTEGER) AS item_id
                 FROM library_text_search
                 JOIN text_sources AS source ON source.id = library_text_search.source_id
+                JOIN library_items AS li
+                  ON li.id = CAST(library_text_search.item_id AS INTEGER)
+                  AND li.is_ignored = 0
                 WHERE library_text_search MATCH ? AND source.status = 'indexed'
                 """,
                 (match,),
@@ -564,6 +546,9 @@ def _query_short_ids(
                 SELECT DISTINCT CAST({TEXT_SHORT_TABLE}.item_id AS INTEGER) AS item_id
                 FROM {TEXT_SHORT_TABLE}
                 JOIN text_sources AS source ON source.id = {TEXT_SHORT_TABLE}.source_id
+                JOIN library_items AS li
+                  ON li.id = CAST({TEXT_SHORT_TABLE}.item_id AS INTEGER)
+                  AND li.is_ignored = 0
                 WHERE {TEXT_SHORT_TABLE} MATCH ? AND source.status = 'indexed'
                 """,
                 (expression,),

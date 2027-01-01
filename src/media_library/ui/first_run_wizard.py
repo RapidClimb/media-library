@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..activity import sanitize_error_detail
+from ..categories import category_label_key
 from ..library import FOLDER_CATEGORIES, LibraryError, LibraryService
 from ..onboarding import ScanReceipt
 from .dialog_base import ToolDialog
@@ -242,7 +243,7 @@ class FirstRunWizardDialog(ToolDialog):
         self.category_combo.setObjectName("categoryCombo")
         self.category_combo.setMinimumWidth(190)
         for category in FOLDER_CATEGORIES:
-            self.category_combo.addItem(self._t(f"nav.{category}"), category)
+            self.category_combo.addItem(self._t(category_label_key(category)), category)
         self.category_combo.setCurrentIndex(FOLDER_CATEGORIES.index(self._initial_category))
         category_row.addWidget(self.category_combo)
         category_row.addStretch(1)
@@ -396,7 +397,7 @@ class FirstRunWizardDialog(ToolDialog):
         for index in range(self.category_combo.count()):
             data = self.category_combo.itemData(index)
             if isinstance(data, str):
-                self.category_combo.setItemText(index, t(f"nav.{data}"))
+                self.category_combo.setItemText(index, t(category_label_key(data)))
 
     def _render_step2(self) -> None:
         t = self._t

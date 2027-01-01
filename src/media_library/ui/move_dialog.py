@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..errors import format_error_for_user, to_app_error
 from ..inbox import InboxEntry, suggest_categories
 from ..library import FOLDER_CATEGORIES
 from ..moving import MovePlan, MoveResult, MoveService
@@ -303,8 +304,12 @@ class MoveDialog(CenteredDialog):
         try:
             plan = self._mover.plan_move(self._entry.path, destination_dir, category)
         except Exception as exc:
-            logger.exception("Could not plan move for %s", self._entry.path)
-            self._target_label.setText(self._t("inbox.move.plan_failed", detail=str(exc)))
+            logger.warning(
+                "Could not plan move for %s: %s", self._entry.path, to_app_error(exc).detail
+            )
+            self._target_label.setText(
+                format_error_for_user(exc, self._t, message_key="inbox.move.plan_failed")
+            )
             self._conflict_label.hide()
             self._move_button.setEnabled(False)
             return
@@ -351,8 +356,15 @@ class MoveDialog(CenteredDialog):
         try:
             result = self._mover.execute_move(self._plan)
         except Exception as exc:
-            logger.exception("Could not move inbox item %s", self._entry.path)
-            self._set_status(self._t("inbox.move.failed", detail=str(exc)), tone="error")
+            logger.warning(
+                "Could not move inbox item %s: %s",
+                self._entry.path,
+                to_app_error(exc).detail,
+            )
+            self._set_status(
+                format_error_for_user(exc, self._t, message_key="inbox.move.failed"),
+                tone="error",
+            )
         finally:
             QApplication.restoreOverrideCursor()
             self._set_busy(False)

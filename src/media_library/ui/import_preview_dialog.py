@@ -1,8 +1,8 @@
 """Import preview dialog: choose a source, review proposed roots, then confirm.
 
-The dialog wraps the read-only :func:`preview_import` service.  Analysis runs on
-a ``QThreadPool`` worker so a large source folder never blocks the UI; the
-preview itself writes nothing to the catalog.  Only the explicit "confirm
+The dialog wraps the read-only :func:`preview_import` service.  Analysis runs
+through the dialog's ``TaskScope`` so a large source folder never blocks the UI;
+the preview itself writes nothing to the catalog.  Only the explicit "confirm
 import" action (after a default-No message box) calls :func:`apply_import` and
 scans the selected roots.  Importing follows the normal scan semantics: every
 direct child of a selected root becomes an item, not just the previewed
@@ -13,16 +13,18 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
-from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, Signal, Slot
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QListWidgetItem,
     QWidget,
 )
 
+from ..errors import to_app_error
 from ..import_preview import (
     ImportCandidate,
     ImportCommitResult,
@@ -34,8 +36,11 @@ from ..import_preview import (
     preview_import,
 )
 from ..library import FOLDER_CATEGORIES
+from ..tasks.boundary import TaskScope, require_background_thread
+from ..tasks.jobs import JobContext, JobManager, JobSpec
 from .dialog_base import ToolDialog
 from .endfield_polish import polish_endfield
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .import_preview_dialog_build import ImportPreviewDialogBuildMixin
 
 if TYPE_CHECKING:
@@ -44,6 +49,31 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = ["ImportCommitWorker", "ImportPreviewDialog", "ImportPreviewWorker"]
+
+
+class _CancelEventLike(Protocol):
+    def is_set(self) -> bool: ...
+
+    def set(self) -> None: ...
+
+
+class _CancelBridge:
+    """Let a worker's ``cancel_event`` respond to both local and JobSpec cancels."""
+
+    def __init__(self) -> None:
+        self._local = threading.Event()
+        self._token_cancelled: Callable[[], bool] | None = None
+
+    def bind_token(self, is_cancelled: Callable[[], bool]) -> None:
+        self._token_cancelled = is_cancelled
+
+    def is_set(self) -> bool:
+        return self._local.is_set() or (
+            self._token_cancelled is not None and self._token_cancelled()
+        )
+
+    def set(self) -> None:
+        self._local.set()
 
 
 class _PreviewSignals(QObject):
@@ -69,7 +99,7 @@ class ImportPreviewWorker(QRunnable):
         library,
         *,
         container_depth: int = 1,
-        cancel_event: threading.Event | None = None,
+        cancel_event: _CancelEventLike | None = None,
     ) -> None:
         super().__init__()
         self.signals = _PreviewSignals()
@@ -88,6 +118,8 @@ class ImportPreviewWorker(QRunnable):
 
     @Slot()
     def run(self) -> None:
+        signal: Any
+        args: tuple[Any, ...]
         try:
             preview = preview_import(
                 self._source_dir,
@@ -98,15 +130,29 @@ class ImportPreviewWorker(QRunnable):
             )
         except ImportPreviewCancelled:
             logger.info("Import preview analysis cancelled")
-            self.signals.cancelled.emit()
+            signal, args = self.signals.cancelled, ()
         except ImportPreviewError as exc:
-            logger.info("Import preview rejected its input: %s", exc)
-            self.signals.failed.emit(str(exc) or type(exc).__name__)
+            app_error = to_app_error(exc)
+            logger.warning(
+                "Import preview rejected its input (%s): %s",
+                app_error.code,
+                app_error.detail or type(exc).__name__,
+            )
+            signal, args = self.signals.failed, (app_error.detail or type(exc).__name__,)
         except Exception as exc:  # never let a worker exception escape the pool
-            logger.exception("Import preview worker failed")
-            self.signals.failed.emit(str(exc) or type(exc).__name__)
+            app_error = to_app_error(exc)
+            logger.warning(
+                "Import preview worker failed (%s): %s",
+                app_error.code,
+                app_error.detail or type(exc).__name__,
+            )
+            signal, args = self.signals.failed, (app_error.detail or type(exc).__name__,)
         else:
-            self.signals.finished.emit(preview)
+            signal, args = self.signals.finished, (preview,)
+        try:
+            signal.emit(*args)
+        except RuntimeError:
+            pass  # the dialog or signal source was already destroyed
 
 
 class _ImportSignals(QObject):
@@ -134,7 +180,7 @@ class ImportCommitWorker(QRunnable):
         library,
         *,
         exe_choices: dict[str, Path] | None = None,
-        cancel_event: threading.Event | None = None,
+        cancel_event: _CancelEventLike | None = None,
     ) -> None:
         super().__init__()
         self.signals = _ImportSignals()
@@ -161,10 +207,18 @@ class ImportCommitWorker(QRunnable):
                 exe_choices=self._exe_choices or None,
             )
         except Exception as exc:  # never let a worker exception escape the pool
-            logger.warning("Could not apply the import preview: %s", exc)
-            self.signals.failed.emit(str(exc) or type(exc).__name__)
+            app_error = to_app_error(exc)
+            detail = app_error.detail or type(exc).__name__
+            logger.warning("Could not apply the import preview (%s): %s", app_error.code, detail)
+            try:
+                self.signals.failed.emit(detail)
+            except RuntimeError:
+                pass
             return
-        self.signals.applied.emit(result)
+        try:
+            self.signals.applied.emit(result)
+        except RuntimeError:
+            return  # dialog already destroyed; the write itself has completed
         refreshed: ImportPreview | None = None
         refresh_error: str | None = None
         try:
@@ -178,9 +232,18 @@ class ImportCommitWorker(QRunnable):
         except ImportPreviewCancelled:
             logger.info("Import preview refresh cancelled after importing")
         except Exception as exc:
-            logger.warning("Could not refresh the import preview after importing: %s", exc)
-            refresh_error = str(exc) or type(exc).__name__
-        self.signals.finished.emit(result, refreshed, refresh_error)
+            app_error = to_app_error(exc)
+            detail = app_error.detail or type(exc).__name__
+            logger.warning(
+                "Could not refresh the import preview after importing (%s): %s",
+                app_error.code,
+                detail,
+            )
+            refresh_error = detail
+        try:
+            self.signals.finished.emit(result, refreshed, refresh_error)
+        except RuntimeError:
+            pass
 
 
 class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
@@ -209,6 +272,7 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self._pending_selected: list[str] = []
         self._exe_choices: dict[str, Path] = {}
         self._closing = False
+        self._task_scope = TaskScope(JobManager(self), self)
 
         self.setObjectName("importPreviewDialog")
         self.setWindowTitle(self._t("import_preview.title"))
@@ -216,6 +280,10 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self.setMinimumSize(1000, 640)
         self.resize(1260, 860)
         self._build_ui()
+        self.register_cleanup(
+            lambda: self._task_scope.close(cancel=False), name="import_preview.task_scope"
+        )
+        self.register_cleanup(self._mark_closing, name="import_preview.closing")
         polish_endfield(self)
         self._fit_field_labels()
         self._update_depth_enabled()
@@ -273,7 +341,10 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         depth = int(self._depth_spin.value())
         self._clear_preview()
         self._analysis_running = True
-        worker = ImportPreviewWorker(source, category, self._library, container_depth=depth)
+        bridge = _CancelBridge()
+        worker = ImportPreviewWorker(
+            source, category, self._library, container_depth=depth, cancel_event=bridge
+        )
         self._analysis_worker = worker
         worker.signals.finished.connect(self._on_analysis_finished)
         worker.signals.failed.connect(self._on_analysis_failed)
@@ -281,7 +352,18 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self._summary_label.setText(t("import_preview.analyzing"))
         self._show_status(t("import_preview.analyzing"))
         self._update_action_buttons()
-        QThreadPool.globalInstance().start(worker)
+
+        def runner(ctx: JobContext) -> None:
+            require_background_thread("import_preview_commit")
+            bridge.bind_token(ctx.is_cancelled)
+            worker.run()
+
+        if not self._task_scope.submit(
+            JobSpec("import_preview.analyze", "import_preview_analyze", runner)
+        ):
+            self._analysis_worker = None
+            self._analysis_running = False
+            self._on_analysis_cancelled()
 
     @Slot(object)
     def _on_analysis_finished(self, preview: object) -> None:
@@ -317,7 +399,12 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         if self._closing or not self._alive():
             return
         self._summary_label.setText(self._t("import_preview.summary.none"))
-        self._show_status(self._t("import_preview.analyze_failed", detail=message), error=True)
+        ErrorPresenter(self._t).present(
+            message,
+            scope=ErrorScope.INLINE,
+            target=lambda text: self._show_status(text, error=True),
+            message_key="import_preview.analyze_failed",
+        )
         self._update_action_buttons()
 
     @Slot()
@@ -620,8 +707,13 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self._last_result = None
         self._import_applied = False
         self._importing = True
+        bridge = _CancelBridge()
         worker = ImportCommitWorker(
-            preview, selected, self._library, exe_choices=dict(self._exe_choices)
+            preview,
+            selected,
+            self._library,
+            exe_choices=dict(self._exe_choices),
+            cancel_event=bridge,
         )
         self._import_worker = worker
         worker.signals.applied.connect(self._on_import_applied)
@@ -629,7 +721,24 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         worker.signals.failed.connect(self._on_import_failed)
         self._update_action_buttons()
         self._show_status(t("import_preview.importing"))
-        QThreadPool.globalInstance().start(worker)
+
+        def runner(ctx: JobContext) -> None:
+            require_background_thread("import_preview_commit")
+            bridge.bind_token(ctx.is_cancelled)
+            worker.run()
+
+        if not self._task_scope.submit(
+            JobSpec(
+                "import_preview.commit",
+                "import_preview_commit",
+                runner,
+                preserve_result_on_cancel=True,
+            )
+        ):
+            self._import_worker = None
+            self._importing = False
+            self._import_applied = False
+            self._update_action_buttons()
 
     def _root_check_states(self) -> dict[str, Qt.CheckState]:
         states: dict[str, Qt.CheckState] = {}
@@ -718,7 +827,12 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
             return
         self._last_result = None
         self._update_action_buttons()
-        self._show_status(self._t("import_preview.import_failed", detail=message), error=True)
+        ErrorPresenter(self._t).present(
+            message,
+            scope=ErrorScope.INLINE,
+            target=lambda text: self._show_status(text, error=True),
+            message_key="import_preview.import_failed",
+        )
 
     def _show_result(self, result: ImportCommitResult) -> None:
         t = self._t
@@ -753,6 +867,10 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         commit_worker = self._import_worker
         if commit_worker is not None:
             commit_worker.cancel()
+        self._task_scope.close(cancel=True)
+
+    def _mark_closing(self) -> None:
+        self._closing = True
 
     def reject(self) -> None:
         if self._importing and not self._import_applied:
@@ -762,7 +880,7 @@ class ImportPreviewDialog(ImportPreviewDialogBuildMixin, ToolDialog):
         self._cancel_background_work()
         super().reject()
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
+    def closeEvent(self, event) -> None:  # Qt override
         if self._importing and not self._import_applied:
             self._show_status(self._t("import_preview.importing"))
             event.ignore()

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .filesystem import walk_without_links
 from .library import LibraryItem, is_ignored_name
 from .media_files import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from .paths import AppPaths
@@ -97,12 +98,10 @@ def suggest_categories(entry: InboxEntry) -> list[CategorySuggestion]:
     anime_naming = _looks_like_anime(entry.name)
     inspected = 0
     try:
-        for directory, subdirectories, filenames in os.walk(entry.path, followlinks=False):
-            subdirectories[:] = [
-                name
-                for name in subdirectories
-                if not name.startswith(".") and not is_ignored_name(name)
-            ]
+        for directory, _subdirectories, filenames in walk_without_links(
+            entry.path,
+            prune_dirs=lambda name: name.startswith(".") or is_ignored_name(name),
+        ):
             if _looks_like_anime(Path(directory).name):
                 anime_naming = True
             for filename in filenames:

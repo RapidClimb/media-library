@@ -14,15 +14,18 @@
 
 - **禁止 Qt 样式表**：源码不得出现 `setStyleSheet(`、`style_for(`、`QStyleSheetStyle`。所有控件通过 `QPainter` / `QPalette` 与 `EndfieldStyle` 绘制。
 - 设计系统模块分工：
-  - `ui/paint_kit.py`：颜色 token、字体栈 `ui_font` / `button_font`、文本测量 `text_width` / `elide` / `elide_middle`。中文宽度必须用 `paint_kit` 测量，不用 `QFontMetrics` 直接估算。
-  - `ui/theme.py`：主题切换、`set_active_theme`、`active_theme`、颜色与调色板；`apply_app_language` 切换语义字体栈。
+  - `ui/features/theme/spec.py`：U3/U10 不可变 `ThemeSpec` / `ThemeRegistry`（语义颜色角色、`ThemeLayout` 字体 / 间距 / `LayoutSpec` / `BreakpointSpec` 引用、`ThemeMotion` 动效时长 / 缓动 / 淡入 / 退出下限引用）；生产注册表仅含 `default` / `dark`，`with_spec()` 返回隔离扩展，不提供插件主题机制。
+  - `ui/features/theme/manager.py` / `ui/theme.py`：U12 `ThemeManager` 是唯一主题切换入口（持有当前 `ThemeSpec`，切换时清空主题派生缓存并经 Qt 信号 + 弱引用组件钩子广播；`register(component, callback)` 返回注销 callable，`shutdown()` 清空，已销毁 QObject 自动丢弃）。`ui/endfield.py` / `ui/theme.py` 旧主题读取 API 兼容层（`endfield_tokens` / `token_color` / `endfield_card_palette` / `card_palette` / `THEMES`）与活动主题切换，名称统一经注册表解析并回落到 `default`。
+  - `ui/paint_kit.py`：字体栈 `ui_font` / `button_font`、文本测量 `text_width` / `elide` / `elide_middle`、`TYPE_SCALE` / `SPACE_SCALE` / `DIALOG_*` / `FOCUS_*`（由 `DEFAULT_THEME_LAYOUT` / `LayoutSpec` 派生）与 `widget_token`（经活动 `ThemeSpec` 取色）。中文宽度必须用 `paint_kit` 测量，不用 `QFontMetrics` 直接估算。
   - `ui/endfield_style.py`：`EndfieldStyle` 自绘控件（按钮、输入框、下拉、滚动条、复选框等）；未处理内容类型必须委托 Fusion 基线，避免尺寸计算错误。
-  - `ui/endfield_widgets.py` / `endfield.py`：通用自绘控件与布局辅助。
+  - `ui/endfield_widgets.py`：通用自绘控件与块级绘制辅助（`endfield_buttons` / `endfield_chrome` / `endfield_labels` / `endfield_telemetry` 为 N-19 拆出的内聚模块）。
   - `ui/endfield_polish.py`：统一字体角色、标签 tone、控件调色板与空态。
   - `ui/dialog_scaffold.py`：`DialogHeader`、`EmptyState` 等对话框骨架。
   - `ui/list_rows.py`：两级行控件与 `RowWidgetDelegate`（带 `ROW_WIDGET_ROLE` 的行跳过默认文本绘制，避免文字重影）。
   - `ui/status_feedback.py`：状态行成功提示短时淡入后清空。
-  - `ui/motion.py`：统一动效时长与减少动态效果策略。
+  - `ui/features/common/error_presenter.py`：U7 统一错误与状态展示入口（`ErrorPresenter` / `ErrorScope` / `ErrorAction`）；按模态框 / 内联条 / 状态反馈展示三语消息，技术 detail 仅在对话框详情或脱敏状态中，不展示原始异常串；调用方提供重试 / 取消回调并遵守 U4 生命周期。已完成迁移与待迁移清单见 [DECISIONS.md](DECISIONS.md) §25。
+  - `ui/motion.py`：统一动效时长（`ROW_MS` / `WIPE_MS` / `PAGE_MS` / `EXIT_RATIO` / `EXIT_MIN_MS`）与缓动控制点 / 淡入起点（`MOTION_CURVE_CONTROL1/2` / `FADE_FROM`）由 `DEFAULT_THEME_MOTION` 派生，并保留减少动态效果策略。
+  - `scripts/ui_component_catalog.py`：U3 开发 / 审计用组件目录（非生产入口），以真实核心控件与 `ThemeSpec` 生成 3 语言 × 2 主题 × 100/125/150% 缩放截图基线与 `manifest.json`，并对每组运行离屏布局审计（`tests/ui_layout_audit.py`）。
 
 ## 3. 字体与排版
 
@@ -35,15 +38,16 @@
 ## 4. 间距与布局
 
 - 间距只用 `SPACE_SCALE = {0, 4, 8, 12, 16, 24, 32}`；`tests/test_ui_stage1_guards.py` 会检查新增字面量。
-- 主窗口最小尺寸 **1120×680**；详情主操作固定在滚动区底部 footer，确保最小窗口与 150% 缩放下同屏可见。
+- U10 扩展布局 / 状态 / 密度 token 集中在 `DEFAULT_LAYOUT_SPEC`（`LayoutSpec`）：窗口 / 侧栏 / 页头 / 详情宽度、卡片与游戏卡片尺寸、网格列宽 / 滚动预留、窗口 / 面板 / 卡片 / 控件切角、边框 / 选中 / 焦点 / 强调条 / 命中区、对话框节奏、密度 `compact` 与控件 / 行高；圆角与阴影显式为零 token。断点集中在 `DEFAULT_BREAKPOINTS`（游戏网格 540 / 900、窄窗口 1120）；动效缓动控制点、淡入起点与退出下限扩展在 `ThemeMotion`。`paint_kit` / `main_window_chrome` / `library_grid_view` / `game_fullscreen_cards` / `main_window` / `endfield_chrome` / `endfield_buttons` / `endfield_style` 读取这些 token；新增 UI 代码禁止再写独立布局魔数（评审检查，用 `LAYOUT_TOKENS` / `DEFAULT_LAYOUT_SPEC` / `SPACE_SCALE` / `TYPE_SCALE`）。
+- 主窗口最小尺寸 **1120×680**（`LayoutSpec.min_window_width` / `min_window_height`）；详情主操作固定在滚动区底部 footer，确保最小窗口与 150% 缩放下同屏可见。
 - 对话框使用统一 `DialogHeader`（标题 / 说明 / 主操作）与 `EmptyState`；空态文案必须在最小对话框宽度与三语下完整换行。
 - 列表 / 表单在三种语言下都不能因文案变长而截断主操作；固定宽度的输入 / 下拉需设置合理最小宽度。
 
 ## 5. 主题、语言与高 DPI
 
-- 三语：`zh_CN` / `en` / `ja`，键集合与占位符完全一致（当前各 **2,371 keys**）；测试会检查英文无 CJK、徽标同值、键完整性。日语 UI 用字按 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) 的「采用 / 废弃 / 保留 / 备注」对照表执行：废弃写法 0 命中、片假名字符占比 ≤20%（P2-4 守卫），允许日文中点 `・`，继续禁止 `·`（U+00B7）。
-- 两主题：`default`（浅色 archive）/ `dark`。`docs/screenshots/` 的主图必须来自真实重拍；深色与浅色截图必须哈希不同并目视确认。
-- 高 DPI：真机检查 100% / 125% / 150% × 三语；离屏布局审计覆盖 3 窗口尺寸 × 3 语言。视觉改动必须覆盖最小窗口、最大文本长度和 150% 缩放。
+- 三语：`zh_CN` / `en` / `ja`，键集合与占位符完全一致（当前各 **2,401 keys**）；测试会检查英文无 CJK、徽标同值、键完整性。日语 UI 用字按 [JAPANESE_UI_TERMINOLOGY.md](JAPANESE_UI_TERMINOLOGY.md) 的「采用 / 废弃 / 保留 / 备注」对照表执行：废弃写法 0 命中、片假名字符占比 ≤20%（P2-4 守卫），允许日文中点 `・`，继续禁止 `·`（U+00B7）。
+- 两主题：`default`（浅色 archive）/ `dark`；主题定义与注册表为 `ui/features/theme/spec.py` 的不可变 `ThemeSpec` + `DEFAULT_THEME_REGISTRY`（仅这两个生产主题），颜色角色键集合固定为 `COLOR_ROLES`，布局 / 动效引用取自 `DEFAULT_THEME_LAYOUT` / `DEFAULT_THEME_MOTION`。旧 `END_LIGHT` / `END_DARK`、`endfield_tokens`、`token_color`、`endfield_card_palette`、`card_palette`、`THEMES`、`set_active_theme` 与 `widget_theme` 保持兼容但名称统一经注册表解析。新增主题 / token 只改 `ThemeSpec` 定义与组件目录，不逐个业务页面改色；U10 扩展布局 / 断点 / 动效 token 与 U12 `ThemeManager` 统一重绘通知均已实现，不提供公共插件主题机制。主题切换只清空主题派生缓存（卡片调色板等）并由 `ThemeManager` 通知 MainWindow / 设置对话框 / AppShell / 组件目录刷新与重绘；语言切换仍由 `apply_app_language` 更新字体栈并清空 `ui_font` 缓存（主题不改变语言字体族），两条边界互不混用。`docs/screenshots/` 的主图必须来自真实重拍；深色与浅色截图必须哈希不同并目视确认。
+- 高 DPI：真机检查 100% / 125% / 150% × 三语；离屏布局审计覆盖 3 窗口尺寸 × 3 语言；U3/U10 组件目录 `scripts/ui_component_catalog.py --output <dir>` 额外生成 3 语言 × 2 主题 × 100/125/150% 共 18 张 PNG 与 `manifest.json`（每项 0 finding，并记录 `layout_tokens` 快照）。视觉改动必须覆盖最小窗口、最大文本长度和 150% 缩放。
 - 动效只用于直接响应用户操作或状态变化（选中行位移、短擦除等），不循环；`reduce_motion_requested()` 为真时直接跳到终态（测试可用 `MEDIA_LIBRARY_REDUCE_MOTION=1`）。
 
 ## 6. 组件语义
@@ -55,7 +59,7 @@
   - 卡片选中：不铺标题带；保留切角 + 2 px `trace` 边框、底边 4 px `signal` 条（随选中动画展开）与 `No.001` 编号的 `signal` 小切角块（`on_signal` 字）；`on_signal` 只用于 `signal` 填充块之上。
   - 紧凑列表选中行：`chip` 底 + 左缘 4 px `trace` 条，文字 `ink` / `ink2`；焦点括号一律用 `trace`。
 - **选择与详情**：评分 / 收藏等就地更新详情，不重载列表、不丢失选中；列表刷新必须保留当前选中键与滚动位置。
-- **状态反馈**：普通成功使用 `status_feedback` 短时淡入清空；错误留在可读位置并说明下一步。
+- **状态反馈**：普通成功使用 `status_feedback` 短时淡入清空；错误留在可读位置并说明下一步。错误展示统一经 `ui/features/common/error_presenter.py::ErrorPresenter`：对话框用无障碍名称与默认焦点，内联 / 状态条写可读文案，技术详情只在对话框详情区且已脱敏，不把原始异常文本显示给用户。
 - **只读能力**：重复 / 相似 / 磁盘统计等只读工具不提供删除或移动按钮，界面文案明确“只读参考”。
 - **项目接受的例外（2026-12-23，与项目设计规范固定规则的对齐结论）**：
   - **容器级切角**：切角用于两类——交互控件（按钮、菜单项、切角图标按钮等）表示可点击；装饰性容器（详情面板 `CornerPanel(cut=18)`、`EmptyCanvas(cut=22)`、`RailNote(cut=9)`）保留切角作为 工业机能风几何语言，不表示可点击。除这三类外不新增非交互切角容器。
@@ -117,7 +121,7 @@
 ## 8. 修改与审计流程
 
 1. 改 UI 前先读 `endfield_polish.py`、`paint_kit.py`、信息架构约定与对应对话框 / 页面；不要引入 QSS 或新硬编码字体 / 间距。
-2. 必要守卫：`tests/test_ui_stage1_guards.py`、`tests/test_ui_typography.py`、`tests/test_ui_layout_audit.py`、`tests/test_ui_list_rows.py`、`tests/test_status_feedback.py`、`tests/test_i18n.py`；RV-17 起 `tests/ui_layout_audit.py` 还检查普通 QLabel / `WrappedLabel` 文本适配、`QTextLayout` 缺字与主题对比度（含选中 / 禁用 / 非文本）。
+2. 必要守卫：`tests/test_theme_system.py`（`ThemeSpec` / 注册表契约、旧主题 API 兼容、禁止 UI 新增硬编码色值与主题名字面量分支、组件目录 18 组基线 0 finding 与可重复生成）、`tests/test_design_tokens.py`（U10 扩展布局 / 断点 / 动效 token、不可变与校验、迁移模块常量派生、响应式列数、目录 `layout_tokens` 快照）、`tests/test_ui_stage1_guards.py`、`tests/test_ui_typography.py`、`tests/test_ui_layout_audit.py`、`tests/test_ui_list_rows.py`、`tests/test_status_feedback.py`、`tests/test_i18n.py`；RV-17 起 `tests/ui_layout_audit.py` 还检查普通 QLabel / `WrappedLabel` 文本适配、`QTextLayout` 缺字与主题对比度（含选中 / 禁用 / 非文本）。
 3. 真机多 DPI 冒烟：`scripts/ui_layout_smoke.py`（含卡片与紧凑列表的主窗口审计，`--scales 1,1.25,1.5 --lang all --themes default,dark`）；截图审计：`scripts/ui_audit_shots.py --output <dir> --lang <zh_CN|en|ja> --theme <default|dark> --quick --tag after`（真实截图需 `QT_QPA_PLATFORM=windows`、`QT_QPA_FONTDIR=C:\Windows\Fonts`；本机系统显示缩放已是 150% 时**不要**再叠加 `QT_SCALE_FACTOR`，否则会出现 200% 以上的失真尺寸。阶段 7 的 `docs/screenshots/` 5 张发布图来自 `.local/stage7/shots_default_native/` 与 `shots_dark_native/`：default-light / dark 为主窗口 1280×800→1920×1200，metadata 1120×800→1680×1200，settings 1000×820→1500×1230，player 1280×760→1920×1140；阶段 8 于 2026-12-23 以同一原生 150% 方式重拍主界面并更新 `default-light.png` / `dark.png`（来源 `.local/stage8/8d/shots_default_native/` 与 `shots_dark_native/`，反映选中操作条单行化与详情面板折行最终态；`settings.png` 重拍后与现图逐像素一致未改动，metadata / player 不受阶段 8 影响；阶段 9D 于 2026-12-24 按同一原生 150% 方式复核 5 张发布图：仅 `player.png` 因 9C-4 右侧栏「延迟 / 归零」换行与 A-B 布局变化重拍更新（来源 `.local/v1.17.2/stage9/closeout_9d/release_native150_default/`，`player` 强制深色，`default` / `dark` 两组候选主题外观一致），`settings.png` 与候选逐像素一致未改动，`default-light` / `dark` / `metadata` 仅状态栏临时路径省略段或时间戳瞬时差异而未改动）。
 4. 更新截图后检查图片清晰、文字完整、无重叠 / 裁切，并同步 README 与相关发布说明。
 5. 涉及一级 / 二级导航、工具栏、选中态、空态、会话状态、活动中心或阅读器的改动，先对照本节与 ROADMAP 的 UI 计划及工作包 A–G 验收，再提交可审阅的 diff。

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from ..image_decode import open_image_bounded
 from ..image_plugins import register_image_plugins
 from ..media_files import IMAGE_EXTENSIONS
 from ..path_identity import extension_key, natural_key
@@ -85,10 +86,12 @@ def hamming_distance(left: int, right: int) -> int:
     return (int(left) ^ int(right)).bit_count()
 
 
-def _difference_hash(path: Path) -> tuple[int, tuple[int, int]]:
-    """Compute a 64-bit dHash and return it with the source image dimensions."""
+def difference_hash_local(
+    path: Path, *, max_pixels: int | None = None
+) -> tuple[int, tuple[int, int]]:
+    """Compute a 64-bit dHash in-process; used inside the W1 worker."""
     register_image_plugins()
-    with Image.open(path) as image:
+    with open_image_bounded(path, max_pixels=max_pixels) as image:
         width, height = image.size
         # ``draft`` lets JPEGs decode at a reduced scale when possible; this is
         # an optimisation only and never changes the 9x8 comparison grid.
@@ -106,6 +109,14 @@ def _difference_hash(path: Path) -> tuple[int, tuple[int, int]]:
             right = pixels[offset + column + 1]
             value = (value << 1) | int(left > right)
     return value, (int(width), int(height))
+
+
+def _difference_hash(path: Path) -> tuple[int, tuple[int, int]]:
+    """Compute a 64-bit dHash and return it with the source image dimensions."""
+    from .. import image_decode
+    from ..media_parse import image_dhash_isolated
+
+    return image_dhash_isolated(path, max_pixels=image_decode.MAX_IMAGE_PIXELS)
 
 
 def _image_error(record: MediaFileRecord, exc: BaseException) -> StorageError:

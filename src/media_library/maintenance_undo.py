@@ -13,6 +13,7 @@ from .maintenance_common import (
     _HISTORY_KIND_ITEM_RELINK,
     _HISTORY_KIND_ROOT_RELOCATE,
     _ITEM_CHANGED_MESSAGE,
+    _LOCAL_COVER_SNAPSHOT_FIELDS,
     _ROOT_PATH_FIELDS,
     _UNDO_IGNORED_ITEM_FIELDS,
     MaintenanceError,
@@ -20,7 +21,9 @@ from .maintenance_common import (
     _item_row_fields,
     _parse_evidence,
     _utc_now,
+    _write_local_cover_snapshot,
 )
+from .progress_rekey import ProgressRekeyError, rekey_single_file_progress
 from .search_index import rebuild_database_index
 
 
@@ -213,6 +216,21 @@ class MaintenanceUndoMixin:
             raise MaintenanceError("The maintenance history record is corrupted.") from exc
         if not isinstance(before, dict) or not isinstance(after, dict):
             raise MaintenanceError("The maintenance history record is corrupted.")
+        local_cover_snapshots: dict[str, dict[str, str] | None] = {}
+        for key in ("source_local_cover", "candidate_local_cover"):
+            if key not in before:
+                continue
+            covers = before[key]
+            if covers is not None and (
+                not isinstance(covers, dict)
+                or not set(_LOCAL_COVER_SNAPSHOT_FIELDS).issubset(covers)
+                or not all(
+                    isinstance(covers[field], str) and covers[field].strip()
+                    for field in _LOCAL_COVER_SNAPSHOT_FIELDS
+                )
+            ):
+                raise MaintenanceError("The maintenance history record is corrupted.")
+            local_cover_snapshots[key] = covers
         before_item = before.get("item")
         candidate_item = before.get("candidate")
         after_item = after.get("item")
@@ -275,6 +293,27 @@ class MaintenanceUndoMixin:
             raise MaintenanceError(
                 "Cannot undo: the original candidate entry conflicts with existing data."
             ) from exc
+        if str(before_item.get("kind", "")) != "folder":
+            evidence = _parse_evidence(record["evidence_json"]) or {}
+            source_path = evidence.get("source_path")
+            try:
+                rekey_single_file_progress(
+                    connection,
+                    target_id,
+                    new_relative_path=str(before_item["relative_path"]),
+                    new_full_path=source_path if isinstance(source_path, str) else None,
+                    strict=True,
+                )
+            except ProgressRekeyError as exc:
+                raise MaintenanceError(f"Cannot undo: {exc}") from exc
+        if "source_local_cover" in local_cover_snapshots:
+            _write_local_cover_snapshot(
+                connection, target_id, local_cover_snapshots["source_local_cover"]
+            )
+        if "candidate_local_cover" in local_cover_snapshots:
+            _write_local_cover_snapshot(
+                connection, candidate_id, local_cover_snapshots["candidate_local_cover"]
+            )
         fingerprint_snapshot = before.get("candidate_fingerprint")
         if fingerprint_snapshot is not None:
             if not isinstance(fingerprint_snapshot, dict) or not set(

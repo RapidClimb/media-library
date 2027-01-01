@@ -25,6 +25,8 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from ..filesystem import regular_file_stat
+from ..image_decode import ImageTooLargeError, open_image_bounded
 from ..image_plugins import register_image_plugins
 from .local_sources import resolve_local_cover_path
 
@@ -118,29 +120,64 @@ def save_cover_jpeg(data: bytes, destination: Path) -> bool:
         return False
     try:
         register_image_plugins()
-        with Image.open(BytesIO(data)) as image:
+        with open_image_bounded(BytesIO(data)) as image:
             image.load()
             if image.width <= 0 or image.height <= 0:
                 return False
             return _store_cover_image(image, Path(destination))
-    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+    except (
+        ImageTooLargeError,
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+    ):
         logger.info("Could not decode cover image bytes for %s", destination)
         return False
 
 
+def _write_atomic_bytes(destination: Path, data: bytes) -> bool:
+    destination = Path(destination)
+    temporary = destination.with_name(
+        f".{destination.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_bytes(data)
+        os.replace(temporary, destination)
+        return True
+    except OSError:
+        logger.info("Could not store cover image at %s", destination)
+        return False
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def save_cover_from_path(source: Path, destination: Path) -> bool:
-    """Read a user-selected image file and atomically write a normalized JPEG."""
+    """Read a user-selected image file and atomically write a normalized JPEG.
+
+    The untrusted image decode and normalization run inside the W1 worker.
+    """
     source = Path(source)
     try:
         if not source.is_file() or source.stat().st_size > MAX_MANUAL_COVER_BYTES:
             return False
-        register_image_plugins()
-        with Image.open(source) as image:
-            image.load()
-            if image.width <= 0 or image.height <= 0:
-                return False
-            return _store_cover_image(image, Path(destination))
-    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+        from ..media_parse import normalize_cover_isolated
+        from ..media_worker_client import MediaWorkerError
+
+        data = normalize_cover_isolated(source, max_side=MAX_COVER_SIDE, quality=88)
+        return _write_atomic_bytes(Path(destination), data)
+    except (
+        ImageTooLargeError,
+        UnidentifiedImageError,
+        MediaWorkerError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+    ):
         logger.info("Could not decode manual cover image %s", source)
         return False
 
@@ -177,7 +214,7 @@ def resolve_cover_source(
             )
         except ValueError:
             pass
-        if local_candidate is not None and local_candidate.is_file():
+        if local_candidate is not None and regular_file_stat(local_candidate) is not None:
             return CoverState(source="local", path=str(local_candidate), detail=str(local_relative))
     return CoverState(source="none")
 
@@ -256,6 +293,25 @@ class CoverService:
             logger.warning("Could not remove manual cover copy %s", generated)
         logger.info("Manual cover cleared for item %s", item_id)
         return True
+
+    def clear_provider_covers(self) -> int:
+        """Delete generated provider cover files, preserving manual covers and other files."""
+        covers_dir = self.paths.covers_dir
+        if not covers_dir.is_dir():
+            return 0
+        removed = 0
+        for child in covers_dir.iterdir():
+            if (
+                child.is_file()
+                and child.suffix.lower() == ".jpg"
+                and not child.name.startswith("manual_")
+            ):
+                try:
+                    child.unlink()
+                    removed += 1
+                except OSError:
+                    logger.warning("Could not remove provider cover %s", child)
+        return removed
 
     def describe(self, item) -> CoverState:  # LibraryItem-like object
         """Describe the active cover for ``item`` without modifying anything."""

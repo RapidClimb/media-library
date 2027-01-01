@@ -337,7 +337,7 @@ class LibraryQueryMixin:
         selected_tag_ids: list[int],
         excluded_ids: list[int],
     ) -> tuple[list[str], list[object], set[int] | None]:
-        clauses: list[str] = []
+        clauses: list[str] = ["library_items.is_ignored = 0"]
         parameters: list[object] = []
         if category_filter is not None:
             clauses.append("library_items.category = ?")

@@ -164,6 +164,7 @@ _LABEL_FONTS: dict[str, tuple[int, int]] = {
     "importPreviewExeReason": (13, 400),
     "importPreviewSummary": (13, 400),
     "importPreviewStatus": (13, 400),
+    "maintenanceAttentionSummary": (13, 600),
     "maintenanceRootsSummary": (13, 600),
     "maintenanceMissingSummary": (13, 600),
     "maintenanceFingerprintSummary": (13, 600),
@@ -291,7 +292,7 @@ _TONE_COLOR = {
     "muted": "ink2",
     "attention": "ink",
     # Text that sits on the signal fill (selected rows, highlighted panels):
-    # white ink on #FFFA00 is only 1.15:1 in dark mode, so selected rows flip
+    # white ink on signal yellow is only 1.15:1 in dark mode, so selected rows flip
     # their labels to the same foreground the palette uses for HighlightedText.
     "on_signal": "on_signal",
 }

@@ -1294,6 +1294,28 @@ def test_player_remembers_volume_per_file_and_flushes_on_switch_stop_close(
         reopened.close()
 
 
+def test_player_continues_with_invalid_utf8_volume_memory(qapp, tmp_path: Path, fake_mpv) -> None:
+    from media_library.ui.player_dialog import PlayerDialog
+
+    context, item, files = _player_case(tmp_path)
+    store = context.playback_volumes
+    assert store is not None
+    store.path.write_bytes(b"\xff\xfe\x00broken")
+    store.reload()
+
+    dialog = PlayerDialog(context, item, files)
+    try:
+        dialog._play_track(0)
+        assert dialog._volume_slider.value() == 80
+        assert store.last_error in {"read", "invalid"}
+        dialog._volume_slider.setValue(52)
+        dialog._flush_volume_memory()
+        assert store.get(files[0].path) == 52
+        assert store.last_error is None
+    finally:
+        dialog.close()
+
+
 def test_player_volume_unknown_file_defaults_to_80(qapp, tmp_path: Path, fake_mpv) -> None:
     from media_library.ui.player_dialog import PlayerDialog
 

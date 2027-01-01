@@ -189,7 +189,7 @@ class PlaybackPositions:
                 JOIN library_roots AS active_root
                     ON active_root.id = i.root_id AND active_root.removed_at IS NULL
                 LEFT JOIN playback_completion AS c ON c.item_id = p.item_id
-                WHERE NOT {missing_item_predicate("i")}
+                WHERE i.is_ignored = 0 AND NOT {missing_item_predicate("i")}
                 ORDER BY p.updated_at DESC, p.item_id DESC
                 """
             ).fetchall()

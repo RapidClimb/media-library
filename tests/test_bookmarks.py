@@ -288,11 +288,12 @@ def test_bookmark_icons_are_normalized_local_pngs_and_cleaned(tmp_path: Path, mo
         service.import_icon(tmp_path / "missing.png")
     assert service.icon_path("../evil.png") is None
 
-    def _bomb(*_args, **_kwargs):
-        raise Image.DecompressionBombError("too many pixels")
+    from media_library import image_decode
 
     with monkeypatch.context() as patched:
-        patched.setattr(Image, "open", _bomb)
+        # The icon decodes in the isolated worker; the shared pixel budget is
+        # forwarded to it, so a tiny monkeypatched limit rejects 300x120 input.
+        patched.setattr(image_decode, "MAX_IMAGE_PIXELS", 100)
         with pytest.raises(BookmarkError) as error:
             service.import_icon(source_one)
         assert error.value.code == "bookmark.error.icon_invalid"

@@ -22,12 +22,16 @@ from urllib.parse import quote
 from urllib.request import getproxies
 
 from . import __version__
+from .errors import UpdateCheckError as UpdateCheckError
 from .metadata.url_safety import (
+    GITHUB_API_HOSTS,
+    GITHUB_DOWNLOAD_HOSTS,
+    GITHUB_RELEASE_HOSTS,
     UrlSafetyError,
     open_public_https_url,
     validate_https_url,
 )
-from .settings import PROXY_MODES, normalize_proxy_url
+from .settings import PROXY_MODES, effective_proxy_url, normalize_proxy_url
 
 logger = logging.getLogger(__name__)
 
@@ -49,16 +53,6 @@ _HTTP_HEADERS = {
 }
 
 HttpRequest = Callable[[str, str, Mapping[str, str]], tuple[int, bytes]]
-
-
-class UpdateCheckError(RuntimeError):
-    """A manual update check failed with a stable, localizable reason code."""
-
-    def __init__(self, code: str, detail: str = "") -> None:
-        self.code = code
-        self.detail = detail
-        message = f"{code}: {detail}" if detail else code
-        super().__init__(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,9 +93,7 @@ def _version_tuple(version: str) -> tuple[int, int, int]:
 def _valid_sha256(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    digest = value.strip().lower()
-    if digest.startswith("sha256:"):
-        digest = digest[7:]
+    digest = value.strip().lower().removeprefix("sha256:")
     return digest if _SHA256_RE.match(digest) else None
 
 
@@ -118,7 +110,7 @@ def parse_sha256sums(text: str) -> dict[str, str]:
     return sums
 
 
-_RELEASE_URL_HOSTS = ("github.com", "api.github.com")
+_RELEASE_URL_HOSTS = GITHUB_RELEASE_HOSTS
 _DOWNLOAD_URL_HOSTS = ("github.com",)
 
 
@@ -164,7 +156,7 @@ class UpdateChecker:
             try:
                 settings = supplier()
                 mode = str(getattr(settings, "proxy_mode", "system"))
-                url = str(getattr(settings, "proxy_url", "") or "")
+                url = effective_proxy_url(settings)
             except Exception:
                 logger.debug("Could not read proxy settings for update check")
         if mode not in PROXY_MODES:
@@ -186,12 +178,16 @@ class UpdateChecker:
     def _default_http_request(
         self, method: str, url: str, headers: Mapping[str, str]
     ) -> tuple[int, bytes]:
+        host_allowlist = (
+            GITHUB_API_HOSTS if url == LATEST_RELEASE_API_URL else GITHUB_DOWNLOAD_HOSTS
+        )
         return open_public_https_url(
             url=url,
             headers=headers,
             timeout=self.timeout,
             proxy_map=self._proxy_map(),
             max_bytes=MAX_RELEASE_RESPONSE_BYTES,
+            allowed_hosts=host_allowlist,
             method=method,
         )
 
@@ -286,7 +282,7 @@ class UpdateChecker:
                 continue
             try:
                 size_bytes = max(0, int(entry.get("size") or 0))
-            except TypeError, ValueError:
+            except TypeError, ValueError, OverflowError:
                 size_bytes = 0
             digest = _valid_sha256(entry.get("digest")) or checksum_map.get(name.strip())
             assets.append(

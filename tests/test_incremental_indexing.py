@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from junction_support import create_junction
+
 from media_library import text_index as text_index_module
 from media_library.app import bootstrap
 from media_library.text_index import FullTextIndex
@@ -26,6 +28,22 @@ def _context_with_files(tmp_path: Path, count: int, *, prefix: str = "笔记"):
     report = context.library.scan()
     assert report.error_count == 0
     return context
+
+
+def _text_source_rows(context) -> list[tuple[int, str, str, str]]:
+    connection = sqlite3.connect(context.paths.database_path)
+    try:
+        rows = connection.execute(
+            "SELECT item_id, relative_path, source_kind, status "
+            "FROM text_sources ORDER BY item_id, relative_path"
+        ).fetchall()
+    finally:
+        connection.close()
+    return [(int(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in rows]
+
+
+def _hit_paths(index: FullTextIndex, query: str) -> list[tuple[int, str]]:
+    return [(hit.item_id, hit.relative_path) for hit in index.search_hits(query, limit=500)]
 
 
 def test_scan_skips_sync_item_when_nothing_changed_and_only_syncs_changes(
@@ -162,10 +180,9 @@ def test_fulltext_extracts_before_taking_the_write_transaction(tmp_path: Path, m
     assert lock_ok == [True, True]
 
 
-def test_fulltext_refresh_reuses_unchanged_folder_listing(tmp_path: Path, monkeypatch) -> None:
-    import os
-    import time
-
+def test_fulltext_refresh_reuses_unchanged_folder_and_rewalks_on_membership_change(
+    tmp_path: Path, monkeypatch
+) -> None:
     home = tmp_path / "home"
     folder = home / "视频" / "剧集"
     _write(folder / "story.txt", "first searchable lantern passage")
@@ -176,31 +193,295 @@ def test_fulltext_refresh_reuses_unchanged_folder_listing(tmp_path: Path, monkey
     assert index.refresh().indexed == 2
 
     walks: list[str] = []
-    original_walk = os.walk
+    extracted: list[str] = []
+    original_walk = text_index_module.walk_without_links
+    original_extract = text_index_module.extract_source
 
-    def counting_walk(path, *args, **kwargs):
+    def counting_walk(path, **kwargs):
         walks.append(str(path))
-        return original_walk(path, *args, **kwargs)
+        return original_walk(path, **kwargs)
 
-    monkeypatch.setattr(os, "walk", counting_walk)
+    def counting_extract(path, source_kind, *, relative_path=None):
+        extracted.append(str(relative_path))
+        return original_extract(path, source_kind, relative_path=relative_path)
+
+    monkeypatch.setattr(text_index_module, "walk_without_links", counting_walk)
+    monkeypatch.setattr(text_index_module, "extract_source", counting_extract)
     unchanged = index.refresh()
     assert (unchanged.indexed, unchanged.unchanged) == (0, 2)
     assert walks == []
+    assert extracted == []
 
     story = folder / "story.txt"
     story.write_text("second searchable glacier passage with more bytes", encoding="utf-8")
     modified = index.refresh()
     assert (modified.indexed, modified.unchanged) == (1, 1)
+    assert extracted == ["story.txt"]
     assert walks == []
 
     added = folder / "notes.txt"
     added.write_text("newly added comet note", encoding="utf-8")
-    bump = time.time() + 5
-    os.utime(folder, (bump, bump))
-    inserted = index.refresh()
-    assert (inserted.indexed, inserted.unchanged) == (1, 2)
-    assert len(walks) == 1
-    assert len(index.search_hits("comet")) == 1
+    located = index.refresh()
+    assert (located.indexed, located.unchanged) == (1, 2)
+    assert extracted == ["story.txt", "notes.txt"]
+    assert walks == [str(folder)]
+    assert [hit.relative_path for hit in index.search_hits("comet")] == ["notes.txt"]
+
+
+def test_fulltext_refresh_discovers_nested_add_delete_and_rename(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    folder = home / "视频" / "剧集"
+    nested = folder / "Season 1"
+    _write(nested / "episode.txt", "nested lantern anchor passage")
+    context = bootstrap(home, console_log=False)
+    assert context.library.scan().error_count == 0
+    index = context.text_index
+    assert index.refresh().indexed == 1
+    assert [hit.relative_path for hit in index.search_hits("lantern")] == ["Season 1/episode.txt"]
+    root_mtime = folder.stat().st_mtime_ns
+
+    added_path = nested / "added.txt"
+    _write(added_path, "nested cometmarker addition")
+    added = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (added.discovered, added.indexed, added.unchanged, added.removed) == (2, 1, 1, 0)
+    assert [hit.relative_path for hit in index.search_hits("cometmarker")] == ["Season 1/added.txt"]
+
+    episode = nested / "episode.txt"
+    episode.write_text(
+        "nested glacierchanged rewritten passage with a longer tail", encoding="utf-8"
+    )
+    modified = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (modified.discovered, modified.indexed, modified.unchanged, modified.removed) == (
+        2,
+        1,
+        1,
+        0,
+    )
+    assert [hit.relative_path for hit in index.search_hits("glacierchanged")] == [
+        "Season 1/episode.txt"
+    ]
+    assert index.search_hits("lantern") == []
+
+    renamed_path = nested / "renamed.txt"
+    added_path.rename(renamed_path)
+    renamed = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (renamed.discovered, renamed.indexed, renamed.unchanged, renamed.removed) == (
+        2,
+        1,
+        1,
+        1,
+    )
+    assert [hit.relative_path for hit in index.search_hits("cometmarker")] == [
+        "Season 1/renamed.txt"
+    ]
+    assert index.stats().total == 2
+
+    renamed_path.unlink()
+    deleted = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (deleted.discovered, deleted.indexed, deleted.unchanged, deleted.removed) == (
+        1,
+        0,
+        1,
+        1,
+    )
+    assert index.search_hits("cometmarker") == []
+    assert index.stats().total == 1
+
+    markers = ("glacierchanged", "cometmarker", "lantern")
+    before_rows = _text_source_rows(context)
+    before_hits = {marker: _hit_paths(index, marker) for marker in markers}
+    assert index.clear() == 1
+    rebuilt = index.refresh()
+    assert (rebuilt.indexed, rebuilt.unchanged) == (1, 0)
+    assert _text_source_rows(context) == before_rows
+    assert {marker: _hit_paths(index, marker) for marker in markers} == before_hits
+    stats = index.stats()
+    assert (stats.total, stats.indexed) == (1, 1)
+    assert len(_text_source_rows(context)) == stats.total
+
+
+def test_fulltext_refresh_discovers_new_nested_directory_and_directory_rename(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    folder = home / "视频" / "剧集"
+    season = folder / "Season 1"
+    _write(season / "existing.txt", "anchor rootmarker passage")
+    context = bootstrap(home, console_log=False)
+    assert context.library.scan().error_count == 0
+    index = context.text_index
+    assert index.refresh().indexed == 1
+    root_mtime = folder.stat().st_mtime_ns
+
+    extras = season / "Extras"
+    _write(extras / "inside.txt", "deep nebula passage")
+    nested_added = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (nested_added.discovered, nested_added.indexed, nested_added.unchanged) == (2, 1, 1)
+    assert [hit.relative_path for hit in index.search_hits("nebula")] == [
+        "Season 1/Extras/inside.txt"
+    ]
+
+    bonus = season / "Bonus"
+    extras.rename(bonus)
+    directory_renamed = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (
+        directory_renamed.discovered,
+        directory_renamed.indexed,
+        directory_renamed.unchanged,
+        directory_renamed.removed,
+    ) == (2, 1, 1, 1)
+    assert [hit.relative_path for hit in index.search_hits("nebula")] == [
+        "Season 1/Bonus/inside.txt"
+    ]
+
+    lower_bonus = season / "bonus"
+    bonus.rename(lower_bonus)
+    case_renamed = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (
+        case_renamed.discovered,
+        case_renamed.indexed,
+        case_renamed.unchanged,
+        case_renamed.removed,
+    ) == (2, 1, 1, 1)
+    assert [hit.relative_path for hit in index.search_hits("nebula")] == [
+        "Season 1/bonus/inside.txt"
+    ]
+
+    before_rows = _text_source_rows(context)
+    before_hits = {marker: _hit_paths(index, marker) for marker in ("nebula", "rootmarker")}
+    before_stats = index.stats()
+    assert index.clear() == 2
+    rebuilt = index.refresh()
+    assert (rebuilt.indexed, rebuilt.unchanged) == (2, 0)
+    assert _text_source_rows(context) == before_rows
+    assert {marker: _hit_paths(index, marker) for marker in before_hits} == before_hits
+    assert (index.stats().total, index.stats().indexed) == (2, 2)
+    assert len(_text_source_rows(context)) == before_stats.total
+
+
+def test_fulltext_refresh_cancels_and_resumes_nested_discovery(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    folder = home / "视频" / "剧集"
+    season = folder / "Season 1"
+    _write(season / "seed.txt", "seed lantern passage")
+    context = bootstrap(home, console_log=False)
+    assert context.library.scan().error_count == 0
+    index = context.text_index
+    assert index.refresh().indexed == 1
+    for number in range(30):
+        _write(
+            season / f"E{number:02d}.txt",
+            f"batchmarker item{number:02d} payload {number}",
+        )
+
+    state = {"cancel": False}
+
+    def progress(done: int, total: int, message: str) -> None:
+        if total == 31 and done == 25 and message.endswith(".txt"):
+            state["cancel"] = True
+
+    cancelled = index.refresh(progress=progress, cancel=lambda: state["cancel"])
+    assert cancelled.cancelled is True
+    assert (cancelled.discovered, cancelled.indexed, cancelled.unchanged) == (31, 25, 0)
+    assert index.stats().indexed == 26
+    assert index.search_hits("item29") == []
+
+    resumed = index.refresh()
+    assert resumed.cancelled is False
+    assert (resumed.discovered, resumed.indexed, resumed.unchanged) == (31, 5, 26)
+    stats = index.stats()
+    assert (stats.total, stats.indexed) == (31, 31)
+    assert len(_text_source_rows(context)) == stats.total == 31
+    assert [hit.relative_path for hit in index.search_hits("item29")] == ["Season 1/E29.txt"]
+
+    markers = ("item00", "item29", "lantern")
+    before_rows = _text_source_rows(context)
+    before_hits = {marker: _hit_paths(index, marker) for marker in markers}
+    assert index.clear() == 31
+    rebuilt = index.refresh()
+    assert (rebuilt.indexed, rebuilt.unchanged) == (31, 0)
+    assert _text_source_rows(context) == before_rows
+    assert {marker: _hit_paths(index, marker) for marker in markers} == before_hits
+
+
+def test_fulltext_refresh_isolates_nested_changes_across_roots(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    videos_nested = home / "视频" / "剧集" / "Season 1"
+    anime_nested = home / "番剧" / "Show" / "Season 1"
+    _write(videos_nested / "a.txt", "alpha video rootmarker")
+    _write(anime_nested / "b.txt", "beta anime rootmarker")
+    context = bootstrap(home, console_log=False)
+    assert context.library.scan().error_count == 0
+    index = context.text_index
+    assert index.refresh().indexed == 2
+    videos_root_mtime = (home / "视频" / "剧集").stat().st_mtime_ns
+    anime_root_mtime = (home / "番剧" / "Show").stat().st_mtime_ns
+
+    _write(videos_nested / "added.txt", "video nestedadd passage")
+    report = index.refresh()
+    assert (home / "视频" / "剧集").stat().st_mtime_ns == videos_root_mtime
+    assert (home / "番剧" / "Show").stat().st_mtime_ns == anime_root_mtime
+    assert (report.discovered, report.indexed, report.unchanged) == (3, 1, 2)
+    assert [hit.relative_path for hit in index.search_hits("nestedadd")] == ["Season 1/added.txt"]
+    assert len(_hit_paths(index, "rootmarker")) == 2
+    assert index.stats().total == 3
+
+
+def test_fulltext_refresh_ignores_junction_added_inside_nested_directory(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    folder = home / "视频" / "剧集"
+    season = folder / "Season 1"
+    _write(season / "own.txt", "local nested lantern passage")
+    outside = tmp_path / "outside"
+    _write(outside / "secret.txt", "outside secret glacier passage")
+    context = bootstrap(home, console_log=False)
+    assert context.library.scan().error_count == 0
+    index = context.text_index
+    assert index.refresh().indexed == 1
+    root_mtime = folder.stat().st_mtime_ns
+
+    create_junction(outside, season / "linked")
+    report = index.refresh()
+    assert folder.stat().st_mtime_ns == root_mtime
+    assert (report.discovered, report.indexed, report.unchanged, report.removed) == (
+        1,
+        0,
+        1,
+        0,
+    )
+    assert index.stats().total == 1
+    assert index.search_hits("glacier") == []
+    assert [hit.relative_path for hit in index.search_hits("lantern")] == ["Season 1/own.txt"]
+
+
+def test_fulltext_refresh_does_not_index_files_below_directory_junctions(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    folder = home / "视频" / "Show"
+    _write(folder / "own.txt", "local searchable lantern passage")
+    outside = tmp_path / "outside"
+    _write(outside / "secret.txt", "outside searchable glacier passage")
+    create_junction(outside, folder / "linked")
+    context = bootstrap(home, console_log=False)
+    assert context.library.scan().error_count == 0
+    index = context.text_index
+
+    report = index.refresh()
+
+    assert report.indexed == 1
+    assert index.stats().total == 1
+    assert index.search_hits("glacier") == []
+    assert [hit.relative_path for hit in index.search_hits("lantern")] == ["own.txt"]
 
 
 def test_batched_fulltext_refresh_cancels_between_batches_and_resumes(

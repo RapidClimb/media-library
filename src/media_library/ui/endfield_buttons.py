@@ -24,6 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QPushButton
 
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .motion import WIPE_MS, animations_enabled, exit_duration, make_animation, mech_curve
 from .paint_kit import (
     button_caret_extra,
@@ -218,35 +219,65 @@ class ChamferButton(QPushButton):
             # hairline and label; hover / press fill with danger and switch
             # the label to the paper colour for contrast.
             if not enabled:
-                return tok("paper"), tok("ink2"), tok("rule"), 5.0
+                return (
+                    tok("paper"),
+                    tok("ink2"),
+                    tok("rule"),
+                    LAYOUT.cut_control_small,
+                )
             if pressed or hovered:
-                return tok("danger"), tok("paper"), tok("danger"), 5.0
-            return tok("paper"), tok("danger"), tok("danger"), 5.0
+                return (
+                    tok("danger"),
+                    tok("paper"),
+                    tok("danger"),
+                    LAYOUT.cut_control_small,
+                )
+            return (
+                tok("paper"),
+                tok("danger"),
+                tok("danger"),
+                LAYOUT.cut_control_small,
+            )
         if kind == "primary":
             if not enabled:
-                return tok("chip"), tok("ink2"), tok("chip"), 8.0
+                return tok("chip"), tok("ink2"), tok("chip"), LAYOUT.cut_control_large
             if pressed:
-                return tok("ink"), tok("paper"), tok("ink"), 8.0
+                return tok("ink"), tok("paper"), tok("ink"), LAYOUT.cut_control_large
             if hovered:
-                return tok("signal"), tok("on_signal"), tok("signal"), 8.0
-            return tok("ink"), tok("paper"), tok("ink"), 8.0
+                return (
+                    tok("signal"),
+                    tok("on_signal"),
+                    tok("signal"),
+                    LAYOUT.cut_control_large,
+                )
+            return tok("ink"), tok("paper"), tok("ink"), LAYOUT.cut_control_large
         if kind == "choice":
             if not enabled:
-                return tok("chip"), tok("ink2"), tok("rule"), 8.0
+                return tok("chip"), tok("ink2"), tok("rule"), LAYOUT.cut_control_large
             if checked:
-                return tok("signal"), tok("on_signal"), tok("signal"), 8.0
+                return (
+                    tok("signal"),
+                    tok("on_signal"),
+                    tok("signal"),
+                    LAYOUT.cut_control_large,
+                )
             if hovered:
-                return tok("chip"), tok("ink"), tok("ink"), 8.0
-            return tok("paper"), tok("ink"), tok("rule"), 8.0
+                return tok("chip"), tok("ink"), tok("ink"), LAYOUT.cut_control_large
+            return tok("paper"), tok("ink"), tok("rule"), LAYOUT.cut_control_large
         if not enabled:
-            return tok("paper"), tok("ink2"), tok("rule"), 5.0
+            return tok("paper"), tok("ink2"), tok("rule"), LAYOUT.cut_control_small
         if checked:
-            return tok("signal"), tok("on_signal"), tok("signal"), 5.0
+            return tok("signal"), tok("on_signal"), tok("signal"), LAYOUT.cut_control_small
         if pressed:
-            return tok("ink"), tok("paper"), tok("ink"), 5.0
+            return tok("ink"), tok("paper"), tok("ink"), LAYOUT.cut_control_small
         if hovered:
-            return tok("signal"), tok("on_signal"), tok("signal"), 5.0
-        return tok("chip"), tok("ink"), tok("rule"), 7.0 if kind == "secondary" else 5.0
+            return tok("signal"), tok("on_signal"), tok("signal"), LAYOUT.cut_control_small
+        return (
+            tok("chip"),
+            tok("ink"),
+            tok("rule"),
+            LAYOUT.cut_control if kind == "secondary" else LAYOUT.cut_control_small,
+        )
 
     def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
         del event
@@ -292,7 +323,7 @@ class ChamferButton(QPushButton):
         )
         path = _cut_path(rect, cut)
         painter.fillPath(path, background)
-        painter.setPen(QPen(border, 1.0))
+        painter.setPen(QPen(border, LAYOUT.border_width))
         painter.drawPath(path)
 
         if kind == "choice":
@@ -319,7 +350,7 @@ class ChamferButton(QPushButton):
         background, foreground, border, cut = colors
         path = _cut_path(rect, cut)
         painter.fillPath(path, background)
-        painter.setPen(QPen(border, 1.0))
+        painter.setPen(QPen(border, LAYOUT.border_width))
         painter.drawPath(path)
         painter.setFont(font)
         painter.setPen(foreground)
@@ -458,15 +489,15 @@ class ChamferButton(QPushButton):
             background = _widget_token(self, "command")
             foreground = _widget_token(self, "command_text")
             border = background
-        path = _cut_path(rect, 8.0, corner="bottom-right")
+        path = _cut_path(rect, LAYOUT.cut_control_large, corner="bottom-right")
         # Explicit fill keeps the cut transparent to the parent rail.
         painter.fillPath(path, background)
-        painter.setPen(QPen(border, 1.0))
+        painter.setPen(QPen(border, LAYOUT.border_width))
         painter.drawPath(path)
         if not checked and not hovered:
             hairline = QColor(_widget_token(self, "command_line"))
             hairline.setAlpha(150)
-            painter.setPen(QPen(hairline, 1.0))
+            painter.setPen(QPen(hairline, LAYOUT.border_width))
             painter.drawLine(
                 QPointF(rect.left() + 14, rect.bottom() - 0.5),
                 QPointF(rect.right() - 14, rect.bottom() - 0.5),
@@ -524,11 +555,13 @@ class ChamferButton(QPushButton):
             badge = QRectF(rect.right() - 12 - badge_width, rect.center().y() - 10, badge_width, 20)
             painter.setFont(count_font)
             if checked:
-                painter.fillPath(_cut_path(badge, 4.0), foreground)
+                painter.fillPath(_cut_path(badge, LAYOUT.cut_badge), foreground)
                 painter.setPen(QColor(_widget_token(self, "signal")))
             else:
                 painter.setPen(QColor(_widget_token(self, "command_muted")))
             painter.drawText(badge, int(Qt.AlignmentFlag.AlignCenter), count)
 
         if focused:
-            draw_focus_keyline(painter, rect, cut=8.0, color=QColor(foreground))
+            draw_focus_keyline(
+                painter, rect, cut=LAYOUT.cut_control_large, color=QColor(foreground)
+            )

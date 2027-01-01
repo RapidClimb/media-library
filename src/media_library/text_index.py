@@ -19,14 +19,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .cache_contract import FULLTEXT_INDEX_CACHE_VERSION
 from .database import Database, escape_like
+from .filesystem import directory_stat, regular_file_stat, walk_without_links
 from .library.models import IGNORED_NAMES, item_is_missing
 from .search_index import (
     TEXT_SHORT_TABLE,
-    bigram_tokens,
     ensure_text_short_index,
     query_plan,
 )
+from .search_sql import bigram_tokens
 from .text_sources import (
     MAX_SOURCES_PER_ITEM,
     SourceTooLarge,
@@ -38,6 +40,8 @@ from .text_sources import (
     source_kind_for,
 )
 
+_DIRECT_EXTRACT_SOURCE = extract_source
+
 if TYPE_CHECKING:
     from .library.service import LibraryService
 
@@ -47,6 +51,8 @@ ProgressCallback = Callable[[int, int, str], None]
 CancelCallback = Callable[[], bool]
 
 _TERMINAL_STATUSES = frozenset({"indexed", "empty", "too_large", "unsupported", "error"})
+INDEX_CACHE_VERSION = FULLTEXT_INDEX_CACHE_VERSION
+INDEX_CACHE_VERSION_KEY = "library_text_index_version"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +93,7 @@ class TextHit:
 @dataclass(frozen=True, slots=True)
 class _Candidate:
     item_id: int
-    path: Path
+    path: str
     relative_path: str
     source_kind: str
     file_size: int
@@ -105,6 +111,14 @@ class _RefreshItem:
     full_path: str
     effective_title: str
     availability: str
+
+
+@dataclass(frozen=True, slots=True)
+class _FolderListingCache:
+    """Directory mtime snapshot plus the sorted source listing it produced."""
+
+    directory_mtimes: tuple[tuple[str, int], ...]
+    sources: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,78 +181,116 @@ class FullTextIndex:
     def __init__(self, database: Database, library: LibraryService) -> None:
         self.database = database
         self.library = library
-        # Folder item path -> (directory mtime_ns, sorted (relative, kind)).
-        # Unchanged folders reuse this listing across refreshes and still stat
-        # every known file, so modified TXT/SRT content is detected without
-        # walking the directory tree again.
-        self._folder_listing_cache: dict[Path, tuple[int, list[tuple[str, str]]]] = {}
+        # Folder listings retain a per-directory mtime snapshot. A refresh
+        # validates every cached directory before reusing the listing, so
+        # nested additions, deletions and renames invalidate the cache even
+        # when the item's root directory mtime is unchanged. Any mismatch
+        # triggers a complete safe re-walk; unchanged sources are still
+        # skipped by _is_unchanged using size, mtime and terminal status.
+        self._folder_listing_cache: dict[str, _FolderListingCache] = {}
 
     # ------------------------------------------------------------------ discovery
+    @staticmethod
+    def _folder_cache_is_current(
+        base: str,
+        cached: _FolderListingCache,
+        root_mtime_ns: int,
+    ) -> bool:
+        for relative_dir, cached_mtime_ns in cached.directory_mtimes:
+            if not relative_dir:
+                if cached_mtime_ns != root_mtime_ns:
+                    return False
+                continue
+            info = directory_stat(os.path.join(base, relative_dir))
+            if info is None or int(info.st_mtime_ns) != cached_mtime_ns:
+                return False
+        return True
+
+    @staticmethod
+    def _scan_folder_listing(
+        item: _RefreshItem,
+        base: Path,
+    ) -> tuple[list[tuple[str, str]], tuple[tuple[str, int], ...]]:
+        found: list[tuple[str, str]] = []
+        directory_mtimes: list[tuple[str, int]] = []
+
+        def record_directory(directory: Path, _info: os.stat_result) -> None:
+            if directory == base:
+                relative_dir = ""
+            else:
+                try:
+                    relative_dir = directory.relative_to(base).as_posix()
+                except ValueError:
+                    return
+            actual = directory_stat(directory)
+            if actual is None:
+                return
+            directory_mtimes.append((relative_dir, int(actual.st_mtime_ns)))
+
+        for directory, _dirnames, filenames in walk_without_links(
+            base,
+            prune_dirs=_is_ignored_entry,
+            on_directory=record_directory,
+        ):
+            directory_path = Path(directory)
+            for filename in sorted(filenames):
+                if _is_ignored_entry(filename):
+                    continue
+                full = directory_path / filename
+                try:
+                    relative = full.relative_to(base).as_posix()
+                except ValueError:
+                    continue
+                kind = source_kind_for(relative)
+                if kind is None:
+                    continue
+                if item.category == "games" and is_book_source(relative):
+                    continue
+                found.append((relative, kind))
+        found.sort(key=lambda entry: entry[0].casefold())
+        return found, tuple(directory_mtimes)
+
     def _discover_item(self, item: _RefreshItem) -> list[_Candidate] | None:
-        """Return candidates for one available item, or ``None`` to preserve cache."""
+        """Return candidates for one available item, or ``None`` to keep its rows."""
         if item.availability != "available":
             return None
-        base = Path(item.full_path)
+        base = item.full_path
         if item.kind != "folder":
-            if not base.is_file():
+            info = regular_file_stat(base)
+            if info is None:
                 return None
             kind = source_kind_for(item.name)
             if kind is None or (item.category == "games" and is_book_source(item.name)):
                 return []
-            try:
-                stat = base.stat()
-            except OSError:
-                return None
             return [
                 _Candidate(
                     item_id=item.id,
                     path=base,
                     relative_path=item.name,
                     source_kind=kind,
-                    file_size=int(stat.st_size),
-                    modified_ns=int(stat.st_mtime_ns),
+                    file_size=int(info.st_size),
+                    modified_ns=int(info.st_mtime_ns),
                 )
             ]
-        if not base.is_dir():
+        root_info = directory_stat(base)
+        if root_info is None:
             self._folder_listing_cache.pop(base, None)
             return None
-        try:
-            folder_mtime_ns = int(base.stat().st_mtime_ns)
-        except OSError:
-            self._folder_listing_cache.pop(base, None)
-            return None
+        root_mtime_ns = int(root_info.st_mtime_ns)
         cached = self._folder_listing_cache.get(base)
-        if cached is not None and cached[0] == folder_mtime_ns:
-            found = cached[1]
+        if cached is not None and self._folder_cache_is_current(base, cached, root_mtime_ns):
+            found = list(cached.sources)
         else:
-            found = []
-            for directory, dirnames, filenames in os.walk(base):
-                dirnames[:] = sorted(name for name in dirnames if not _is_ignored_entry(name))
-                directory_path = Path(directory)
-                for filename in sorted(filenames):
-                    if _is_ignored_entry(filename):
-                        continue
-                    full = directory_path / filename
-                    try:
-                        relative = full.relative_to(base).as_posix()
-                    except ValueError:
-                        continue
-                    kind = source_kind_for(relative)
-                    if kind is None:
-                        continue
-                    if item.category == "games" and is_book_source(relative):
-                        continue
-                    found.append((relative, kind))
-            found.sort(key=lambda entry: entry[0].casefold())
-            self._folder_listing_cache[base] = (folder_mtime_ns, found)
+            found, directory_mtimes = self._scan_folder_listing(item, Path(base))
+            self._folder_listing_cache[base] = _FolderListingCache(
+                directory_mtimes=directory_mtimes,
+                sources=tuple(found),
+            )
         candidates: list[_Candidate] = []
         for relative, kind in found[:MAX_SOURCES_PER_ITEM]:
-            full = base / relative
-            try:
-                stat = full.stat()
-            except OSError:
-                continue
-            if not full.is_file():
+            full = os.path.join(base, relative)
+            info = regular_file_stat(full)
+            if info is None:
                 continue
             candidates.append(
                 _Candidate(
@@ -246,8 +298,8 @@ class FullTextIndex:
                     path=full,
                     relative_path=relative,
                     source_kind=kind,
-                    file_size=int(stat.st_size),
-                    modified_ns=int(stat.st_mtime_ns),
+                    file_size=int(info.st_size),
+                    modified_ns=int(info.st_mtime_ns),
                 )
             )
         return candidates
@@ -419,6 +471,14 @@ class FullTextIndex:
                 for item in self.library.list_items(None, include_mixed_hidden=True)
             ]
         roots = {root.id: root for root in self.library.list_roots()}
+        root_bases: dict[int, str] = {}
+        for root_id, root_info in roots.items():
+            root_base = (
+                root_info.resolved_root
+                if root_info.online and root_info.resolved_root is not None
+                else Path(root_info.last_known_path)
+            )
+            root_bases[root_id] = str(root_base)
         with self.database.connection() as connection:
             rows = connection.execute(
                 """
@@ -437,6 +497,7 @@ class FullTextIndex:
                 LEFT JOIN item_metadata_fields AS provider
                     ON provider.item_id = li.id AND provider.field = 'title'
                     AND provider.origin = 'provider'
+                WHERE li.is_ignored = 0
                 ORDER BY li.id
                 """
             ).fetchall()
@@ -448,11 +509,9 @@ class FullTextIndex:
             online = root.online and root.resolved_root is not None
             missing = item_is_missing(row["is_missing"], row["missing_at"])
             availability = "offline" if not online else ("missing" if missing else "available")
-            base = (
-                root.resolved_root
-                if online and root.resolved_root is not None
-                else Path(root.last_known_path)
-            )
+            relative_path = str(row["relative_path"])
+            base = root_bases[int(row["root_id"])]
+            full_path = os.path.join(base, relative_path) if relative_path else base
             display_title = row["metadata_title"] or row["title"] or row["name"]
             items.append(
                 _RefreshItem(
@@ -460,7 +519,7 @@ class FullTextIndex:
                     name=str(row["name"]),
                     category=str(row["category"]),
                     kind=str(row["kind"]),
-                    full_path=str(base / str(row["relative_path"])),
+                    full_path=full_path,
                     effective_title=str(display_title),
                     availability=availability,
                 )
@@ -545,13 +604,21 @@ class FullTextIndex:
         chunks: list[str] = []
         chunk_offsets: list[int] = []
         try:
-            text = normalize_text(
-                extract_source(
+            if extract_source is _DIRECT_EXTRACT_SOURCE:
+                from .media_parse import extract_source_isolated
+
+                raw_text = extract_source_isolated(
                     candidate.path,
                     candidate.source_kind,
                     relative_path=candidate.relative_path,
                 )
-            )
+            else:  # test seam: explicit monkeypatch keeps local fake extraction
+                raw_text = extract_source(
+                    candidate.path,
+                    candidate.source_kind,
+                    relative_path=candidate.relative_path,
+                )
+            text = normalize_text(raw_text)
             pairs = chunk_text_with_offsets(text)
             chunks = [piece for piece, _offset in pairs]
             chunk_offsets = [offset for _piece, offset in pairs]
@@ -722,6 +789,7 @@ class FullTextIndex:
         connection = self.database.connect()
         try:
             ensure_text_short_index(connection)
+            self._ensure_cache_version(connection)
             self._delete_orphan_chunks(connection)
             next_chunk_rowid = (
                 int(
@@ -759,6 +827,27 @@ class FullTextIndex:
             )
         finally:
             connection.close()
+
+    def _ensure_cache_version(self, connection: sqlite3.Connection) -> bool:
+        """Clear old rows when the declared full-text cache version changed."""
+        row = connection.execute(
+            "SELECT value FROM app_meta WHERE key = ?", (INDEX_CACHE_VERSION_KEY,)
+        ).fetchone()
+        if row is not None and str(row["value"]) == INDEX_CACHE_VERSION:
+            return False
+        connection.execute("DELETE FROM library_text_search")
+        try:
+            connection.execute(f"DELETE FROM {TEXT_SHORT_TABLE}")
+        except sqlite3.Error:
+            logger.warning("Could not clear the short full-text index during version reset")
+        connection.execute("DELETE FROM text_sources")
+        connection.execute(
+            "INSERT INTO app_meta(key, value) VALUES(?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (INDEX_CACHE_VERSION_KEY, INDEX_CACHE_VERSION),
+        )
+        connection.commit()
+        return True
 
     def clear(self) -> int:
         """Delete every cached source row and chunk; return removed source count."""
@@ -823,6 +912,8 @@ class FullTextIndex:
         text = query.strip()
         if not text:
             return []
+        if cancel is not None and cancel():
+            raise TextSearchCancelled()
         plan = query_plan(text)
         rows: list[sqlite3.Row] = []
         safe_limit = max(1, min(int(limit), 500))
@@ -832,7 +923,9 @@ class FullTextIndex:
         try:
             if plan is not None:
                 try:
-                    if plan.short_tokens and not ensure_text_short_index(connection):
+                    if plan.short_tokens and not ensure_text_short_index(connection, cancel):
+                        if cancel is not None and cancel():
+                            raise TextSearchCancelled()
                         plan = None
                     elif plan.trigram is not None and plan.short_tokens:
                         trigram_match = plan.trigram
@@ -845,6 +938,8 @@ class FullTextIndex:
                                    chunk.chunk_index, chunk.text, source.chunk_offsets_json
                             FROM library_text_search AS chunk
                             JOIN text_sources AS source ON source.id = chunk.source_id
+                            JOIN library_items AS li
+                              ON li.id = CAST(chunk.item_id AS INTEGER) AND li.is_ignored = 0
                             WHERE chunk.rowid IN (
                                 SELECT rowid FROM library_text_search
                                 WHERE library_text_search MATCH ?
@@ -874,6 +969,8 @@ class FullTextIndex:
                               )
                             JOIN text_sources AS source
                               ON source.id = library_text_search_short.source_id
+                            JOIN library_items AS li
+                              ON li.id = CAST(chunk.item_id AS INTEGER) AND li.is_ignored = 0
                             WHERE library_text_search_short MATCH ?
                               AND source.status = 'indexed'
                             ORDER BY bm25(library_text_search_short),
@@ -892,6 +989,9 @@ class FullTextIndex:
                             FROM library_text_search
                             JOIN text_sources AS source
                               ON source.id = library_text_search.source_id
+                            JOIN library_items AS li
+                              ON li.id = CAST(library_text_search.item_id AS INTEGER)
+                              AND li.is_ignored = 0
                             WHERE library_text_search MATCH ? AND source.status = 'indexed'
                             ORDER BY bm25(library_text_search), library_text_search.item_id,
                                      library_text_search.chunk_index
@@ -913,6 +1013,8 @@ class FullTextIndex:
                            chunk.chunk_index, chunk.text, source.chunk_offsets_json
                     FROM library_text_search AS chunk
                     JOIN text_sources AS source ON source.id = chunk.source_id
+                    JOIN library_items AS li
+                      ON li.id = CAST(chunk.item_id AS INTEGER) AND li.is_ignored = 0
                     WHERE source.status = 'indexed' AND chunk.text LIKE ? ESCAPE '\\'
                     ORDER BY chunk.item_id, chunk.chunk_index
                     LIMIT ?
@@ -927,7 +1029,9 @@ class FullTextIndex:
             connection.close()
         needle = text.casefold()
         hits: list[TextHit] = []
-        for row in rows:
+        for index, row in enumerate(rows):
+            if cancel is not None and index % 8 == 0 and cancel():
+                raise TextSearchCancelled()
             chunk_text_value = str(row["text"])
             chunk_index = int(row["chunk_index"])
             chunk_offset = 0

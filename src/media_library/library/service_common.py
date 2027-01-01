@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from ..categories import DEFAULT_CATEGORY_REGISTRY
 from ..filters import FILTER_SORTS
 from ..game_progress import GAME_PROGRESS_SORT_RANK
 from .models import LibraryError, LibraryItem, missing_item_predicate
@@ -20,6 +21,7 @@ _ITEM_FROM = """
     JOIN library_roots AS active_root
         ON active_root.id = library_items.root_id
         AND active_root.removed_at IS NULL
+        AND library_items.is_ignored = 0
     LEFT JOIN item_metadata_fields AS manual_title
         ON manual_title.item_id = library_items.id
         AND manual_title.field = 'title' AND manual_title.origin = 'manual'
@@ -44,6 +46,7 @@ _COUNT_FROM = """
     JOIN library_roots AS active_root
         ON active_root.id = library_items.root_id
         AND active_root.removed_at IS NULL
+        AND library_items.is_ignored = 0
 """
 
 _ITEM_SELECT = (
@@ -82,10 +85,7 @@ def order_by_sql(sort: str, offline_root_ids: Sequence[int] = ()) -> str:
     ``offline_root_ids`` lets the table view's status column sort the same
     way the UI displays availability (offline roots before missing files).
     """
-    category = (
-        "CASE library_items.category WHEN 'games' THEN 0 WHEN 'anime' THEN 1 "
-        "WHEN 'videos' THEN 2 WHEN 'images' THEN 3 WHEN 'voice' THEN 4 ELSE 99 END"
-    )
+    category = DEFAULT_CATEGORY_REGISTRY.order_sql_case("library_items.category")
     title = "CASEFOLD(COALESCE(metadata_title, library_items.title))"
     name = "CASEFOLD(library_items.name)"
     default = f"{category}, {title}, {name}, library_items.id"

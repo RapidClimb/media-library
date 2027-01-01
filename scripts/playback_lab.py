@@ -1,4 +1,9 @@
-"""Developer-facing playback validation window for the libmpv integration."""
+"""Developer-facing playback validation window for the libmpv integration.
+
+This manual GUI harness lives in ``scripts/`` rather than the installed
+``media_library`` package so the production playback layer stays free of UI
+dependencies.  Run it from the project root with the validation environment.
+"""
 
 from __future__ import annotations
 
@@ -26,16 +31,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__
-from ..app import AppContext, bootstrap
-from ..ui.branding import BrandMark, make_app_icon
-from ..ui.endfield_polish import polish_endfield
-from ..ui.endfield_widgets import ChamferButton as QPushButton
-from ..ui.formatting import format_clock
-from ..ui.theme import apply_app_style
-from .engine import MpvEngine
-from .runtime import PlaybackError, PlaybackUnavailable
-from .sample_media import ValidationMedia, generate_validation_media
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from media_library import __version__  # noqa: E402
+from media_library.app import AppContext, bootstrap  # noqa: E402
+from media_library.playback.engine import MpvEngine  # noqa: E402
+from media_library.playback.runtime import PlaybackError, PlaybackUnavailable  # noqa: E402
+from media_library.playback.sample_media import (  # noqa: E402
+    ValidationMedia,
+    generate_validation_media,
+)
+from media_library.ui.branding import BrandMark, make_app_icon  # noqa: E402
+from media_library.ui.endfield_polish import polish_endfield  # noqa: E402
+from media_library.ui.endfield_widgets import ChamferButton as QPushButton  # noqa: E402
+from media_library.ui.formatting import format_clock  # noqa: E402
+from media_library.ui.theme import apply_app_style  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -469,7 +481,7 @@ class PlaybackLabWindow(QMainWindow):
 
 def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m media_library.playback.lab",
+        prog="python scripts/playback_lab.py",
         description="Run the synthetic stage-2 playback validation window.",
     )
     parser.add_argument(

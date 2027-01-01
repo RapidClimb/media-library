@@ -9,15 +9,14 @@ rescans when a root comes back and asks this page to reload.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
-    QHBoxLayout,
     QListWidget,
     QListWidgetItem,
-    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -25,10 +24,7 @@ from PySide6.QtWidgets import (
 
 from ..library import FOLDER_CATEGORIES
 from ..unavailable import (
-    REASON_ITEM_MISSING,
     REASON_MOVING,
-    REASON_ROOT_MISSING,
-    REASON_VOLUME_OFFLINE,
     ROOT_REASONS,
     UNAVAILABLE_REASONS,
     UnavailableEntry,
@@ -37,11 +33,18 @@ from ..unavailable import (
     UnavailableSnapshot,
 )
 from .dialog_scaffold import WrappedLabel
-from .endfield_widgets import ChamferButton, ElidedLabel
+from .features.shell import (
+    AppShell,
+    ChromeModel,
+    ViewState,
+    view_state_from_chrome,
+)
 from .features.storage.decision_flow import wrapped_item_height
 from .formatting import format_local_time
 from .paint_kit import SPACE_SCALE as S
 from .paint_kit import ui_font
+from .service_contracts import TranslatorText
+from .viewmodels import UnavailableViewModel
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -62,7 +65,13 @@ class UnavailablePage(QWidget):
     rootsRequested = Signal()
     activityRequested = Signal()
 
-    def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        context: AppContext,
+        parent: QWidget | None = None,
+        *,
+        chrome_shell_factory: Callable[[QWidget, TranslatorText], AppShell] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._context = context
         self._service = UnavailableService(context.database, context.library, context.mover)
@@ -70,40 +79,37 @@ class UnavailablePage(QWidget):
         self._snapshot = UnavailableSnapshot()
         self._entry_rows = 0
         self._group_rows = 0
+        self._chrome_error = ""
+        self._chrome_shell_factory = chrome_shell_factory
+        self._view_model = UnavailableViewModel()
+        self._view_generation = 0
         self._build_ui()
         self.retranslate()
         self.refresh()
 
     # ------------------------------------------------------------------ build
+    def _default_chrome_shell(self, parent: QWidget, translator: TranslatorText) -> AppShell:
+        return AppShell(
+            parent,
+            translator=translator,
+            preferred_action_object_name="miniButton",
+            elide_summary=True,
+        )
+
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(S["sm"])
 
-        header_row = QHBoxLayout()
-        header_row.setContentsMargins(0, 0, 0, 0)
-        header_row.setSpacing(S["sm"])
-        self._summary_label = ElidedLabel(self)
-        self._summary_label.setObjectName("unavailableSummary")
-        self._summary_label.setMinimumWidth(0)
-        self._summary_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        header_row.addWidget(self._summary_label, 1)
-        self._relocate_button = ChamferButton(self)
-        self._relocate_button.setObjectName("miniButton")
-        self._relocate_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._relocate_button.clicked.connect(lambda: self.relocateRequested.emit())
-        header_row.addWidget(self._relocate_button)
-        self._roots_button = ChamferButton(self)
-        self._roots_button.setObjectName("miniButton")
-        self._roots_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._roots_button.clicked.connect(lambda: self.rootsRequested.emit())
-        header_row.addWidget(self._roots_button)
-        self._activity_button = ChamferButton(self)
-        self._activity_button.setObjectName("miniButton")
-        self._activity_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._activity_button.clicked.connect(lambda: self.activityRequested.emit())
-        header_row.addWidget(self._activity_button)
-        layout.addLayout(header_row)
+        factory = self._chrome_shell_factory or self._default_chrome_shell
+        self._chrome_shell = factory(self, self._context.translator)
+        self._chrome_shell.actionTriggered.connect(self._handle_chrome_action)
+        layout.addWidget(self._chrome_shell)
+        self._render_chrome()
+        self._summary_label = self._chrome_shell.summary_label
+        self._relocate_button = self._chrome_shell.button("relocate")
+        self._roots_button = self._chrome_shell.button("roots")
+        self._activity_button = self._chrome_shell.button("activity")
 
         self._body_stack = QStackedWidget(self)
         self._list = QListWidget(self._body_stack)
@@ -135,6 +141,14 @@ class UnavailablePage(QWidget):
 
     # ------------------------------------------------------------------ data
     @property
+    def chrome_shell(self) -> AppShell:
+        return self._chrome_shell
+
+    @property
+    def chrome_model(self) -> ChromeModel:
+        return self._chrome_model
+
+    @property
     def snapshot(self) -> UnavailableSnapshot:
         return self._snapshot
 
@@ -147,34 +161,46 @@ class UnavailablePage(QWidget):
     def group_count(self) -> int:
         return self._group_rows
 
-    def refresh(self) -> UnavailableSnapshot:
+    def refresh(self, query: str = "") -> UnavailableSnapshot:
         """Re-read the read-only snapshot and rebuild the list."""
+        del query
         try:
             self._snapshot = self._service.snapshot()
-        except Exception:
+            self._chrome_error = ""
+        except Exception as exc:
             logger.exception("Could not build the unavailable snapshot")
+            self._chrome_error = str(exc) or type(exc).__name__
         self._render(self._snapshot)
         return self._snapshot
 
     def render_snapshot(self, snapshot: UnavailableSnapshot) -> None:
         """Render an existing snapshot without hitting the database."""
         self._snapshot = snapshot
+        self._chrome_error = ""
         self._render(snapshot)
 
     def retranslate(self) -> None:
         t = self._t
-        self._relocate_button.setText(t("unavailable.action.relocate"))
-        self._relocate_button.setAccessibleName(t("unavailable.action.relocate"))
-        self._relocate_button.setToolTip(t("unavailable.action.relocate.tooltip"))
-        self._roots_button.setText(t("unavailable.action.roots"))
-        self._roots_button.setAccessibleName(t("unavailable.action.roots"))
-        self._roots_button.setToolTip(t("unavailable.action.roots.tooltip"))
-        self._activity_button.setText(t("unavailable.action.activity"))
-        self._activity_button.setAccessibleName(t("unavailable.action.activity"))
-        self._activity_button.setToolTip(t("unavailable.action.activity.tooltip"))
         self._empty_title.setText(t("unavailable.empty.title"))
         self._empty_description.setText(t("unavailable.empty.description"))
         self._render(self._snapshot)
+
+    def apply_theme(self) -> None:
+        self._chrome_shell.apply_theme()
+
+    def view_snapshot(self) -> ChromeModel:
+        return self._chrome_model
+
+    def view_state(self) -> ViewState:
+        """Return the stable page state contract (U8); widgets stay private."""
+        return view_state_from_chrome(
+            self._chrome_model,
+            generation=self._view_generation,
+            translate=self._t,
+        )
+
+    def dispose(self) -> None:
+        self._chrome_shell.dispose()
 
     # ------------------------------------------------------------------ rendering
     def _category_label(self, category: str) -> str:
@@ -278,20 +304,23 @@ class UnavailablePage(QWidget):
             return self._t(f"unavailable.group.{reason}", roots=roots, count=counts.get(reason, 0))
         return self._t(f"unavailable.group.{reason}", count=counts.get(reason, 0))
 
+    def _render_chrome(self) -> None:
+        model = self._view_model.set_snapshot(self._snapshot, error=self._chrome_error)
+        self._chrome_model = model
+        self._view_generation = self._view_model.generation
+        self._chrome_shell.render_model(model)
+
+    def _handle_chrome_action(self, action_id: str) -> None:
+        signal_name = self._view_model.action_signal(action_id)
+        if signal_name == "relocateRequested":
+            self.relocateRequested.emit()
+        elif signal_name == "rootsRequested":
+            self.rootsRequested.emit()
+        elif signal_name == "activityRequested":
+            self.activityRequested.emit()
+
     def _render(self, snapshot: UnavailableSnapshot) -> None:
-        t = self._t
-        counts = snapshot.counts
-        summary = t(
-            "unavailable.summary",
-            total=snapshot.total,
-            volume_offline=counts.get(REASON_VOLUME_OFFLINE, 0),
-            path_missing=counts.get(REASON_ROOT_MISSING, 0),
-            item_missing=counts.get(REASON_ITEM_MISSING, 0),
-            moving=counts.get(REASON_MOVING, 0),
-        )
-        self._summary_label.setText(summary)
-        self._summary_label.setToolTip(summary)
-        self._summary_label.setAccessibleName(summary)
+        self._render_chrome()
         self._list.clear()
         self._entry_rows = 0
         self._group_rows = 0

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import zipfile
 from pathlib import Path
 
@@ -39,6 +40,12 @@ def test_settings_storage_exports_portable_zip_retranslates_and_reports_failure(
         assert button.isVisible()
 
         button.click()
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            qapp.processEvents()
+            if "便携元数据包" in dialog._storage_status_label.text():
+                break
+            time.sleep(0.01)
         qapp.processEvents()
         exports = list((home / "data" / "exports").glob("metadata-package-*.zip"))
         assert len(exports) == 1

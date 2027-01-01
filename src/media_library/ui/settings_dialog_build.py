@@ -77,23 +77,31 @@ class SettingsBuildMixin(QDialog):
         _new_section_group: Any
         _on_auto_fingerprints_toggled: Any
         _on_backup_clicked: Any
+        _on_backup_clicked_async: Any
         _on_clear_cache_clicked: Any
         _on_clear_online_cache_clicked: Any
         _on_export_clicked: Any
+        _on_export_clicked_async: Any
         _on_export_diagnostics_clicked: Any
+        _on_export_diagnostics_clicked_async: Any
         _on_export_portable_clicked: Any
+        _on_export_portable_clicked_async: Any
         _on_full_backup_clicked: Any
+        _on_full_backup_clicked_async: Any
         _on_full_restore_clicked: Any
+        _on_full_restore_clicked_async: Any
         _on_fulltext_cancel_clicked: Any
         _on_fulltext_clear_clicked: Any
         _on_fulltext_rebuild_clicked: Any
         _on_fulltext_start_clicked: Any
         _on_fulltext_toggled: Any
         _on_import_metadata_clicked: Any
+        _on_import_metadata_clicked_async: Any
         _on_language_combo_changed: Any
         _on_local_metadata_toggled: Any
         _on_proxy_mode_changed: Any
         _on_restore_clicked: Any
+        _on_restore_clicked_async: Any
         _on_save_network_clicked: Any
         _on_save_sources_clicked: Any
         _on_show_api_key_toggled: Any
@@ -106,8 +114,12 @@ class SettingsBuildMixin(QDialog):
         _page_title: Any
         _proxy_mode_combo: Any
         _proxy_mode_label: Any
+        _proxy_password_edit: Any
+        _proxy_password_label: Any
         _proxy_url_edit: Any
         _proxy_url_label: Any
+        _proxy_username_edit: Any
+        _proxy_username_label: Any
         _remember_window_checkbox: Any
         _restore_button: Any
         _save_network_button: Any
@@ -323,6 +335,33 @@ class SettingsBuildMixin(QDialog):
         url_row.addStretch(1)
         layout.addLayout(url_row)
 
+        username_row = QHBoxLayout()
+        username_row.setSpacing(12)
+        self._proxy_username_label = self._new_label(card, "settingsHint")
+        self._proxy_username_label.setMinimumWidth(88)
+        self._proxy_username_edit = QLineEdit(card)
+        self._proxy_username_edit.setObjectName("metadataInput")
+        self._proxy_username_edit.setMinimumWidth(300)
+        self._proxy_username_edit.setMaximumWidth(430)
+        username_row.addWidget(self._proxy_username_label)
+        username_row.addWidget(self._proxy_username_edit)
+        username_row.addStretch(1)
+        layout.addLayout(username_row)
+
+        password_row = QHBoxLayout()
+        password_row.setSpacing(12)
+        self._proxy_password_label = self._new_label(card, "settingsHint")
+        self._proxy_password_label.setMinimumWidth(88)
+        self._proxy_password_edit = QLineEdit(card)
+        self._proxy_password_edit.setObjectName("metadataInput")
+        self._proxy_password_edit.setMinimumWidth(300)
+        self._proxy_password_edit.setMaximumWidth(430)
+        self._proxy_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        password_row.addWidget(self._proxy_password_label)
+        password_row.addWidget(self._proxy_password_edit)
+        password_row.addStretch(1)
+        layout.addLayout(password_row)
+
         actions = QHBoxLayout()
         actions.setSpacing(12)
         self._test_connection_button = self._new_button(
@@ -489,23 +528,29 @@ class SettingsBuildMixin(QDialog):
         actions = QGridLayout()
         actions.setHorizontalSpacing(12)
         actions.setVerticalSpacing(8)
-        self._backup_button = self._new_button(card, "secondaryButton", self._on_backup_clicked)
+        self._backup_button = self._new_button(
+            card, "secondaryButton", self._on_backup_clicked_async
+        )
         self._full_backup_button = self._new_button(
-            card, "secondaryButton", self._on_full_backup_clicked
+            card, "secondaryButton", self._on_full_backup_clicked_async
         )
-        self._restore_button = self._new_button(card, "secondaryButton", self._on_restore_clicked)
+        self._restore_button = self._new_button(
+            card, "secondaryButton", self._on_restore_clicked_async
+        )
         self._full_restore_button = self._new_button(
-            card, "secondaryButton", self._on_full_restore_clicked
+            card, "secondaryButton", self._on_full_restore_clicked_async
         )
-        self._export_button = self._new_button(card, "secondaryButton", self._on_export_clicked)
+        self._export_button = self._new_button(
+            card, "secondaryButton", self._on_export_clicked_async
+        )
         self._export_portable_button = self._new_button(
-            card, "secondaryButton", self._on_export_portable_clicked
+            card, "secondaryButton", self._on_export_portable_clicked_async
         )
         self._import_metadata_button = self._new_button(
-            card, "secondaryButton", self._on_import_metadata_clicked
+            card, "secondaryButton", self._on_import_metadata_clicked_async
         )
         self._diagnostics_button = self._new_button(
-            card, "secondaryButton", self._on_export_diagnostics_clicked
+            card, "secondaryButton", self._on_export_diagnostics_clicked_async
         )
         actions.addWidget(self._backup_button, 0, 0)
         actions.addWidget(self._full_backup_button, 0, 1)

@@ -14,7 +14,7 @@ import logging
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..json_store import write_json_atomic
+from ..json_store import preserve_unreadable_json, write_json_atomic
 from ..path_identity import canonical_key
 
 logger = logging.getLogger(__name__)
@@ -33,33 +33,54 @@ class PlaybackVolumeStore:
         self.path = Path(path)
         self._volumes: dict[str, int] | None = None
         self.last_error: str | None = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
 
     def _load(self) -> dict[str, int]:
         if self._volumes is not None:
             return self._volumes
+        self._unreadable = False
         volumes: dict[str, int] = {}
         if self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
-            except OSError, json.JSONDecodeError:
-                logger.warning("Could not read playback volume memory at %s", self.path)
+            except OSError, UnicodeDecodeError, json.JSONDecodeError:
+                self.last_error = "read"
+                self._unreadable = True
+                self._unreadable_error = "read"
+                logger.warning("Could not read playback volume memory; using defaults")
                 raw = None
             if isinstance(raw, Mapping):
-                entries = raw.get("volumes")
-                if isinstance(entries, Mapping):
-                    for key, value in entries.items():
-                        if not isinstance(key, str) or not key:
-                            continue
-                        if isinstance(value, bool) or not isinstance(value, int):
-                            continue
-                        if MIN_VOLUME <= value <= MAX_VOLUME:
-                            try:
-                                volumes[canonical_key(key)] = value
-                            except OSError, ValueError:
+                version = raw.get("version")
+                if (
+                    isinstance(version, bool)
+                    or not isinstance(version, int)
+                    or version != STORE_VERSION
+                ):
+                    self.last_error = "invalid"
+                    self._unreadable = True
+                    logger.warning("Ignoring playback volume memory with unsupported version")
+                    raw = {}
+                else:
+                    entries = raw.get("volumes")
+                    if isinstance(entries, Mapping):
+                        for key, value in entries.items():
+                            if not isinstance(key, str) or not key:
                                 continue
-                elif raw:
-                    logger.warning("Ignoring playback volume memory with an unexpected layout")
+                            if isinstance(value, bool) or not isinstance(value, int):
+                                continue
+                            if MIN_VOLUME <= value <= MAX_VOLUME:
+                                try:
+                                    volumes[canonical_key(key)] = value
+                                except OSError, ValueError:
+                                    continue
+                    elif raw:
+                        self.last_error = "invalid"
+                        self._unreadable = True
+                        logger.warning("Ignoring playback volume memory with an unexpected layout")
             elif raw is not None:
+                self.last_error = "invalid"
+                self._unreadable = True
                 logger.warning("Ignoring playback volume memory with an unexpected root type")
         self._volumes = volumes
         return volumes
@@ -68,6 +89,8 @@ class PlaybackVolumeStore:
         """Forget the in-memory cache after the backing JSON file is replaced."""
         self._volumes = None
         self.last_error = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
 
     def get(self, media_path: Path | str) -> int | None:
         """Return the remembered volume for *media_path*, or None if unknown."""
@@ -100,6 +123,18 @@ class PlaybackVolumeStore:
         return True
 
     def _save(self, volumes: dict[str, int]) -> None:
+        if self._unreadable:
+            try:
+                preserve_unreadable_json(self.path)
+            except OSError as exc:
+                self.last_error = self._unreadable_error
+                logger.warning(
+                    "Could not preserve unreadable volume memory; refusing to overwrite: %s",
+                    exc,
+                )
+                return
+            self._unreadable = False
+            self._unreadable_error = "invalid"
         self.last_error = None
         payload = {"version": STORE_VERSION, "volumes": volumes}
         try:

@@ -146,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--update-baseline", action="store_true")
     parser.add_argument(
+        "--require-all-services",
+        action="store_true",
+        help="fail when any of the 13 key services is missing from coverage JSON",
+    )
+    parser.add_argument(
         "--summary",
         default="",
         help="optional Markdown file (for example $GITHUB_STEP_SUMMARY) to append to",
@@ -157,6 +162,14 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    if args.require_all_services:
+        missing = [service for service, _ in KEY_SERVICES if service not in current]
+        if missing:
+            print(
+                "coverage JSON is missing required services: " + ", ".join(missing),
+                file=sys.stderr,
+            )
+            return 2
     if args.update_baseline:
         write_baseline(args.baseline, current)
         print(f"coverage baseline updated: {args.baseline}")

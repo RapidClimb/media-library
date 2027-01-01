@@ -28,6 +28,9 @@ from .reader_models import (
 )
 
 MAX_TOC_ENTRIES = 500
+MAX_TOC_CANDIDATES = 4_000
+MAX_TOC_DOCUMENTS = 16
+MAX_TOC_TOTAL_BYTES = 4 * 1024 * 1024
 _MAX_TOC_LEVEL = 4
 _MAX_EPUB_ENTRIES = 4096
 _MAX_EPUB_CHAPTERS = 4096
@@ -58,10 +61,12 @@ class _NavFrame:
 class _NavTocParser(HTMLParser):
     """Collect anchor entries per ``<nav>`` block from an EPUB 3 nav document."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_candidates: int = MAX_TOC_CANDIDATES) -> None:
         super().__init__(convert_charrefs=True)
         self.navs: list[tuple[bool, list[tuple[str, str, int]]]] = []
         self._nav_stack: list[_NavFrame] = []
+        self._max_candidates = max_candidates
+        self._candidate_count = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         name = tag.lower()
@@ -94,9 +99,10 @@ class _NavTocParser(HTMLParser):
         if name == "a":
             if current.link is not None:
                 title = _clean_toc_title("".join(current.text))
-                if title and current.link.strip():
+                if title and current.link.strip() and self._candidate_count < self._max_candidates:
                     level = max(0, current.list_depth - 1)
                     current.entries.append((current.link.strip(), title, level))
+                    self._candidate_count += 1
                 current.link = None
                 current.text = []
         elif name in {"ol", "ul"}:
@@ -124,9 +130,14 @@ def _resolve_toc_target(
 
 
 def _nav_toc_entries(
-    data: bytes, base_member: str, chapter_targets: Mapping[str, int]
+    data: bytes,
+    base_member: str,
+    chapter_targets: Mapping[str, int],
+    *,
+    max_candidates: int | None = None,
 ) -> list[TocEntry]:
-    parser = _NavTocParser()
+    limit = MAX_TOC_CANDIDATES if max_candidates is None else max_candidates
+    parser = _NavTocParser(max_candidates=max(0, limit))
     try:
         parser.feed(_decode_markup(data))
         parser.close()
@@ -187,7 +198,12 @@ def _ncx_toc_entries(
 
 
 def _read_toc_member(
-    archive: zipfile.ZipFile, names: dict[str, str], opf_dir: str, href: str
+    archive: zipfile.ZipFile,
+    names: dict[str, str],
+    opf_dir: str,
+    href: str,
+    *,
+    limit: int = _MAX_EPUB_XML_BYTES,
 ) -> tuple[str, bytes] | None:
     target = _target_for_href(opf_dir, href)
     member = _find_member(names, target)
@@ -195,7 +211,7 @@ def _read_toc_member(
         return None
     try:
         return target, _read_archive_member(
-            archive, member, limit=_MAX_EPUB_XML_BYTES, label=f"EPUB 目录文件 {target}"
+            archive, member, limit=limit, label=f"EPUB 目录文件 {target}"
         )
     except ReaderError:
         return None
@@ -211,14 +227,50 @@ def _parse_epub_toc(
     chapter_targets: Mapping[str, int],
 ) -> list[TocEntry]:
     """EPUB 3 nav document first, then the EPUB 2 NCX, then chapter headings."""
+    read_cache: dict[str, tuple[str, bytes] | None] = {}
+    parse_cache: dict[tuple[str, str], list[TocEntry]] = {}
+    documents = 0
+    total_bytes = 0
+    candidate_items = 0
+
+    def load(href: str) -> tuple[str, bytes] | None:
+        nonlocal documents, total_bytes
+        target = _target_for_href(opf_dir, href)
+        key = target.casefold()
+        if key in read_cache:
+            return read_cache[key]
+        if documents >= MAX_TOC_DOCUMENTS:
+            return None
+        remaining = MAX_TOC_TOTAL_BYTES - total_bytes
+        if remaining <= 0:
+            return None
+        documents += 1
+        loaded = _read_toc_member(
+            archive,
+            names,
+            opf_dir,
+            href,
+            limit=min(_MAX_EPUB_XML_BYTES, remaining),
+        )
+        read_cache[key] = loaded
+        if loaded is not None:
+            total_bytes += len(loaded[1])
+        return loaded
+
     for href, _media_type, properties in manifest.values():
+        if candidate_items >= MAX_TOC_CANDIDATES:
+            break
         if "nav" not in properties.split():
             continue
-        loaded = _read_toc_member(archive, names, opf_dir, href)
+        candidate_items += 1
+        loaded = load(href)
         if loaded is None:
             continue
         member, data = loaded
-        entries = _nav_toc_entries(data, member, chapter_targets)
+        parse_key = (member.casefold(), "nav")
+        if parse_key not in parse_cache:
+            parse_cache[parse_key] = _nav_toc_entries(data, member, chapter_targets)
+        entries = parse_cache[parse_key]
         if entries:
             return entries
     ncx_candidates: list[str] = []
@@ -229,12 +281,18 @@ def _parse_epub_toc(
         for href, media_type, _properties in manifest.values()
         if media_type == "application/x-dtbncx+xml" and href not in ncx_candidates
     )
-    for href in ncx_candidates:
-        loaded = _read_toc_member(archive, names, opf_dir, href)
+    for href in ncx_candidates[:MAX_TOC_CANDIDATES]:
+        if candidate_items >= MAX_TOC_CANDIDATES:
+            break
+        candidate_items += 1
+        loaded = load(href)
         if loaded is None:
             continue
         member, data = loaded
-        entries = _ncx_toc_entries(data, member, chapter_targets)
+        parse_key = (member.casefold(), "ncx")
+        if parse_key not in parse_cache:
+            parse_cache[parse_key] = _ncx_toc_entries(data, member, chapter_targets)
+        entries = parse_cache[parse_key]
         if entries:
             return entries
     if len(chapters) > 1:

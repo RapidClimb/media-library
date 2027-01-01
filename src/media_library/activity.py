@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-import re
+import math
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -19,7 +19,8 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
-from .json_store import write_json_atomic
+from .errors import sanitize_error_detail
+from .json_store import preserve_unreadable_json, write_json_atomic
 from .tasks.jobs import JobEvent
 
 logger = logging.getLogger(__name__)
@@ -50,32 +51,6 @@ KIND_TITLE_KEYS: dict[str, str] = {
 }
 DEFAULT_TITLE_KEY = "activity.task.generic"
 RETRYABLE_KINDS = frozenset({"scan", "mixed_scan", "text_index", "fingerprints"})
-
-_MAX_ERROR_DETAIL = 160
-_URL_USERINFO_RE = re.compile(r"://[^/\s@]+@")
-_WINDOWS_PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\r\n\"'<>|]+")
-_UNC_PATH_RE = re.compile(r"\\\\[^\s\"'<>|]+")
-_POSIX_PATH_RE = re.compile(r"(?<![\w:])/(?:[^\s/\"'<>]+/)*[^\s/\"'<>]*")
-_CREDENTIAL_RE = re.compile(
-    r"(?i)(token|password|passwd|secret|api[_-]?key|authorization|cookie|session)"
-    r"\s*[=:]\s*[^\s,;]+"
-)
-
-
-def sanitize_error_detail(error: object | None) -> str:
-    """Strip paths and credential-looking values from a log/diagnostic excerpt."""
-    text = str(error or "").strip()
-    if not text:
-        return ""
-    text = _CREDENTIAL_RE.sub(r"\1=<redacted>", text)
-    text = _URL_USERINFO_RE.sub("://<redacted>@", text)
-    text = _WINDOWS_PATH_RE.sub("<path>", text)
-    text = _UNC_PATH_RE.sub("<path>", text)
-    text = _POSIX_PATH_RE.sub("<path>", text)
-    text = " ".join(text.split())
-    if len(text) > _MAX_ERROR_DETAIL:
-        text = text[: _MAX_ERROR_DETAIL - 1].rstrip() + "…"
-    return text
 
 
 def classify_activity_error(error: object | None) -> str:
@@ -134,6 +109,9 @@ def _coerce_number(value: object, default: int = 0) -> int:
     if isinstance(value, bool):
         return default
     if isinstance(value, (int, float)):
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                return default
         return max(0, int(value))
     if isinstance(value, str):
         try:
@@ -141,6 +119,16 @@ def _coerce_number(value: object, default: int = 0) -> int:
         except ValueError:
             return default
     return default
+
+
+def _finite_timestamp(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        timestamp = float(value)
+    except OverflowError:
+        return None
+    return timestamp if math.isfinite(timestamp) else None
 
 
 def _safe_title_args(value: object) -> dict[str, str | int | float | bool]:
@@ -151,6 +139,8 @@ def _safe_title_args(value: object) -> dict[str, str | int | float | bool]:
         if not isinstance(key, str):
             return {}
         if isinstance(item, (int, float, bool)):
+            if isinstance(item, float) and not math.isfinite(item):
+                return {}
             result[key] = item
         elif isinstance(item, str) and len(item) <= 64 and "/" not in item and "\\" not in item:
             result[key] = item
@@ -176,15 +166,19 @@ class ActivityRecord:
     can_retry: bool = False
 
     def __post_init__(self) -> None:
-        if self.status not in VALID_STATUSES:
+        if not isinstance(self.status, str) or self.status not in VALID_STATUSES:
             self.status = STATUS_FAILED
         self.title_args = _safe_title_args(self.title_args)
         self.done = _coerce_number(self.done)
         self.total = _coerce_number(self.total)
+        started_at = _finite_timestamp(self.started_at)
+        self.started_at = 0.0 if started_at is None else started_at
+        if self.finished_at is not None:
+            self.finished_at = _finite_timestamp(self.finished_at)
         # Progress messages can contain media titles or relative paths; they
         # are deliberately never kept on a record or written to activity.json.
         self.message = ""
-        if not self.error:
+        if not isinstance(self.error, str) or not self.error:
             self.error = ""
         elif self.error.startswith("activity.error."):
             pass
@@ -226,16 +220,17 @@ class ActivityRecord:
             return None
         if not isinstance(title_key, str) or not title_key:
             return None
-        if status not in VALID_STATUSES:
+        if not isinstance(status, str) or status not in VALID_STATUSES:
             return None
-        started_at = payload.get("started_at")
-        finished_at = payload.get("finished_at")
-        if not isinstance(started_at, (int, float)) or isinstance(started_at, bool):
+        started_at = _finite_timestamp(payload.get("started_at"))
+        if started_at is None:
             return None
-        if finished_at is not None and (
-            not isinstance(finished_at, (int, float)) or isinstance(finished_at, bool)
-        ):
-            return None
+        raw_finished_at = payload.get("finished_at")
+        finished_at: float | None = None
+        if raw_finished_at is not None:
+            finished_at = _finite_timestamp(raw_finished_at)
+            if finished_at is None:
+                return None
         title_args = _safe_title_args(payload.get("title_args", {}))
         error = payload.get("error", "")
         if not isinstance(error, str):
@@ -251,8 +246,8 @@ class ActivityRecord:
             done=_coerce_number(payload.get("done", 0)),
             total=_coerce_number(payload.get("total", 0)),
             message="",
-            started_at=float(started_at),
-            finished_at=None if finished_at is None else float(finished_at),
+            started_at=started_at,
+            finished_at=finished_at,
             error=error,
             can_cancel=bool(payload.get("can_cancel", False)),
             can_retry=bool(payload.get("can_retry", False)),
@@ -265,6 +260,8 @@ class ActivityStore:
     def __init__(self, path: Path | str) -> None:
         self._path = Path(path)
         self.last_error: str | None = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
 
     @property
     def path(self) -> Path:
@@ -272,35 +269,45 @@ class ActivityStore:
 
     def load(self) -> list[ActivityRecord]:
         self.last_error = None
+        self._unreadable = False
+        self._unreadable_error = "invalid"
         try:
             raw = self._path.read_text(encoding="utf-8")
             payload = json.loads(raw)
         except FileNotFoundError:
             return []
-        except (OSError, UnicodeDecodeError) as exc:
+        except OSError, UnicodeDecodeError:
             self.last_error = "read"
-            logger.warning("Could not read activity store %s: %s", self._path, exc)
+            self._unreadable = True
+            self._unreadable_error = "read"
+            logger.warning("Could not read activity store; starting with no activity history")
             return []
-        except json.JSONDecodeError as exc:
+        except json.JSONDecodeError:
             self.last_error = "invalid"
-            logger.warning("Ignoring corrupt activity store %s: %s", self._path, exc)
+            self._unreadable = True
+            logger.warning("Ignoring corrupt activity store; starting with no activity history")
             return []
         if not isinstance(payload, Mapping):
             self.last_error = "invalid"
-            logger.warning("Ignoring invalid activity store root in %s", self._path)
+            self._unreadable = True
+            logger.warning("Ignoring invalid activity store root")
             return []
-        if payload.get("schema") != ACTIVITY_SCHEMA_VERSION:
+        schema = payload.get("schema")
+        if (
+            isinstance(schema, bool)
+            or not isinstance(schema, int)
+            or schema != ACTIVITY_SCHEMA_VERSION
+        ):
             self.last_error = "version"
-            logger.warning(
-                "Ignoring activity store with unsupported schema %r in %s",
-                payload.get("schema"),
-                self._path,
-            )
+            self._unreadable = True
+            self._unreadable_error = "version"
+            logger.warning("Ignoring activity store with unsupported schema version")
             return []
         raw_records = payload.get("records")
         if not isinstance(raw_records, list):
             self.last_error = "invalid"
-            logger.warning("Ignoring activity store without a records list in %s", self._path)
+            self._unreadable = True
+            logger.warning("Ignoring activity store without a records list")
             return []
         records: list[ActivityRecord] = []
         dropped = 0
@@ -312,10 +319,22 @@ class ActivityStore:
             records.append(record)
         if dropped:
             self.last_error = "invalid"
-            logger.warning("Dropped %d invalid activity record(s) from %s", dropped, self._path)
+            self._unreadable = True
+            logger.warning("Dropped %d invalid activity record(s)", dropped)
         return records
 
     def save(self, records: Iterable[ActivityRecord]) -> bool:
+        if self._unreadable:
+            try:
+                preserve_unreadable_json(self._path)
+            except OSError as exc:
+                self.last_error = self._unreadable_error
+                logger.warning(
+                    "Could not preserve unreadable activity store; refusing to overwrite: %s", exc
+                )
+                return False
+            self._unreadable = False
+            self._unreadable_error = "invalid"
         self.last_error = None
         items = list(records)
         active = [record for record in items if record.is_active]

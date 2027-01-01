@@ -16,10 +16,14 @@ from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
+from .xml_budget import iter_xml_text_nodes, strip_angle_tags, strip_brace_tags
+
 MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024
 MAX_EPUB_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_EPUB_XML_BYTES = 2 * 1024 * 1024
 MAX_SOURCES_PER_ITEM = 300
+MAX_SUBTITLE_LINE_CHARS = 8_192
+MAX_SUBTITLE_CUE_CHARS = 32_768
 CHUNK_CHARS = 1600
 CHUNK_OVERLAP = 128
 
@@ -38,12 +42,8 @@ TEXT_SOURCE_EXTENSIONS: dict[str, str] = {
 }
 
 _TIMESTAMP_LINE = re.compile(r"-->")
-_CUE_TAG = re.compile(r"<[^>]+>")
-_ASS_OVERRIDE = re.compile(r"\{[^}]*\}")
-_MICRODVD_TAG = re.compile(r"\{[^}]*\}")
 _LRC_TIME = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 _LRC_HEADER = re.compile(r"^\[(ti|ar|al|by|offset|length|re|ve|au):(.*)\]$", re.IGNORECASE)
-_HTML_TAG = re.compile(r"<[^>]+>")
 
 
 class SourceTooLarge(Exception):
@@ -133,9 +133,13 @@ def chunk_text(text: str) -> list[str]:
     return [piece for piece, _offset in chunk_text_with_offsets(text)]
 
 
+def _iter_bounded_lines(text: str) -> list[str]:
+    """Split lines while capping each pathological line length."""
+    return [line[:MAX_SUBTITLE_LINE_CHARS] for line in text.splitlines()]
+
+
 def _strip_cue_line(line: str) -> str:
-    cleaned = _CUE_TAG.sub(" ", line)
-    cleaned = _ASS_OVERRIDE.sub(" ", cleaned)
+    cleaned = strip_brace_tags(strip_angle_tags(line))
     return " ".join(cleaned.split())
 
 
@@ -143,7 +147,7 @@ def _parse_timed_blocks(text: str) -> str:
     """Extract dialogue from SRT and WebVTT cue blocks."""
     blocks: list[list[str]] = []
     current: list[str] = []
-    for raw_line in text.splitlines():
+    for raw_line in _iter_bounded_lines(text):
         if raw_line.strip():
             current.append(raw_line.strip())
         elif current:
@@ -159,10 +163,19 @@ def _parse_timed_blocks(text: str) -> str:
         )
         if timestamp_index is None:
             continue
+        cue_chars = 0
         for cue_line in block[timestamp_index + 1 :]:
             cleaned = _strip_cue_line(cue_line)
+            if not cleaned:
+                continue
+            remaining = MAX_SUBTITLE_CUE_CHARS - cue_chars
+            if remaining <= 0:
+                break
+            if len(cleaned) > remaining:
+                cleaned = cleaned[:remaining]
             if cleaned:
                 lines.append(cleaned)
+                cue_chars += len(cleaned) + 1
     return "\n".join(lines)
 
 
@@ -170,7 +183,7 @@ def _parse_ass(text: str) -> str:
     in_events = False
     format_fields: list[str] = []
     lines: list[str] = []
-    for raw_line in text.splitlines():
+    for raw_line in _iter_bounded_lines(text):
         line = raw_line.strip()
         if not line:
             continue
@@ -194,7 +207,7 @@ def _parse_ass(text: str) -> str:
             parts = body.split(",", 9)
             body = parts[9] if len(parts) > 9 else parts[-1]
         body = body.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
-        body = _ASS_OVERRIDE.sub(" ", body)
+        body = strip_brace_tags(body)
         for segment in body.splitlines():
             cleaned = " ".join(segment.split())
             if cleaned:
@@ -204,8 +217,8 @@ def _parse_ass(text: str) -> str:
 
 def _parse_microdvd(text: str) -> str:
     lines: list[str] = []
-    for raw_line in text.splitlines():
-        cleaned = _MICRODVD_TAG.sub(" ", raw_line).replace("|", " ")
+    for raw_line in _iter_bounded_lines(text):
+        cleaned = strip_brace_tags(raw_line).replace("|", " ")
         cleaned = " ".join(cleaned.split())
         if cleaned:
             lines.append(cleaned)
@@ -215,7 +228,7 @@ def _parse_microdvd(text: str) -> str:
 def _parse_lrc(text: str) -> str:
     headers: list[str] = []
     lyrics: list[str] = []
-    for raw_line in text.splitlines():
+    for raw_line in _iter_bounded_lines(text):
         line = raw_line.strip()
         if not line:
             continue
@@ -227,8 +240,7 @@ def _parse_lrc(text: str) -> str:
             continue
         matches = list(_LRC_TIME.finditer(line))
         if matches:
-            lyric = _LRC_TIME.sub(" ", line)
-            lyric = re.sub(r"<[^>]+>", " ", lyric)
+            lyric = strip_angle_tags(_LRC_TIME.sub(" ", line))
             cleaned = " ".join(lyric.split())
             if cleaned:
                 lyrics.append(cleaned)
@@ -240,12 +252,15 @@ def _parse_lrc(text: str) -> str:
 
 
 def _parse_nfo(data: bytes, text: str) -> str:
+    root_text = ""
     try:
-        root = ET.fromstring(data)
+        for node in iter_xml_text_nodes(data):
+            if node.depth == 0:
+                root_text = node.flow_text
+        return " ".join(root_text.split())
     except ET.ParseError, ValueError:
-        plain = _HTML_TAG.sub(" ", text)
+        plain = strip_angle_tags(text)
         return html.unescape(plain)
-    return " ".join(" ".join(root.itertext()).split())
 
 
 class _XhtmlTextExtractor(HTMLParser):
@@ -496,6 +511,8 @@ __all__ = [
     "CHUNK_OVERLAP",
     "MAX_EPUB_ARCHIVE_BYTES",
     "MAX_SOURCES_PER_ITEM",
+    "MAX_SUBTITLE_CUE_CHARS",
+    "MAX_SUBTITLE_LINE_CHARS",
     "MAX_TEXT_FILE_BYTES",
     "SOURCE_KINDS",
     "SUBTITLE_EXTENSIONS",

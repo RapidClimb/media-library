@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from .categories import ACTION_LAUNCH_GAME, DEFAULT_CATEGORY_REGISTRY
 from .database import Database
 from .game_process import _INVALID_HANDLE_VALUE as _INVALID_HANDLE_VALUE
 from .game_process import (
@@ -715,6 +716,7 @@ class GameService:
 
 def is_game_launch_candidate(item: LibraryItem) -> bool:
     """A game folder can choose an executable; a top-level .exe launches itself."""
-    if item.category != "games":
+    spec = DEFAULT_CATEGORY_REGISTRY.find(item.category)
+    if spec is None or spec.action != ACTION_LAUNCH_GAME:
         return False
     return item.kind == "folder" or Path(item.name).suffix.casefold() == ".exe"

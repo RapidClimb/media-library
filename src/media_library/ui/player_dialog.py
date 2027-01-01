@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QWidget,
 )
@@ -205,6 +204,7 @@ class PlayerDialog(
         self._notice_timer.setSingleShot(True)
         self._notice_timer.setInterval(self.NOTICE_MS)
         self._notice_timer.timeout.connect(self._hide_notice)
+        self.register_cleanup(self._shutdown, name="player.shutdown")
         self._center_on_parent(parent)
 
     @property
@@ -447,11 +447,3 @@ class PlayerDialog(
                 engine.close()
             except Exception:
                 logger.exception("Error while closing embedded player")
-
-    def done(self, result: int) -> None:
-        self._shutdown()
-        super().done(result)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._shutdown()
-        super().closeEvent(event)

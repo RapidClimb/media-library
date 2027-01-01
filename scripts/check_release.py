@@ -166,6 +166,15 @@ _CURRENT_FACT_RULES: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ..
         ),
     ),
     (
+        "docs/STATUS.md",
+        "未发布开发线「当前开发基线」schema 行",
+        r"^- 当前开发基线：数据库 schema",
+        (
+            (r"数据库 schema\s+\*{0,2}v(\d+)\*{0,2}", "db_schema"),
+            (r"设置 schema\s+\*{0,2}v(\d+)\*{0,2}", "settings_schema"),
+        ),
+    ),
+    (
         "docs/architecture/ARCHITECTURE.md",
         "§7 | 数据库 / 设置 schema | 表格行",
         r"^\|\s*数据库 / 设置 schema\s*\|",

@@ -11,10 +11,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import tempfile
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from safe_removal import temporary_managed_dir  # noqa: E402
 
 
 def _best[T](repeat: int, function: Callable[[], T]) -> tuple[T, float]:
@@ -56,8 +62,9 @@ def _write_fixtures(home: Path, items: int) -> tuple[int, int]:
 
 
 def run_case(items: int, repeat: int = 3) -> dict[str, object]:
-    with tempfile.TemporaryDirectory(prefix="ml-bench-1170-", ignore_cleanup_errors=True) as tmp:
-        home = Path(tmp) / "home"
+    bench_root = Path(__file__).resolve().parent.parent / ".local" / "bench-v1170"
+    with temporary_managed_dir(bench_root, "run-") as tmp:
+        home = tmp / "home"
         from media_library.app import bootstrap
 
         context = bootstrap(home, console_log=False)

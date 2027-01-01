@@ -29,6 +29,23 @@ def test_dev_dependencies_pin_the_documented_checks() -> None:
     assert payload["tool"]["mypy"]["python_version"] == "3.14"
     assert any(entry.startswith("mypy==") for entry in dev)
     assert any(entry.startswith("coverage==") for entry in dev)
+    assert "pytest==9.2.0" in dev
+    assert "ruff==0.17.8" in dev
+
+
+def test_ci_fonts_are_pinned_to_commit_and_verified_by_sha256() -> None:
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "raw.githubusercontent.com/google/fonts/main/" not in workflow
+    step_name = "- name: Install open-source CJK fonts for layout audits"
+    start = workflow.index(step_name)
+    end = workflow.index("- name:", start + len(step_name))
+    block = workflow[start:end]
+    assert "2894aab31764f10f29c421bdfd2340d3b382d384" in block
+    assert "NotoSansSC%5Bwght%5D.ttf" in block
+    assert "NotoSansJP%5Bwght%5D.ttf" in block
+    assert "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da" in block
+    assert "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f" in block
+    assert "Get-FileHash" in block and "SHA256" in block
 
 
 def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None:
@@ -42,23 +59,45 @@ def test_ci_python_314_typecheck_coverage_and_frozen_smoke_are_aligned() -> None
     assert "scripts/check_release.py" in workflow
     assert "scripts/check_repo_hygiene.py" in workflow
     assert "- name: Repository hygiene" in workflow
-    assert "coverage run --branch" in workflow
+    assert "scripts/repo_metrics.py --check" in workflow
+    assert "- name: Repository metrics" in workflow
+    assert "scripts/run_test_shards.py" in workflow
     assert "scripts/coverage_trend.py coverage.json" in workflow
     assert "package-windows" in workflow
     assert "scripts/fetch_ci_libmpv.py" in workflow
     assert "packaging\\build.ps1" in workflow
     assert "frozen self-check" in workflow.lower()
     assert "self-check.json" in workflow
+    worker_step = workflow.index("- name: Frozen media worker IPC smoke")
+    assert worker_step > workflow.index("- name: Frozen --self-check smoke")
+    worker_block = workflow[worker_step:]
+    assert "scripts/verify_frozen_worker.py" in worker_block
+    assert "--exe .local\\ci-dist\\MediaLibrary\\MediaLibrary.exe" in worker_block
+    assert "--work-dir .local\\worker-verify\\ci" in worker_block
+    assert "if ($LASTEXITCODE -ne 0)" in worker_block
     coverage_start = workflow.index("- name: Run tests with coverage")
     coverage_end = workflow.index("- name: Upload coverage data", coverage_start)
     coverage_block = workflow[coverage_start:coverage_end]
-    assert "python -m coverage run --branch" in coverage_block
+    assert (
+        "python scripts/run_test_shards.py --workers 4 --coverage-json coverage.json"
+        in coverage_block
+    )
     assert "- name: Export coverage and check trend" in coverage_block
     # pytest is now its own step, so its non-zero exit cannot be overwritten by a
-    # successful coverage export. The remaining pwsh step still checks both commands.
+    # successful coverage export. Sharded tests already write coverage.json, so
+    # the trend step verifies that artifact directly and never re-exports it.
     trend_start = coverage_block.index("- name: Export coverage and check trend")
+    run_block = coverage_block[:trend_start]
+    assert "Get-ChildItem -LiteralPath .local\\test-shards" in run_block
+    assert "Get-Content -LiteralPath $_.FullName -Tail 120" in run_block
     trend_block = coverage_block[trend_start:]
-    assert trend_block.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 2
+    assert "python -m coverage json" not in trend_block
+    assert "Test-Path -LiteralPath coverage.json" in trend_block
+    assert (
+        "python scripts/coverage_trend.py coverage.json --baseline docs/coverage_baseline.json "
+        '--require-all-services --summary "$env:GITHUB_STEP_SUMMARY"' in trend_block
+    )
+    assert trend_block.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 1
     assert (PROJECT_ROOT / ".github" / "dependabot.yml").is_file()
     audit_workflow = (PROJECT_ROOT / ".github" / "workflows" / "security-audit.yml").read_text(
         encoding="utf-8"
@@ -162,6 +201,68 @@ def test_coverage_trend_reports_current_baseline_and_regressions(tmp_path: Path)
     assert module.load_baseline(new_baseline) == {"library.service": 85.0, "backup": 80.0}
 
 
+def test_coverage_trend_require_all_services_rejects_empty_or_partial_json(
+    tmp_path: Path, capsys
+) -> None:
+    module = _load_script("coverage_trend")
+    services = [service for service, _ in module.KEY_SERVICES]
+    full_payload = {
+        "files": {
+            f"src/media_library/{suffix}": {"summary": {"percent_covered": 90.0}}
+            for _, suffix in module.KEY_SERVICES
+        }
+    }
+    full_path = tmp_path / "full.json"
+    full_path.write_text(json.dumps(full_payload), encoding="utf-8")
+    missing_baseline = tmp_path / "missing-baseline.json"
+    assert (
+        module.main(
+            [
+                str(full_path),
+                "--baseline",
+                str(missing_baseline),
+                "--require-all-services",
+            ]
+        )
+        == 0
+    )
+
+    partial = json.loads(json.dumps(full_payload))
+    removed = next(iter(partial["files"]))
+    partial["files"].pop(removed)
+    partial_path = tmp_path / "partial.json"
+    partial_path.write_text(json.dumps(partial), encoding="utf-8")
+    assert (
+        module.main(
+            [
+                str(partial_path),
+                "--baseline",
+                str(missing_baseline),
+                "--require-all-services",
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "missing required services" in err
+    assert any(service in err for service in services)
+
+    empty_path = tmp_path / "empty.json"
+    empty_path.write_text(json.dumps({"files": {}}), encoding="utf-8")
+    assert (
+        module.main(
+            [
+                str(empty_path),
+                "--baseline",
+                str(missing_baseline),
+                "--require-all-services",
+            ]
+        )
+        == 2
+    )
+    assert "missing required services" in capsys.readouterr().err
+
+
 def test_fetch_ci_libmpv_picks_the_x64_lgpl_asset() -> None:
     module = _load_script("fetch_ci_libmpv")
     release = {
@@ -196,3 +297,41 @@ def test_coverage_script_runs_as_a_command(tmp_path: Path) -> None:
     )
     assert result.returncode == 0
     assert "library.service" in result.stdout
+
+
+def test_repo_metrics_generates_status_block_and_rejects_drift(tmp_path: Path) -> None:
+    module = _load_script("repo_metrics")
+    root = tmp_path / "repo"
+    (root / "src" / "media_library" / "ui").mkdir(parents=True)
+    (root / "src" / "media_library" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "src" / "media_library" / "ui" / "a.py").write_text("", encoding="utf-8")
+    (root / "src" / "media_library" / "ui" / "b.py").write_text("", encoding="utf-8")
+    (root / "src" / "media_library" / "ignored.txt").write_text("", encoding="utf-8")
+    tests = root / "tests"
+    tests.mkdir()
+    (tests / "test_a.py").write_text("", encoding="utf-8")
+    (tests / "test_b.py").write_text("", encoding="utf-8")
+    (tests / "helper.py").write_text("", encoding="utf-8")
+    status = root / "docs" / "STATUS.md"
+    status.parent.mkdir()
+    status.write_text(
+        "# Status\n\n<!-- repo-metrics:start -->\n- stale\n<!-- repo-metrics:end -->\n\nTail\n",
+        encoding="utf-8",
+    )
+
+    assert module.main(["--root", str(root), "--check"]) == 1
+    assert module.main(["--root", str(root), "--write"]) == 0
+    assert module.main(["--root", str(root), "--check"]) == 0
+    assert module.main(["--root", str(root), "--write"]) == 0
+
+    written = status.read_text(encoding="utf-8")
+    assert "- 源码 Python 文件：**3**（其中 `ui/`：**2**）" in written
+    assert "- `tests/test_*.py` 测试文件：**2**" in written
+    assert written.endswith("\n\nTail\n")
+    assert "stale" not in written
+    assert b"\r\n" not in status.read_bytes()
+
+
+def test_repo_metrics_block_in_current_status_is_current() -> None:
+    module = _load_script("repo_metrics")
+    assert module.main(["--root", str(PROJECT_ROOT), "--check"]) == 0

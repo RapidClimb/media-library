@@ -148,6 +148,7 @@ def _prepare_fact_tree(tmp_path: Path) -> Path:
         "docs/architecture/ARCHITECTURE.md",
         "docs/ROADMAP.md",
         "docs/architecture/DESIGN_SYSTEM.md",
+        "docs/STATUS.md",
         f"docs/releases/v{__version__}.md",
     ]
     for rel in rel_files:
@@ -175,6 +176,8 @@ def test_current_facts_validator_passes_and_reads_authoritative_values() -> None
     assert facts["settings_schema"] >= 1
     assert facts["locale_keys"] > 0
     assert module.check_current_facts(PROJECT_ROOT) == []
+    status = (PROJECT_ROOT / "docs" / "STATUS.md").read_text(encoding="utf-8")
+    assert "v25 忽略隐藏" not in status
 
 
 @pytest.mark.parametrize(
@@ -250,6 +253,20 @@ def test_current_facts_validator_passes_and_reads_authoritative_values() -> None
             "当前各 {n:,} keys",
             "当前各 {m:,} keys",
         ),
+        (
+            "docs/STATUS.md",
+            "- 当前开发基线：数据库 schema",
+            "db_schema",
+            "数据库 schema **v{n}**",
+            "数据库 schema **v{m}**",
+        ),
+        (
+            "docs/STATUS.md",
+            "- 当前开发基线：数据库 schema",
+            "settings_schema",
+            "设置 schema **v{n}**",
+            "设置 schema **v{m}**",
+        ),
     ],
     ids=[
         "contrib-db",
@@ -262,6 +279,8 @@ def test_current_facts_validator_passes_and_reads_authoritative_values() -> None
         "arch-db",
         "arch-settings",
         "arch-locale",
+        "status-db",
+        "status-settings",
     ],
 )
 def test_current_facts_validator_rejects_anchor_drift(
@@ -301,6 +320,7 @@ def test_current_facts_validator_ignores_history_exempts_files_and_requires_anch
         "docs/ROADMAP.md",
         "docs/architecture/DESIGN_SYSTEM.md",
         "docs/architecture/ARCHITECTURE.md",
+        "docs/STATUS.md",
     ):
         p = root / rel
         p.write_text(p.read_text(encoding="utf-8") + historical_block, encoding="utf-8")

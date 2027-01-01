@@ -129,6 +129,10 @@ def test_activity_store_tolerates_corruption_and_bad_versions(tmp_path: Path) ->
     path.write_text("{not json", encoding="utf-8")
     assert store.load() == []
     assert store.last_error == "invalid"
+    assert store.save([]) is True
+    backups = list(tmp_path.glob("activity.json.corrupt-*"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "{not json"
     path.write_text(json.dumps({"schema": 99, "records": []}), encoding="utf-8")
     assert store.load() == []
     assert store.last_error == "version"
@@ -295,7 +299,8 @@ class _FakeScanService:
         self.failure = failure
         self.started = threading.Event()
 
-    def scan(self, _categories):
+    def scan(self, _categories, *, is_cancelled=None):
+        del is_cancelled
         self.started.set()
         self.release.wait(timeout=4.0)
         raise self.failure

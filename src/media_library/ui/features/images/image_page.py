@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Signal
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
-    QHBoxLayout,
-    QLabel,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -25,7 +25,7 @@ from ....media_files import IMAGE_EXTENSIONS, MediaFile
 from ...collections_dialog import CollectionItemPickerDialog
 from ...dialog_base import fit_dialog_to_screen
 from ...dialog_utils import exec_and_release
-from ...endfield_polish import polish_endfield, set_text_tone
+from ...endfield_polish import polish_endfield
 from ...image_compare import (
     MAX_COMPARE_IMAGES,
     MIN_COMPARE_IMAGES,
@@ -34,7 +34,21 @@ from ...image_compare import (
 from ...image_viewer import ImageViewerDialog
 from ...motion import fade_in
 from ...paint_kit import SPACE_SCALE as S
+from ...service_contracts import TranslatorText
+from ...viewmodels import (
+    ImageBrowserViewModel,
+    ImageChromeState,
+    QueryListViewModel,
+)
 from ..common.card_page import LibraryCardsPage
+from ..common.error_presenter import ErrorPresenter
+from ..shell import (
+    AppShell,
+    ChromeModel,
+    QueryState,
+    ViewState,
+    view_state_from_chrome,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +73,7 @@ class ImageBrowserWidget(LibraryCardsPage):
         parent: QWidget | None = None,
         *,
         defer_load: bool = False,
+        chrome_shell_factory: Callable[[QWidget, TranslatorText], AppShell] | None = None,
     ) -> None:
         super().__init__(
             context,
@@ -76,55 +91,98 @@ class ImageBrowserWidget(LibraryCardsPage):
         self._image_roots: list[str] = []
         self._library_lookup_fresh = False
         self._root_hidden_count = 0
+        self._root_image_total = 0
+        self._root_query = ""
+        self._chrome_empty = True
+        self._chrome_shell_factory = chrome_shell_factory
+        self._browser_view_model = ImageBrowserViewModel()
+        self.list_state: QueryListViewModel[str] = QueryListViewModel()
+        self._view_generation = 0
         self._build_ui()
         if not defer_load:
             self.show_root()
 
+    def _default_chrome_shell(self, parent: QWidget, translator: TranslatorText) -> AppShell:
+        return AppShell(
+            parent,
+            translator=translator,
+            button_factory=QPushButton,
+            preferred_action_object_name="secondaryButton",
+            summary_tone="muted",
+            heading_object_name="imageBreadcrumb",
+            shell_object_name="imageNavBar",
+        )
+
     def _build_ui(self) -> None:
-        t = self._t
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(S["sm"])
-        self.nav_bar = QWidget(self)
-        self.nav_bar.setObjectName("imageNavBar")
-        bar = QHBoxLayout(self.nav_bar)
-        bar.setContentsMargins(0, 0, 0, 0)
-        bar.setSpacing(S["sm"])
-        self.back_button = QPushButton(t("image.page.back"), self)
-        self.back_button.setObjectName("secondaryButton")
-        self.back_button.clicked.connect(self.go_back)
-        bar.addWidget(self.back_button)
-        self.breadcrumb_label = QLabel(t("image.page.root_title"), self)
-        self.breadcrumb_label.setObjectName("imageBreadcrumb")
-        self.breadcrumb_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        bar.addWidget(self.breadcrumb_label)
-        bar.addStretch(1)
-        self.compare_button = QPushButton(t("compare.action"), self)
-        self.compare_button.setObjectName("secondaryButton")
-        self.compare_button.setEnabled(False)
-        self.compare_button.setToolTip(t("compare.action_need"))
-        self.compare_button.clicked.connect(self._open_compare)
-        self.compare_button.setVisible(False)
-        bar.addWidget(self.compare_button)
-        self.hidden_button = QPushButton("", self)
-        self.hidden_button.setObjectName("secondaryButton")
-        self.hidden_button.clicked.connect(self._show_hidden)
-        bar.addWidget(self.hidden_button)
-        self.add_button = QPushButton(t("image.page.add"), self)
-        self.add_button.setObjectName("secondaryButton")
-        self.add_button.clicked.connect(self._add_pictures)
-        bar.addWidget(self.add_button)
-        layout.addWidget(self.nav_bar)
-        self.summary_label = QLabel("", self)
-        set_text_tone(self.summary_label, "muted")
-        layout.addWidget(self.summary_label)
+        factory = self._chrome_shell_factory or self._default_chrome_shell
+        self._chrome_shell = factory(self, self._context.translator)
+        self._chrome_shell.actionTriggered.connect(self._handle_chrome_action)
+        layout.addWidget(self._chrome_shell)
         self._add_card_area(layout)
         self.grid.selectionModel().currentChanged.connect(self._on_grid_current_changed)
         self.grid.selectionModel().selectionChanged.connect(self._on_grid_selection_changed)
+        self._render_chrome()
+        self.nav_bar = self._chrome_shell
+        self.back_button = self._chrome_shell.button("back")
+        self.breadcrumb_label = self._chrome_shell.heading_label
+        self.compare_button = self._chrome_shell.button("compare")
+        self.hidden_button = self._chrome_shell.button("hidden")
+        self.add_button = self._chrome_shell.button("add")
+        self.summary_label = self._chrome_shell.summary_label
 
     # Catalog lookup uses named placeholders instead of QObject.tr's positional signature.
     def tr(self, key: str, **kwargs) -> str:  # type: ignore[override]
         return self._context.translator.tr(key, **kwargs)
+
+    @property
+    def chrome_shell(self) -> AppShell:
+        return self._chrome_shell
+
+    @property
+    def chrome_model(self) -> ChromeModel:
+        return self._chrome_model
+
+    def view_snapshot(self) -> ChromeModel:
+        return self._chrome_model
+
+    def view_state(self) -> ViewState:
+        """Return the stable page state contract (U8); widgets stay private."""
+        query = (
+            QueryState(search=self._root_query, view_mode="cards")
+            if not self._album_stack
+            else None
+        )
+        return view_state_from_chrome(
+            self._chrome_model,
+            generation=self._view_generation,
+            query=query,
+            translate=self.tr,
+        )
+
+    def apply_theme(self) -> None:
+        self._chrome_shell.apply_theme()
+
+    def dispose(self) -> None:
+        self._chrome_shell.dispose()
+
+    def retranslate(self) -> None:
+        self._render_chrome()
+        if self._chrome_empty:
+            if self._album_stack:
+                self._set_empty("image.page.empty_album_title", "image.page.empty_album")
+            else:
+                query = self._root_query.strip()
+                if query:
+                    self._set_empty(
+                        "image.page.empty_search_title",
+                        "image.page.empty_search",
+                        query=query,
+                    )
+                else:
+                    self._set_empty("image.page.empty_title", "image.page.empty")
 
     def _set_empty(self, title_key: str, description_key: str, **kwargs) -> None:
         self.empty_title.setText(self.tr(title_key))
@@ -132,57 +190,87 @@ class ImageBrowserWidget(LibraryCardsPage):
         self.empty_state.setVisible(True)
 
     # ------------------------------------------------------------------ state
+    def _selection_keys(self) -> tuple[str, ...]:
+        key = self.current_card_key()
+        return (key,) if key is not None else ()
+
     def show_root(self, query: str = "") -> None:
         self._album_stack.clear()
         self._view = None
-        self._render_root(query)
+        generation = self.list_state.request(query, preserve_keys=self._selection_keys())
+        self._render_root(query, generation)
 
     def show_collection(self, collection_id: int) -> None:
         view = self._service.open_collection(collection_id)
         self._album_stack = [view]
         self._view = view
-        self._render_album()
+        generation = self.list_state.request(preserve_keys=self._selection_keys())
+        self._render_album(generation)
 
     def show_folder(self, folder_path: str | Path, title: str | None = None) -> None:
         view = self._service.open_folder(folder_path, title=title)
         self._album_stack = [view]
         self._view = view
-        self._render_album()
+        generation = self.list_state.request(preserve_keys=self._selection_keys())
+        self._render_album(generation)
 
     def refresh(self, query: str = "") -> None:
+        generation = self.list_state.request(query, preserve_keys=self._selection_keys())
         if self._album_stack:
             current = self._album_stack[-1]
             if current.ref.kind == "collection" and current.ref.collection_id is not None:
                 try:
                     self._album_stack[-1] = self._service.open_collection(current.ref.collection_id)
                     self._view = self._album_stack[-1]
-                    self._render_album()
+                    self._render_album(generation)
                     return
                 except Exception:
                     logger.exception("Could not refresh image collection")
+                    if generation is not None:
+                        self.list_state.fail(generation, "Could not refresh image collection")
             elif current.ref.kind == "folder" and current.ref.path:
                 try:
                     self._album_stack[-1] = self._service.open_folder(
                         current.ref.path, title=current.title
                     )
                     self._view = self._album_stack[-1]
-                    self._render_album()
+                    self._render_album(generation)
                     return
                 except Exception:
                     logger.exception("Could not refresh image folder")
-        self.show_root(query)
+                    if generation is not None:
+                        self.list_state.fail(generation, "Could not refresh image folder")
+        self._album_stack.clear()
+        self._view = None
+        fallback = self.list_state.request(query, preserve_keys=self._selection_keys())
+        self._render_root(query, fallback)
 
     def go_back(self) -> None:
         if len(self._album_stack) > 1:
             self._album_stack.pop()
             self._view = self._album_stack[-1]
-            self._render_album()
+            generation = self.list_state.request(preserve_keys=self._selection_keys())
+            self._render_album(generation)
         else:
             self.show_root()
 
     @property
     def current_album(self) -> AlbumView | None:
         return self._view
+
+    @property
+    def card_keys(self) -> tuple[str, ...]:
+        """Public stable keys of the cards currently shown in the grid."""
+        return tuple(self._grid_row_keys)
+
+    @property
+    def card_titles(self) -> tuple[str, ...]:
+        """Public titles of the items currently shown in the grid."""
+        return tuple(item.title for item in self._grid_model.items())
+
+    def activate_card(self, key: str) -> None:
+        """Activate the card for ``key`` using public stable key routing."""
+        self._activate_card(key)
 
     def _on_grid_current_changed(self, current: QModelIndex, previous: QModelIndex) -> None:
         del previous
@@ -313,7 +401,7 @@ class ImageBrowserWidget(LibraryCardsPage):
             logger.exception("Could not read hidden image count")
             return 0
 
-    def _render_root(self, query: str = "") -> None:
+    def _render_root(self, query: str = "", generation: int | None = None) -> None:
         t = self.tr
         # Detail lookup is only needed once a card is selected.  Loading every
         # image row here doubled the DB work on each root/album render.
@@ -352,24 +440,15 @@ class ImageBrowserWidget(LibraryCardsPage):
                 )
             )
             keys.append(entry.entry_id)
-        self._set_grid_items(items, keys)
-        self.back_button.setVisible(False)
-        self.breadcrumb_label.setVisible(False)
-        self.breadcrumb_label.setText(t("image.page.root_title"))
-        self.add_button.setVisible(False)
-        hidden = self._hidden_count()
-        self._root_hidden_count = hidden
-        self.hidden_button.setVisible(hidden > 0)
-        self.hidden_button.setText(t("image.page.hidden", count=hidden))
-        self.nav_bar.setVisible(hidden > 0)
-        image_total = sum(
+        self._root_hidden_count = self._hidden_count()
+        self._root_image_total = sum(
             entry.image_count for entry in entries if entry.kind in ("image", "image_folder")
         )
-        self.summary_label.setText(t("image.page.root_summary", count=image_total))
-        self.summary_label.setVisible(False)
+        self._root_query = query
+        self._chrome_empty = not items
+        self._set_grid_items(items, keys)
         self.grid.setVisible(bool(items))
         self.empty_state.setVisible(not items)
-        self._update_compare_button()
         if not items:
             if text:
                 self._set_empty(
@@ -379,8 +458,14 @@ class ImageBrowserWidget(LibraryCardsPage):
                 )
             else:
                 self._set_empty("image.page.empty_title", "image.page.empty")
+        if generation is not None:
+            self.list_state.apply_result(generation, keys, total=len(items))
+            restored = self.list_state.selected_keys
+            if restored and restored[0] in self._grid_row_index:
+                self.select_card(str(restored[0]))
+        self._render_chrome()
 
-    def _render_album(self) -> None:
+    def _render_album(self, generation: int | None = None) -> None:
         t = self.tr
         self._library_lookup_fresh = False
         view = self._album_stack[-1]
@@ -426,31 +511,18 @@ class ImageBrowserWidget(LibraryCardsPage):
             )
             keys.append(f"image:{image.path}")
             index += 1
+        self._chrome_empty = not items
         self._set_grid_items(items, keys)
-        self.back_button.setVisible(True)
-        self.nav_bar.setVisible(True)
-        self.breadcrumb_label.setVisible(True)
-        names = [item.title for item in self._album_stack]
-        self.breadcrumb_label.setText(" / ".join([t("image.page.root_title"), *names]))
-        is_collection = view.ref.kind == "collection"
-        self.add_button.setVisible(is_collection)
-        self.add_button.setEnabled(is_collection)
-        self.hidden_button.setVisible(False)
-        total_folders = sum(folder.image_count for folder in view.folders)
-        total_images = len(view.images) + total_folders
-        self.summary_label.setText(
-            t(
-                "image.page.album_summary",
-                images=total_images,
-                folders=len(view.folders),
-            )
-        )
-        self.summary_label.setVisible(True)
         self.grid.setVisible(bool(items))
         self.empty_state.setVisible(not items)
-        self._update_compare_button()
         if not items:
             self._set_empty("image.page.empty_album_title", "image.page.empty_album")
+        if generation is not None:
+            self.list_state.apply_result(generation, keys, total=len(items))
+        self._render_chrome()
+        restored = self.list_state.selected_keys
+        if restored and restored[0] in self._grid_row_index:
+            self.select_card(str(restored[0]))
         fade_in(self.grid)
 
     # ------------------------------------------------------------------ actions
@@ -469,7 +541,12 @@ class ImageBrowserWidget(LibraryCardsPage):
                     self.show_folder(entry.folder_path, title=entry.title)
             except Exception as exc:
                 logger.exception("Could not open image album")
-                QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+                ErrorPresenter(self.tr).present(
+                    exc,
+                    parent=self,
+                    title=self.tr("image.page.error_title"),
+                    retry=partial(self._activate_card, key),
+                )
             return
         view = self._album_stack[-1]
         if key.startswith("folder:"):
@@ -483,7 +560,12 @@ class ImageBrowserWidget(LibraryCardsPage):
                 self._render_album()
             except Exception as exc:
                 logger.exception("Could not open image folder")
-                QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+                ErrorPresenter(self.tr).present(
+                    exc,
+                    parent=self,
+                    title=self.tr("image.page.error_title"),
+                    retry=partial(self._activate_card, key),
+                )
             return
         if key.startswith("image:"):
             path = key[len("image:") :]
@@ -524,19 +606,66 @@ class ImageBrowserWidget(LibraryCardsPage):
             files.append(MediaFile(path=path, relative_path=entry.description or path.name))
         return files
 
-    def _update_compare_button(self) -> None:
-        files = self._selected_compare_files()
-        count = len(files)
-        enabled = MIN_COMPARE_IMAGES <= count <= MAX_COMPARE_IMAGES
-        self.compare_button.setEnabled(enabled)
-        self.compare_button.setToolTip(
-            self.tr("compare.action_tooltip") if enabled else self.tr("compare.action_need")
+    def _selected_row_keys(self) -> tuple[str, ...]:
+        selection = self.grid.selectionModel()
+        if selection is None:
+            return ()
+        rows = sorted({index.row() for index in selection.selectedIndexes()})
+        return tuple(
+            self._grid_row_keys[row] for row in rows if 0 <= row < len(self._grid_row_keys)
         )
-        if self._album_stack:
-            self.compare_button.setVisible(True)
+
+    def _render_chrome(self) -> None:
+        album_mode = bool(self._album_stack)
+        view = self._album_stack[-1] if album_mode else None
+        selection = self._selected_row_keys()
+        files = self._selected_compare_files()
+        if album_mode:
+            assert view is not None
+            album_images = len(view.images) + sum(folder.image_count for folder in view.folders)
+            state = ImageChromeState(
+                album_mode=True,
+                album_titles=tuple(item.title for item in self._album_stack),
+                is_collection=view.ref.kind == "collection",
+                album_images=album_images,
+                album_folders=len(view.folders),
+                root_hidden_count=self._root_hidden_count,
+                root_image_total=self._root_image_total,
+                compare_count=len(files),
+                empty=self._chrome_empty,
+                selection=selection,
+            )
         else:
-            self.compare_button.setVisible(count >= MIN_COMPARE_IMAGES)
-            self.nav_bar.setVisible(self._root_hidden_count > 0 or count >= MIN_COMPARE_IMAGES)
+            state = ImageChromeState(
+                album_mode=False,
+                root_hidden_count=self._root_hidden_count,
+                root_image_total=self._root_image_total,
+                compare_count=len(files),
+                empty=self._chrome_empty,
+                selection=selection,
+            )
+        model = self._browser_view_model.build_model(
+            state,
+            self.tr,
+            min_compare=MIN_COMPARE_IMAGES,
+            max_compare=MAX_COMPARE_IMAGES,
+        )
+        self._chrome_model = model
+        self._view_generation = self._browser_view_model.generation
+        self._chrome_shell.render_model(model)
+
+    def _handle_chrome_action(self, action_id: str) -> None:
+        if action_id == "back":
+            self.go_back()
+        elif action_id == "compare":
+            self._open_compare()
+        elif action_id == "hidden":
+            self._show_hidden()
+        elif action_id == "add":
+            self._add_pictures()
+
+    def _update_compare_button(self) -> None:
+        self._render_chrome()
 
     def _open_compare(self) -> None:
         files = self._selected_compare_files()
@@ -551,7 +680,12 @@ class ImageBrowserWidget(LibraryCardsPage):
         try:
             view = self._service.open_entry(entry)
         except Exception as exc:
-            QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+            ErrorPresenter(self.tr).present(
+                exc,
+                parent=self,
+                title=self.tr("image.page.error_title"),
+                retry=lambda: self._open_single_entry(entry),
+            )
             return
         self._show_viewer(view, entry.folder_path)
 
@@ -633,8 +767,8 @@ class ImageBrowserWidget(LibraryCardsPage):
                 allowed_item_ids=candidates,
                 description_override=description,
             )
-            exec_and_release(picker)
-            selected = picker.selected_item_ids()
+            accepted = exec_and_release(picker) == QDialog.DialogCode.Accepted
+            selected = picker.selected_item_ids() if accepted else []
             if not selected:
                 return
             added = self._context.collections.add_items(collection_id, selected)
@@ -643,7 +777,12 @@ class ImageBrowserWidget(LibraryCardsPage):
             self.refresh()
         except Exception as exc:
             logger.exception("Could not add pictures to collection")
-            QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+            ErrorPresenter(self.tr).present(
+                exc,
+                parent=self,
+                title=self.tr("image.page.error_title"),
+                retry=self._add_pictures,
+            )
 
     def _show_hidden(self) -> None:
         try:
@@ -656,7 +795,12 @@ class ImageBrowserWidget(LibraryCardsPage):
         except Exception as exc:
             logger.exception("Could not list hidden images")
             titles = []
-            QMessageBox.warning(self, self.tr("image.page.error_title"), str(exc))
+            ErrorPresenter(self.tr).present(
+                exc,
+                parent=self,
+                title=self.tr("image.page.error_title"),
+                retry=self._show_hidden,
+            )
         body = "\n".join(f"• {title}" for title in titles) or self.tr("image.page.hidden_empty")
         QMessageBox.information(
             self,

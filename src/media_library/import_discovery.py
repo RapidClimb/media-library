@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Callable
 from pathlib import Path
 
+from .filesystem import entry_stat
 from .import_models import (
     _HELPER_EXE_NAMES,
     _HELPER_EXE_PREFIXES,
@@ -78,17 +80,13 @@ def _scan_entries(directory: Path) -> list[os.DirEntry]:
 
 
 def _entry_is_dir(entry: os.DirEntry) -> bool:
-    try:
-        return entry.is_dir()
-    except OSError:
-        return False
+    info = entry_stat(entry)
+    return info is not None and stat.S_ISDIR(info.st_mode)
 
 
 def _entry_is_file(entry: os.DirEntry) -> bool:
-    try:
-        return entry.is_file()
-    except OSError:
-        return False
+    info = entry_stat(entry)
+    return info is not None and stat.S_ISREG(info.st_mode)
 
 
 # --------------------------------------------------------------------------- engine detection

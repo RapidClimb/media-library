@@ -225,6 +225,7 @@ class UnavailableService:
                     f"""
                     SELECT COUNT(*) AS count FROM library_items
                     WHERE root_id IN ({placeholders})
+                      AND is_ignored = 0
                       AND {missing_item_predicate()}
                     """,
                     online_ids,
@@ -244,7 +245,8 @@ class UnavailableService:
             return 0
         placeholders = ", ".join("?" for _ in root_ids)
         row = connection.execute(
-            f"SELECT COUNT(*) AS count FROM library_items WHERE root_id IN ({placeholders})",
+            f"SELECT COUNT(*) AS count FROM library_items WHERE root_id IN ({placeholders}) "
+            "AND is_ignored = 0",
             tuple(root_ids),
         ).fetchone()
         return int(row["count"] or 0) if row is not None else 0
@@ -371,7 +373,7 @@ class UnavailableService:
             connection.execute(
                 f"""
                 SELECT * FROM library_items
-                WHERE root_id IN ({placeholders})
+                WHERE root_id IN ({placeholders}) AND is_ignored = 0
                 ORDER BY category, relative_path COLLATE NOCASE, id
                 """,
                 tuple(root_ids),
@@ -389,6 +391,7 @@ class UnavailableService:
                 f"""
                 SELECT * FROM library_items
                 WHERE root_id IN ({placeholders})
+                  AND is_ignored = 0
                   AND {missing_item_predicate()}
                 ORDER BY category, relative_path COLLATE NOCASE, id
                 """,

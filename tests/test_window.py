@@ -6,12 +6,14 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QLabel, QMessageBox, QScrollArea
+from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox, QScrollArea
 
 from media_library import __version__
 from media_library.app import bootstrap
-from media_library.settings import TMDB_CREDENTIAL_NAME, SettingsStore
+from media_library.credentials import MemoryCredentialStore
+from media_library.settings import PROXY_CREDENTIAL_NAME, TMDB_CREDENTIAL_NAME, SettingsStore
 from media_library.ui.dialog_scaffold import WrappedLabel
+from media_library.ui.features.common.error_presenter import ErrorAction, ErrorPresenter
 from media_library.ui.main_window import ALL_VIEW, MIXED_VIEW, NAV_ENTRIES, MainWindow
 from media_library.ui.paint_kit import TYPE_SCALE
 from media_library.ui.settings_dialog import SettingsDialog
@@ -291,41 +293,45 @@ def test_language_save_failure_keeps_previous_language(
     monkeypatch, qapp, window: MainWindow
 ) -> None:
     warnings: list[str] = []
+
+    def fake_present(_self, error, **kwargs):
+        del kwargs
+        warnings.append(error.message_key)
+        return ErrorAction.NONE
+
     monkeypatch.setattr(
         window._settings_store,
         "save",
         lambda _settings: (_ for _ in ()).throw(OSError("read only")),
     )
-    monkeypatch.setattr(
-        QMessageBox,
-        "warning",
-        lambda *args, **kwargs: warnings.append(args[2]),
-    )
+    monkeypatch.setattr(ErrorPresenter, "present", fake_present)
 
     assert window.set_language("en") is False
     qapp.processEvents()
 
     assert window._translator.language == "zh_CN"
     assert window.findChild(QLabel, "pageTitle").text() == "全部馆藏"
-    assert warnings == ["无法把界面语言保存到本机。请检查安装目录是否可写。"]
+    assert warnings == ["error.save_settings"]
 
 
 def test_theme_save_failure_keeps_previous_theme(monkeypatch, qapp, window: MainWindow) -> None:
     warnings: list[str] = []
+
+    def fake_present(_self, error, **kwargs):
+        del kwargs
+        warnings.append(error.message_key)
+        return ErrorAction.NONE
+
     monkeypatch.setattr(
         window._settings_store,
         "save",
         lambda _settings: (_ for _ in ()).throw(OSError("read only")),
     )
-    monkeypatch.setattr(
-        QMessageBox,
-        "warning",
-        lambda *args, **kwargs: warnings.append(args[2]),
-    )
+    monkeypatch.setattr(ErrorPresenter, "present", fake_present)
     assert window.set_theme("dark") is False
     assert active_theme() == "default"
     assert window._settings.theme == "default"
-    assert warnings == ["无法把外观设置保存到本机。请检查安装目录是否可写。"]
+    assert warnings == ["error.save_theme"]
 
 
 def test_network_apply_failure_rolls_back_saved_settings(
@@ -433,6 +439,56 @@ def test_settings_dialog_network_section_saves_and_tests_connection(
         window.set_network_settings("system", "")
 
 
+def test_settings_dialog_proxy_credentials_are_not_echoed_or_persisted(
+    qapp, window: MainWindow, tmp_path: Path
+) -> None:
+    memory = MemoryCredentialStore()
+    store = SettingsStore(tmp_path / "home" / "data" / "config.json", credential_store=memory)
+    window._context.settings_store = store
+    window._settings_ctl.store = store
+    try:
+        assert (
+            window.set_network_settings(
+                "custom",
+                "http://proxy.local:8080",
+                proxy_username="alice",
+                proxy_password="hunter2",
+            )
+            is True
+        )
+        saved_path = tmp_path / "home" / "data" / "config.json"
+        saved_text = saved_path.read_text(encoding="utf-8")
+        assert "hunter2" not in saved_text
+        assert "alice" not in saved_text
+        assert memory.get(PROXY_CREDENTIAL_NAME) is not None
+
+        dialog = SettingsDialog(window._context, window)
+        try:
+            assert dialog._proxy_url_edit.text() == "http://proxy.local:8080"
+            assert dialog._proxy_username_edit.text() == "alice"
+            assert dialog._proxy_password_edit.text() == ""
+            assert dialog._proxy_password_edit.echoMode() == QLineEdit.EchoMode.Password
+
+            dialog._proxy_password_edit.setText("new-secret")
+            dialog._on_save_network_clicked()
+            qapp.processEvents()
+            saved_text = saved_path.read_text(encoding="utf-8")
+            assert "new-secret" not in saved_text
+            assert "hunter2" not in saved_text
+            stored = memory.get(PROXY_CREDENTIAL_NAME) or ""
+            assert "new-secret" in stored
+            assert window._settings.runtime_proxy_url() == (
+                "http://alice:new-secret@proxy.local:8080"
+            )
+            assert dialog._proxy_password_edit.text() == ""
+        finally:
+            dialog.close()
+            qapp.processEvents()
+    finally:
+        window.set_network_settings("system", "")
+        assert memory.get(PROXY_CREDENTIAL_NAME) is None
+
+
 def test_settings_dialog_storage_backup_export_and_restore(
     qapp, window: MainWindow, tmp_path: Path, monkeypatch
 ) -> None:
@@ -483,7 +539,7 @@ def test_settings_about_version_summary_and_guide_dialog(
         qapp.processEvents()
         assert f"版本 v{__version__}" in dialog._about_version_label.text()
         assert "GPL-3.0-only" in dialog._about_version_label.text()
-        assert "数据库 schema v25" in dialog._about_summary_label.text()
+        assert "数据库 schema v26" in dialog._about_summary_label.text()
         assert "设置 schema v13" in dialog._about_summary_label.text()
         assert dialog._guide_button.text() == "打开软件功能与使用指南"
         assert dialog.findChild(QScrollArea, "settingsScroll") is not None

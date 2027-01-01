@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from .endfield import endfield_tokens, token_color
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .paint_kit import (
     button_caret_extra,
     button_font,
@@ -59,10 +60,6 @@ def _tok(widget: QWidget | None, key: str) -> str:
 
 def endfield_palette(theme: str | None = None) -> QPalette:
     """Build a complete light or dark palette for the Endfield tokens."""
-    if theme not in {"default", "dark"}:
-        from .theme import active_theme
-
-        theme = active_theme()
     t = endfield_tokens(theme)
     pal = QPalette()
     group = QPalette.ColorGroup
@@ -335,7 +332,7 @@ class EndfieldStyle(QProxyStyle):
         if radio:
             path = _cut_path(rect, 0.0)
         else:
-            path = _cut_path(rect, 3.0)
+            path = _cut_path(rect, LAYOUT.cut_chip)
         painter.fillPath(path, QColor(fill))
         painter.setPen(QPen(QColor(border), 1.0))
         painter.drawPath(path)
@@ -383,7 +380,7 @@ class EndfieldStyle(QProxyStyle):
         rect = QRectF(option.rect)
         painter.fillRect(option.rect, QColor(_tok(widget, "chip")))
         if selected:
-            bar_width = min(4.0, rect.width())
+            bar_width = min(float(LAYOUT.active_bar_width), rect.width())
             painter.fillRect(
                 QRectF(rect.left(), rect.top(), bar_width, rect.height()),
                 QColor(_tok(widget, "trace")),
@@ -509,9 +506,9 @@ class EndfieldStyle(QProxyStyle):
             if opt.checked:
                 fill = _tok(widget, "signal")
                 border = _tok(widget, "on_signal" if active else "signal")
-                painter.fillPath(_cut_path(box, 3.0), QColor(fill))
+                painter.fillPath(_cut_path(box, LAYOUT.cut_chip), QColor(fill))
                 painter.setPen(QPen(QColor(border), 1.0))
-                painter.drawPath(_cut_path(box, 3.0))
+                painter.drawPath(_cut_path(box, LAYOUT.cut_chip))
                 painter.setPen(QPen(QColor(_tok(widget, "on_signal")), 1.8))
                 painter.drawLine(
                     QLine(
@@ -531,7 +528,7 @@ class EndfieldStyle(QProxyStyle):
                 )
             else:
                 painter.setPen(QPen(QColor(_tok(widget, "on_signal" if active else "ink2")), 1.0))
-                painter.drawPath(_cut_path(box, 3.0))
+                painter.drawPath(_cut_path(box, LAYOUT.cut_chip))
 
         x = rect.left() + 40.0
         if opt.maxIconWidth > 0 and not opt.icon.isNull():
@@ -675,13 +672,7 @@ class EndfieldStyle(QProxyStyle):
         flashing = bool(widget.property("activityFlash")) if widget is not None else False
         if not enabled:
             bg, fg, border = _tok(widget, "chip"), _tok(widget, "ink2"), _tok(widget, "rule")
-        elif flashing:
-            bg, fg, border = (
-                _tok(widget, "signal"),
-                _tok(widget, "on_signal"),
-                _tok(widget, "signal"),
-            )
-        elif checked or hovered:
+        elif flashing or checked or hovered:
             bg, fg, border = (
                 _tok(widget, "signal"),
                 _tok(widget, "on_signal"),
@@ -692,7 +683,7 @@ class EndfieldStyle(QProxyStyle):
         else:
             bg, fg, border = _tok(widget, "chip"), _tok(widget, "ink"), _tok(widget, "rule")
         rect = QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = _cut_path(rect, 7.0, corner="bottom-right")
+        path = _cut_path(rect, LAYOUT.cut_control, corner="bottom-right")
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillPath(path, QColor(bg))
@@ -706,7 +697,7 @@ class EndfieldStyle(QProxyStyle):
         if self._state(option, state.State_HasFocus):
             # Reuse the painted foreground so the keyline stays legible on
             # every fill: chip, ink (primary/pressed) and signal (hover/checked).
-            draw_focus_keyline(painter, rect, cut=7.0, color=QColor(fg))
+            draw_focus_keyline(painter, rect, cut=LAYOUT.cut_control, color=QColor(fg))
         painter.restore()
 
     def _draw_progress(
@@ -833,7 +824,7 @@ class EndfieldStyle(QProxyStyle):
             draw_focus_keyline(
                 painter,
                 QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5),
-                cut=7.0,
+                cut=LAYOUT.cut_control,
                 color=QColor(_tok(widget, "trace")),
             )
         painter.restore()
@@ -936,7 +927,7 @@ class EndfieldStyle(QProxyStyle):
             draw_focus_keyline(
                 painter,
                 QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5),
-                cut=7.0,
+                cut=LAYOUT.cut_control,
                 color=QColor(_tok(widget, "trace")),
             )
         painter.restore()

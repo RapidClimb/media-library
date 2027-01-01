@@ -7,7 +7,7 @@ keyboard paging.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QKeyEvent,
@@ -140,6 +140,11 @@ class ReaderTextViewMixin(ReaderViewMixinBase):
         self._update_setting_buttons()
         self._apply_font()
         self._load_chapter()
+        if self._pending_text_char is not None and self.isVisible() and not self._restore_scheduled:
+            # Async load finishes after showEvent, so queue the saved-position
+            # restore here when the dialog is already on screen.
+            self._restore_scheduled = True
+            QTimer.singleShot(0, self._restore_text_position)
 
     def _load_chapter(self) -> None:
         content = self._content

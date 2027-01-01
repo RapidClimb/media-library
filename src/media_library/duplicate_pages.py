@@ -11,8 +11,8 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import math
 import os
-import warnings
 import zipfile
 import zlib
 from collections.abc import Callable, Sequence
@@ -22,10 +22,15 @@ from typing import cast
 
 from PIL import Image, ImageStat, UnidentifiedImageError
 
+from .image_decode import ImageTooLargeError, open_image_bounded
 from .image_plugins import register_image_plugins
 from .library import LibraryService
 from .media_files import IMAGE_EXTENSIONS
 from .path_identity import extension_key, natural_key
+from .pdf_issue import ISSUE_ENCRYPTED as ISSUE_ENCRYPTED
+from .pdf_issue import ISSUE_UNREADABLE as ISSUE_UNREADABLE
+from .pdf_issue import _FileIssue as _FileIssue
+from .pdf_issue import _pdf_contains_encrypt_marker as _pdf_contains_encrypt_marker
 from .reader import COMIC_EXTENSIONS, PDF_EXTENSIONS, discover_readable_files
 
 logger = logging.getLogger(__name__)
@@ -35,11 +40,9 @@ PAGE_FORMAT_PDF = "pdf"
 
 ISSUE_CORRUPT = "corrupt"
 ISSUE_EMPTY = "empty"
-ISSUE_ENCRYPTED = "encrypted"
 ISSUE_LIMIT = "limit"
 ISSUE_TOO_LARGE = "too_large"
 ISSUE_UNAVAILABLE = "unavailable"
-ISSUE_UNREADABLE = "unreadable"
 
 THUMB_SIZE = 16
 HASH_SIZE = 8
@@ -59,6 +62,26 @@ class PageScanLimits:
     max_entry_bytes: int = 32 * 1024 * 1024
     max_total_uncompressed_bytes: int = 512 * 1024 * 1024
     max_image_pixels: int = 48_000_000
+
+
+def _page_scan_limits_payload(limits: PageScanLimits) -> dict[str, int]:
+    """Serialize scan limits for the W1 worker boundary."""
+    return {
+        "max_file_bytes": int(limits.max_file_bytes),
+        "max_pages_per_file": int(limits.max_pages_per_file),
+        "max_archive_entries": int(limits.max_archive_entries),
+        "max_entry_bytes": int(limits.max_entry_bytes),
+        "max_total_uncompressed_bytes": int(limits.max_total_uncompressed_bytes),
+        "max_image_pixels": int(limits.max_image_pixels),
+    }
+
+
+def _payload_int(value: object, *, minimum: int = 0, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("expected an integer")
+    if value < minimum or (maximum is not None and value > maximum):
+        raise ValueError("integer is out of range")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,14 +156,6 @@ class _FileScan:
     pages: list[_ScannedPage]
     blank_pages: int
     issues: list[DuplicatePageIssue]
-
-
-class _FileIssue(Exception):
-    """A file-level problem that is reported instead of aborting the scan."""
-
-    def __init__(self, kind: str) -> None:
-        super().__init__(kind)
-        self.kind = kind
 
 
 class _ScanCancelled(Exception):
@@ -344,11 +359,97 @@ class DuplicatePageScanner:
             raise _FileIssue(ISSUE_UNREADABLE)
         if stat_result.st_size > self.limits.max_file_bytes:
             raise _FileIssue(ISSUE_TOO_LARGE)
-        if target.format == PAGE_FORMAT_PDF:
-            return self._scan_pdf(target, cancel_check)
-        if target.format == PAGE_FORMAT_CBZ:
-            return self._scan_cbz(target, cancel_check)
-        raise _FileIssue(ISSUE_UNREADABLE)
+        if target.format not in (PAGE_FORMAT_PDF, PAGE_FORMAT_CBZ):
+            raise _FileIssue(ISSUE_UNREADABLE)
+        if cancel_check():
+            raise _ScanCancelled
+        from .media_parse import scan_pages_isolated
+
+        payload = scan_pages_isolated(
+            target.path,
+            target.format,
+            limits_payload=_page_scan_limits_payload(self.limits),
+        )
+        return self._file_scan_from_payload(target, payload)
+
+    def _file_scan_from_payload(self, target: PageFileTarget, payload: object) -> _FileScan:
+        if not isinstance(payload, dict):
+            raise _FileIssue(ISSUE_UNREADABLE)
+        file_issue = payload.get("file_issue")
+        if file_issue is not None:
+            if not isinstance(file_issue, str):
+                raise _FileIssue(ISSUE_UNREADABLE)
+            raise _FileIssue(file_issue)
+        try:
+            raw_pages = payload.get("pages", [])
+            if not isinstance(raw_pages, list):
+                raise ValueError("pages must be a list")
+            pages: list[_ScannedPage] = []
+            for raw in raw_pages:
+                if not isinstance(raw, dict):
+                    raise ValueError("page must be an object")
+                page_number = _payload_int(raw["page_number"], minimum=1)
+                page_label = raw["page_label"]
+                if not isinstance(page_label, str):
+                    raise ValueError("page_label must be a string")
+                width = _payload_int(raw["width"], minimum=1)
+                height = _payload_int(raw["height"], minimum=1)
+                fingerprint = raw["fingerprint"]
+                if not isinstance(fingerprint, dict):
+                    raise ValueError("fingerprint must be an object")
+                mean_rgb = fingerprint["mean_rgb"]
+                if not isinstance(mean_rgb, (list, tuple)) or len(mean_rgb) != 3:
+                    raise ValueError("mean_rgb must have three channels")
+                blank = fingerprint["blank"]
+                pixel_hash = fingerprint["pixel_hash"]
+                dhash = fingerprint["dhash"]
+                if not isinstance(blank, bool) or not isinstance(pixel_hash, str):
+                    raise ValueError("invalid fingerprint fields")
+                if isinstance(dhash, bool) or not isinstance(dhash, int):
+                    raise ValueError("dhash must be an integer")
+                channels = (
+                    _payload_int(mean_rgb[0], maximum=255),
+                    _payload_int(mean_rgb[1], maximum=255),
+                    _payload_int(mean_rgb[2], maximum=255),
+                )
+                aspect_ratio = fingerprint["aspect_ratio"]
+                if isinstance(aspect_ratio, bool) or not isinstance(aspect_ratio, (int, float)):
+                    raise ValueError("aspect_ratio must be a number")
+                try:
+                    aspect_ratio_value = float(aspect_ratio)
+                except OverflowError:
+                    raise ValueError("aspect_ratio is out of range") from None
+                if not math.isfinite(aspect_ratio_value) or aspect_ratio_value <= 0:
+                    raise ValueError("aspect_ratio must be finite and positive")
+                pages.append(
+                    _ScannedPage(
+                        page=self._make_page(target, page_number, page_label, width, height),
+                        fingerprint=_Fingerprint(
+                            blank=blank,
+                            pixel_hash=pixel_hash,
+                            dhash=dhash,
+                            mean_rgb=channels,
+                            aspect_ratio=aspect_ratio_value,
+                        ),
+                    )
+                )
+            raw_issues = payload.get("issues", [])
+            if not isinstance(raw_issues, list):
+                raise ValueError("issues must be a list")
+            issues: list[DuplicatePageIssue] = []
+            for raw_issue in raw_issues:
+                if not isinstance(raw_issue, (list, tuple)) or len(raw_issue) != 2:
+                    raise ValueError("issue must be a pair")
+                kind, detail = raw_issue
+                if not isinstance(kind, str) or not isinstance(detail, str):
+                    raise ValueError("issue fields must be strings")
+                issues.append(DuplicatePageIssue(target.path, kind, detail))
+            blank_pages = payload.get("blank_pages", 0)
+            if isinstance(blank_pages, bool) or not isinstance(blank_pages, int) or blank_pages < 0:
+                raise ValueError("blank_pages must be a non-negative integer")
+        except KeyError, IndexError, TypeError, ValueError, OverflowError:
+            raise _FileIssue(ISSUE_UNREADABLE) from None
+        return _FileScan(pages, blank_pages, _dedupe_issues(issues))
 
     def _scan_cbz(self, target: PageFileTarget, cancel_check: Callable[[], bool]) -> _FileScan:
         limits = self.limits
@@ -400,20 +501,12 @@ class DuplicatePageScanner:
                     continue
                 total_bytes += len(data)
                 try:
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("error", Image.DecompressionBombWarning)
-                        with Image.open(io.BytesIO(data)) as image:
-                            width, height = image.size
-                            if width <= 0 or height <= 0:
-                                raise ValueError("empty page image")
-                            if width * height > limits.max_image_pixels:
-                                raise _PageTooLarge
-                            rgb = image.convert("RGB")
-                except (
-                    Image.DecompressionBombError,
-                    Image.DecompressionBombWarning,
-                    _PageTooLarge,
-                ):
+                    with open_image_bounded(
+                        io.BytesIO(data), max_pixels=limits.max_image_pixels
+                    ) as image:
+                        width, height = image.size
+                        rgb = image.convert("RGB")
+                except ImageTooLargeError, _PageTooLarge:
                     issues.append(DuplicatePageIssue(target.path, ISSUE_LIMIT))
                     continue
                 except OSError, ValueError, UnidentifiedImageError:
@@ -594,22 +687,6 @@ def _dedupe_issues(issues: list[DuplicatePageIssue]) -> list[DuplicatePageIssue]
     return result
 
 
-def _pdf_contains_encrypt_marker(path: Path) -> bool:
-    overlap = b""
-    try:
-        with path.open("rb") as handle:
-            while True:
-                chunk = handle.read(1024 * 1024)
-                if not chunk:
-                    return False
-                data = overlap + chunk
-                if b"/Encrypt" in data:
-                    return True
-                overlap = data[-16:]
-    except OSError:
-        raise _FileIssue(ISSUE_UNREADABLE) from None
-
-
 def _pdf_render_size(width_pt: float, height_pt: float) -> tuple[int, int]:
     if width_pt <= 0 or height_pt <= 0:
         return _PDF_RENDER_PX, _PDF_RENDER_PX
@@ -631,3 +708,48 @@ def _qimage_to_rgb(image, qimage_class) -> Image.Image:
     rgb = Image.new("RGB", (width, height), (255, 255, 255))
     rgb.paste(rgba_image.convert("RGB"), mask=rgba_image.getchannel("A"))
     return rgb
+
+
+def scan_page_file_payload(
+    path: Path, page_format: str, limits: PageScanLimits
+) -> dict[str, object]:
+    """Scan one CBZ/PDF file inside the W1 worker and return a JSON-safe payload."""
+    scanner = DuplicatePageScanner(limits=limits)
+    target = PageFileTarget(path=Path(path), format=page_format)
+    try:
+        try:
+            stat_result = target.path.stat()
+        except OSError:
+            raise _FileIssue(ISSUE_UNREADABLE) from None
+        if not target.path.is_file():
+            raise _FileIssue(ISSUE_UNREADABLE)
+        if stat_result.st_size > limits.max_file_bytes:
+            raise _FileIssue(ISSUE_TOO_LARGE)
+        if page_format == PAGE_FORMAT_PDF:
+            scan = scanner._scan_pdf(target, _is_cancelled)
+        elif page_format == PAGE_FORMAT_CBZ:
+            scan = scanner._scan_cbz(target, _is_cancelled)
+        else:
+            raise _FileIssue(ISSUE_UNREADABLE)
+    except _FileIssue as issue:
+        return {"file_issue": issue.kind}
+    return {
+        "blank_pages": scan.blank_pages,
+        "issues": [[issue.kind, issue.detail] for issue in scan.issues],
+        "pages": [
+            {
+                "page_number": item.page.page_number,
+                "page_label": item.page.page_label,
+                "width": item.page.width,
+                "height": item.page.height,
+                "fingerprint": {
+                    "blank": item.fingerprint.blank,
+                    "pixel_hash": item.fingerprint.pixel_hash,
+                    "dhash": item.fingerprint.dhash,
+                    "mean_rgb": list(item.fingerprint.mean_rgb),
+                    "aspect_ratio": item.fingerprint.aspect_ratio,
+                },
+            }
+            for item in scan.pages
+        ],
+    }

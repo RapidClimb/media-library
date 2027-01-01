@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..errors import format_error_for_user, to_app_error
 from .dialog_base import WrappedListDialog
 from .dialog_scaffold import DialogHeader, EmptyState
 from .endfield_polish import polish_endfield
@@ -201,9 +202,15 @@ class MoveHistoryDialog(WrappedListDialog):
         try:
             result = self._mover.undo_move(record.id)
         except Exception as exc:
-            logger.exception("Could not undo move record %s", record.id)
+            logger.warning(
+                "Could not undo move record %s: %s",
+                record.id,
+                to_app_error(exc).detail,
+            )
             QApplication.restoreOverrideCursor()
-            self._status_label.setText(self._t("inbox.undo.failed", detail=str(exc)))
+            self._status_label.setText(
+                format_error_for_user(exc, self._t, message_key="inbox.undo.failed")
+            )
             return
         QApplication.restoreOverrideCursor()
         self.undo_performed = True

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+from ..categories import ACTION_LAUNCH_GAME, DEFAULT_CATEGORY_REGISTRY
 from ..inbox import INBOX_CATEGORY
 from ..library import FOLDER_CATEGORIES, LibraryItem
 from ..media_files import (
@@ -28,6 +29,7 @@ from .collections_dialog import CollectionsDialog
 from .continue_reading_dialog import ContinueReadingDialog
 from .continue_watching_dialog import ContinueWatchingDialog
 from .dialog_utils import exec_and_release
+from .features.common.error_presenter import ErrorPresenter
 from .features.storage import (
     DuplicatePagesDialog,
     DuplicatesDialog,
@@ -65,11 +67,12 @@ class ActionsMixin(MainWindowMixinBase):
             self._open_item_action(item)
 
     def _open_item_action(self, item: LibraryItem) -> None:
+        spec = DEFAULT_CATEGORY_REGISTRY.find(item.category)
         if item.category == BOOKMARKS:
             self._open_bookmark_item(item)
         elif item.category == INBOX_CATEGORY:
             self._open_move_dialog(item)
-        elif item.category == "games":
+        elif spec is not None and spec.action == ACTION_LAUNCH_GAME:
             self._launch_game_item(item)
         else:
             self._open_media_for_item(item)
@@ -96,10 +99,12 @@ class ActionsMixin(MainWindowMixinBase):
                 dialog = PlayerDialog(self._context, item, files, self)
         except Exception as exc:
             logger.exception("Could not open media dialog for %s", item.full_path)
-            QMessageBox.warning(
-                self,
-                t("player.no_media_title"),
-                t("player.load_error", detail=str(exc)),
+            ErrorPresenter(t).present(
+                exc,
+                parent=self,
+                title=t("player.no_media_title"),
+                message_key="player.load_error",
+                retry=lambda: self._open_media_for_item(item),
             )
             return
         exec_and_release(dialog)

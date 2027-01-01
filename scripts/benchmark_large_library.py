@@ -9,12 +9,18 @@ Uses a temporary home only; never touches real media or the installed app's data
 from __future__ import annotations
 
 import json
-import tempfile
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 from media_library.app import bootstrap
+
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from safe_removal import temporary_managed_dir  # noqa: E402
 
 
 def _seed(context, count: int) -> None:
@@ -40,10 +46,9 @@ def _seed(context, count: int) -> None:
 
 
 def run_case(count: int) -> dict[str, object]:
-    with tempfile.TemporaryDirectory(
-        prefix=f"ml-bench-{count}-", ignore_cleanup_errors=True
-    ) as directory:
-        home = Path(directory) / "home"
+    bench_root = Path(__file__).resolve().parent.parent / ".local" / "bench-large-library"
+    with temporary_managed_dir(bench_root, "run-") as directory:
+        home = directory / "home"
         context = bootstrap(home, console_log=False)
         seed_started = time.perf_counter()
         _seed(context, count)

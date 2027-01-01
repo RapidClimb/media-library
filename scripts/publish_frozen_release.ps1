@@ -62,11 +62,23 @@ $sumsPath = Join-Path $DistDir 'SHA256SUMS.txt'
 $notesPath = Join-Path $projectRoot "docs\releases\$tag.md"
 $apiBase = "https://api.github.com/repos/$Repository"
 $utf8 = [Text.UTF8Encoding]::new($false)
+# Keep these names in sync with the job display names in .github/workflows/ci.yml.
+# Counting jobs is brittle: the test matrix was collapsed to one Windows/Python
+# 3.14 job plus the package smoke job, while this script still expected four.
+$requiredJobs = @(
+    'Test (Windows, Python 3.14)'
+    'Package and frozen self-check (Windows, Python 3.14)'
+)
 
 function Fail([string]$Message) { throw $Message }
 function Get-Sha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+$provenanceHelper = Join-Path $projectRoot 'scripts\build_provenance.ps1'
+if (-not (Test-Path -LiteralPath $provenanceHelper -PathType Leaf)) {
+    Fail "Missing build provenance helper: $provenanceHelper"
+}
+. $provenanceHelper
 
 # ---------- local preflight ----------
 $branch = "$(& git rev-parse --abbrev-ref HEAD)".Trim()
@@ -111,6 +123,46 @@ foreach ($hash in @($installerHash, $portableHash, $sumsHash)) {
     if (-not $notes.Contains($hash)) { Fail 'Release notes are missing one or more final artifact SHA-256 values.' }
 }
 
+# ---------- build provenance ----------
+$appDir = Join-Path $DistDir 'MediaLibrary'
+$markerPath = Join-Path $appDir '.media-library-install'
+$sourceCommit = Assert-BuildProvenance -ProjectRoot $projectRoot `
+    -MarkerPath $markerPath -Version $Version -Head $head
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$portableArchive = [System.IO.Compression.ZipFile]::OpenRead($portable)
+try {
+    $portableEntry = @(
+        $portableArchive.Entries |
+            Where-Object { ($_.FullName -replace '\\', '/') -eq 'app/.media-library-install' }
+    ) | Select-Object -First 1
+    if ($null -eq $portableEntry) {
+        Fail 'Portable package is missing app/.media-library-install build provenance.'
+    }
+    $reader = New-Object System.IO.StreamReader($portableEntry.Open(), [Text.Encoding]::UTF8)
+    try {
+        $portableText = $reader.ReadToEnd()
+    } finally {
+        $reader.Dispose()
+    }
+} finally {
+    $portableArchive.Dispose()
+}
+$portableRecord = Read-BuildProvenanceText -Text $portableText
+if (
+    [string]$portableRecord['version'] -ne $Version -or
+    [string]$portableRecord['source_commit'] -ne $sourceCommit -or
+    [string]$portableRecord['source_dirty'] -ne 'false'
+) {
+    Fail 'Portable package build provenance does not match the release build.'
+}
+Assert-BuildProvenance -ProjectRoot $projectRoot -Record $portableRecord `
+    -Version $Version -Head $head | Out-Null
+Assert-BuildManifestBinding -DistDir $DistDir -Version $Version -Provenance @{
+    version = $Version
+    source_commit = $sourceCommit
+    source_dirty = 'false'
+} | Out-Null
+
 # ---------- remote refs / CI via GitHub API ----------
 $credential = @("protocol=https`nhost=github.com`n`n" | & git credential fill 2>$null)
 if ($LASTEXITCODE -ne 0) { Fail 'git credential fill failed; sign in to GitHub with Git Credential Manager first.' }
@@ -150,10 +202,20 @@ $ciRun = @(
 if ($ciRun.Count -eq 0) { Fail "No successful completed CI run found for HEAD $head." }
 $ciRun = $ciRun[0]
 $jobs = Invoke-RestMethod -Headers $headers -Uri "$apiBase/actions/runs/$($ciRun.id)/jobs?per_page=100" -TimeoutSec 60
-$badJobs = @($jobs.jobs | Where-Object { $_.conclusion -ne 'success' })
-if ($jobs.jobs.Count -ge 4 -and $badJobs.Count -eq 0 -and $ciRun.conclusion -eq 'success') {
-    # Expected state: all test matrix + package smoke jobs succeeded.
-} else {
+$jobResults = @($jobs.jobs)
+if ([int]$jobs.total_count -gt $jobResults.Count) {
+    Fail "CI run $($ciRun.id) returned an incomplete job list."
+}
+$badJobs = @($jobResults | Where-Object { $_.conclusion -ne 'success' })
+$jobNames = @($jobResults | ForEach-Object { [string]$_.name })
+$missingJobs = @($requiredJobs | Where-Object { $jobNames -notcontains $_ })
+if ($badJobs.Count -ne 0 -or $missingJobs.Count -ne 0 -or $ciRun.conclusion -ne 'success') {
+    if ($missingJobs.Count -ne 0) {
+        Fail "CI run $($ciRun.id) is missing required jobs: $($missingJobs -join ', ')"
+    }
+    if ($badJobs.Count -ne 0) {
+        Fail "CI run $($ciRun.id) has non-successful jobs: $(@($badJobs | ForEach-Object { $_.name }) -join ', ')"
+    }
     Fail "CI run $($ciRun.id) does not have all required jobs successful."
 }
 
@@ -173,6 +235,7 @@ if ($null -ne $existing) {
 
 Write-Host "PREFLIGHT PASSED"
 Write-Host "version=$Version head=$head tag=$tag"
+Write-Host "source_commit=$sourceCommit"
 Write-Host "ci_run=$($ciRun.id) $($ciRun.html_url)"
 Write-Host "installer=$installer ($((Get-Item -LiteralPath $installer).Length) B, $installerHash)"
 Write-Host "portable=$portable ($((Get-Item -LiteralPath $portable).Length) B, $portableHash)"

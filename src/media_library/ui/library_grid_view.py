@@ -19,11 +19,20 @@ from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOpti
 
 from ..library import LibraryItem
 from .cover_loader import CoverArtLoader
+from .features.theme import DEFAULT_LAYOUT_SPEC as LAYOUT
 from .item_drag import ItemDragMixin
 from .motion import ROW_MS, animations_enabled, make_animation, mech_curve
-from .paint_kit import cut_path, draw_corner_brackets, elide, widget_theme
+from .paint_kit import cut_path, draw_corner_brackets, widget_theme
 from .paint_kit import text_width as measure_text
 from .paint_kit import ui_font as _font
+from .rendering import (
+    CardVisualState,
+    elide_text,
+    grid_badge_layout,
+    grid_card_geometry,
+    grid_surface_style,
+    status_pill_rect,
+)
 from .theme import card_palette
 
 if TYPE_CHECKING:
@@ -32,22 +41,22 @@ if TYPE_CHECKING:
 ITEM_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
 
-CELL_WIDTH = 240
+CELL_WIDTH = LAYOUT.card_width
 
 
-CELL_HEIGHT = 196
+CELL_HEIGHT = LAYOUT.card_height
 
 
-GRID_TARGET_WIDTH = 244
+GRID_TARGET_WIDTH = LAYOUT.grid_target_width
 
 
-GRID_MIN_WIDTH = 214
+GRID_MIN_WIDTH = LAYOUT.grid_min_width
 
 
-GRID_SCROLL_RESERVE = 18
+GRID_SCROLL_RESERVE = LAYOUT.grid_scroll_reserve
 
 
-WHEEL_SCROLL_STEP = 56
+WHEEL_SCROLL_STEP = LAYOUT.wheel_scroll_step
 
 
 def fit_grid_size(available_width: int, *, cell_height: int = CELL_HEIGHT) -> QSize:
@@ -288,23 +297,27 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-        card = QRectF(option.rect).adjusted(4, 4, -4, -4)
-        if selected:
-            background, border, border_width = (
-                palette["card_bg"],
-                palette["selected_border"],
-                2.0,
-            )
-        elif hovered:
-            background, border, border_width = palette["hover_bg"], palette["hover_border"], 1.0
-        else:
-            background, border, border_width = palette["card_bg"], palette["card_border"], 1.0
-        path = cut_path(card, 12.0)
+        state = CardVisualState(selected=selected, hovered=hovered, focused=focused)
+        background, border, border_width = grid_surface_style(
+            state,
+            palette,
+            border_width=LAYOUT.border_width,
+            selected_border_width=LAYOUT.selected_border_width,
+        )
+        geometry = grid_card_geometry(
+            QRectF(option.rect),
+            progress=progress,
+            border_width=LAYOUT.border_width,
+            cover_height=LAYOUT.card_cover_height,
+            active_bar_width=LAYOUT.active_bar_width,
+        )
+        card = geometry.card
+        path = cut_path(card, LAYOUT.cut_card)
         painter.fillPath(path, QColor(background))
         painter.setPen(QPen(QColor(border), border_width))
         painter.drawPath(path)
 
-        cover = QRectF(card.left() + 2, card.top() + 2, card.width() - 4, 114)
+        cover = geometry.cover
         self._paint_cover(painter, item, cover, palette, index.row(), widget)
         if item.availability != "available":
             self._paint_status_overlay(painter, item, cover, palette)
@@ -315,48 +328,34 @@ class LibraryCardDelegate(QStyledItemDelegate):
         # landing animation) and the file-number block; the title band stays
         # on the paper ground so no large signal slab competes with content.
         if selected:
-            bar_height = 4.0
-            bar_width = max(0.0, (card.width() - 4.0) * progress)
             painter.save()
             painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
-            painter.fillRect(
-                QRectF(card.left() + 2.0, card.bottom() - bar_height, bar_width, bar_height),
-                QColor(palette["selected_bg"]),
-            )
+            painter.fillRect(geometry.selected_bar, QColor(palette["selected_bg"]))
             painter.restore()
 
         title_font = _font(13, 800)
         painter.setFont(title_font)
-        if selected:
-            title_color = QColor(palette["title_available"])
-        elif item.availability == "available":
+        if selected or item.availability == "available":
             title_color = QColor(palette["title_available"])
         else:
             title_color = QColor(palette["title_unavailable"])
         painter.setPen(title_color)
-        text_width_available = max(1.0, card.width() - 22.0)
-        title_rect = QRectF(
-            card.left() + 11.0,
-            cover.bottom() + 9,
-            text_width_available,
-            20,
-        )
+        title_rect = geometry.title
         painter.drawText(
             title_rect,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            elide(item.effective_title, title_font, title_rect.width()),
+            elide_text(
+                item.effective_title,
+                title_rect.width(),
+                lambda value: measure_text(value, title_font),
+            ),
         )
 
         meta_font = _font(11, 600)
         painter.setFont(meta_font)
         meta_color = QColor(palette["meta_text"])
         painter.setPen(meta_color)
-        meta_rect = QRectF(
-            card.left() + 11.0,
-            title_rect.bottom() + 1,
-            text_width_available,
-            15,
-        )
+        meta_rect = geometry.meta
         category_label = self.category_labels.get(item.category, item.category)
         number_text = f"No.{index.row() + 1:03d}"
         left_text = f"{number_text} / {category_label}"
@@ -370,7 +369,11 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.drawText(
             meta_rect,
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            elide(kind_label, kind_font, kind_width),
+            elide_text(
+                kind_label,
+                kind_width,
+                lambda value: measure_text(value, kind_font),
+            ),
         )
         painter.setFont(meta_font)
         left_width = max(1.0, meta_rect.width() - kind_width - 8.0)
@@ -382,7 +385,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 measure_text(number_text, number_font) + 8.0,
                 meta_rect.height() - 1.0,
             )
-            painter.fillPath(cut_path(marker, 3.0), QColor(palette["selected_bg"]))
+            painter.fillPath(cut_path(marker, LAYOUT.cut_chip), QColor(palette["selected_bg"]))
             painter.setFont(number_font)
             painter.setPen(QColor(palette["title_selected"]))
             painter.drawText(marker, int(Qt.AlignmentFlag.AlignCenter), number_text)
@@ -395,13 +398,21 @@ class LibraryCardDelegate(QStyledItemDelegate):
                 painter.drawText(
                     QRectF(rest_x, meta_rect.top(), rest_width, 15),
                     int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                    elide(rest_text, meta_font, rest_width),
+                    elide_text(
+                        rest_text,
+                        rest_width,
+                        lambda value: measure_text(value, meta_font),
+                    ),
                 )
         else:
             painter.drawText(
                 QRectF(meta_rect.left(), meta_rect.top(), left_width, 15),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                elide(left_text, meta_font, left_width),
+                elide_text(
+                    left_text,
+                    left_width,
+                    lambda value: measure_text(value, meta_font),
+                ),
             )
         if focused:
             # Registration brackets show keyboard focus on both selected and
@@ -411,7 +422,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
             # panel background around a yellow selected card.
             draw_corner_brackets(
                 painter,
-                QRectF(option.rect).adjusted(1.2, 1.2, -1.2, -1.2),
+                geometry.focus_rect,
                 color=QColor(palette["title_available"]),
                 length=9.0,
                 width=1.8,
@@ -494,7 +505,11 @@ class LibraryCardDelegate(QStyledItemDelegate):
         painter.drawText(
             QRectF(cover.left() + 14, cover.bottom() - 36, cover.width() - 28, 22),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            elide(f"// {caption}", cover_font, cover.width() - 28),
+            elide_text(
+                f"// {caption}",
+                cover.width() - 28,
+                lambda value: measure_text(value, cover_font),
+            ),
         )
         painter.restore()
 
@@ -530,11 +545,11 @@ class LibraryCardDelegate(QStyledItemDelegate):
         measure_font = font
         painter.save()
         painter.setClipRect(cover)
-        x = cover.left() + 8.0
-        y = cover.top() + 8.0
-        for text in item.badges[:2]:
-            width = min(cover.width() - 16.0, measure_text(text, measure_font) + 14.0)
-            rect = QRectF(x, y, width, 20.0)
+        for text, rect in grid_badge_layout(
+            cover,
+            item.badges,
+            lambda value: measure_text(value, measure_font),
+        ):
             painter.fillRect(
                 rect,
                 QColor(palette["selected_bg"] if selected else palette["title_selected"]),
@@ -542,11 +557,14 @@ class LibraryCardDelegate(QStyledItemDelegate):
             painter.setFont(font)
             painter.setPen(QColor(palette["title_selected"] if selected else palette["label_text"]))
             painter.drawText(
-                rect, int(Qt.AlignmentFlag.AlignCenter), elide(text, font, width - 6.0)
+                rect,
+                int(Qt.AlignmentFlag.AlignCenter),
+                elide_text(
+                    text,
+                    rect.width() - 6.0,
+                    lambda value: measure_text(value, font),
+                ),
             )
-            x += width + 5.0
-            if x >= cover.right() - 40.0:
-                break
         painter.restore()
 
     def _paint_status_overlay(
@@ -564,13 +582,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         status_text = self.status_labels.get(item.availability, item.availability)
         status_font = _font(13, 700)
         painter.setFont(status_font)
-        pill_width = measure_text(status_text, status_font) + 26
-        pill = QRectF(
-            cover.center().x() - pill_width / 2,
-            cover.center().y() - 13,
-            pill_width,
-            26,
-        )
+        pill = status_pill_rect(cover, measure_text(status_text, status_font))
         if item.availability == "offline":
             pill_color, text_color = (
                 QColor(palette["offline_bg"]),

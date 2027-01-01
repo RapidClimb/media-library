@@ -104,8 +104,8 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
         assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == (
             PREVIOUS
         )
-    # The v24 snapshot has removed_at, but not the v25 reading / game tables
-    # or the new smart-collection saved_filters columns.
+    # The snapshot is schema v25: reader/game tables exist, while the v26
+    # ignore column and operation journal do not.
     with closing(sqlite3.connect(str(backup))) as connection:
         tables = {
             str(row[0])
@@ -113,41 +113,19 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
-        old_columns = [row[1] for row in connection.execute("PRAGMA table_info(reading_positions)")]
+        old_item_columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(library_items)")
+        ]
         old_indexes = {
             str(row[0])
             for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'index'"
             ).fetchall()
         }
-        old_text_columns = [row[1] for row in connection.execute("PRAGMA table_info(text_sources)")]
-        old_root_columns = [
-            row[1] for row in connection.execute("PRAGMA table_info(library_roots)")
-        ]
-        old_filter_columns = [
-            row[1] for row in connection.execute("PRAGMA table_info(saved_filters)")
-        ]
-    assert "item_manual_covers" in tables
-    assert "item_local_covers" in tables
-    assert "metadata_derivation_rules" in tables
-    assert {"mixed_collections", "mixed_nodes", "disk_usage_snapshots"} <= tables
-    assert {"reader_profiles", "reading_lists", "reading_list_items", "game_progress"}.isdisjoint(
-        tables
-    )
-    assert old_columns == [
-        "path_key",
-        "locator",
-        "percent",
-        "updated_at",
-        "item_id",
-        "relative_path",
-    ]
-    assert "idx_reading_positions_item_path" in old_indexes
-    assert "text_sources" in tables
-    assert "library_text_search" in tables
-    assert "chunk_offsets_json" in old_text_columns
-    assert "removed_at" in old_root_columns
-    assert {"is_smart", "sort_order", "icon"}.isdisjoint(old_filter_columns)
+    assert {"reader_profiles", "reading_lists", "reading_list_items", "game_progress"} <= tables
+    assert {"operations", "operation_resources"}.isdisjoint(tables)
+    assert "is_ignored" not in old_item_columns
+    assert "idx_library_items_ignored" not in old_indexes
 
     # Now the real migration runs and keeps every row.
     assert Database(path).initialize() == LATEST
@@ -176,21 +154,13 @@ def test_backup_before_migration_snapshots_pending_upgrade_without_touching_live
             "reading_lists",
             "reading_list_items",
             "game_progress",
+            "operations",
+            "operation_resources",
         } <= tables
-        new_text_columns = [row[1] for row in connection.execute("PRAGMA table_info(text_sources)")]
-        assert "chunk_offsets_json" in new_text_columns
-        new_root_columns = [
-            row[1] for row in connection.execute("PRAGMA table_info(library_roots)")
+        new_item_columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(library_items)")
         ]
-        assert "removed_at" in new_root_columns
-        new_filter_columns = [
-            row[1] for row in connection.execute("PRAGMA table_info(saved_filters)")
-        ]
-        assert {"is_smart", "sort_order", "icon"} <= set(new_filter_columns)
-        assert (
-            connection.execute("SELECT removed_at FROM library_roots WHERE id = 1").fetchone()[0]
-            is None
-        )
+        assert "is_ignored" in new_item_columns
     # Nothing is pending anymore: no second backup.
     assert service.backup_before_migration() is None
 
@@ -247,7 +217,9 @@ def test_backup_before_migration_failure_raises_and_keeps_previous_schema(tmp_pa
     assert blocking.is_file()
     # No half-written snapshot may be left behind anywhere.
     leftovers = [entry for entry in (home / "data").iterdir() if entry.name != "backups"]
-    assert leftovers == [path] or all(entry.suffix == ".db" for entry in leftovers)
+    assert leftovers == [path] or all(
+        entry.suffix == ".db" or entry.name == ".restore.lock" for entry in leftovers
+    )
     assert not list((home / "data").glob("**/*.tmp"))
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSize, Qt
@@ -22,6 +23,8 @@ from ..metadata import (
     MetadataValidationError,
 )
 from ..metadata.local_service import LocalProbeResult
+from ..tasks.boundary import TaskScope, require_background_thread
+from ..tasks.jobs import JobManager, JobSpec
 from .dialog_base import CenteredDialog
 from .dialog_scaffold import DialogHeader, EmptyState, WrappedLabel
 from .dialog_utils import exec_and_release
@@ -34,6 +37,8 @@ if TYPE_CHECKING:
     from ..app import AppContext
     from ..library import LibraryItem
 
+logger = logging.getLogger(__name__)
+
 
 class LocalMetadataDialog(CenteredDialog):
     """Show read-only local candidates, compare conflicts, and apply on confirm."""
@@ -43,12 +48,20 @@ class LocalMetadataDialog(CenteredDialog):
         context: AppContext,
         item: LibraryItem,
         parent: QWidget | None = None,
+        *,
+        background_probe: bool = True,
     ) -> None:
         super().__init__(parent)
         self._context = context
         self._item = item
         self._t = context.translator.tr
-        self._probe: LocalProbeResult = context.local_metadata.probe(item)
+        self._background_probe = background_probe
+        self._probe: LocalProbeResult | None = None
+        self._probe_ready = False
+        self._probe_key = f"local_metadata.probe:{item.id}"
+        self._scope = TaskScope(JobManager(self), self)
+        self._scope.succeeded.connect(self._on_probe_succeeded)
+        self._scope.failed.connect(self._on_probe_failed)
         self._effective = context.metadata.effective(item.id)
         self._candidates: list[LocalMetadataCandidate] = []
         self._applied = False
@@ -59,7 +72,13 @@ class LocalMetadataDialog(CenteredDialog):
         self.resize(1080, 720)
         self._build_ui()
         polish_endfield(self)
-        self._apply_probe()
+        if background_probe:
+            self._schedule_probe()
+        else:
+            self._probe = context.local_metadata.probe(item)
+            self._probe_ready = True
+            self._apply_probe()
+        self.register_cleanup(self._shutdown_probe, name="local_metadata.probe")
         self._center_on_parent(parent)
 
     # ------------------------------------------------------------------ UI construction
@@ -168,10 +187,55 @@ class LocalMetadataDialog(CenteredDialog):
         columns.addWidget(right, 1)
         return page
 
+    # ------------------------------------------------------------------ probe task
+    def _schedule_probe(self) -> bool:
+        scope = self._scope
+        if scope.closed:
+            return False
+        self._probe_ready = False
+        self._show_loading()
+        service = self._context.local_metadata
+        item = self._item
+
+        def runner(_context) -> LocalProbeResult:
+            require_background_thread("local_metadata_probe")
+            return service.probe(item)
+
+        return scope.submit(JobSpec(self._probe_key, "local_metadata_probe", runner))
+
+    def _show_loading(self) -> None:
+        self._summary_label.setText("")
+        self._show_empty(self._t("local.loading.title"), self._t("local.loading.hint"))
+        self._rules_button.setEnabled(False)
+        self._apply_button.setEnabled(False)
+
+    def _on_probe_succeeded(self, _key: str, result: object) -> None:
+        if not isinstance(result, LocalProbeResult):
+            return
+        self._probe = result
+        self._effective = self._context.metadata.effective(self._item.id)
+        self._apply_probe()
+        self._probe_ready = True
+
+    def _on_probe_failed(self, _key: str, error: str) -> None:
+        logger.error("Could not probe local metadata for item %s: %s", self._item.id, error)
+        self._probe = None
+        self._summary_label.setText("")
+        self._show_empty(self._t("local.probe_failed.title"), self._t("local.probe_failed.hint"))
+        self._rules_button.setEnabled(True)
+        self._apply_button.setEnabled(False)
+        self._probe_ready = True
+
+    def _shutdown_probe(self, _result: int = 0) -> None:
+        self._scope.close(cancel=True)
+
     # ------------------------------------------------------------------ probe rendering
     def _apply_probe(self) -> None:
         t = self._t
         probe = self._probe
+        if probe is None:
+            self._show_loading()
+            return
         if not probe.enabled:
             self._summary_label.setText("")
             self._show_empty(t("local.disabled.title"), t("local.disabled.hint"))
@@ -339,9 +403,16 @@ class LocalMetadataDialog(CenteredDialog):
     def _open_rules(self) -> None:
         dialog = MetadataDerivationDialog(self._context, self._item, self)
         exec_and_release(dialog)
-        self._probe = self._context.local_metadata.probe(self._item)
         self._effective = self._context.metadata.effective(self._item.id)
-        self._apply_probe()
+        if self._background_probe:
+            if not self._schedule_probe():
+                self._probe = self._context.local_metadata.probe(self._item)
+                self._apply_probe()
+                self._probe_ready = True
+        else:
+            self._probe = self._context.local_metadata.probe(self._item)
+            self._apply_probe()
+            self._probe_ready = True
 
     def _apply_checked_fields(self) -> None:
         candidate = self._current_candidate()

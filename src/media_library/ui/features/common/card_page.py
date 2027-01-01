@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ....categories import category_cover_key, category_label_key
 from ....library import LibraryItem
 from ...library_view import (
     CELL_HEIGHT,
@@ -57,8 +58,8 @@ class LibraryCardsPage(QWidget):
         self._delegate = LibraryCardDelegate(self)
         self._delegate.thumbnails = getattr(self._context, "thumbnails", None)
         self._delegate.set_texts(
-            category_labels={key: t(f"nav.{key}") for key in self._card_categories},
-            cover_labels={key: t(f"library.cover.{key}") for key in self._card_categories},
+            category_labels={key: t(category_label_key(key)) for key in self._card_categories},
+            cover_labels={key: t(category_cover_key(key)) for key in self._card_categories},
             status_labels={
                 "offline": t("library.status.offline"),
                 "missing": t("library.status.missing"),

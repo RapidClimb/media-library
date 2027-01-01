@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from .categories import FOLDER_CATEGORIES
 from .database import Database
 from .game_progress import FILTER_GAME_STATUSES
 from .search_index import remove_entity, sync_saved_filter
@@ -37,11 +38,7 @@ FILTER_COMPLETION: tuple[str, ...] = ("all", "finished", "unfinished")
 FILTER_GAME_STATUS: tuple[str, ...] = FILTER_GAME_STATUSES
 FILTER_CATEGORIES: tuple[str, ...] = (
     "all",
-    "games",
-    "anime",
-    "videos",
-    "images",
-    "voice",
+    *FOLDER_CATEGORIES,
     "bookmarks",
     "inbox",
 )

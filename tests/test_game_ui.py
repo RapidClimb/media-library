@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from media_library.app import bootstrap
 from media_library.games import GameLaunchError
+from media_library.ui.features.common.error_presenter import ErrorPresenter
 from media_library.ui.game_history_dialog import GameHistoryDialog
 from media_library.ui.main_window import MainWindow
 
@@ -279,13 +280,23 @@ def test_launch_failure_shows_warning_and_records_nothing(qapp, game_window, mon
         raise GameLaunchError("synthetic launch failure")
 
     monkeypatch.setattr(main_window_module, "launch_game_process", fail_launch)
-    warnings: list[tuple] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args))
+    presentations: list[tuple[object, dict, str]] = []
+
+    def capture_present(self, error, **kwargs):
+        result = self.describe(error, message_key=kwargs.get("message_key"))
+        presentations.append((error, kwargs, result.message))
+        return result
+
+    monkeypatch.setattr(ErrorPresenter, "present", capture_present)
     win._play_button.click()
     qapp.processEvents()
-    assert len(warnings) == 1
-    assert warnings[0][1] == "无法启动游戏"
-    assert "synthetic launch failure" in warnings[0][2]
+    assert len(presentations) == 1
+    error, kwargs, message = presentations[0]
+    assert isinstance(error, GameLaunchError)
+    assert kwargs["title"] == "无法启动游戏"
+    assert kwargs["message_key"] == "game.launch.failed_message"
+    assert "synthetic launch failure" in message
+    assert callable(kwargs["retry"])
     assert item.id not in win._active_games
     assert win._game_status_label.isHidden() is True
     assert win._play_button.text() == "启动游戏"

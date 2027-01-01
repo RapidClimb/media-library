@@ -25,14 +25,15 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-for _entry in (str(ROOT / "src"), str(ROOT / "tests")):
+for _entry in (str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
+
+from safe_removal import temporary_managed_dir  # noqa: E402
 
 
 def resolve_dialog_targets(dialog_names: list[str]) -> tuple[list[str], list[str]]:
@@ -117,8 +118,8 @@ def _run_child(args: argparse.Namespace) -> int:
     if shots_dir is not None:
         shots_dir.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix="ml-layout-", ignore_cleanup_errors=True) as tmp:
-        home = Path(tmp) / "home"
+    with temporary_managed_dir(ROOT / ".local" / "layout-smoke", "layout-") as tmp:
+        home = tmp / "home"
         seed_audit_home(home)
         apply_app_style(app, "default", "zh_CN")
         env = create_audit_env(home)

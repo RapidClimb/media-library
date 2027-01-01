@@ -1,6 +1,6 @@
 # 打包、安装、自检与发布
 
-本文是 Windows 发行版的当前操作说明（当前正式发布 **v1.17.2，2026-12-26，已发布，未签名**；上一正式发布 v1.17.1，再早 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
+本文是 Windows 发行版的当前操作说明（当前发布候选 **v1.17.3，2027-01-01 第二轮复审修复后重建，未公开发布，未签名**；公开正式发布仍为 **v1.17.2，2026-12-26**；上一正式发布 v1.17.1，再早 v1.17.0）。源码运行使用 `python -m media_library` 与 `.dev-home\`；冻结程序使用安装根的 `app\`、`data\` 与分类目录。
 
 ## 1. 安装布局
 
@@ -23,16 +23,16 @@
 
 ## 2. 构建前提
 
-- Windows x64。最终发布构建使用官方 Python 3.14.11 的独立干净环境（`.local\release-env`，`include-system-site-packages=false`，PyPI PySide6 6.12.1）。可运行 `scripts\bootstrap_release_env.ps1` 下载并校验官方安装包、安装到 `.local\tooling\python-3.14.11`、创建 venv 并安装 `.[dev,build]`；该脚本不修改系统 PATH 或启动器。仅开发用途的 `.venv`（当前复用 Anaconda PySide6）可用于日常运行，但不作为最终构建 / mypy 证据。
+- Windows x64。最终发布构建使用官方 Python 3.14.11 的独立干净环境（`.local\release-env`，`include-system-site-packages=false`，PyPI PySide6 6.12.1）。可运行 `scripts\bootstrap_release_env.ps1` 下载并校验官方安装包、安装到 `.local\tooling\python-3.14.11`、创建 venv 并安装 `.[dev,build]`；该脚本不修改系统 PATH 或启动器。本地旧 `.venv`（复用 Anaconda PySide6、缺 `py.typed`）已于 2026-12-30 授权清理移除，本机构建与验证统一使用官方 Python 3.14 独立环境（如 `.local\v1.17.2\release-env`），下文命令以 `.local\release-env` 示例路径书写、按实际环境目录替换。
 - 安装依赖：
 
   ```powershell
-  .\.venv\Scripts\python.exe -m pip install -e '.[dev,build]'
+  .\.local\release-env\Scripts\python.exe -m pip install -e '.[dev,build]'
   ```
 
-  `build` 仅额外固定 `pyinstaller==6.22.3`，不是运行时依赖。
+  `build` 仅额外固定 `pyinstaller==6.22.3`，不是运行时依赖；构建后端固定 `setuptools==84.2.1`。
 - `.local\libmpv\libmpv-2.dll` 必须存在（来源与许可见 [THIRD_PARTY.md](../reference/THIRD_PARTY.md)）；构建脚本校验 SHA-256 `c15bf9e44d671ecdb6dff648e84e0611a5fe10f7251567ddf9995bf8d0c75af5`。临时绕过可用 `-SkipLibmpvHashCheck`，但不要提交未核对的二进制。
-- **Inno Setup 7**（实测 7.1.1）：`ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno\ISCC.exe` 或常见安装路径，也可用 `-InnoCompiler <path>` 指定；没有 Inno 时可 `-SkipInstaller` 只构建程序目录与便携包（不算安装器验收）。
+- **Inno Setup 7**（实测 7.1.1；`build.ps1` 会检查 `ISCC.exe /?` 首行要求 7.x）：`ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno\ISCC.exe` 或常见安装路径，也可用 `-InnoCompiler <path>` 指定；没有 Inno 时可 `-SkipInstaller` 只构建程序目录与便携包（不算安装器验收）。
 
 ## 3. 构建命令与产物
 
@@ -40,20 +40,21 @@
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
-  -DistDir .local\v1.17.2\final-dist-release `
+  -DistDir .local\v1.17.3\final-dist-release `
   -Python .local\v1.17.2\release-env\Scripts\python.exe `
   -InnoCompiler "$env:LOCALAPPDATA\Programs\Inno\ISCC.exe"
 ```
 
-`build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 生成便携 zip → 调用 Inno Setup 生成安装器。`build.ps1` 不包含代码签名逻辑（v1.17.1 决定不签名）。
+`build.ps1` 流程：读取 `media_library.__version__` → 校验 libmpv → PyInstaller onedir/windowed（`packaging/media_library.spec`，收集三语 locale、`mpv`、`PySide6.QtPdf` / `PySide6.QtPdfWidgets` 及其 Qt6Pdf DLL、`pillow_avif` / `pillow_heif` 与原生 DLL，排除开发工具）→ 复制 libmpv、许可与 `THIRD_PARTY.md` → 写入含 `version` / `source_commit` / `source_dirty` / `built_at` / `python` / `pyside6` 的 `.media-library-install` 构建来源标记 → 生成便携 zip → 调用 Inno Setup 生成安装器 → 在 `DistDir` 根写入 `build-manifest.json`（`schema`、`version`、`source_commit`、`source_dirty`、工具链与时间，以及本次实际构建的 `installer` / `portable` 文件大小与 SHA-256）。`build.ps1` 不包含代码签名逻辑（v1.17.1 决定不签名）。工作树含未提交的 tracked 或未跟踪（非忽略）变更，或不在 git 仓库时，标记为 `source_dirty=true`，冻结发布预检会拒绝。
 
-参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用 `.venv\Scripts\python.exe`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`），以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
+参数：`-DistDir`（默认 `dist`）、`-InnoCompiler`、`-SkipInstaller`、`-SkipPortable`、`-SkipLibmpvHashCheck`、`-Python <python>`（缺省读 `$env:MEDIA_LIBRARY_PYTHON`，否则用脚本默认的 `.venv\Scripts\python.exe` 路径；本地 `.venv` 已移除，本机调用必须显式传 `-Python` 或设置 `MEDIA_LIBRARY_PYTHON`；CI 干净 runner 显式传入）。CI 的 `package-windows` job 在 Python 3.14 上通过 `scripts/fetch_ci_libmpv.py` 获取 GitHub `mpv-player/mpv` 滚动 `git-release` 的 `x86_64-w64-mingw32-lgpl` 资产（仅解压 `libmpv-2.dll`、`LICENSE.LGPL`、`build-details.md`）；该脚本经统一 URL 策略限制 GitHub API / 资产 / 重定向 CDN 主机，要求资产 digest 或 `--sha256` 并通过 SHA-256 校验，限制归档 / 成员 / 条目大小，失败即退出。CI 仍以 `-SkipLibmpvHashCheck -SkipInstaller -SkipPortable` 构建到 `.local\ci-dist` 并运行冻结 `MediaLibrary.exe --self-check` 冒烟（非发布构建）。
 
 产物：
 
-- `<DistDir>\MediaLibrary\` — 冻结程序目录（写入 `.media-library-install` 受管标记；不要删除该标记）。
+- `<DistDir>\MediaLibrary\` — 冻结程序目录（写入 `.media-library-install` 受管标记与构建来源；不要删除该标记）。
 - `<DistDir>\MediaLibrary-<version>-portable.zip` — 根下 `app\` 与 `README-PORTABLE.txt`。
 - `<DistDir>\installer\MediaLibrary-Setup-<version>.exe` — Inno 安装器。
+- `<DistDir>\build-manifest.json` — 把实际安装器、便携包的大小 / SHA-256 绑定到本次来源提交；使用 `-SkipInstaller` 或 `-SkipPortable` 时不写入未构建的条目，发布预检要求两类条目都存在。
 - **`build.ps1` 不生成 `SHA256SUMS.txt`**；`scripts\release.ps1` 会为 `dist` 生成，自定义 `-DistDir` 时需手工生成两行小写 basename 校验和（安装器、便携包）。
 
 ## 4. 安装器行为
@@ -68,10 +69,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1 `
 
 ### `--self-check`
 
-无窗口诊断：初始化后写出 `<home>\data\self-check.json`，退出码 0 / 1，不联网、不改媒体文件。源码模式：
+无窗口诊断：初始化后写出 `<home>\data\self-check.json`，退出码 0 / 1，不联网、不改媒体文件。自检通过 `bootstrap(single_instance=True)` 获取与 GUI 相同的 `.instance.lock`；另一个实例持有该锁时以退出码 1 报告错误，不执行迁移或 Journal 对账。源码模式：
 
 ```powershell
-.\.venv\Scripts\python.exe -m media_library --self-check
+.\.local\release-env\Scripts\python.exe -m media_library --self-check
 ```
 
 冻结程序注意：窗口化 exe 在部分 shell 下用 `&` 会先返回，建议 `Start-Process -Wait` 并等待报告写入：
@@ -89,21 +90,21 @@ Get-Content "$env:MEDIA_LIBRARY_HOME\data\self-check.json" -Raw
 ```powershell
 $env:PYTHONUTF8='1'; $env:QT_QPA_PLATFORM='offscreen'
 $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE='1'
-.\.venv\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m ruff format --check .
-.\.venv\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
-.\.venv\Scripts\python.exe scripts\check_release.py
-.\.venv\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
-.\.venv\Scripts\python.exe scripts\benchmark_search.py --items 50000 --check-budget
+.\.local\release-env\Scripts\python.exe -m pytest -q -W error -p no:cacheprovider
+.\.local\release-env\Scripts\python.exe -m ruff check .
+.\.local\release-env\Scripts\python.exe -m ruff format --check .
+.\.local\release-env\Scripts\python.exe -m mypy --ignore-missing-imports src\media_library
+.\.local\release-env\Scripts\python.exe scripts\check_release.py
+.\.local\release-env\Scripts\python.exe scripts\benchmark_ui.py --quick --check-budgets
+.\.local\release-env\Scripts\python.exe scripts\benchmark_search.py --items 50000 --check-budget
 ```
 
 分支覆盖率趋势（与 CI Python 3.14 一致）：
 
 ```powershell
-.\.venv\Scripts\python.exe -m coverage run --branch --source=src/media_library -m pytest -q -W error
-.\.venv\Scripts\python.exe -m coverage json -o coverage.json
-.\.venv\Scripts\python.exe scripts\coverage_trend.py coverage.json --baseline docs\coverage_baseline.json
+.\.local\release-env\Scripts\python.exe -m coverage run --branch --source=src/media_library -m pytest -q -W error
+.\.local\release-env\Scripts\python.exe -m coverage json -o coverage.json
+.\.local\release-env\Scripts\python.exe scripts\coverage_trend.py coverage.json --baseline docs\coverage_baseline.json
 ```
 
 `scripts/coverage_trend.py` 只统计关键服务（database、library.service、search_index、text_index、backup、maintenance、tagging、collections、bookmarks、metadata.service、playback.positions、playback.volumes、settings），默认允许回退 1.0 个百分点，`--update-baseline` 刷新 `docs/coverage_baseline.json`；CI 会把表格写入 `$GITHUB_STEP_SUMMARY`。`--self-check` 仍要求 `.local/libmpv` 或构建脚本提供的 libmpv 运行库。
@@ -117,8 +118,17 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 3. 清理生成物（`installer/`、`final-install-verify/`、临时 home），保留日志与两个脚本。
 4. v1.17.1 发布构建验证使用新的唯一 AppId（`Media Library 1171 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.1/final-verify-variant/`，测试根 `.local/v1.17.1/install-verify-release/`，日志 `.local/v1.17.1/final_install_verify.log`（`INSTALL VERIFY: PASS`）。2026-12-22 早期候选的 `verify-variant/` 与 `install-verify/` 保留为历史证据。
 5. v1.17.2 发布验证再次使用新的唯一 AppId（`Media Library 1172 Release Verify`）变体，脚本与 `.iss` 位于 `.local/v1.17.2/final-verify-variant/`，安装器由该目录的 `.iss` 基于最终 `final-dist-release/MediaLibrary` 编译；测试根 `.local/v1.17.2/install-verify-release/`，日志 `.local/v1.17.2/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装、冻结自检、同根重装 / 升级与静默卸载，`data` 与分类目录保留；脚本同时校验 app_version 1.17.2、schema 25、PDF 与 2,371 keys）。
+6. v1.17.3 当前候选（2027-01-01 第二轮复审修复后重建）使用唯一 AppId（`Media Library 1173 Review Verify`）变体，脚本位于 `.local/v1.17.3/review-verify-variant/`，本次变体安装器编译到 `.local/v1.17.3/review-fixes-2/variant-installer/`；测试根 `.local/v1.17.3/install-verify-review-2/`，日志 `.local/v1.17.3/review-fixes-2/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装、冻结自检、同根重装 / 升级与静默卸载，`data` 与分类目录保留）。最终正式 AppId 安装器未直接安装验证；其字节由 `build-manifest.json` 绑定到同一个 app 构建目录。该变体与 `packaging/verify_install.ps1` 均会强制把 `MEDIA_LIBRARY_HOME` 指向隔离测试根、校验报告中 `home` 值，并为含空格的安装路径参数加引号。
 
 ## 6. 当前发布（v1.17.2，2026-12-26，已发布，未签名）
+
+### v1.17.3 发布候选（2027-01-01 第二轮复审修复后重建，未公开发布，未签名）
+
+- **状态**：源码版本 **1.17.3** 的发布候选；最终发布字节已冻结，第二轮复审问题修复与完整重建验证已完成（构建源码提交 `6d5f021`；后续文档 / 清单回填只更新非冻结输入；上一轮 4a362be 候选与更早 093ba47 的 R-38 产物归档于 `.local/v1.17.3/history/`），发布前文档已定稿，等待 GitHub 发布授权；未 push、未打 v1.17.3 tag、未创建 GitHub Release；公开最新版本仍为 v1.17.2。
+- **构建环境**：官方 Python 3.14.11 独立环境 `.local/v1.17.2/release-env`（`include-system-site-packages=false`）、PySide6 6.12.1、PyInstaller 6.22.3、固定哈希的 libmpv 1.0.8、Inno Setup 7.1.1（脚本检查 7.x）与构建后端 `setuptools==84.2.1`；产物目录 `.local/v1.17.3/final-dist-release/`。
+- **分发范围**：安装器 `MediaLibrary-Setup-1.17.3.exe`、便携包 `MediaLibrary-1.17.3-portable.zip` 与 `SHA256SUMS.txt`；安装器与 `MediaLibrary.exe` 均未签名；正式发布授权前这些文件仅用于本地验证，不代表已公开发布。
+- **构建与来源**：构建 exit 0（约 131.1 秒；日志 `.local/v1.17.3/review-fixes-2/build.log`）。冻结目录与便携包内的 `.media-library-install` 记录 `source_commit=6d5f0213126daa6f5c25432d044d8495e01f720f`、`source_dirty=false`、`built_at=2027-01-01T07:41:44.1714921Z`、`python=Python 3.14.11`、`pyside6=6.12.1`，两处记录一致。安装器 `installer/MediaLibrary-Setup-1.17.3.exe` **96,267,941 B** / `c99223637be8de44fae7fcccd28e4bc2ae40477cbc14823f1f2d30fbf9cfd77b`；便携包 `MediaLibrary-1.17.3-portable.zip` **136,431,464 B** / `9ee7070f4e081b9f3a8ddce72f41207d2d17223f44338f0d726d5b4a899f0211`（含 `app/MediaLibrary.exe`、`app/libmpv/libmpv-2.dll`、`.media-library-install` 与 `README-PORTABLE.txt`）；`SHA256SUMS.txt` **195 B** / `31422af8ff17b04870f1840432cb3add44ae54c5d32cec4b09fb025160f61fc7`（两行标准格式，回读与资产逐一一致）；`build-manifest.json` **626 B** / `dd933d0f12fda48269c1aecb378f9dbd7c97a82c77e7cf38859a90b8e7f284cf`，绑定上述安装器与便携包，且在后续文档回填后通过来源预检；安装器与 `MediaLibrary.exe` 均为 `NotSigned`。
+- **冻结 / 隔离验证**：冻结 `--self-check`（隔离 `MEDIA_LIBRARY_HOME`）`ok=true`、`frozen=true`、`app_version=1.17.3`、schema 26、settings 13、2,401 keys、libmpv / AVIF / HEIF / PDF / 数据库完整性正常（`.local/v1.17.3/review-fixes-2/frozen-selfcheck.json`）；在隔离单实例锁被占用时自检退出码为 1 并写出 `AppInstanceError`；`scripts/verify_frozen_worker.py --exe` 通过（命令、exe、工作目录与退出码记录在 `.local/v1.17.3/review-fixes-2/frozen-worker-verify.log`）；隔离安装 / 升级 / 卸载验证使用唯一 AppId 变体 `Media Library 1173 Review Verify`（`.local/v1.17.3/review-verify-variant/`），本次变体安装器位于 `.local/v1.17.3/review-fixes-2/variant-installer/`，测试根 `.local/v1.17.3/install-verify-review-2/`，日志 `.local/v1.17.3/review-fixes-2/final_install_verify.log`（`INSTALL VERIFY: PASS`，覆盖安装 → 冻结自检 → 同根重装 / 升级 → 静默卸载，`data` 与分类目录保留；脚本校验 app_version 1.17.3、schema 26、PDF、2,401 keys 与 `home` 一致性）；`winget validate` 通过。源码全量 4 分片 **2272 executed / 2268 passed / 4 skipped / 0 failed**（247.7 秒，含分支覆盖率 86.7819%），快速门禁全过（见 `docs/STATUS.md`）。最终资产必须与 `.local/v1.17.3/final-dist-release/SHA256SUMS.txt` 回读一致；最终正式 AppId 安装器未直接安装验证。
 
 ### v1.17.2 正式发布（2026-12-26，已发布，未签名）
 
@@ -167,17 +177,17 @@ $env:QT_QPA_FONTDIR='C:\Windows\Fonts'; $env:MEDIA_LIBRARY_DISABLE_DLSITE_ONLINE
 
 ## 7. 发布流程
 
-- `scripts\release.ps1` 默认（无 `-Publish`）：`check_release.py` 校验版本 / 动态 pyproject / CHANGELOG 小节 / 发布说明 → 要求干净工作树 → Ruff → pytest → `packaging\build.ps1` → 生成并回读校验 `dist\SHA256SUMS.txt`；不提交、不推送、不上传。
+- `scripts\release.ps1` 默认（无 `-Publish`）：`check_release.py` 校验版本 / 动态 pyproject / CHANGELOG 小节 / 发布说明 → 要求干净工作树 → Ruff → pytest → `packaging\build.ps1 -Python <解释器>` → 生成并回读校验 `dist\SHA256SUMS.txt`；不提交、不推送、不上传。解释器可用 `-Python` 或 `MEDIA_LIBRARY_PYTHON` 指定，未指定时回退 `.venv\Scripts\python.exe`。
 - `-Publish`：要求 `main`、干净工作树、指向 HEAD 的 annotated tag `v<version>` 且与 `origin/main` 一致；绝不 force / 移动已有 tag；确认无同名 Release 后创建 draft Release（正文来自 `docs/releases/vX.Y.Z.md`），上传安装器、便携 zip、`SHA256SUMS.txt`，发布并回查资产名称 / 大小 / digest。v1.17.1 决定不签名，发布脚本不要求签名参数，发布产物与校验文件均为未签名状态。
 - `-AllowDirty` / `-SkipTests` / `-SkipBuild` 仅本地验证，不能与 `-Publish` 同用。
-- **冻结字节发布（推荐）**：`scripts\publish_frozen_release.ps1 -Version <ver> -DistDir <dist>` 默认只做只读预检：核对 main / 干净工作树 / annotated tag / 远端 tag / 成功 CI、校验 `SHA256SUMS.txt` 与发布说明中的 3 个哈希、确认无同名 Release。只有显式加 `-Publish` 才创建 draft、上传 3 个资产并回查 latest / 尺寸 / digest。它不重建、不创建 tag、不 push；结果写入 `.local\release-evidence\v<ver>\release_published.json`（可用 `-EvidenceDir` 指定）。
+- **冻结字节发布（推荐）**：`scripts\publish_frozen_release.ps1 -Version <ver> -DistDir <dist>` 默认只做只读预检：核对 main / 干净工作树 / annotated tag / 远端 tag / 成功 CI、校验 `SHA256SUMS.txt` 与发布说明中的 3 个哈希、校验冻结目录与便携包的构建来源（干净工作树的 `source_commit` 必须是发布 HEAD 的祖先，且冻结输入在后续文档回填中未变化），并核对 `build-manifest.json` 中的来源提交与安装器、便携包实际大小 / SHA-256，确认无同名 Release。只有显式加 `-Publish` 才创建 draft、上传 3 个资产并回查 latest / 尺寸 / digest。它不重建、不创建 tag、不 push；结果写入 `.local\release-evidence\v<ver>\release_published.json`（可用 `-EvidenceDir` 指定）。
 - `release.ps1 -Publish` 在发布说明含 64 位十六进制哈希时会拒绝运行并指向 `publish_frozen_release.ps1`，防止先重建导致正文 / 清单哈希失效。v1.17.0、v1.17.1 与 v1.17.2 实际发布均沿用已验证构建的原样字节，通过 GitHub API 上传并回查名称、大小与 SHA-256，未运行 `release.ps1 -Publish`。
 - 发布前必须由维护者明确授权；已发布 tag / Release / `dist\` 资产绝不覆盖，有问题升版本。
 - 清单刷新：
 
   ```powershell
-  .\.venv\Scripts\python.exe scripts\generate_package_manifests.py --checksums .local\v1.17.2\final-dist-release\SHA256SUMS.txt
-  winget validate --manifest packaging\winget\manifests\r\RapidClimb\MediaLibrary\1.17.2
+  .\.local\v1.17.2\release-env\Scripts\python.exe scripts\generate_package_manifests.py --checksums .local\v1.17.3\final-dist-release\SHA256SUMS.txt
+  winget validate --manifest packaging\winget\manifests\r\RapidClimb\MediaLibrary\1.17.3
   ```
 
 ### 发布复盘与硬门禁（2026-12-23，v1.17.1）

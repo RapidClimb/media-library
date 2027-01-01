@@ -163,7 +163,12 @@ def test_window_manual_fetch_new_refetch_and_full_flow(
             win._on_category_clicked("voice")
             qapp.processEvents()
             assert win._current_item is not None and win._current_item.id == voice_id
-            assert not win._detail_cover.pixmap().isNull()
+            cover = win._detail_cover
+            deadline = time.monotonic() + 3.0
+            while cover.pixmap().isNull() and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            assert not cover.pixmap().isNull()
             assert win._detail_title.text() == "取得标题 RJ01234567"
             assert win._refetch_metadata_button.isHidden() is False
             assert win._refetch_metadata_button.isEnabled() is True

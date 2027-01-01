@@ -8,10 +8,9 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtWidgets import QMessageBox
-
 from media_library.app import bootstrap
 from media_library.fingerprint_index import FingerprintRefreshReport
+from media_library.ui.features.common.error_presenter import ErrorPresenter
 from media_library.ui.main_window import MainWindow
 from media_library.ui.main_window_fulltext import TEXT_INDEX_JOB_KEY
 from media_library.ui.settings_dialog import SettingsDialog
@@ -193,7 +192,13 @@ def test_disabling_auto_fingerprints_cancels_running_job_and_persists(
     window._fingerprints = _BlockingFingerprintIndex()
     fake = window._fingerprints
     warnings: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args[2]))
+
+    def capture_present(self, error, **kwargs):
+        result = self.describe(error, message_key=kwargs.get("message_key"))
+        warnings.append(result.message)
+        return result
+
+    monkeypatch.setattr(ErrorPresenter, "present", capture_present)
     window.show()
     qapp.processEvents()
     try:
@@ -314,7 +319,13 @@ def test_auto_fingerprints_checkbox_reverts_when_save_fails(
     qapp.processEvents()
     dialog = None
     warnings: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args[2]))
+
+    def capture_present(self, error, **kwargs):
+        result = self.describe(error, message_key=kwargs.get("message_key"))
+        warnings.append(result.message)
+        return result
+
+    monkeypatch.setattr(ErrorPresenter, "present", capture_present)
     try:
         assert wait_for_scan(window, 10.0) is True
         assert _wait_until(qapp, lambda: not window._task_center.fingerprint_active) is True

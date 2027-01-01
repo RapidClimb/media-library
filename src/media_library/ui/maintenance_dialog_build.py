@@ -29,6 +29,7 @@ class MaintenanceDialogBuildMixin(ToolDialog):
 
     if TYPE_CHECKING:
         _candidate_hint_label: Any
+        _attention_label: Any
         _candidates_empty: Any
         _candidates_list: Any
         _candidates_stack: Any
@@ -140,6 +141,12 @@ class MaintenanceDialogBuildMixin(ToolDialog):
         overview.addWidget(self._fingerprint_summary_label)
         overview.addStretch(1)
         layout.addLayout(overview)
+        self._attention_label = QLabel(self)
+        self._attention_label.setObjectName("maintenanceAttentionSummary")
+        self._attention_label.setWordWrap(True)
+        self._attention_label.setVisible(False)
+        set_text_tone(self._attention_label, "attention")
+        layout.addWidget(self._attention_label)
         layout.addSpacing(12)
 
         body = QHBoxLayout()

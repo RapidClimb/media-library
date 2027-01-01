@@ -11,6 +11,7 @@ from .library_grid_view import ITEM_ROLE
 from .paint_kit import SPACE_SCALE, draw_corner_brackets, elide, widget_token
 from .paint_kit import text_width as measure_text
 from .paint_kit import ui_font as _font
+from .rendering import elide_text, table_row_geometry
 
 TABLE_HEADER_HEIGHT = 36
 
@@ -125,7 +126,12 @@ class LibraryRowDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
-        rect = QRectF(option.rect)
+        geometry = table_row_geometry(
+            QRectF(option.rect),
+            selected=selected,
+            column=column,
+            cell_pad=TABLE_CELL_PAD,
+        )
         if selected:
             background = widget_token(option.widget, "chip")
             foreground = widget_token(option.widget, "ink" if column == 0 else "ink2")
@@ -137,24 +143,20 @@ class LibraryRowDelegate(QStyledItemDelegate):
         if selected:
             # RV-13: a 4 px trace bar marks the selected row instead of a
             # full-width signal fill; trace is ink in light, signal in dark.
-            painter.fillRect(
-                QRectF(rect.left(), rect.top(), 4.0, rect.height()),
-                widget_token(option.widget, "trace"),
-            )
+            painter.fillRect(geometry.selection_bar, widget_token(option.widget, "trace"))
         else:
-            painter.fillRect(
-                QRectF(rect.left(), rect.bottom(), rect.width(), 1.0),
-                widget_token(option.widget, "rule"),
-            )
+            painter.fillRect(geometry.rule, widget_token(option.widget, "rule"))
         display = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         font = _font(13, 600 if column == 0 else 400)
-        left_pad = TABLE_CELL_PAD + (4.0 if selected and column == 0 else 0.0)
-        text_rect = rect.adjusted(left_pad, 0, -TABLE_CELL_PAD, 0)
         painter.setFont(font)
         painter.setPen(foreground)
-        ellipsized = elide(display, font, text_rect.width())
+        ellipsized = elide_text(
+            display,
+            geometry.text.width(),
+            lambda value: measure_text(value, font),
+        )
         if ellipsized:
-            painter.drawText(text_rect, int(column_alignment(column)), ellipsized)
+            painter.drawText(geometry.text, int(column_alignment(column)), ellipsized)
         if focused:
-            draw_corner_brackets(painter, rect.adjusted(2, 2, -2, -2), color=foreground)
+            draw_corner_brackets(painter, geometry.focus_rect, color=foreground)
         painter.restore()

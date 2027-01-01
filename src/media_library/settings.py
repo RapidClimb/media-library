@@ -8,7 +8,7 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import credentials
 from .comic_layout import (
@@ -28,6 +28,8 @@ from .json_store import write_json_atomic
 logger = logging.getLogger(__name__)
 SETTINGS_SCHEMA_VERSION = 13
 TMDB_CREDENTIAL_NAME = "tmdb-api-key"
+PROXY_CREDENTIAL_NAME = "proxy-credentials"
+MAX_PROXY_CREDENTIAL_CHARS = 1024
 THEME_DEFAULT = "default"
 THEMES: tuple[str, ...] = ("default", "dark")
 LIBRARY_VIEW_MODES: tuple[str, ...] = ("cards", "compact")
@@ -72,6 +74,101 @@ def normalize_proxy_url(value: str) -> str:
     return raw
 
 
+def _proxy_host_port(parsed) -> str:
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    if parsed.port is not None:
+        host = f"{host}:{parsed.port}"
+    return host
+
+
+def split_proxy_url_credentials(value: str) -> tuple[str, str, str]:
+    """Return ``(url_without_userinfo, username, password)`` for a proxy URL.
+
+    ``normalize_proxy_url`` keeps accepting legacy userinfo input; this helper
+    is the persistence boundary that strips it before writing ``config.json``.
+    """
+    raw = normalize_proxy_url(value)
+    parsed = urlsplit(raw)
+    if parsed.username is None and parsed.password is None:
+        return raw, "", ""
+    username = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
+    sanitized = urlunsplit(
+        (
+            parsed.scheme,
+            _proxy_host_port(parsed),
+            parsed.path,
+            parsed.query,
+            parsed.fragment,
+        )
+    )
+    return sanitized, username, password
+
+
+def build_proxy_url_with_credentials(url: str, username: str, password: str) -> str:
+    """Insert percent-encoded credentials into a sanitized proxy URL."""
+    if not username and not password:
+        return url
+    sanitized, _, _ = split_proxy_url_credentials(url)
+    parsed = urlsplit(sanitized)
+    auth = quote(username, safe="")
+    if password:
+        auth = f"{auth}:{quote(password, safe='')}"
+    return urlunsplit(
+        (
+            parsed.scheme,
+            f"{auth}@{_proxy_host_port(parsed)}",
+            parsed.path,
+            parsed.query,
+            parsed.fragment,
+        )
+    )
+
+
+def encode_proxy_credentials(username: str, password: str) -> str:
+    """Serialize proxy credentials for the credential store (never logs values)."""
+    return json.dumps(
+        {"username": username, "password": password},
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
+
+
+def decode_proxy_credentials(value: str) -> tuple[str, str] | None:
+    """Decode and validate a stored proxy-credential payload."""
+    try:
+        payload = json.loads(value)
+    except TypeError, ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    username = payload.get("username", "")
+    password = payload.get("password", "")
+    if not isinstance(username, str) or not isinstance(password, str):
+        return None
+    if not username and not password:
+        return None
+    if len(username) > MAX_PROXY_CREDENTIAL_CHARS or len(password) > MAX_PROXY_CREDENTIAL_CHARS:
+        return None
+    return username, password
+
+
+def effective_proxy_url(settings: object) -> str:
+    """Assemble the proxy URL used for a request from sanitized settings."""
+    resolver = getattr(settings, "runtime_proxy_url", None)
+    if callable(resolver):
+        try:
+            value = resolver()
+        except Exception:
+            value = ""
+        if isinstance(value, str):
+            return value
+    value = getattr(settings, "proxy_url", "")
+    return value if isinstance(value, str) else ""
+
+
 def normalize_online_metadata_sources(values: Iterable[str]) -> tuple[str, ...]:
     """Validate selected online sources and return them in canonical order."""
     if isinstance(values, (str, bytes)):
@@ -108,6 +205,8 @@ class AppSettings:
     theme: str = THEME_DEFAULT
     proxy_mode: str = "system"
     proxy_url: str = ""
+    proxy_username: str = field(default="", repr=False)
+    proxy_password: str = field(default="", repr=False)
     metadata_cache_ttl_days: int = DEFAULT_CACHE_TTL_DAYS
     watch_folders: bool = False
     view_state: LibraryFilterState = field(default_factory=LibraryFilterState)
@@ -129,6 +228,23 @@ class AppSettings:
     reader_comic_layout: str = DEFAULT_COMIC_LAYOUT
     reader_comic_fit: str = DEFAULT_COMIC_FIT
     reader_comic_webtoon: bool = False
+
+    def runtime_proxy_url(self) -> str:
+        """Return the proxy URL with stored credentials for live requests only."""
+        url = self.proxy_url.strip()
+        if not url:
+            return ""
+        try:
+            parsed = urlsplit(url)
+            if parsed.username is not None or parsed.password is not None:
+                return url
+            if self.proxy_username or self.proxy_password:
+                return build_proxy_url_with_credentials(
+                    url, self.proxy_username, self.proxy_password
+                )
+        except ValueError:
+            return ""
+        return url
 
 
 def _read_bool(raw: dict, key: str, default: bool, warning: str) -> bool:
@@ -176,22 +292,27 @@ def _read_int_choice(
     return value
 
 
+def _finite_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        numeric = float(value)
+    except OverflowError:
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
 def _read_float_range(
     raw: dict, key: str, default: float, low: float, high: float, warning: str
 ) -> float:
-    value = raw.get(key, default)
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(float(value))
-        or not low <= float(value) <= high
-    ):
+    value = _finite_float(raw.get(key, default))
+    if value is None or not low <= value <= high:
         logger.warning("%s", warning)
         return default
-    return float(value)
+    return value
 
 
-def _read_proxy_settings(raw: dict) -> tuple[str, str]:
+def _read_proxy_settings(raw: dict) -> tuple[str, str, str, str]:
     proxy_mode = _read_choice(
         raw,
         "proxy_mode",
@@ -202,16 +323,18 @@ def _read_proxy_settings(raw: dict) -> tuple[str, str]:
     )
     raw_proxy_url = raw.get("proxy_url", "")
     proxy_url = raw_proxy_url.strip() if isinstance(raw_proxy_url, str) else ""
+    username = ""
+    password = ""
     if proxy_url:
         try:
-            proxy_url = normalize_proxy_url(proxy_url)
+            proxy_url, username, password = split_proxy_url_credentials(proxy_url)
         except ValueError:
             logger.warning("Invalid proxy URL in settings; ignoring it")
-            proxy_url = ""
+            proxy_url, username, password = "", "", ""
     if proxy_mode == "custom" and not proxy_url:
         logger.warning("Custom proxy mode without a valid URL; using system proxy")
         proxy_mode = "system"
-    return proxy_mode, proxy_url
+    return proxy_mode, proxy_url, username, password
 
 
 def _read_schema_version(raw: dict) -> int:
@@ -248,9 +371,10 @@ def _read_comic_choice(
 class SettingsStore:
     """Load and save ``config.json`` inside the install data directory.
 
-    The TMDB credential is never stored in ``config.json``. It lives in Windows
-    Credential Manager through :mod:`media_library.credentials`; a legacy
-    plaintext ``tmdb_api_key`` is migrated out of the file on first load.
+    The TMDB credential and custom proxy credentials are never stored in
+    ``config.json``. They live in Windows Credential Manager through
+    :mod:`media_library.credentials`; legacy plaintext values are migrated out
+    of the file on first load.
     """
 
     def __init__(self, path: Path, credential_store: CredentialStore | None = None) -> None:
@@ -262,6 +386,95 @@ class SettingsStore:
         if self._credential_store is None:
             self._credential_store = credentials.default_credential_store()
         return self._credential_store
+
+    def _stored_proxy_credentials(self) -> tuple[str, str]:
+        try:
+            stored = self.credential_store.get(PROXY_CREDENTIAL_NAME)
+        except CredentialError, OSError:
+            logger.warning("Could not read proxy credentials from Windows Credential Manager")
+            return "", ""
+        if not isinstance(stored, str) or not stored:
+            return "", ""
+        decoded = decode_proxy_credentials(stored)
+        if decoded is None:
+            logger.warning("Stored proxy credentials are invalid; ignoring them")
+            return "", ""
+        return decoded
+
+    def stored_proxy_credentials(self) -> tuple[str, str]:
+        """Return the currently stored proxy credentials, or empty when unavailable."""
+        return self._stored_proxy_credentials()
+
+    def _store_proxy_credentials(
+        self,
+        username: str,
+        password: str,
+        *,
+        preserve_existing_password: bool = False,
+    ) -> None:
+        if preserve_existing_password and username and not password:
+            # The network page treats a blank password as "keep the saved
+            # password".  A failed credential read leaves the same blank value
+            # in AppSettings, so recover the matching stored secret instead of
+            # overwriting it with an empty password.  If the store is still
+            # unreadable, refuse to replace the secret with an empty one.
+            try:
+                stored = self.credential_store.get(PROXY_CREDENTIAL_NAME)
+            except (CredentialError, OSError) as exc:
+                raise CredentialError(
+                    "Could not read the saved proxy password; refusing to replace it "
+                    "with an empty value."
+                ) from exc
+            existing = decode_proxy_credentials(stored) if isinstance(stored, str) else None
+            if existing is not None:
+                old_username, old_password = existing
+                if old_password and old_username == username:
+                    password = old_password
+                elif old_password and old_username != username:
+                    raise CredentialError(
+                        "A proxy password is required when changing the saved account."
+                    )
+        if username or password:
+            self.credential_store.set(
+                PROXY_CREDENTIAL_NAME, encode_proxy_credentials(username, password)
+            )
+        else:
+            self.credential_store.delete(PROXY_CREDENTIAL_NAME)
+
+    def _load_and_migrate_proxy_credentials(
+        self,
+        raw: dict,
+        *,
+        proxy_url: str,
+        inline_username: str,
+        inline_password: str,
+    ) -> tuple[str, str]:
+        if inline_username or inline_password:
+            try:
+                self._store_proxy_credentials(inline_username, inline_password)
+            except CredentialError, OSError:
+                logger.warning(
+                    "Could not migrate proxy credentials to Windows Credential Manager; "
+                    "stripping legacy userinfo from settings on disk for future sessions"
+                )
+                raw["proxy_url"] = proxy_url
+                candidate = dict(raw)
+                try:
+                    write_json_atomic(self.path, candidate)
+                except OSError:
+                    logger.warning("Could not strip legacy proxy userinfo from settings on disk")
+                return inline_username, inline_password
+            candidate = dict(raw)
+            candidate["proxy_url"] = proxy_url
+            raw["proxy_url"] = proxy_url
+            try:
+                write_json_atomic(self.path, candidate)
+            except OSError:
+                logger.warning("Could not rewrite settings after proxy credential migration")
+            return inline_username, inline_password
+        if not proxy_url:
+            return "", ""
+        return self._stored_proxy_credentials()
 
     def _stored_api_key(self) -> str:
         try:
@@ -301,14 +514,26 @@ class SettingsStore:
             except CredentialError, OSError:
                 logger.warning(
                     "Could not migrate the TMDB credential to Windows Credential Manager; "
-                    "keeping the existing settings value for this session"
+                    "stripping plaintext tmdb_api_key from settings on disk for future sessions"
                 )
+                candidate = dict(raw)
+                candidate.pop("tmdb_api_key", None)
+                candidate["schema_version"] = SETTINGS_SCHEMA_VERSION
+                candidate["online_metadata_sources"] = list(online_sources)
+                raw.pop("tmdb_api_key", None)
+                raw["schema_version"] = SETTINGS_SCHEMA_VERSION
+                raw["online_metadata_sources"] = list(online_sources)
+                try:
+                    write_json_atomic(self.path, candidate)
+                except OSError:
+                    logger.warning("Could not strip plaintext tmdb_api_key from settings on disk")
                 return migrated_value
         if field_present:
             candidate = dict(raw)
             candidate.pop("tmdb_api_key", None)
             candidate["schema_version"] = SETTINGS_SCHEMA_VERSION
             candidate["online_metadata_sources"] = list(online_sources)
+            raw.pop("tmdb_api_key", None)
             try:
                 write_json_atomic(self.path, candidate)
             except OSError:
@@ -331,11 +556,11 @@ class SettingsStore:
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 raw = json.load(handle)
-        except OSError, json.JSONDecodeError:
-            logger.exception("Could not read settings at %s; using defaults", self.path)
+        except OSError, UnicodeDecodeError, json.JSONDecodeError:
+            logger.warning("Could not read settings; using defaults and keeping stored credentials")
             return self._fallback_settings()
         if not isinstance(raw, dict):
-            logger.warning("Ignoring settings file with unexpected root type: %s", self.path)
+            logger.warning("Ignoring settings file with unexpected root type")
             return self._fallback_settings()
         language = _read_choice(
             raw,
@@ -353,7 +578,13 @@ class SettingsStore:
             "Unknown theme %r in settings; using default",
             show_value=True,
         )
-        proxy_mode, proxy_url = _read_proxy_settings(raw)
+        proxy_mode, proxy_url, inline_username, inline_password = _read_proxy_settings(raw)
+        proxy_username, proxy_password = self._load_and_migrate_proxy_credentials(
+            raw,
+            proxy_url=proxy_url,
+            inline_username=inline_username,
+            inline_password=inline_password,
+        )
         cache_ttl = _read_int_range(
             raw,
             "metadata_cache_ttl_days",
@@ -481,6 +712,8 @@ class SettingsStore:
             theme=theme,
             proxy_mode=proxy_mode,
             proxy_url=proxy_url,
+            proxy_username=proxy_username,
+            proxy_password=proxy_password,
             metadata_cache_ttl_days=cache_ttl,
             watch_folders=watch_folders,
             view_state=LibraryFilterState.from_dict(raw.get("view_state", {})),
@@ -504,16 +737,50 @@ class SettingsStore:
             reader_comic_webtoon=reader_comic_webtoon,
         )
 
-    def save(self, settings: AppSettings) -> None:
+    def save(
+        self,
+        settings: AppSettings,
+        *,
+        delete_missing_proxy_credentials: bool = False,
+        delete_missing_tmdb_credential: bool = False,
+    ) -> None:
+        """Persist settings and explicitly supplied credentials.
+
+        An empty credential value can also mean "the credential store was
+        unreadable while loading".  Ordinary settings saves therefore only
+        upsert non-empty secrets and never delete an existing credential unless
+        the caller explicitly asks to clear it (the network / online-source
+        pages do this after the user clears an already loaded secret).
+        """
         if settings.language not in SUPPORTED_LANGUAGES:
             raise ValueError(f"Unsupported language: {settings.language}")
         if settings.theme not in THEMES:
             raise ValueError(f"Unsupported theme: {settings.theme}")
         if settings.proxy_mode not in PROXY_MODES:
             raise ValueError(f"Unsupported proxy mode: {settings.proxy_mode}")
-        proxy_url = settings.proxy_url.strip()
-        if settings.proxy_mode == "custom" or proxy_url:
-            proxy_url = normalize_proxy_url(proxy_url)
+        raw_proxy_url = settings.proxy_url.strip()
+        proxy_url = ""
+        proxy_username = ""
+        proxy_password = ""
+        if settings.proxy_mode == "custom" or raw_proxy_url:
+            proxy_url, inline_username, inline_password = split_proxy_url_credentials(raw_proxy_url)
+            if inline_username or inline_password:
+                proxy_username, proxy_password = inline_username, inline_password
+            else:
+                proxy_username = settings.proxy_username
+                proxy_password = settings.proxy_password
+            if not isinstance(proxy_username, str) or not isinstance(proxy_password, str):
+                raise ValueError("Proxy credentials must be strings")
+            if (
+                len(proxy_username) > MAX_PROXY_CREDENTIAL_CHARS
+                or len(proxy_password) > MAX_PROXY_CREDENTIAL_CHARS
+            ):
+                raise ValueError(
+                    f"Proxy credentials must be at most {MAX_PROXY_CREDENTIAL_CHARS} characters"
+                )
+            if not proxy_url:
+                proxy_username = ""
+                proxy_password = ""
         if (
             isinstance(settings.metadata_cache_ttl_days, bool)
             or not isinstance(settings.metadata_cache_ttl_days, int)
@@ -536,12 +803,8 @@ class SettingsStore:
         ):
             raise ValueError(f"Subtitle font size must be between {font_low} and {font_high}")
         outline_low, outline_high = SUBTITLE_OUTLINE_RANGE
-        if (
-            isinstance(settings.subtitle_outline, bool)
-            or not isinstance(settings.subtitle_outline, (int, float))
-            or not math.isfinite(float(settings.subtitle_outline))
-            or not outline_low <= float(settings.subtitle_outline) <= outline_high
-        ):
+        outline = _finite_float(settings.subtitle_outline)
+        if outline is None or not outline_low <= outline <= outline_high:
             raise ValueError(f"Subtitle outline must be between {outline_low} and {outline_high}")
         if settings.replaygain_mode not in REPLAYGAIN_MODES:
             raise ValueError(f"Unsupported replaygain_mode: {settings.replaygain_mode!r}")
@@ -611,10 +874,19 @@ class SettingsStore:
             "view_state": settings.view_state.to_dict(),
             "online_metadata_sources": list(online_sources),
         }
-        # Persist the secret first: if Credential Manager refuses, no partial
-        # settings file is written and the caller sees the failure.
+        # Persist secrets first: if Credential Manager refuses, no partial
+        # settings file is written and the caller sees the failure.  Empty
+        # values from a failed read are not proof that the user cleared them.
+        if proxy_username or proxy_password:
+            self._store_proxy_credentials(
+                proxy_username,
+                proxy_password,
+                preserve_existing_password=True,
+            )
+        elif delete_missing_proxy_credentials:
+            self._store_proxy_credentials("", "")
         if tmdb_api_key:
             self.credential_store.set(TMDB_CREDENTIAL_NAME, tmdb_api_key)
-        else:
+        elif delete_missing_tmdb_credential:
             self.credential_store.delete(TMDB_CREDENTIAL_NAME)
         write_json_atomic(self.path, payload)

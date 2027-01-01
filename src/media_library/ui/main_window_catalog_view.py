@@ -124,7 +124,10 @@ class MainWindowCatalogViewMixin(MainWindowMixinBase):
         )
 
     def _supports_compact_view(self) -> bool:
-        """Compact list applies to the generic catalog and bookmarks only."""
+        """Compact list applies to catalog surfaces flagged by their SurfaceSpec."""
+        surface = self._surfaces.get(self._current_category)
+        if surface is not None:
+            return surface.compact_view
         return self._current_category in COMPACT_VIEW_CATEGORIES
 
     def _use_compact_view(self) -> bool:
@@ -292,7 +295,13 @@ class MainWindowCatalogViewMixin(MainWindowMixinBase):
             return
         empty_state = self._is_empty_state_showing()
         filter_view = self._is_filter_view()
-        bookmark_view = self._current_category == BOOKMARKS
+        surface = self._surfaces.get(self._current_category)
+        if surface is not None:
+            bookmark_view = surface.bookmark_view
+            full_width_view = surface.full_width
+        else:
+            bookmark_view = self._current_category == BOOKMARKS
+            full_width_view = self._current_category in (MIXED_VIEW, UNAVAILABLE_VIEW)
         controls_visible = filter_view and not empty_state
         self._library_controls.setVisible(controls_visible)
         self._tag_filter_button.setVisible(controls_visible)
@@ -310,7 +319,6 @@ class MainWindowCatalogViewMixin(MainWindowMixinBase):
         # The collections workspace and the unavailable buffer are full-width
         # management surfaces: a detail dossier beside them would squeeze
         # their content below its usable width at 1120x680.
-        full_width_view = self._current_category in (MIXED_VIEW, UNAVAILABLE_VIEW)
         self._detail_toggle_button.setVisible(not empty_state and not full_width_view)
         if full_width_view:
             self._detail_panel.hide()

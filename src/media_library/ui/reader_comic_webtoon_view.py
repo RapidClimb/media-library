@@ -118,8 +118,7 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
             not self.is_comic
             or self._message_kind is not None
             or not self._comic_webtoon
-            or not self._comic_webtoon_layout_ready
-            and not initial
+            or (not self._comic_webtoon_layout_ready and not initial)
         ):
             return
         view = self._comic_webtoon_view
@@ -198,6 +197,10 @@ class ReaderComicWebtoonMixin(ReaderViewMixinBase):
             and self._comic_webtoon_layout_ready
         ):
             self._configure_webtoon_layout(preserve_ratio=True)
+
+    def webtoon_pending_count(self) -> int:
+        """Public snapshot: number of in-flight webtoon page decodes."""
+        return len(self._comic_webtoon_pending)
 
     def _refresh_webtoon_visible(self) -> None:
         if not self._comic_webtoon or not self._comic_webtoon_layout_ready:

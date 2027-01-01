@@ -38,6 +38,13 @@ SOURCE_PATH = (
 )
 
 
+class PassThroughThumbnails:
+    """Test provider: the fixture cover is already a tiny safe thumbnail."""
+
+    def get_or_create(self, path):
+        return Path(path)
+
+
 @pytest.fixture(autouse=True)
 def _default_theme():
     previous = active_theme()
@@ -417,7 +424,7 @@ def test_badges_use_ink_labels_and_signal_when_selected(
     assert image.save(str(cover_path))
     item = replace(_item(1, "Alpha Quest"), cover_path=str(cover_path), badges=("专题",))
     model.set_items([item])
-    delegate.thumbnails = None
+    delegate.thumbnails = PassThroughThumbnails()  # type: ignore[assignment]
     index = model.index(0, 0)
     # Covers load off the GUI thread; paint the placeholder once to request it.
     _render_card(delegate, view, index)
@@ -437,7 +444,7 @@ def test_cover_pixmap_cache_avoids_repeated_decode_until_invalidated(
     qapp, grid, tmp_path: Path, monkeypatch
 ) -> None:
     _view, _model, delegate = grid
-    delegate.thumbnails = None
+    delegate.thumbnails = PassThroughThumbnails()  # type: ignore[assignment]
     source = tmp_path / "cover.png"
     image = QImage(80, 60, QImage.Format.Format_RGB32)
     image.fill(QColor("#336699"))

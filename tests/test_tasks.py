@@ -7,6 +7,7 @@ from pathlib import Path
 
 from media_library.app import bootstrap
 from media_library.fingerprint_index import FingerprintRefreshReport
+from media_library.library import LibraryScanCancelled
 from media_library.metadata import (
     DlsiteCancelled,
     DlsiteFetchError,
@@ -14,6 +15,7 @@ from media_library.metadata import (
     DlsiteWork,
 )
 from media_library.tasks import PendingMetadataTask, PendingTaskStore, TaskCenter
+from media_library.tasks.jobs import JobSpec
 from media_library.ui.metadata_controller import MetadataController
 
 
@@ -410,3 +412,91 @@ def test_task_center_shutdown_cancels_and_waits_for_fingerprint_job(qapp, tmp_pa
     qapp.processEvents()
     assert len(finished) == 1
     assert center.start_fingerprints(context.fingerprints) is False
+
+
+class _BlockingScanService:
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.cancelled = threading.Event()
+        self.returned = threading.Event()
+
+    def scan(
+        self,
+        categories=None,
+        root_ids=None,
+        *,
+        is_cancelled=None,
+    ):
+        del categories, root_ids
+        self.started.set()
+        while is_cancelled is None or not is_cancelled():
+            time.sleep(0.005)
+        self.cancelled.set()
+        self.returned.set()
+        raise LibraryScanCancelled("cancelled")
+
+
+def test_task_center_cancels_library_scan_cooperatively(qapp, tmp_path: Path) -> None:
+    context = bootstrap(tmp_path / "scan-cancel-home", console_log=False)
+    fake = _BlockingScanService()
+    center = TaskCenter()
+    finished: list[object] = []
+    cancelled: list[bool] = []
+    center.scan_finished.connect(finished.append)
+    center.scan_cancelled.connect(lambda: cancelled.append(True))
+    try:
+        assert center.start_scan(fake) is True  # type: ignore[arg-type]
+        assert fake.started.wait(3.0) is True
+        assert center.cancel_job("scan:library") is True
+        deadline = time.monotonic() + 5.0
+        while center.scan_active and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+        assert fake.cancelled.is_set() and fake.returned.is_set()
+        assert center.scan_active is False
+        assert cancelled == [True] and finished == []
+
+        assert center.begin_maintenance(1000) is True
+        assert center.maintenance_active is True
+        assert center.start_scan(fake) is False  # type: ignore[arg-type]
+        center.end_maintenance()
+        assert center.start_scan(context.library) is True
+        deadline = time.monotonic() + 5.0
+        while center.scan_active and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        assert center.scan_active is False
+    finally:
+        center.shutdown()
+
+
+def test_begin_maintenance_stops_writer_jobs_and_blocks_new_work(qapp, tmp_path: Path) -> None:
+    context = bootstrap(tmp_path / "maintenance-home", console_log=False)
+    fake = _BlockingFingerprintIndex()
+    center = TaskCenter()
+    try:
+        assert center.start_fingerprints(fake) is True  # type: ignore[arg-type]
+        assert fake.started.wait(3.0) is True
+        assert center.begin_maintenance(3000) is True
+        assert center.maintenance_active is True
+        assert center.begin_maintenance(1000) is False
+        assert fake.cancelled.is_set() and fake.returned.is_set()
+        assert center.start_fingerprints(context.fingerprints) is False
+        assert center.start_scan(context.library) is False
+
+        def runner(_context):
+            raise AssertionError("maintenance must reject new jobs")
+
+        assert center.start_job(JobSpec("blocked", "test", runner)) is False
+        center.end_maintenance()
+        qapp.processEvents()
+        assert center.maintenance_active is False
+        assert center.start_scan(context.library) is True
+        deadline = time.monotonic() + 5.0
+        while center.scan_active and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        assert center.scan_active is False
+    finally:
+        center.shutdown()

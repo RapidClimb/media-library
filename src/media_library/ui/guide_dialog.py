@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -15,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .dialog_base import CenteredDialog
 from .endfield_polish import polish_endfield
 from .endfield_widgets import AccentTitle
 from .endfield_widgets import ChamferButton as QPushButton
@@ -35,7 +35,7 @@ GUIDE_SECTIONS: tuple[str, ...] = (
 )
 
 
-class GuideDialog(QDialog):
+class GuideDialog(CenteredDialog):
     """Feature list and day-to-day usage guide opened from Settings."""
 
     def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
@@ -51,6 +51,14 @@ class GuideDialog(QDialog):
         polish_endfield(self)
         self._retranslate()
         context.translator.language_changed.connect(self._on_language_changed)
+        self._translator = context.translator
+        self.register_cleanup(self._detach_translator, name="guide.detach_translator")
+
+    def _detach_translator(self) -> None:
+        try:
+            self._translator.language_changed.disconnect(self._on_language_changed)
+        except RuntimeError, TypeError:
+            pass
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)

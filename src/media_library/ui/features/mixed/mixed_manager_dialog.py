@@ -357,8 +357,8 @@ class MixedCollectionsManagerDialog(QDialog):
             translator=self._context.translator,
             parent=self,
         )
-        exec_and_release(picker)
-        selected = picker.selected_item_ids()
+        accepted = exec_and_release(picker) == QDialog.DialogCode.Accepted
+        selected = picker.selected_item_ids() if accepted else []
         if not selected:
             return
         added = 0

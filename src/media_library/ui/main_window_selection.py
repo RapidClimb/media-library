@@ -19,7 +19,7 @@ from .bookmark_dialog import BookmarkDialog, bookmark_error_text
 from .collection_picker_dialog import AddToCollectionDialog
 from .dialog_utils import exec_and_release
 from .main_window_base import MainWindowMixinBase
-from .main_window_chrome import ALL_VIEW, BOOKMARKS, MIXED_VIEW, NAV_ENTRIES, UNAVAILABLE_VIEW
+from .main_window_chrome import BOOKMARKS
 from .tag_picker_dialog import TagAssignmentDialog
 
 
@@ -70,19 +70,43 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
             self._record_tag_mutation(dialog)
             self._after_tag_change()
 
-    def _on_category_clicked(self, category: str) -> None:
-        if category not in NAV_ENTRIES:
-            return
+    def activate_surface(self, surface_key: str) -> bool:
+        """Public activation entry for registered surfaces (commands and tests)."""
+        surface = self._surfaces.get(surface_key)
+        if surface is None:
+            return False
+        if surface.group is None and surface_key == self._current_category:
+            self._reload_items(preserve_selection=True)
+            return True
+        return self._activate_surface(surface_key, allow_non_nav=True)
+
+    def _activate_surface(self, surface_key: str, *, allow_non_nav: bool = False) -> bool:
+        surface = self._surfaces.get(surface_key)
+        if surface is None:
+            return False
+        if surface.group is None and not allow_non_nav:
+            return False
         self._active_smart_collection_id = None
-        if category != self._current_category:
+        if surface_key != self._current_category:
             self._capture_current_layout()
-            self._current_category = category
-            self._apply_category_layout(category)
-        self._nav_buttons[category].setChecked(True)
-        if category == MIXED_VIEW:
-            self._start_mixed_scan()
+            self._current_category = surface_key
+            self._apply_category_layout(surface_key)
+        if surface.group is not None:
+            button = self._nav_buttons.get(surface_key)
+            if button is not None:
+                button.setChecked(True)
+        else:
+            self._clear_nav_selection()
+        if surface.on_activate:
+            handler = getattr(self, surface.on_activate, None)
+            if callable(handler):
+                handler()
         self._retranslate_ui()
         self._persist_view_state()
+        return True
+
+    def _on_category_clicked(self, category: str) -> None:
+        self._activate_surface(category, allow_non_nav=False)
 
     def _on_search_changed(self, text: str) -> None:
         del text
@@ -104,10 +128,12 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
         self._reload_items(preserve_selection=False)
 
     def _is_library_view(self) -> bool:
-        return self._current_category in (ALL_VIEW, *FOLDER_CATEGORIES)
+        surface = self._surfaces.get(self._current_category)
+        return bool(surface.library_view) if surface is not None else False
 
     def _is_filter_view(self) -> bool:
-        return self._current_category not in (INBOX_CATEGORY, MIXED_VIEW, UNAVAILABLE_VIEW)
+        surface = self._surfaces.get(self._current_category)
+        return surface.filter_view if surface is not None else True
 
     def _selected_items(self) -> list[LibraryItem]:
         if not hasattr(self, "_list_view"):
@@ -127,6 +153,7 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
             return
         t = self._t
         items = self._selected_items()
+        self._selection_ctl.remember_selection(items)
         count = len(items)
         filter_view = self._is_filter_view()
         library_view = self._is_library_view()
@@ -138,39 +165,37 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
             self._selection_bar.hide()
             self._sync_tag_drop_bar()
             return
-        tags_enabled = library_view
-        collections_enabled = library_view and any(item.id >= 0 for item in items)
-        metadata_enabled = library_view and 0 < count <= 30 and all(item.id >= 0 for item in items)
-        tags_reason = "" if tags_enabled else t("selection.disabled.tags")
-        collections_reason = "" if collections_enabled else t("selection.disabled.collections")
-        metadata_reason = "" if metadata_enabled else t("selection.disabled.metadata")
-        eligible = (
-            [item for item in items if item.category in TRACKED_CATEGORIES and item.id >= 0]
-            if library_view
-            else []
-        )
-        complete_uncomplete = False
-        if eligible:
+        eligible_ids = [
+            item.id for item in items if item.category in TRACKED_CATEGORIES and item.id >= 0
+        ]
+        completed_ids: set[int] = set()
+        if eligible_ids:
             try:
-                completed_ids = self._context.playback_completion.completed_item_ids(
-                    [item.id for item in eligible]
-                )
+                completed_ids = self._context.playback_completion.completed_item_ids(eligible_ids)
             except Exception:
                 logger.exception("Could not read playback completion for the selection")
                 completed_ids = set()
-            complete_uncomplete = len(completed_ids) == len(eligible)
+        summary = self._selection_ctl.summarize_selection(
+            items,
+            filter_view=filter_view,
+            library_view=library_view,
+            bookmark_view=self._current_category == BOOKMARKS,
+            completed_ids=completed_ids,
+        )
         self._selection_bar.set_state(
-            count=count,
-            tags_enabled=tags_enabled,
-            tags_reason=tags_reason,
-            collections_enabled=collections_enabled,
-            collections_reason=collections_reason,
-            metadata_enabled=metadata_enabled,
-            metadata_reason=metadata_reason,
-            complete_visible=bool(eligible),
-            complete_enabled=bool(eligible),
-            complete_reason="" if eligible else t("selection.disabled.complete"),
-            complete_uncomplete=complete_uncomplete,
+            count=summary.count,
+            tags_enabled=summary.tags_enabled,
+            tags_reason=t(summary.tags_reason_key) if summary.tags_reason_key else "",
+            collections_enabled=summary.collections_enabled,
+            collections_reason=(
+                t(summary.collections_reason_key) if summary.collections_reason_key else ""
+            ),
+            metadata_enabled=summary.metadata_enabled,
+            metadata_reason=(t(summary.metadata_reason_key) if summary.metadata_reason_key else ""),
+            complete_visible=summary.complete_visible,
+            complete_enabled=summary.complete_enabled,
+            complete_reason=(t(summary.complete_reason_key) if summary.complete_reason_key else ""),
+            complete_uncomplete=summary.complete_uncomplete,
         )
         self._selection_bar.show()
         self._selection_bar.raise_()
@@ -345,7 +370,7 @@ class MainWindowSelectionMixin(MainWindowMixinBase):
             QMessageBox.warning(self, self._t("app.name"), str(exc))
             return
         updated = replace(item, rating=rating)
-        self._current_item = updated
+        self._selection_ctl.replace_current_item(updated)
         if self._current_category == "images":
             # The image-page dossier borrows a library row. Refresh the cached
             # copy and the visible detail in place: rebuilding the image page

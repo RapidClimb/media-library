@@ -10,28 +10,22 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ..database import Database
+from ..filesystem import entry_stat, regular_file_stat
 from ..path_identity import natural_key
 from ..paths import AppPaths
 from ..settings import AppSettings
 from .derivation import MetadataRuleService
 from .local_sources import (
     AUDIO_EXTENSIONS,
-    MAX_TEXT_BYTES,
-    MAX_XML_BYTES,
     LocalMetadataCandidate,
     discover_local_cover,
-    parse_audio_file,
-    parse_comic_archive,
-    parse_comic_info,
-    parse_epub_file,
-    parse_lrc,
-    parse_nfo,
     resolve_local_cover_path,
 )
 from .service import ApplyResult, MetadataService
@@ -39,6 +33,22 @@ from .service import ApplyResult, MetadataService
 logger = logging.getLogger(__name__)
 
 SOURCE_ORDER: tuple[str, ...] = ("nfo", "comicinfo", "epub_opf", "audio_tags", "lrc", "regex")
+
+
+def isolated_local_candidate(path: Path, kind: str) -> LocalMetadataCandidate | None:
+    from ..media_parse import parse_local_media_isolated
+    from ..media_worker_client import MediaWorkerError
+
+    if regular_file_stat(path) is None:
+        return None
+    try:
+        payload = parse_local_media_isolated(path, kind)
+    except MediaWorkerError, OSError, ValueError:
+        return None
+    if payload is None:
+        return None
+    source_id, source_ref, fields = payload
+    return LocalMetadataCandidate(source_id=source_id, source_ref=source_ref, fields=fields)
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,11 +164,9 @@ class LocalMetadataService:
         try:
             with os.scandir(directory) as iterator:
                 for entry in iterator:
-                    try:
-                        if entry.is_file():
-                            names.append(entry.name)
-                    except OSError:
-                        continue
+                    info = entry_stat(entry)
+                    if info is not None and stat.S_ISREG(info.st_mode):
+                        names.append(entry.name)
         except OSError:
             return []
         return sorted(names, key=natural_key)
@@ -166,17 +174,6 @@ class LocalMetadataService:
     @staticmethod
     def _casefold_map(names: list[str]) -> dict[str, str]:
         return {name.casefold(): name for name in names}
-
-    @staticmethod
-    def _read_limited(path: Path, limit: int) -> bytes | None:
-        try:
-            if not path.is_file() or path.stat().st_size > limit:
-                return None
-            with path.open("rb") as handle:
-                data = handle.read(limit + 1)
-        except OSError:
-            return None
-        return data if len(data) <= limit else None
 
     def _collect_candidates(
         self,
@@ -199,35 +196,31 @@ class LocalMetadataService:
             root_files=root_files,
         )
         if nfo_name:
-            data = self._read_limited(parent_path / nfo_name, MAX_TEXT_BYTES)
-            if data is not None:
-                candidate = parse_nfo(data, nfo_name)
-                if candidate is not None:
-                    candidates.append(candidate)
+            candidate = isolated_local_candidate(parent_path / nfo_name, "nfo_file")
+            if candidate is not None:
+                candidates.append(candidate)
 
         # 2. ComicInfo.xml (loose folder file or archive member)
         if is_folder:
             comic_name = root_map.get("comicinfo.xml")
             if comic_name:
-                data = self._read_limited(item_path / comic_name, MAX_XML_BYTES)
-                if data is not None:
-                    candidate = parse_comic_info(data, comic_name)
-                    if candidate is not None:
-                        candidates.append(candidate)
+                candidate = isolated_local_candidate(item_path / comic_name, "comicinfo_file")
+                if candidate is not None:
+                    candidates.append(candidate)
         elif _extension(item.name) in {"cbz", "zip"}:
-            candidate = parse_comic_archive(item_path)
+            candidate = isolated_local_candidate(item_path, "comic_archive")
             if candidate is not None:
                 candidates.append(candidate)
 
         # 3. EPUB OPF metadata
         if not is_folder and _extension(item.name) == "epub":
-            candidate = parse_epub_file(item_path)
+            candidate = isolated_local_candidate(item_path, "epub_file")
             if candidate is not None:
                 candidates.append(candidate)
         elif is_folder:
             epubs = [name for name in root_files if _extension(name) == "epub"]
             if epubs:
-                candidate = parse_epub_file(item_path / epubs[0])
+                candidate = isolated_local_candidate(item_path / epubs[0], "epub_file")
                 if candidate is not None:
                     candidates.append(candidate)
 
@@ -240,7 +233,7 @@ class LocalMetadataService:
             audio_lookup_name = item.name
         if audio_lookup_name:
             audio_path = item_path / audio_lookup_name if is_folder else item_path
-            audio_candidate = parse_audio_file(audio_path)
+            audio_candidate = isolated_local_candidate(audio_path, "audio_file")
             if audio_candidate is not None:
                 candidates.append(audio_candidate)
 
@@ -257,11 +250,9 @@ class LocalMetadataService:
             lrc_name = root_map.get(f"{stem}.lrc".casefold())
             lrc_path = parent_path / lrc_name if lrc_name else None
         if lrc_path is not None and lrc_name is not None:
-            data = self._read_limited(lrc_path, 65_536)
-            if data is not None:
-                lrc_candidate = parse_lrc(data, lrc_name)
-                if lrc_candidate is not None:
-                    candidates.append(lrc_candidate)
+            lrc_candidate = isolated_local_candidate(lrc_path, "lrc_file")
+            if lrc_candidate is not None:
+                candidates.append(lrc_candidate)
 
         # 6. Filename / directory regex derivation rules
         candidates.extend(self.rules.matching_candidates(item_name=item.name, item_stem=stem))

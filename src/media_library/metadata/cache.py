@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from ..cache_contract import DLSITE_METADATA_CACHE_VERSION
 from ..database import Database
 from .dlsite_online import DlsiteFetchError, DlsiteWork
 
@@ -85,8 +86,24 @@ class DlsiteMetadataCache:
             try:
                 parsed = json.loads(raw_payload)
                 if isinstance(parsed, dict):
-                    work = DlsiteWork.from_payload(parsed)
-                    if work.product_id.upper() != code:
+                    nested_work = parsed.get("work")
+                    if isinstance(nested_work, dict):
+                        stored_version = str(parsed.get("cache_version") or "")
+                        if stored_version != DLSITE_METADATA_CACHE_VERSION:
+                            logger.warning(
+                                "Ignoring cached DLsite work with cache version %s",
+                                stored_version,
+                            )
+                        else:
+                            work = DlsiteWork.from_payload(nested_work)
+                    elif DLSITE_METADATA_CACHE_VERSION == "1":
+                        # Backward compatibility: v1 legacy rows stored the work dict directly.
+                        work = DlsiteWork.from_payload(parsed)
+                    else:
+                        logger.warning(
+                            "Ignoring legacy cached DLsite work after cache version change"
+                        )
+                    if work is not None and work.product_id.upper() != code:
                         logger.warning("Ignoring cached DLsite work with mismatched product id")
                         work = None
             except ValueError, TypeError, DlsiteFetchError:
@@ -101,7 +118,13 @@ class DlsiteMetadataCache:
 
     def put_success(self, work: DlsiteWork) -> None:
         now_text = _utc_now().isoformat(timespec="seconds")
-        payload_text = json.dumps(work.to_payload(), ensure_ascii=False)
+        payload_text = json.dumps(
+            {
+                "cache_version": DLSITE_METADATA_CACHE_VERSION,
+                "work": work.to_payload(),
+            },
+            ensure_ascii=False,
+        )
         connection = self.database.connect()
         try:
             with connection:

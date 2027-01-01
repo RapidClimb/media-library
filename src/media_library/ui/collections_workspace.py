@@ -16,6 +16,7 @@ from .endfield_widgets import ChamferButton
 from .features.mixed import MixedCollectionsPage
 from .paint_kit import SPACE_SCALE as S
 from .reading_queue_dialog import ReadingQueuePanel
+from .viewmodels import QueryListViewModel
 
 TAB_VIRTUAL = "virtual"
 TAB_MIXED = "mixed"
@@ -44,6 +45,7 @@ class CollectionsWorkspacePage(QWidget):
         self._t = context.translator.tr
         self._current_tab = TAB_VIRTUAL
         self._query = ""
+        self.list_state: QueryListViewModel[str] = QueryListViewModel()
         self._mixed_loaded = False
         self._tab_buttons: dict[str, ChamferButton] = {}
         self._build_ui()
@@ -150,6 +152,7 @@ class CollectionsWorkspacePage(QWidget):
             return
         changed = tab != self._current_tab or force
         self._current_tab = tab
+        generation = self.list_state.request(self._query, preserve_keys=(tab,))
         for name, button in self._tab_buttons.items():
             button.blockSignals(True)
             button.setChecked(name == tab)
@@ -171,6 +174,8 @@ class CollectionsWorkspacePage(QWidget):
                 self._virtual_panel._refresh_collections(
                     select_id=self._virtual_panel.current_collection_id
                 )
+        if generation is not None:
+            self.list_state.apply_result(generation, (tab,), total=self.result_count)
         if changed:
             self.tabChanged.emit(tab)
             self.contentChanged.emit()
@@ -178,15 +183,23 @@ class CollectionsWorkspacePage(QWidget):
     def refresh(self, query: str = "") -> None:
         """Apply the window search query to the mixed tab when active."""
         self._query = query
-        if self._current_tab == TAB_QUEUE:
-            self._queue_panel.refresh()
-        elif self._current_tab == TAB_MIXED:
-            self._mixed_page.refresh(query)
-            self._mixed_loaded = True
-        else:
-            self._virtual_panel._refresh_collections(
-                select_id=self._virtual_panel.current_collection_id
-            )
+        generation = self.list_state.request(query, preserve_keys=(self._current_tab,))
+        try:
+            if self._current_tab == TAB_QUEUE:
+                self._queue_panel.refresh()
+            elif self._current_tab == TAB_MIXED:
+                self._mixed_page.refresh(query)
+                self._mixed_loaded = True
+            else:
+                self._virtual_panel._refresh_collections(
+                    select_id=self._virtual_panel.current_collection_id
+                )
+        except Exception as exc:
+            if generation is not None:
+                self.list_state.fail(generation, str(exc))
+            raise
+        if generation is not None:
+            self.list_state.apply_result(generation, (self._current_tab,), total=self.result_count)
 
     def open_virtual(self, initial_collection_id: int | None = None) -> None:
         self.set_tab(TAB_VIRTUAL)

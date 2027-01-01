@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import (
     QPixmap,
 )
@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from ..bookmarks import Bookmark
+from ..categories import category_cover_key
+from ..errors import to_app_error
 from ..games import (
     is_game_launch_candidate,
 )
@@ -36,12 +38,13 @@ from ..undo import OperationReceipt
 from .command_registry import CommandContext
 from .detail_panel import DETAIL_KEY_MAX_WIDTH, DETAIL_KEY_MIN_WIDTH
 from .dialog_utils import exec_and_release
+from .features.common.error_presenter import ErrorPresenter
 from .formatting import format_clock, format_local_time, format_size
 from .main_window_base import MainWindowMixinBase
 from .main_window_chrome import (
     BOOKMARKS,
-    COVER_KEYS,
     MIXED_VIEW,
+    nav_label_key,
 )
 from .metadata_batch_dialog import MetadataBatchDialog
 from .metadata_dialog import MetadataDialog
@@ -51,7 +54,7 @@ from .move_history_dialog import MoveHistoryDialog
 from .paint_kit import LABEL_WIDTH, text_width, ui_font
 
 if TYPE_CHECKING:
-    pass
+    from .cover_loader import CoverArtLoader
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +62,15 @@ logger = logging.getLogger(__name__)
 class DetailMixin(MainWindowMixinBase):
     """Detail panel population, cover, actions, metadata and move entry points."""
 
+    _detail_cover_loader: CoverArtLoader
+    _detail_cover_request: tuple[str, int, int, bool, float] | None
+    _detail_cover_placeholder: str
+
     def _show_no_detail(self) -> None:
-        self._current_item = None
+        self._selection_ctl.clear_current_item()
         self._play_button.hide()
         self._read_button.hide()
+        self._detail_cover_request = None
         self._detail_stack.setCurrentIndex(0)
         if hasattr(self, "_selection_bar"):
             self._update_selection_bar()
@@ -76,7 +84,7 @@ class DetailMixin(MainWindowMixinBase):
         if item is None:
             self._show_no_detail()
             return
-        self._current_item = item
+        self._selection_ctl.set_current_item(item)
         self._populate_detail(item)
 
     def _on_selection_changed(self, selected, deselected) -> None:
@@ -137,7 +145,7 @@ class DetailMixin(MainWindowMixinBase):
         if item is None:
             self._show_no_detail()
             return
-        self._current_item = item
+        self._selection_ctl.set_current_item(item)
         self._populate_detail(item)
         if item.id >= 0:
             return
@@ -247,36 +255,68 @@ class DetailMixin(MainWindowMixinBase):
         cover_key = (
             "bookmark.cover"
             if is_bookmark
-            else ("inbox.cover" if is_inbox else COVER_KEYS[item.category])
+            else ("inbox.cover" if is_inbox else category_cover_key(item.category))
         )
         self._detail_cover.setPixmap(QPixmap())
         self._detail_cover.setText(t(cover_key))
+        self._detail_cover_placeholder = t(cover_key)
+        self._detail_cover_request = None
         if is_bookmark and bookmark is not None:
             icon_path = self._bookmarks.icon_path(bookmark.icon_filename)
             if icon_path is not None and icon_path.is_file():
-                icon_pixmap = QPixmap(str(icon_path))
-                if not icon_pixmap.isNull():
-                    self._detail_cover.setText("")
-                    self._detail_cover.setPixmap(
-                        icon_pixmap.scaled(
-                            96,
-                            96,
-                            Qt.AspectRatioMode.KeepAspectRatio,
-                            Qt.TransformationMode.SmoothTransformation,
-                        )
-                    )
+                self._request_detail_cover(icon_path, 96, 96, use_thumbnail=False)
         elif not is_inbox and item.cover_path:
-            cover_pixmap = QPixmap(item.cover_path)
-            if not cover_pixmap.isNull():
-                self._detail_cover.setText("")
-                self._detail_cover.setPixmap(
-                    cover_pixmap.scaled(
-                        max(280, self._detail_cover.width()),
-                        self._detail_cover.height(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
+            width = max(280, self._detail_cover.width())
+            height = max(1, self._detail_cover.height())
+            self._request_detail_cover(Path(item.cover_path), width, height, use_thumbnail=True)
+
+    def _request_detail_cover(
+        self,
+        source: Path,
+        width: int,
+        height: int,
+        *,
+        use_thumbnail: bool,
+    ) -> None:
+        dpr = max(1.0, float(self._detail_cover.devicePixelRatioF()))
+        self._detail_cover_request = (
+            str(source),
+            int(width),
+            int(height),
+            bool(use_thumbnail),
+            dpr,
+        )
+        pixmap = self._detail_cover_loader.lookup(
+            source,
+            width,
+            height,
+            fit="contain",
+            use_thumbnail=use_thumbnail,
+            device_pixel_ratio=dpr,
+        )
+        if pixmap is not None and not pixmap.isNull():
+            self._detail_cover.setText("")
+            self._detail_cover.setPixmap(pixmap)
+
+    def _on_detail_cover_ready(self) -> None:
+        request = self._detail_cover_request
+        if request is None:
+            return
+        source, width, height, use_thumbnail, dpr = request
+        pixmap = self._detail_cover_loader.lookup(
+            source,
+            width,
+            height,
+            fit="contain",
+            use_thumbnail=use_thumbnail,
+            device_pixel_ratio=dpr,
+        )
+        if pixmap is not None and not pixmap.isNull():
+            self._detail_cover.setText("")
+            self._detail_cover.setPixmap(pixmap)
+            return
+        self._detail_cover.setPixmap(QPixmap())
+        self._detail_cover.setText(self._detail_cover_placeholder)
 
     def _populate_detail_surfaces(
         self,
@@ -516,7 +556,7 @@ class DetailMixin(MainWindowMixinBase):
         bookmark: Bookmark | None,
     ) -> None:
         t = self._t
-        self._detail_values["category"].setText(t(f"nav.{item.category}"))
+        self._detail_values["category"].setText(t(nav_label_key(item.category)))
         if is_bookmark:
             self._detail_key_labels["meta"].setText(t("bookmark.meta_label"))
             self._detail_key_labels["location"].setText(t("bookmark.url_label"))
@@ -720,11 +760,17 @@ class DetailMixin(MainWindowMixinBase):
         try:
             dialog = MoveDialog(self._context, Path(item.full_path), self)
         except Exception as exc:
-            logger.exception("Could not open move dialog for %s", item.full_path)
-            QMessageBox.warning(
-                self,
-                self._t("inbox.move.badge"),
-                self._t("inbox.move.plan_failed", detail=str(exc)),
+            logger.warning(
+                "Could not open move dialog for %s: %s",
+                item.full_path,
+                to_app_error(exc).detail,
+            )
+            ErrorPresenter(self._t).present(
+                exc,
+                parent=self,
+                title=self._t("inbox.move.badge"),
+                message_key="inbox.move.plan_failed",
+                retry=lambda: self._open_move_dialog(item),
             )
             return
         exec_and_release(dialog)

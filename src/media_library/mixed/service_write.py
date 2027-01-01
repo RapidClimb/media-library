@@ -28,6 +28,56 @@ from .service_common import (
 )
 
 
+def _migrate_folder_ignored_paths(
+    connection: sqlite3.Connection,
+    *,
+    old_key: str,
+    old_relpath: str,
+    new_key: str,
+    new_relpath: str,
+) -> None:
+    """Rewrite ignored member keys/paths after a folder collection rename.
+
+    Existing target keys win on collision: the old-prefix row is dropped while
+    the target ignore row is kept as-is, so no ignore marker is overwritten or
+    lost. Case-only renames keep the same casefolded key and only refresh the
+    display relative path.
+    """
+    old_prefix = f"{old_key}/"
+    old_relative_prefix = f"{old_relpath}/"
+    rows = connection.execute("SELECT path_key, relative_path FROM mixed_ignored_paths").fetchall()
+    for row in rows:
+        old_path_key = str(row["path_key"])
+        if not old_path_key.startswith(old_prefix):
+            continue
+        suffix = old_path_key[len(old_prefix) :]
+        new_path_key = f"{new_key}/{suffix}"
+        relative_path = str(row["relative_path"])
+        if relative_path.casefold().startswith(old_relative_prefix.casefold()):
+            new_relative_path = f"{new_relpath}/{relative_path[len(old_relative_prefix) :]}"
+        else:
+            new_relative_path = f"{new_relpath}/{suffix}"
+        if new_path_key == old_path_key:
+            if new_relative_path != relative_path:
+                connection.execute(
+                    "UPDATE mixed_ignored_paths SET relative_path = ? WHERE path_key = ?",
+                    (new_relative_path, old_path_key),
+                )
+            continue
+        existing = connection.execute(
+            "SELECT 1 FROM mixed_ignored_paths WHERE path_key = ?", (new_path_key,)
+        ).fetchone()
+        if existing is not None:
+            connection.execute(
+                "DELETE FROM mixed_ignored_paths WHERE path_key = ?", (old_path_key,)
+            )
+            continue
+        connection.execute(
+            "UPDATE mixed_ignored_paths SET path_key = ?, relative_path = ? WHERE path_key = ?",
+            (new_path_key, new_relative_path, old_path_key),
+        )
+
+
 class MixedWriteMixin:
     """Methods of MixedCollectionService moved here unchanged (N-19 split)."""
 
@@ -130,6 +180,13 @@ class MixedWriteMixin:
                         WHERE id = ?
                         """,
                         (cleaned, cleaned, new_key, now, collection_id),
+                    )
+                    _migrate_folder_ignored_paths(
+                        connection,
+                        old_key=current.source_key,
+                        old_relpath=current.source_relpath,
+                        new_key=new_key,
+                        new_relpath=cleaned,
                     )
             except Exception:
                 try:

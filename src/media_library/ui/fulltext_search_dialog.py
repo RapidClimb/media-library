@@ -6,8 +6,8 @@ import logging
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QRect, QSize, Qt, QThread, Signal
-from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, Signal, Slot
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..errors import sanitize_error_detail, to_app_error
 from ..filters import SavedFilter, SavedFilterService
 from ..search_index import query_is_indexed, search_entity_ids_for_database
 from ..text_index import TextHit, TextSearchCancelled
@@ -37,12 +38,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class _BodySearchThread(QThread):
-    """Run one ``search_hits`` call off the GUI thread; cancellation is cooperative."""
-
+class _BodySearchBridge(QObject):
     completed = Signal(int, str, object)
     failed = Signal(int, str, str)
     cancelled = Signal(int)
+    finished = Signal(object)
+
+
+class _BodySearchThread(QRunnable):
+    """Run one ``search_hits`` call off the GUI thread; cancellation is cooperative.
+
+    The task is a ``QRunnable`` on an application-lifetime pool rather than a
+    dialog-owned ``QThread``: closing/destroying the dialog can never destroy
+    a running Qt thread, and the runtime releases the bridge only after the
+    worker has actually finished.
+    """
 
     def __init__(
         self,
@@ -51,14 +61,14 @@ class _BodySearchThread(QThread):
         query: str,
         *,
         limit: int = 60,
-        parent: QWidget | None = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__()
         self._text_index = text_index
         self._token = token
         self._query = query
         self._limit = limit
         self._cancel_requested = False
+        self.bridge = _BodySearchBridge()
 
     def cancel(self) -> None:
         self._cancel_requested = True
@@ -66,21 +76,86 @@ class _BodySearchThread(QThread):
     def is_cancelled(self) -> bool:
         return self._cancel_requested
 
-    def run(self) -> None:  # QThread entry point
+    def _emit_safely(self, signal: Any, *args: Any) -> None:
         try:
-            hits = self._text_index.search_hits(
-                self._query, limit=self._limit, cancel=self.is_cancelled
-            )
-        except TextSearchCancelled:
-            self.cancelled.emit(self._token)
+            signal.emit(*args)
+        except RuntimeError:
+            pass
+
+    def run(self) -> None:  # QRunnable entry point
+        try:
+            if self._cancel_requested:
+                self._emit_safely(self.bridge.cancelled, self._token)
+                return
+            try:
+                hits = self._text_index.search_hits(
+                    self._query, limit=self._limit, cancel=self.is_cancelled
+                )
+            except TextSearchCancelled:
+                self._emit_safely(self.bridge.cancelled, self._token)
+                return
+            except Exception as exc:  # a failed search must never crash the dialog
+                if self._cancel_requested:
+                    self._emit_safely(self.bridge.cancelled, self._token)
+                    return
+                self._emit_safely(
+                    self.bridge.failed,
+                    self._token,
+                    self._query,
+                    to_app_error(exc).detail or type(exc).__name__,
+                )
+                return
+            if self._cancel_requested:
+                self._emit_safely(self.bridge.cancelled, self._token)
+                return
+            self._emit_safely(self.bridge.completed, self._token, self._query, hits)
+        finally:
+            self._emit_safely(self.bridge.finished, self)
+
+
+class _BodySearchRuntime(QObject):
+    """Application-lifetime owner for body search workers and their bridges."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pool = QThreadPool()
+        self._pool.setMaxThreadCount(2)
+        self._pool.setExpiryTimeout(3000)
+        self._tasks: dict[int, _BodySearchThread] = {}
+
+    def submit(self, task: _BodySearchThread) -> None:
+        self._tasks[id(task)] = task
+        task.bridge.finished.connect(self._release_task)
+        self._pool.start(task)
+
+    @Slot(object)
+    def _release_task(self, task: object) -> None:
+        if not isinstance(task, _BodySearchThread):
             return
-        except Exception as exc:  # a failed search must never crash the dialog
-            self.failed.emit(self._token, self._query, str(exc))
-            return
-        if self._cancel_requested:
-            self.cancelled.emit(self._token)
-            return
-        self.completed.emit(self._token, self._query, hits)
+        self._tasks.pop(id(task), None)
+        try:
+            task.bridge.deleteLater()
+        except RuntimeError:
+            pass
+
+    def active_count(self) -> int:
+        return len(self._tasks)
+
+
+_BODY_SEARCH_RUNTIME: _BodySearchRuntime | None = None
+
+
+def _body_search_runtime() -> _BodySearchRuntime:
+    global _BODY_SEARCH_RUNTIME
+    if _BODY_SEARCH_RUNTIME is None:
+        _BODY_SEARCH_RUNTIME = _BodySearchRuntime()
+    return _BODY_SEARCH_RUNTIME
+
+
+def active_body_search_count() -> int:
+    """Return the number of body-search workers still owned by the runtime."""
+    runtime = _BODY_SEARCH_RUNTIME
+    return 0 if runtime is None else runtime.active_count()
 
 
 class FullTextSearchDialog(CenteredDialog):
@@ -128,6 +203,7 @@ class FullTextSearchDialog(CenteredDialog):
         self.setMinimumSize(720, 620)
         self.resize(900, 640)
         self._build_ui()
+        self.register_cleanup(self._cancel_all_searches, name="fulltext.body_search")
         polish_endfield(self)
         self._preview_pane.apply_polish()
         self._apply_preview_orientation()
@@ -452,28 +528,28 @@ class FullTextSearchDialog(CenteredDialog):
 
     def _invalidate_active_search(self) -> None:
         thread = self._search_thread
-        if thread is not None and thread.isRunning():
+        if thread is not None:
             thread.cancel()
         self._search_thread = None
 
     def _start_body_search(self, query: str, token: int) -> None:
-        thread = _BodySearchThread(self._context.text_index, token, query, limit=60, parent=self)
+        thread = _BodySearchThread(self._context.text_index, token, query, limit=60)
+        bridge = thread.bridge
+        bridge.completed.connect(self._on_search_completed)
+        bridge.failed.connect(self._on_search_failed)
+        bridge.cancelled.connect(self._on_search_cancelled)
+        bridge.finished.connect(self._on_thread_finished)
         self._threads.append(thread)
-        thread.completed.connect(self._on_search_completed)
-        thread.failed.connect(self._on_search_failed)
-        thread.cancelled.connect(self._on_search_cancelled)
-        thread.finished.connect(
-            lambda finished_thread=thread: self._on_thread_finished(finished_thread)
-        )
         self._search_thread = thread
-        thread.start()
+        _body_search_runtime().submit(thread)
 
-    def _on_thread_finished(self, thread: _BodySearchThread) -> None:
+    def _on_thread_finished(self, thread: object) -> None:
+        if not isinstance(thread, _BodySearchThread):
+            return
         if thread in self._threads:
             self._threads.remove(thread)
         if self._search_thread is thread:
             self._search_thread = None
-        thread.deleteLater()
 
     def _on_search_completed(self, token: int, query: str, hits: object) -> None:
         if self._closing or token != self._search_token:
@@ -486,7 +562,7 @@ class FullTextSearchDialog(CenteredDialog):
     def _on_search_failed(self, token: int, query: str, detail: str) -> None:
         if self._closing or token != self._search_token:
             return
-        logger.warning("Full-text body search failed: %s", detail)
+        logger.warning("Full-text body search failed: %s", sanitize_error_detail(detail))
         self._search_thread = None
         self._cancel_button.hide()
         self._finish_results(query, [])
@@ -518,22 +594,9 @@ class FullTextSearchDialog(CenteredDialog):
 
     def _cancel_all_searches(self) -> None:
         self._closing = True
-        threads = list(self._threads)
-        for thread in threads:
+        for thread in list(self._threads):
             thread.cancel()
-        for thread in threads:
-            if thread.isRunning():
-                thread.wait(5000)
-        self._threads.clear()
         self._search_thread = None
-
-    def done(self, result: int) -> None:
-        self._cancel_all_searches()
-        super().done(result)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._cancel_all_searches()
-        super().closeEvent(event)
 
     # ------------------------------------------------------------------ preview payloads
     def _item_meta(self, item: Any) -> str:

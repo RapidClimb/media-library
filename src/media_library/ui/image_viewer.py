@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PIL import Image, ImageOps
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -16,12 +15,10 @@ from PySide6.QtCore import (
     QRectF,
     QRunnable,
     Qt,
-    QThreadPool,
     QTimer,
     Signal,
 )
 from PySide6.QtGui import (
-    QCloseEvent,
     QImage,
     QKeyEvent,
     QKeySequence,
@@ -38,10 +35,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..image_plugins import register_image_plugins
+from ..errors import sanitize_error_detail
 from ..media_files import MediaFile
 from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .endfield_polish import polish_endfield, set_text_tone
+from .features.common.decode_runtime import decode_pool
+from .features.common.error_presenter import ErrorPresenter, ErrorScope
 from .image_canvas import ImageViewCanvas
 from .paint_kit import cut_path, elide_middle, ui_font, widget_token
 from .viewer_icons import (
@@ -63,40 +62,25 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _qimage_from_worker_payload(data: bytes) -> QImage:
+    image = QImage.fromData(data)
+    if image.isNull():
+        raise ValueError("decoded image data is empty")
+    return image.convertToFormat(QImage.Format.Format_RGBA8888).copy()
+
+
 def load_qimage(path: Path) -> QImage:
-    """Decode an image with Pillow (EXIF orientation handled) into a QImage."""
-    register_image_plugins()
-    with Image.open(path) as source_image:
-        image = ImageOps.exif_transpose(source_image)
-        image.load()
-        rgba = image.convert("RGBA")
-        width, height = rgba.size
-        data = rgba.tobytes("raw", "RGBA")
-        return QImage(
-            data,
-            width,
-            height,
-            width * 4,
-            QImage.Format.Format_RGBA8888,
-        ).copy()
+    """Decode an image losslessly in the W1 worker (EXIF + alpha preserved)."""
+    from ..media_parse import decode_image_isolated
+
+    return _qimage_from_worker_payload(decode_image_isolated(path, max_side=0))
 
 
 def load_qimage_preview(path: Path, max_side: int = 1600) -> QImage:
-    """Decode a fast bounded preview for very large images (worker thread)."""
-    register_image_plugins()
-    with Image.open(path) as source_image:
-        image = ImageOps.exif_transpose(source_image)
-        image.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
-        rgba = image.convert("RGBA")
-        width, height = rgba.size
-        data = rgba.tobytes("raw", "RGBA")
-        return QImage(
-            data,
-            width,
-            height,
-            width * 4,
-            QImage.Format.Format_RGBA8888,
-        ).copy()
+    """Decode a bounded lossless preview in the W1 worker (alpha preserved)."""
+    from ..media_parse import decode_image_isolated
+
+    return _qimage_from_worker_payload(decode_image_isolated(path, max_side=max_side))
 
 
 class _DecodeToken:
@@ -137,17 +121,20 @@ class _ImageDecodeTask(QRunnable):
         self._preview = preview
 
     def _emit(self, kind: str, image: QImage | None, error: str, final: bool) -> None:
-        self._bridge.finished.emit(
-            (
-                kind,
-                self._generation,
-                self._purpose,
-                self._path,
-                image,
-                error,
-                final,
+        try:
+            self._bridge.finished.emit(
+                (
+                    kind,
+                    self._generation,
+                    self._purpose,
+                    self._path,
+                    image,
+                    error,
+                    final,
+                )
             )
-        )
+        except RuntimeError:
+            pass
 
     def run(self) -> None:  # QRunnable override
         if self._token.cancelled:
@@ -168,7 +155,7 @@ class _ImageDecodeTask(QRunnable):
             if image is None or image.isNull():
                 raise ValueError("decoded image is empty")
         except Exception as exc:  # reported to the viewer UI
-            error = str(exc)
+            error = sanitize_error_detail(str(exc)) or type(exc).__name__
             self._emit(self._purpose, None, error, True)
             return
         if self._token.cancelled:
@@ -245,8 +232,7 @@ class ImageViewerDialog(CenteredDialog):
         self._decode_generation = 0
         self._decode_token: _DecodeToken | None = None
         self._decode_inflight = 0
-        self._decode_pool = QThreadPool(self)
-        self._decode_pool.setMaxThreadCount(1)
+        self._decode_pool = decode_pool("image_view", max_threads=1)
         self._decode_bridge = _ImageDecodeBridge(self)
         self._decode_bridge.finished.connect(self._on_decode_finished)
         self._prefetch_scheduled_for: Path | None = None
@@ -259,6 +245,7 @@ class ImageViewerDialog(CenteredDialog):
         self.setMinimumSize(640, 420)
         self.resize(1120, 760)
         self._build_ui()
+        self.register_cleanup(self._shutdown, name="image_viewer.shutdown")
         polish_endfield(self)
         self._zoom_label.setFont(ui_font(13, 400))
         set_text_tone(self._zoom_label, "muted")
@@ -463,6 +450,10 @@ class ImageViewerDialog(CenteredDialog):
         for widget in self._overlays:
             widget.raise_()
 
+    def current_name_text(self) -> str:
+        """Public visible name of the image currently shown in the viewer."""
+        return self._name_label.text()
+
     def _update_name_label(self) -> None:
         if not hasattr(self, "_name_label"):
             return
@@ -553,7 +544,6 @@ class ImageViewerDialog(CenteredDialog):
         if self._decode_token is not None:
             self._decode_token.cancel()
             self._decode_token = None
-        self._decode_pool.clear()
         self._prefetch_scheduled_for = None
 
     def _start_decode(
@@ -607,8 +597,14 @@ class ImageViewerDialog(CenteredDialog):
         )
 
     def _set_load_error(self, media: MediaFile, detail: str) -> None:
-        self._last_error = detail
-        self._canvas.set_message(self._t("image.load_error", name=Path(media.relative_path).name))
+        presentation = ErrorPresenter(self._t).present(
+            detail,
+            scope=ErrorScope.INLINE,
+            target=self._canvas.set_message,
+            message_key="image.load_error",
+            message_params={"name": Path(media.relative_path).name},
+        )
+        self._last_error = presentation.detail
 
     def _on_decode_finished(self, payload: object) -> None:
         if self._shut_down or not isinstance(payload, tuple) or len(payload) != 7:
@@ -633,10 +629,11 @@ class ImageViewerDialog(CenteredDialog):
                 self._last_error = None
             return
         if error:
-            self._image_errors[path] = str(error)
+            sanitized = sanitize_error_detail(str(error)) or "decode failed"
+            self._image_errors[path] = sanitized
             if purpose == "current":
-                logger.warning("Could not display image %s: %s", path, error)
-                self._set_load_error(current_media, str(error))
+                logger.warning("Could not display image %s: %s", path, sanitized)
+                self._set_load_error(current_media, sanitized)
                 self._prefetch_one()
             return
         if not isinstance(image, QImage) or image.isNull():
@@ -806,17 +803,12 @@ class ImageViewerDialog(CenteredDialog):
         self._shut_down = True
         self._hide_timer.stop()
         self._cancel_decode()
-        self._decode_pool.waitForDone(50)
         self._decode_inflight = 0
+        try:
+            self._decode_bridge.finished.disconnect(self._on_decode_finished)
+        except RuntimeError, TypeError:
+            pass
         self._image_cache.clear()
         self._image_errors.clear()
         self._cache_bytes = 0
         self._canvas.set_message("")
-
-    def done(self, result: int) -> None:
-        self._shutdown()
-        super().done(result)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._shutdown()
-        super().closeEvent(event)

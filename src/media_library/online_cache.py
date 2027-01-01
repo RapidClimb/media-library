@@ -13,11 +13,13 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
+from .cache_contract import ONLINE_SEARCH_CACHE_VERSION, cache_key
 from .database import Database
 from .metadata.models import MetadataCandidate
 
 logger = logging.getLogger(__name__)
 ONLINE_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
+ONLINE_CACHE_VERSION = ONLINE_SEARCH_CACHE_VERSION
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +43,14 @@ class OnlineSearchCache:
     @staticmethod
     def make_key(provider_id: str, term: str, category: str, language: str) -> str:
         normalized = " ".join(str(term).split()).casefold()
-        return f"{provider_id}|{normalized}|{category}|{language}"
+        return cache_key(
+            "online.search",
+            ONLINE_CACHE_VERSION,
+            str(provider_id),
+            normalized,
+            str(category),
+            str(language),
+        )
 
     def get(self, cache_key: str) -> list[MetadataCandidate] | None:
         connection = self.database.connect()
@@ -92,7 +101,7 @@ class OnlineSearchCache:
                     )
                 )
             return candidates
-        except KeyError, TypeError, ValueError:
+        except KeyError, TypeError, ValueError, OverflowError:
             logger.warning("Ignoring malformed online metadata cache entry %s", cache_key)
             return None
 

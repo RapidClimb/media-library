@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from ..reader import pdf_locator
 from .pdf_reader_view import PDF_AVAILABLE
-from .reader_view_base import ReaderViewMixinBase, coerce_index
+from .reader_view_base import ReaderViewMixinBase, coerce_index, coerce_ratio
 
 
 class ReaderPdfViewMixin(ReaderViewMixinBase):
@@ -23,9 +23,8 @@ class ReaderPdfViewMixin(ReaderViewMixinBase):
         ratio = 0.0
         if saved is not None and saved.get("kind") == "pdf":
             page = coerce_index(saved.get("page"))
-            raw_ratio = saved.get("ratio")
-            if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool):
-                ratio = max(0.0, min(1.0, float(raw_ratio)))
+            parsed_ratio = coerce_ratio(saved.get("ratio"))
+            ratio = 0.0 if parsed_ratio is None else parsed_ratio
         self._pdf_pending_page = page
         self._pdf_pending_ratio = ratio
         self._message_kind = None

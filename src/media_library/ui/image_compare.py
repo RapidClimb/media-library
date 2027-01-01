@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QThreadPool
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut, QShowEvent
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -27,6 +27,7 @@ from .dialog_base import CenteredDialog, fit_dialog_to_screen
 from .dialog_scaffold import DialogHeader
 from .endfield_polish import polish_endfield, set_text_tone
 from .endfield_widgets import ChamferButton, ElidedLabel
+from .features.common.decode_runtime import decode_pool
 from .image_canvas import ImageViewCanvas
 from .image_compare_parts import (
     COMPARE_MODES,
@@ -90,8 +91,7 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
         self._shut_down = False
         self._decode_token = None
         self._decode_inflight = 0
-        self._decode_pool = QThreadPool(self)
-        self._decode_pool.setMaxThreadCount(2)
+        self._decode_pool = decode_pool("image_compare", max_threads=2)
         self._decode_bridge = _DecodeBridge(self)
         self._decode_bridge.finished.connect(self._on_decode_finished)
         self._shortcuts: list[QShortcut] = []
@@ -113,6 +113,7 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
         self.setAccessibleDescription(self._t("compare.hint"))
         self._center_on_parent(parent)
         fit_dialog_to_screen(self)
+        self.register_cleanup(self._shutdown, name="image_compare.shutdown")
         self._start_load()
 
     # ------------------------------------------------------------------ public state
@@ -412,11 +413,3 @@ class ImageCompareDialog(CompareImageStateMixin, CenteredDialog):
     def showEvent(self, event: QShowEvent) -> None:  # Qt override
         super().showEvent(event)
         fit_dialog_to_screen(self)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self._shutdown()
-        super().closeEvent(event)
-
-    def done(self, result: int) -> None:
-        self._shutdown()
-        super().done(result)
