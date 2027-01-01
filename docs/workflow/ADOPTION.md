@@ -18,7 +18,7 @@
 | 通用标准版本 | v1.0 |
 | 目标等级 | Tier B |
 | 当前类型配置 | minimal |
-| 当前阶段 / 迁移状态 | Owner 已确认 WF-01–WF-03；本地接入与验证完成，待推送、创建 PR 与配置远端必需检查 |
+| 当前阶段 / 迁移状态 | Owner 已确认 WF-01–WF-03；PR #19 已创建，`Workflow check` 已设为 `main` 必需检查；未获授权合并或发布 |
 | 下次复查日期 | 2027-01-08 |
 
 ## 2. 文档与单一事实来源
@@ -35,7 +35,7 @@
 | PR 模板 | `.github/PULL_REQUEST_TEMPLATE.md` | 保留项目原模板；未覆盖 |
 | 工作流入口 | `docs/workflow/README.md` | 套件管理 |
 | 工作流标准与 AI 协议 | `docs/workflow/*.md`、`docs/workflow/templates/` | 套件管理 |
-| 本机路径白名单 | `.workflow-kit/config.json` | 仅开发环境路径；逐项登记前缀、准确文件清单和原因；不含历史证据前缀 |
+| 本机路径白名单 | `.workflow-kit/config.json` | 仅开发环境路径；逐项登记前缀、准确文件清单和原因；不含历史证据前缀；配置随仓库提交，CI 与本地共用同一白名单 |
 
 > 当前文档中的历史本机证据路径已改写为 `<local-evidence>/...` 占位符（不是仓库路径，不保证外部可访问）；具体旧路径见 Git 历史。当前事实以 CI、Release 与仓库内稳定文档为准。
 
@@ -44,7 +44,7 @@
 | 设置 | 值 / 位置 | 备注 |
 |---|---|---|
 | 受保护分支 | `main` | 沿用现有 GitHub 保护：变更须经分支 + PR |
-| 必需检查 | 项目既有：`Test (Windows, Python 3.14)`、`Package and frozen self-check (Windows, Python 3.14)`；本轮新增 `Workflow check` | `Workflow check` 需 Owner 在 GitHub 分支保护中单独设为必需，本轮未修改远端设置 |
+| 必需检查 | 项目既有：`Test (Windows, Python 3.14)`、`Package and frozen self-check (Windows, Python 3.14)`；新增：`Workflow check` | 2027-01-02 按 Owner 授权将 `Workflow check`（GitHub Actions app id 15368）加入 `main` 必需检查；原有两项及其他保护字段保持不变 |
 | 合并前必须与主分支同步 | 按现有仓库保护 | 本轮未改变 |
 | 管理员同样受保护 | 按现有仓库保护 | 本项目现有规则要求管理员同样受约束 |
 | 必需人工批准数 | 0（单人维护；见 WF-01） | Owner 已确认（2027-01-02） |
@@ -112,15 +112,17 @@
 
 > 没有复查日期的长期例外不算正式接受。项目既有风险 R-02、R-11 与未签名发布等披露仍以 `docs/STATUS.md`、发布说明和项目风险记录为准；本次接入不改变它们的接受状态。
 
+> 2027-01-02 执行更新：按 Owner 授权，已将 `Workflow check` 加入 `main` 必需检查，原有两项必需检查与其他分支保护字段保持不变。WF-03 中“尚未设为必需检查”部分已解决；tag 保护经只读核对当前未配置、无仓库规则集，合并队列尚未核实，由 Owner 在下一次合并前继续核对；复查日期不变。
+
 ## 8. 套件升级记录
 
 | 日期 | 旧版本 → 新版本 | 变更摘要 | 相关 PR | 复查人 |
 |---|---|---|---|---|
-| 2027-01-01 | — → 1.0.0 | 首次接入：PowerShell 7 迁移、文档路径治理、工作流检查与接手工具、Tier B | 待创建 | Owner（RapidClimb） |
+| 2027-01-01 | — → 1.0.0 | 首次接入：PowerShell 7 迁移、文档路径治理、工作流检查与接手工具、Tier B | #19 | Owner（RapidClimb） |
 
 ## 9. Owner 确认
 
-- 结论 / 备注：Owner 已确认本采纳记录与 WF-01–WF-03；本地接入与验证已完成，待推送、创建 PR 与配置远端必需检查。
+- 结论 / 备注：Owner 已确认本采纳记录与 WF-01–WF-03；本地接入与验证已完成，PR #19 已创建，`Workflow check` 已配置为 `main` 必需检查；本轮未合并、未发布。
 - 签名（姓名即可）：RapidClimb
 - 日期：2027-01-02
 
