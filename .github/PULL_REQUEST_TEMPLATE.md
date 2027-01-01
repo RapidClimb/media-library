@@ -9,6 +9,8 @@
 ## 验证
 
 - [ ] 相关测试已运行：
+- [ ] `pwsh -NoProfile -File .\scripts\workflow\check-workflow.ps1 -ProjectRoot .` 通过（含文档检查）
+- [ ] 涉及 PowerShell 的改动只使用 PowerShell 7（`pwsh`）
 - [ ] `python scripts/check_release.py` 通过
 - [ ] `python scripts/check_repo_hygiene.py` 通过
 - [ ] 文档已同步（`docs/STATUS.md`、受影响链接 / 截图）

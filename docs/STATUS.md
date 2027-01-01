@@ -1,6 +1,6 @@
 # 当前状态与发布快照
 
-> 这是项目当前状态的快速入口。版本号以 `src/media_library/__init__.py` 为准，发布细节见对应 `releases/` 文档；本页只保留当前快照，逐项变更与历史验证记录见 [CHANGELOG.md](CHANGELOG.md)、[DECISIONS.md](architecture/DECISIONS.md) 与本地 `.local/v1.17.3/` 证据。
+> 这是项目当前状态的快速入口。版本号以 `src/media_library/__init__.py` 为准，发布细节见对应 `releases/` 文档；本页只保留当前快照，逐项变更与历史验证记录见 [CHANGELOG.md](CHANGELOG.md)、[DECISIONS.md](architecture/DECISIONS.md) 与本地 `<local-evidence>/v1.17.3/` 证据。
 
 ## 当前正式发布：1.17.3（2027-01-01 已发布，未签名）
 
@@ -16,7 +16,7 @@
 | 完整备份格式 | **v2**（兼容读取 v1）；不是数据库迁移版本 |
 | 翻译 | `zh_CN` / `en` / `ja` 各 **2,401 keys** |
 | 发布说明 | [releases/v1.17.3.md](releases/v1.17.3.md) |
-| 构建与验证记录 | [PACKAGING.md](guides/PACKAGING.md) §6；产物目录 `.local/v1.17.3/final-dist-release/` |
+| 构建与验证记录 | [PACKAGING.md](guides/PACKAGING.md) §6；产物目录 `<local-evidence>/v1.17.3/final-dist-release/` |
 
 1.17.3 正式发布的本地门禁（构建源码 `6d5f021`，2027-01-01）：4 分片 **2272 executed / 2268 passed / 4 skipped / 0 failed**（`-W error`，247.7 秒；最终代码 HEAD `33d45f5` 复跑 270.5 秒），含分支覆盖率 **86.7819%**，13 个关键服务覆盖率趋势通过；Ruff check / format（585 files）、mypy（304 个源码文件）、架构守卫、发布元数据、仓库指标（304 / 169 / 211）与仓库卫生通过。冻结构建、冻结 `--self-check` / worker IPC、隔离安装 / 升级 / 卸载验证（`INSTALL VERIFY: PASS`）与构建来源预检通过。发布提交 `e3c4d92` 的 GitHub Actions CI run [`53119026288`](https://github.com/RapidClimb/media-library/actions/runs/53119026288) 两个必需 job 均成功；发布后 GitHub API 回查 `releases/latest = v1.17.3`，三个资产的名称 / 大小 / SHA-256 digest 与本地一致，详见 [PACKAGING.md](guides/PACKAGING.md) §6 与 [releases/v1.17.3.md](releases/v1.17.3.md)。
 
@@ -51,6 +51,7 @@
 ## 当前基线
 
 - 当前开发基线：数据库 schema **v26**（忽略隐藏 `is_ignored` 与操作日志迁移）、设置 schema **v13**、界面状态 schema **v2**；完整备份包格式为 v2（备份包格式版本，不是数据库迁移版本）。
+- 工作流：已接入 workflow-kit 1.0.0（Tier B；PowerShell 维护脚本只使用 `pwsh`），采纳记录与例外见 [工作流采纳记录](workflow/ADOPTION.md)。
 - 以下文件 / 测试计数由 `scripts/repo_metrics.py --write` 生成，请勿手工修改：
 <!-- repo-metrics:start -->
 - 源码 Python 文件：**304**（其中 `ui/`：**169**）

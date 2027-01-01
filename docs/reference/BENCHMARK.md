@@ -8,7 +8,7 @@
 
 ## UI / 交互测量（PF-6，2026-12-21 基线）
 
-脚本：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output .local\ui_bench\benchmark_ui_50000.json`；原始 JSON 与日志保留在 `.local/ui_bench/`（不提交）。环境：Windows 11 AMD64（32 逻辑处理器）、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。
+脚本：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output <local-evidence>\ui_bench\benchmark_ui_50000.json`；原始 JSON 与日志保留在 `<local-evidence>/ui_bench/`（不提交）。环境：Windows 11 AMD64（32 逻辑处理器）、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。
 
 数据：临时 home 中真实落盘 50,000 个顶层文件夹（游戏 / 番剧 / 视频 / 图片 / 音声各 10,000，每个含 1 个小文件，标题 `作品 00001`–`作品 10000`），每 100 条标记 1 条收藏；首次扫描由真实服务层完成（`scan_indexed = 50000`）。启动采样使用同一已扫描 home，子进程在首帧前禁用自动扫描启动，只测启动 / 构造 / 渲染；卡片绘制使用 48 张 560×420 JPEG 封面；缩略图使用独立 24 张 560×420 JPEG；图片查看器使用 4 张 640×420 PNG。`冷` = 本次运行首次子进程启动（未强制清空 OS 文件缓存）；`热` = 后续子进程 / 缓存命中。
 
@@ -64,7 +64,7 @@ CI 快速回归使用 `--quick --check-budgets`（300 条、重复 3 次、启�
 
 ### N-18 基准缺口补齐（quick 与 5,000 条中档，2026-12-25）
 
-脚本：`scripts/benchmark_ui.py --quick --check-budgets --output .local\v1.17.2\n18\quick_ui_n18.json`（300 条、重复 3、启动采样 2、12 张卡片）与 `scripts/benchmark_ui.py --mid --check-budgets --output .local\v1.17.2\n18\mid_5000_n18.json`（5,000 条、重复 2、启动采样 2、24 张卡片；进程总耗时 45.57 s）；原始 JSON 与日志保留在 `.local/v1.17.2/n18/`（不提交）。环境：Windows 11 AMD64（32 逻辑处理器）、`.venv` Python 3.14.11、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。`not_available.comic_page_turn_ms` 占位已移除，漫画翻页改为真实 CBZ 夹具测量（12 页 760×1100 PNG）；搜索预览使用 6 条合成命中结果（`PreviewData`），对比视图使用 4 张 640×420 PNG。`--mid` 与 `--quick` / 全量 50k 分开记录，互不复用档位默认值。
+脚本：`scripts/benchmark_ui.py --quick --check-budgets --output <local-evidence>\v1.17.2\n18\quick_ui_n18.json`（300 条、重复 3、启动采样 2、12 张卡片）与 `scripts/benchmark_ui.py --mid --check-budgets --output <local-evidence>\v1.17.2\n18\mid_5000_n18.json`（5,000 条、重复 2、启动采样 2、24 张卡片；进程总耗时 45.57 s）；原始 JSON 与日志保留在 `<local-evidence>/v1.17.2/n18/`（不提交）。环境：Windows 11 AMD64（32 逻辑处理器）、`.venv` Python 3.14.11、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。`not_available.comic_page_turn_ms` 占位已移除，漫画翻页改为真实 CBZ 夹具测量（12 页 760×1100 PNG）；搜索预览使用 6 条合成命中结果（`PreviewData`），对比视图使用 4 张 640×420 PNG。`--mid` 与 `--quick` / 全量 50k 分开记录，互不复用档位默认值。
 
 | 指标 | quick 300 条 | 5,000 条中档 | 说明 |
 |---|---:|---:|---|
@@ -89,7 +89,7 @@ CI 快速回归使用 `--quick --check-budgets`（300 条、重复 3 次、启�
 
 ### 阶段 2 改后（P1-2 / P1-3 / PF-1 / PF-2 / PF-3 / PF-4，2026-12-21）
 
-脚本参数与基线相同：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output .local\ui_bench\benchmark_ui_50000_stage2.json`；原始 JSON 与日志 `.local/ui_bench/stage2_50000.log`（不提交）。环境：同机 Windows 11 AMD64、32 逻辑处理器、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0。**本次运行准备阶段明显更慢**（写入合成文件 88.98 s vs 基线 63.48 s，约慢 40%），因此把扫描 / 卡片 paint 的小幅变化结合环境波动看待，不据此宣称单点提速或回归。阶段 2 后基准脚本等待异步查询稳定，并新增输入事件阻塞、输入到结果分布、主线程应用切片、徽标 / Qt 模型刷新、加载更多与启动分段指标；`search_result_*` 默认只统计首屏结果，不包含加载更多。
+脚本参数与基线相同：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output <local-evidence>\ui_bench\benchmark_ui_50000_stage2.json`；原始 JSON 与日志 `<local-evidence>/ui_bench/stage2_50000.log`（不提交）。环境：同机 Windows 11 AMD64、32 逻辑处理器、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0。**本次运行准备阶段明显更慢**（写入合成文件 88.98 s vs 基线 63.48 s，约慢 40%），因此把扫描 / 卡片 paint 的小幅变化结合环境波动看待，不据此宣称单点提速或回归。阶段 2 后基准脚本等待异步查询稳定，并新增输入事件阻塞、输入到结果分布、主线程应用切片、徽标 / Qt 模型刷新、加载更多与启动分段指标；`search_result_*` 默认只统计首屏结果，不包含加载更多。
 
 | 指标 | 基线（改前） | 阶段 2（改后） | 说明 |
 |---|---:|---:|---|
@@ -120,7 +120,7 @@ CI 快速回归使用 `--quick --check-budgets`（300 条、重复 3 次、启�
 
 ### 阶段 4 紧凑列表复测（工作项 C，2026-12-22）
 
-脚本在阶段 2 基础上新增紧凑列表切换 / 表头排序 / 紧凑筛选指标，参数与基线相同：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output .local\ui_bench\benchmark_ui_50000_stage4.json`；原始 JSON 保留在 `.local/ui_bench/`（不提交）。环境：同机 Windows 11 AMD64、32 逻辑处理器、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。本次写入合成文件 73.56 s、首次扫描 19.82 s（仍受磁盘环境波动影响），结果仅作为合成路径趋势证据。
+脚本在阶段 2 基础上新增紧凑列表切换 / 表头排序 / 紧凑筛选指标，参数与基线相同：`scripts/benchmark_ui.py --items 50000 --repeat 2 --startup-samples 3 --cover-count 48 --output <local-evidence>\ui_bench\benchmark_ui_50000_stage4.json`；原始 JSON 保留在 `<local-evidence>/ui_bench/`（不提交）。环境：同机 Windows 11 AMD64、32 逻辑处理器、Python 3.14.6、PySide6 6.11.0、Qt `offscreen`、缩放 1.0、主题 `default`、语言 `zh_CN`。本次写入合成文件 73.56 s、首次扫描 19.82 s（仍受磁盘环境波动影响），结果仅作为合成路径趋势证据。
 
 | 指标 | 阶段 4 | 说明 |
 |---|---:|---|
@@ -130,11 +130,11 @@ CI 快速回归使用 `--quick --check-budgets`（300 条、重复 3 次、启�
 | 紧凑视图筛选（输入到首屏结果） | 1,158.1 ms（主线程最长切片 95.2 ms） | 查询「作品 00」含 160 ms 防抖与后台 SQLite 查询；不整表加载 5 万条，主线程不冻结 |
 | 紧凑首屏行数 | 300 | 与卡片视图共用分页阈值 1,000 / 页大小 300 |
 
-quick 300 条 `--quick --check-budgets` 通过（`.local/ui_bench/benchmark_ui_quick_stage4.json`，`budgets_ok=true`；`compact_view_switch_ms = 23.2 ms`、`compact_sort_main_thread_max_ms = 71.3 ms`、`compact_filter_main_thread_max_ms = 85.5 ms`）。基线时“紧凑列表切换不可用”的记录已从 `not_available` 移除；漫画翻页（G4）已在阶段 5 实现，但尚未纳入基准脚本指标，JSON 中仍记为 `not_available`。
+quick 300 条 `--quick --check-budgets` 通过（`<local-evidence>/ui_bench/benchmark_ui_quick_stage4.json`，`budgets_ok=true`；`compact_view_switch_ms = 23.2 ms`、`compact_sort_main_thread_max_ms = 71.3 ms`、`compact_filter_main_thread_max_ms = 85.5 ms`）。基线时“紧凑列表切换不可用”的记录已从 `not_available` 移除；漫画翻页（G4）已在阶段 5 实现，但尚未纳入基准脚本指标，JSON 中仍记为 `not_available`。
 
 ### 阶段 5 快速门禁复测（工作项 G1–G4 / PF-5，2026-12-22）
 
-仅重跑 quick 档：`scripts/benchmark_ui.py --quick --check-budgets --output .local\ui_bench\benchmark_ui_quick_stage5.json`（300 条、重复 3、启动采样 2、12 张卡片；同机、Qt `offscreen`、缩放 1.0、`zh_CN`）。`budgets_ok=true`，全部预算通过：`compact_view_switch_ms = 36.2 ms`、`compact_view_switch_back_ms = 13.4 ms`、`compact_sort_main_thread_max_ms = 87.7 ms`、`compact_filter_main_thread_max_ms = 24.3 ms`、`card_paint_cold / warm = 0.97 / 0.76 ms`、`image_viewer_open / flip = 5.2 / 3.3 ms`（异步解码后该指标只反映发起延迟，不代表实际解码完成时间）、`window_show_to_first_paint_ms = 248.7 ms`、`bootstrap_ms = 216.9 ms`、RSS 145.3 MB（峰值 153.5 MB）。阶段 5 未重跑 5 万条完整档；上表阶段 4 的 5 万条数据仍是最近一次完整复测。漫画异步翻页与沉浸布局的专项证据见 `.local/stage5/comic_shots_1` / `comic_shots_1_5` 与 HANDOFF。
+仅重跑 quick 档：`scripts/benchmark_ui.py --quick --check-budgets --output <local-evidence>\ui_bench\benchmark_ui_quick_stage5.json`（300 条、重复 3、启动采样 2、12 张卡片；同机、Qt `offscreen`、缩放 1.0、`zh_CN`）。`budgets_ok=true`，全部预算通过：`compact_view_switch_ms = 36.2 ms`、`compact_view_switch_back_ms = 13.4 ms`、`compact_sort_main_thread_max_ms = 87.7 ms`、`compact_filter_main_thread_max_ms = 24.3 ms`、`card_paint_cold / warm = 0.97 / 0.76 ms`、`image_viewer_open / flip = 5.2 / 3.3 ms`（异步解码后该指标只反映发起延迟，不代表实际解码完成时间）、`window_show_to_first_paint_ms = 248.7 ms`、`bootstrap_ms = 216.9 ms`、RSS 145.3 MB（峰值 153.5 MB）。阶段 5 未重跑 5 万条完整档；上表阶段 4 的 5 万条数据仍是最近一次完整复测。漫画异步翻页与沉浸布局的专项证据见 `<local-evidence>/stage5/comic_shots_1` / `comic_shots_1_5` 与 HANDOFF。
 
 ### 阶段 7 短词搜索（P2-2，2026-12-22）
 
@@ -146,17 +146,17 @@ quick 300 条 `--quick --check-budgets` 通过（`.local/ui_bench/benchmark_ui_q
 | 20,000 | 0.272 ms | 7.656 ms | 28.20× |
 | 50,000 | 5.299 ms | 19.352 ms | 3.65× |
 
-（2026-12-22 阶段 7 最终验证后单独复跑，`--runs 7`、`--check-budget` 三档均 `budget_ok=true`；原始 JSON 见 `.local/stage7/search_bench_{5000,20000,50000}.json`。此前与全量 pytest 并发时的数字为 0.159 / 1.165、0.305 / 10.000、8.721 / 27.444 ms，趋势一致。）
+（2026-12-22 阶段 7 最终验证后单独复跑，`--runs 7`、`--check-budget` 三档均 `budget_ok=true`；原始 JSON 见 `<local-evidence>/stage7/search_bench_{5000,20000,50000}.json`。此前与全量 pytest 并发时的数字为 0.159 / 1.165、0.305 / 10.000、8.721 / 27.444 ms，趋势一致。）
 
 测量为服务层 SQLite 单次查询耗时（同机、临时库、合成数据趋势），不含 UI 线程与异步分页；元数据与全文两路短词表、版本失效回退与混合查询由 `tests/test_short_search_index.py` 覆盖。
 
 ### 阶段 7 quick UI 门禁（2026-12-22）
 
-`scripts/benchmark_ui.py --quick --check-budgets --output .local/ui_bench/benchmark_ui_quick_stage7.json`（300 条、重复 3、Qt `offscreen`、`zh_CN`）：`budgets_ok=true`。关键指标：`startup_cold_to_first_frame_ms = 1850.8 ms`、`startup_warm_to_first_frame_ms = 1975.7 ms`、`bootstrap_ms = 163.0 ms`、`window_construct_ms = 615.2 ms`、`window_show_to_first_paint_ms = 166.6 ms`、`compact_view_switch_ms = 22.2 ms`（返回 10.3 ms）、`compact_sort_main_thread_max_ms = 77.2 ms`、`compact_filter_main_thread_max_ms = 31.0 ms`、`card_paint_cold / warm = 0.695 / 0.487 ms`、`thumbnail_cold / warm = 8.383 / 0.578 ms`、`search_result_p50 / p95 / max = 80.6 / 89.8 / 126.1 ms`、`catalog_main_thread_block_max_ms = 13.6 ms`。该 JSON 不含 RSS 字段（RSS 记录见阶段 4 / 5 完整档 JSON）。
+`scripts/benchmark_ui.py --quick --check-budgets --output <local-evidence>/ui_bench/benchmark_ui_quick_stage7.json`（300 条、重复 3、Qt `offscreen`、`zh_CN`）：`budgets_ok=true`。关键指标：`startup_cold_to_first_frame_ms = 1850.8 ms`、`startup_warm_to_first_frame_ms = 1975.7 ms`、`bootstrap_ms = 163.0 ms`、`window_construct_ms = 615.2 ms`、`window_show_to_first_paint_ms = 166.6 ms`、`compact_view_switch_ms = 22.2 ms`（返回 10.3 ms）、`compact_sort_main_thread_max_ms = 77.2 ms`、`compact_filter_main_thread_max_ms = 31.0 ms`、`card_paint_cold / warm = 0.695 / 0.487 ms`、`thumbnail_cold / warm = 8.383 / 0.578 ms`、`search_result_p50 / p95 / max = 80.6 / 89.8 / 126.1 ms`、`catalog_main_thread_block_max_ms = 13.6 ms`。该 JSON 不含 RSS 字段（RSS 记录见阶段 4 / 5 完整档 JSON）。
 
 ## v1.17.0 合成大库（10k / 30k / 50k，2026-12-21）
 
-脚本：`benchmark_v1170_large.py --sizes 10000,30000,50000 --repeat 2 --output-dir .local\v1.17.0`；原始 JSON 保留为 `.local/v1.17.0/bench_large_{10000,30000,50000,all}.json`。
+脚本：`benchmark_v1170_large.py --sizes 10000,30000,50000 --repeat 2 --output-dir <local-evidence>\v1.17.0`；原始 JSON 保留为 `<local-evidence>/v1.17.0/bench_large_{10000,30000,50000,all}.json`。
 
 数据：每档真实落盘 5 类顶层文件夹（游戏 / 番剧 / 视频 / 图片 / 音声，少量待整理占位），约 60% 条目含文本源（番剧 `story.txt` + `episode.srt`，音声 `notes.txt`），共 6,000 / 18,000 / 30,000 个文本源；扫描与全文索引均走真实服务；每 100 条标记 1 条收藏。列表查询项「雾港档案」在合成目录正文中不存在（0 命中，仅测路径耗时）；全文搜索另测 FTS5「雾港档案」与 `LIKE` 回退「雾港」。`--repeat 2` 的列表 / 热刷新 / 搜索取两次较快值。
 
@@ -180,7 +180,7 @@ quick 300 条 `--quick --check-budgets` 通过（`.local/ui_bench/benchmark_ui_q
 
 ### 阶段 2 服务层文本索引与大库列表（50,000 条，2026-12-21）
 
-脚本：`scripts/benchmark_v1170_large.py --sizes 50000 --repeat 1 --output-dir .local\ui_bench\stage2_text_50k_final2`；改前基线为同机 `.local/v1.17.0/bench_large_50000.json`。同一 50,000 条 / 30,000 文本源合成库（60% 条目含 TXT/SRT：故事文本与字幕各一源），真实扫描与全文索引服务。阶段 2 改后准备数据 44.84 s（基线 51.40 s），绝对耗时仍会随机器负载波动，以下重点看同脚本前后量级。
+脚本：`scripts/benchmark_v1170_large.py --sizes 50000 --repeat 1 --output-dir <local-evidence>\ui_bench\stage2_text_50k_final2`；改前基线为同机 `<local-evidence>/v1.17.0/bench_large_50000.json`。同一 50,000 条 / 30,000 文本源合成库（60% 条目含 TXT/SRT：故事文本与字幕各一源），真实扫描与全文索引服务。阶段 2 改后准备数据 44.84 s（基线 51.40 s），绝对耗时仍会随机器负载波动，以下重点看同脚本前后量级。
 
 | 场景 | 改前基线 | 阶段 2 改后 | 说明 |
 |---|---:|---:|---|

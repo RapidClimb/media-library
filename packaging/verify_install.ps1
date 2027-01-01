@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Isolated silent install / upgrade / uninstall verification for Media Library.
 
@@ -16,6 +16,7 @@ Path to dist\installer\MediaLibrary-Setup-<version>.exe.
 Optional isolated root, must be under <project>\.local\. Defaults to
 <project>\.local\install-verify.
 #>
+#requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$InstallerPath,

@@ -98,4 +98,4 @@ $py scripts\check_architecture.py --check
 $py -m pytest tests\test_architecture_guard.py tests\test_error_contract.py tests\test_short_search_index.py tests\test_media_worker.py tests\test_comic_input_budget.py tests\test_duplicate_pages.py tests\test_bootstrap.py tests\test_playback_helpers.py -q -W error -p no:cacheprovider
 ```
 
-依赖规则的负例与叶子 / UI 边界回归在 `tests/test_architecture_guard.py::test_architecture_guard_enforces_import_acyclicity_and_core_ui_boundary`；本轮解耦的完整验证结果与本地提交见 [CHANGELOG.md](../CHANGELOG.md) 与 `.local/v1.17.3/` 交接记录。
+依赖规则的负例与叶子 / UI 边界回归在 `tests/test_architecture_guard.py::test_architecture_guard_enforces_import_acyclicity_and_core_ui_boundary`；本轮解耦的完整验证结果与本地提交见 [CHANGELOG.md](../CHANGELOG.md) 与 `<local-evidence>/v1.17.3/` 交接记录。

@@ -86,6 +86,7 @@ Get-FileHash .\MediaLibrary-Setup-*.exe -Algorithm SHA256
 - [Project map](docs/reference/PROJECT_MAP.md) · [Benchmarks](docs/reference/BENCHMARK.md) · [Third-party components](docs/reference/THIRD_PARTY.md)
 - [Metadata guide](docs/guides/METADATA.md) · [Packaging and self-checks](docs/guides/PACKAGING.md) · [Code-signing assessment](docs/guides/CODE_SIGNING.md)
 - [Contributing guide](CONTRIBUTING.md) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Japanese UI terminology](docs/architecture/JAPANESE_UI_TERMINOLOGY.md)
+- [Workflow entry](docs/workflow/README.md) · [Workflow adoption record](docs/workflow/ADOPTION.md) · [Interaction and visual specification entry](docs/INTERACTION_SPEC.md) (workflow docs are in Chinese)
 - [v1.17.3 release notes](docs/releases/v1.17.3.md) · [v1.17.2](docs/releases/v1.17.2.md) · [v1.17.1](docs/releases/v1.17.1.md) · [v1.17.0](docs/releases/v1.17.0.md)
 - [History archive](docs/history/) (redacted historical documents and pre-compression snapshots)
 

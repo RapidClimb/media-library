@@ -76,6 +76,7 @@ FORBIDDEN_SUFFIXES = frozenset(
 FORBIDDEN_NAMES = frozenset({".DS_Store", "Thumbs.db", "coverage.json"})
 ALLOWED_EMPTY_NAMES = frozenset({"__init__.py", ".gitkeep"})
 BOM_ALLOWED_SUFFIXES = frozenset({".ps1", ".psm1", ".iss"})
+BOM_REQUIRED_SUFFIXES = frozenset({".iss"})
 UTF8_BOM = b"\xef\xbb\xbf"
 MAX_FILE_BYTES = 4 * 1024 * 1024
 
@@ -136,11 +137,8 @@ def content_issues(root: Path, relative: str) -> list[str]:
     has_bom = data.startswith(UTF8_BOM)
     if has_bom and suffix not in BOM_ALLOWED_SUFFIXES:
         issues.append(f"{relative}: unexpected UTF-8 BOM")
-    if suffix in BOM_ALLOWED_SUFFIXES and not has_bom and any(byte > 127 for byte in data):
-        issues.append(
-            f"{relative}: non-ASCII Windows script/installer requires a UTF-8 BOM "
-            "for Windows PowerShell 5.1 / Inno Setup"
-        )
+    if suffix in BOM_REQUIRED_SUFFIXES and not has_bom and any(byte > 127 for byte in data):
+        issues.append(f"{relative}: non-ASCII installer script requires a UTF-8 BOM for Inno Setup")
     return issues
 
 

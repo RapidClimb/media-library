@@ -10,11 +10,12 @@ Actions CI run for that commit, matching note/checksum hashes, and no existing
 Release for the tag. Without -Publish it performs read-only preflight checks.
 
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_frozen_release.ps1 -Version 1.17.3 -DistDir .local\v1.17.3\final-dist-release
+pwsh -NoProfile -File .\scripts\publish_frozen_release.ps1 -Version 1.17.3 -DistDir .local\v1.17.3\final-dist-release
 
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_frozen_release.ps1 -Version 1.17.3 -DistDir .local\v1.17.3\final-dist-release -Publish
+pwsh -NoProfile -File .\scripts\publish_frozen_release.ps1 -Version 1.17.3 -DistDir .local\v1.17.3\final-dist-release -Publish
 #>
+#requires -Version 7.0
 [CmdletBinding()]
 param(
     [string]$Version = '',

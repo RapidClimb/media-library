@@ -9,8 +9,9 @@ venv without system site packages, and installs the project's dev + build
 extras. Re-running reuses an existing matching Python/venv.
 
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_release_env.ps1
+pwsh -NoProfile -File .\scripts\bootstrap_release_env.ps1
 #>
+#requires -Version 7.0
 [CmdletBinding()]
 param(
     [string]$PythonVersion = '3.14.11',

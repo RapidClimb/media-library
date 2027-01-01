@@ -31,6 +31,8 @@ data/
 covers/
 logs/
 config.json
+# workflow-kit's tracked, non-secret document allowlist
+!.workflow-kit/config.json
 *.db
 *.sqlite*
 *.log

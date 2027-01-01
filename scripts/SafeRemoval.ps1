@@ -20,6 +20,7 @@ dot-sourced by the maintenance scripts; it intentionally does not use $HOME
 or $home for any cleanup target.
 #>
 
+#requires -Version 7.0
 Set-StrictMode -Version Latest
 
 function ConvertTo-NormalizedLocalPath {
